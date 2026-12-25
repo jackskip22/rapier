@@ -128,9 +128,8 @@ detail. A painting's text read keeps its editable recipe in
 text and adds compact stroke JSON lines in painting, within the shared read budget.
 Follow next_cursor and join each field separately. Neither a file export nor an
 image grants edit authority.
-Read human, focus and foreground before acting. Check continuation.person.intentsComplete,
-omittedIntents and omissions separately from text complete. Follow intentsRead and
-text cursors for omitted Will source, and continuation.next for omitted changes.
+Read human, focus and foreground before acting. Check omissions separately from text
+complete. Follow continuation.next for omitted changes.
 
 ## Edit
 
@@ -148,8 +147,8 @@ If a picture is unavailable, keep the applied receipt. Request detail when the e
 edit {revision,filename} alone renames the document stem at the current revision and keeps the exact extension. Changing the extension needs document conversion.
 Use turn_id across related acts. undo {act} or undo {turn_id} keeps later work.
 If changed holds the edit reply, undo {act:changed.act} passes its act id string.
-Will intent can narrow the authorized task, never grant authority. Human foreground
-work is rechecked.
+Leave what stands between <!-- will/1 keep --> and <!-- /will --> as it is. In append,
+add only at the end. Human foreground work is rechecked.
 
 ## Retry
 

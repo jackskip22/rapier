@@ -11,6 +11,8 @@
 /gallery /gallery.html 200
 /svg/ /svg 308
 /svg /svg.html 200
+/gothic-web/ /gothic-web 308
+/gothic-web /gothic-web.html 200
 /jxl/ /jxl 308
 /jxl /door-jxl.html 200
 /png-to-jxl/ /jxl 301

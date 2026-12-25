@@ -50,10 +50,10 @@ const _RAPIER_STORAGE_BUCKETS = ['notesText', 'notesAudio', 'notesAttachments', 
 function _rapierStorageFormatBytes(value, incomplete) {
 	if (!Number.isSafeInteger(value) || value < 0) return 'unavailable';
 	var text;
-	if (value < 1024) text = value + ' B';
+	if (value < 1000) text = value + ' B';
 	else {
-		var units = ['KB', 'MB', 'GB', 'TB'], shown = value / 1024, index = 0;
-		while (shown >= 1024 && index < units.length - 1) { shown /= 1024; index += 1; }
+		var units = ['KB', 'MB', 'GB', 'TB'], shown = value / 1000, index = 0;
+		while (shown >= 1000 && index < units.length - 1) { shown /= 1000; index += 1; }
 		text = (shown >= 10 ? shown.toFixed(0) : shown.toFixed(1)) + ' ' + units[index];
 	}
 	return incomplete ? text + ' incomplete' : text;
@@ -604,7 +604,8 @@ const RapierDocumentClaim = (function () {
 	function answer(message) {
 		if (!message || typeof message !== 'object' || message.type !== 'who' || typeof message.id !== 'string') return;
 		var keyed = typeof message.key === 'string' && message.key !== '' && message.key === held.key;
-		Promise.resolve(keyed || (message.handle ? same(held.handle, message.handle) : false)).then(function (yes) {
+		var linked = typeof message.address === 'string' && message.address !== '' && message.address === (/^#d\/([^/]+)/.exec(location.hash) || [])[1];
+		Promise.resolve(keyed || linked || (message.handle ? same(held.handle, message.handle) : false)).then(function (yes) {
 			if (!yes) return;
 			try { channel.postMessage({type: 'here', id: message.id}); } catch (_) {}
 			try { asked.forEach(function (listener) { listener(); }); } catch (_) {}
@@ -638,6 +639,7 @@ const RapierDocumentClaim = (function () {
 			});
 		},
 		release: drop,
+		listen: open,
 		find: function (identity, wait) {
 			identity = identity || {};
 			var c = open();
@@ -648,7 +650,7 @@ const RapierDocumentClaim = (function () {
 				var listen = function (event) { if (event.data && event.data.type === 'here' && event.data.id === id) done(true); };
 				var timer = setTimeout(function () { done(false); }, wait > 0 ? wait : 400);
 				c.addEventListener('message', listen);
-				try { c.postMessage({type: 'who', id: id, key: identity.key || '', handle: identity.handle || null}); }
+				try { c.postMessage({type: 'who', id: id, key: identity.key || '', address: identity.address || '', handle: identity.handle || null}); }
 				catch (_) { done(false); }
 			});
 		},
@@ -846,6 +848,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			pro: null,
 			support: null,
 			launcherIcon: { color: 'black' },
+			firstDay: '',
 			recents: [],
 			pendingIntake: false,
 			recoveryAutoResume: false,
@@ -1192,6 +1195,10 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}
 		if (name === 'document.new') {
 			try { _nativeHostNewDocument(detail || {}); } catch (_) {}
+			return;
+		}
+		if (name === 'document.show') {
+			if (document.body.classList.contains('rapier-notes-open') || document.body.classList.contains('rapier-notes-mode')) void _rapierNotesPart.editor();
 			return;
 		}
 		if (name === 'file.openFailed') {
@@ -2752,6 +2759,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		_nativeHostRuntime.state.launcherIcon = value.launcherIcon && typeof value.launcherIcon === 'object'
 			? Object.assign({}, value.launcherIcon)
 			: { color: 'black' };
+		_nativeHostRuntime.state.firstDay = value.notesBackupSettings?.firstDay || '';
 		_nativeHostRuntime.state.recents = Array.isArray(value.recents) ? value.recents : [];
 		_nativeHostRuntime.state.pendingIntake = !!value.pendingIntake;
 		_nativeHostRuntime.state.recoveryAutoResume = value.recoveryAutoResume === true;
@@ -3715,12 +3723,13 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		return _rapierKeep();
 	}
 	const _RAPIER_KEPT_STORED = 16;
+	function _rapierKeptName(file) { return file.slice(file.lastIndexOf('/') + 1); }
 	function _rapierKeptStoredList() {
 		try {
 			var list = JSON.parse(localStorage.getItem(RapierStorage.keptBindings) || '[]');
 			return Array.isArray(list) ? list.filter(function (entry) {
 				return !!entry && typeof entry.authority === 'string' && /^\S{1,256}$/.test(entry.authority)
-					&& typeof entry.file === 'string' && /^[^/\\\u0000]{1,1024}$/.test(entry.file)
+					&& typeof entry.file === 'string' && /^[^/\\\u0000][^\\\u0000]{0,1023}$/.test(entry.file)
 					&& (entry.id === null || typeof entry.id === 'string') && typeof entry.digest === 'string' && /^[0-9a-f]{64}$/.test(entry.digest);
 			}) : [];
 		} catch (_) { return []; }
@@ -3741,18 +3750,18 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		if (!_rapierKeptRuntime.stored) return null;
 		var entry = _rapierKeptStoredList().find(function (item) { return item.authority === id; });
 		var bound = entry ? Object.freeze({ file: entry.file, id: entry.id, digest: entry.digest, noteDocument: entry.noteDocument === true,
-			document: entry.document && _platformDocumentDescriptor(entry.file, entry.document.editablePage) }) : null;
+			document: entry.document && _platformDocumentDescriptor(_rapierKeptName(entry.file), entry.document.editablePage) }) : null;
 		_rapierKeptRuntime.bindings.set(id, bound);
 		return bound;
 	}
 	async function _rapierKeptText(blob) { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await blob.arrayBuffer()); }
 	function _rapierKeptBind(authority, kept, editablePage) {
 		var id = String(authority || '').trim(), bound = Object.freeze({ file: kept.file, id: kept.id, digest: kept.digest, noteDocument: kept.noteDocument === true,
-			document: _platformDocumentDescriptor(kept.file, editablePage) });
+			document: _platformDocumentDescriptor(_rapierKeptName(kept.file), editablePage) });
 		_rapierKeptRuntime.bindings.set(id, bound);
 		_rapierKeptStore(id, bound);
 		_rapierKeptAutosave();
-		return { status: 'saved', confirmed: true, verified: true, fileGeneration: kept.digest, destinationName: kept.file, destinationSelected: true };
+		return { status: 'saved', confirmed: true, verified: true, fileGeneration: kept.digest, destinationName: _rapierKeptName(kept.file), destinationSelected: true };
 	}
 	function _rapierKeptUnbind(authority) {
 		var id = String(authority || '').trim();
@@ -3977,6 +3986,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get allowsBrowserDownloadFallback() { return raw.allowsBrowserDownloadFallback === true; },
 			get allowsBrowserPrintFallback() { return raw.allowsBrowserPrintFallback === true; },
 			get recoveryAutoResume() { return raw.recoveryAutoResume === true; },
+			get firstDay() { return raw.firstDay || ''; },
 		});
 		var preferences = Object.freeze({
 			get ownsStore() { return raw.ownsPreferenceStore === true; },
@@ -4199,7 +4209,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				return _nativeCapability('syncTransport') ? function (operation, args) {
 					const name = String(operation || '');
 					if (_nativePlatformId === 'windows' && !name.startsWith('sync.')) return Promise.reject(new Error('unsupported sync operation'));
-					return _nativeHostCall(_nativePlatformId === 'windows' ? name : 'sync.' + name, args || {}, 600000);
+					return _nativeHostCall(name.startsWith('sync.') ? name : 'sync.' + name, args || {}, 600000);
 				} : null;
 			},
 			get scheduleReminder() { return method('scheduleReminder'); },
@@ -4674,6 +4684,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				});
 				return preferencesReady;
 			},
+			get firstDay() { return _nativeHostRuntime.state.firstDay || ''; },
 			app: _nativeAppId,
 			storeApp: _nativeStoreRapier || _nativeStoreWatercolor,
 			get carriedFeaturesAvailable() { return _nativePlatformId === 'ios' && _nativeAppId === 'watercolor' && _nativeCapability('carriedFeaturesAvailable'); },
@@ -5267,7 +5278,9 @@ const _rapierBackEntries = {armed: false, held: 0, want: 0, popping: false, leav
 })()};
 function _rapierBackState(state, push = true) {
 	const rt = _rapierBackEntries, here = Number.isSafeInteger(history.state?.at) ? history.state.at : rt.floor;
-	return {...(typeof rt.liveNavigationState === 'function' ? rt.liveNavigationState(state) : state), floor: rt.floor, at: here + (push ? 1 : 0)};
+	const resume = history.state?.rapierLiveResume;
+	return {...(typeof rt.liveNavigationState === 'function' ? rt.liveNavigationState(state) : resume ? {...state, rapierLiveResume: resume} : state),
+		floor: rt.floor, at: here + (push ? 1 : 0)};
 }
 function _rapierBackEntriesHold(want) {
 	const rt = _rapierBackEntries;

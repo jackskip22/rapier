@@ -264,6 +264,7 @@ function webDAVPlainStore(options, shared = null) {
 						body, read: true, max: 8 * 1024 * 1024, probeReport: !token && pages === 0});
 					if ([403, 409, 410].includes(response?.status) && cursor && !reset) { cursor = null; staged = new Map(); reset = true; changed = true; seen.clear(); continue; }
 					if (!response || [403, 405, 415, 501].includes(response.status)) { tryListing = true; break; }
+					if (response.status === 404) refuse('missing_root', 'the connected WebDAV folder is missing');
 					if (response.status !== 207) unconfirmed(response.status);
 					const page = parseWebDAVMultistatus(response.bytes, {sync: true});
 					if (typeof page.syncToken !== 'string' || !page.syncToken || page.syncToken.length > 8192) refuse('cursor', 'your webdav server did not finish checking for changes. try syncing again');

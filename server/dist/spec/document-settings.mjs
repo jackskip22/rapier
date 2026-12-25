@@ -357,6 +357,14 @@ export function readDocumentSettings(markdown) {
 	});
 }
 
+export function pageFrontMatter(source) {
+	const {frame, fields} = fieldsOf(source);
+	if (!frame.closing) return '';
+	const own = ['title', 'subtitle', 'lang', 'fontsize', 'linestretch', 'papersize', 'geometry', 'spacing', 'pagestyle', 'template', ...FONT_KEYS, ...FONT_KEYS.map(key => 'rapier-' + key)];
+	const kept = fields.filter(item => own.includes(item.key) && fields.filter(other => other.key === item.key).length === 1 && !item.children.length && !item.opaque && !item.invalid && !item.multiline && !item.block);
+	return kept.length || /^\s*---/.test(source.slice(frame.closing.next)) ? '---\n' + kept.map(item => item.key + ': ' + source.slice(item.start, item.end).trim() + '\n').join('') + '---\n' : '';
+}
+
 export function updateDocumentSettings(markdown, patch) {
 	const source = String(markdown ?? ''), parsed = fieldsOf(source), {frame, fields} = parsed, before = readDocumentSettings(source);
 	const changes = [], append = [];

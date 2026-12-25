@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {sha256} from './integrity.mjs';
+import {cardMarks, cleanMarks, markOf} from './sync-card-parts.mjs';
 export const SYNC_STATE_FILE = '.rapier-sync.json';
 const OWNER_JOURNAL_FILE = '.rapier-owner.json';
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true});
@@ -177,18 +178,70 @@ export async function updateSyncState(folder, change, options = {}) {
 export async function lockedSyncBoundary(folder, parentGuard, initialState = null) {
 	if (folder.store.deviceOnly) throw Object.assign(new Error('Locked notes cannot sync.'), {code: 'notes_locked'});
 	const start = initialState && typeof initialState === 'object' ? initialState : await readSyncStateFrozen(folder.store);
-	const excluded = start.lockedFiles || [];
-	const serial = JSON.stringify(excluded), hashes = new Set(excluded), names = new Map();
+	let hashes = new Set(start.lockedFiles || []), serial = JSON.stringify([...hashes]), turning = null, waits = new Set(), another = new Set((start.lockedNotes || []).flatMap(row => row.freed || [])), held = (start.lockedNotes || []).some(row => row.held?.length);
+	const digests = new Map(), digest = path => { if (!digests.has(path)) digests.set(path, sha256(path)); return digests.get(path); };
 	return {
+		get serial() { return serial; },
+		get held() { return held; },
+		another: async path => another.size > 0 && another.has(await digest(path)),
 		async allows(path) {
 			if (!hashes.size) return true;
-			if (!names.has(path)) names.set(path, sha256(path).then(hash => !hashes.has(hash)));
-			return names.get(path);
+			const name = await digest(path);
+			return !hashes.has(name) && !waits.has(name);
+		},
+		async follow(seen) {
+			const current = await readSyncStateFrozen(folder.store), notes = (current.lockedNotes || []).map(row => ({...row}));
+			const recorded = new Set(notes.flatMap(row => [...row.names, ...(row.files || [])]));
+			for (const name of hashes) if (!recorded.has(name)) notes.push({names: [name], marks: [name.slice(0, 16)], loose: [name.slice(0, 16)], young: true});
+			const rows = await Promise.all(seen.map(async row => ({...row, name: await digest(row.file), own: cleanMarks(row.card?.marks), marks: cardMarks(row.file, row.card),
+				from: typeof row.card?.was?.file === 'string' ? await digest(row.card.was.file) : ''}))), at = row => row.card.was.at || 0;
+			for (const note of notes) {
+				const before = new Set(note.names), had = new Set(note.held || []), standing = rows.filter(row => before.has(row.name));
+				const loose = mark => (note.loose || []).includes(mark) || note.names.some(name => name.startsWith(mark));
+				const mine = row => Boolean(row.made) && Boolean(note.made?.includes(row.made));
+				const sure = row => mine(row) || row.own.some(mark => note.marks.includes(mark) && !loose(mark));
+				const whole = row => sure(row) && (mine(row) || row.own.every(mark => note.marks.includes(mark)));
+				for (const row of rows) if (!before.has(row.name) && had.has(row.from) && !whole(row)) note.freed = [...new Set([...(note.freed || []), row.name])];
+				const other = row => note.freed?.includes(row.name) && !whole(row);
+				const bare = row => Boolean(row.card) && !row.own.length && before.has(row.name) && Boolean(note.sure?.includes(row.name)) && !rows.some(one => one !== row && one.from === row.name);
+				let found = rows.filter(row => !other(row) && (mine(row) || bare(row) || row.marks.some(mark => note.marks.includes(mark))));
+				if (!found.length && !standing.length && !note.alone && note.marks.every(loose)) {
+					found = rows.filter(row => row.from && !other(row) && before.has(row.from)).sort((a, b) => at(b) - at(a)).slice(0, note.note ? 1 : rows.length);
+				}
+				if (found.length) {
+					delete note.young;
+					const joined = row => (note.sure?.includes(row.name) || had.has(row.name)) && !found.some(one => one.from === row.name || whole(one) && !before.has(one.name));
+					const all = [...new Set([...found, ...standing.filter(row => !row.own.length || row.still || joined(row))])], strong = all.filter(sure), alike = strong.filter(whole), certain = [...(alike.length ? alike : strong), ...all.filter(bare)], open = all.filter(row => row.card && !had.has(row.name));
+					const moved = open.filter(row => row.from && row.from !== row.name).sort((a, b) => at(a) - at(b));
+					const it = certain.length ? certain : note.gone ? [] : moved.length ? [moved[0]] : open;
+					note.names = [...new Set(all.map(row => row.name))]; note.held = all.filter(row => row.card && !row.still && !it.includes(row)).map(row => row.name);
+					if (certain.length) delete note.gone;
+					if (it.length) note.sure = it.map(row => row.name);
+					const named = it.flatMap(row => [...(row.own.length ? [] : row.marks), markOf(row.file)]);
+					note.marks = cleanMarks([...note.marks, ...it.filter(row => !sure(row)).flatMap(row => row.marks), ...named]); note.loose = cleanMarks([...(note.loose || []), ...named]);
+					continue;
+				}
+				if (!standing.length && !rows.some(row => !row.shut && !row.card && !row.here)) note.gone = true;
+				note.held = [];
+				for (const row of standing) if (row.card) {
+					if (note.young && row.own.length) { note.marks = cleanMarks([...note.marks, ...row.own]); delete note.young; }
+					else if (note.gone && (row.own.length || row.live) || note.alone) note.names = note.names.filter(name => name !== row.name);
+					else note.held.push(row.name);
+				}
+			}
+			another = new Set(notes.flatMap(note => note.freed || [])); held = notes.some(note => note.held?.length);
+			const early = rows.filter(row => !row.shut && !row.card && !row.here).map(row => row.name), before = current.lockedWaits || [];
+			waits = new Set(early.filter(name => !before.includes(name)));
+			const list = [...new Set(notes.flatMap(row => [...row.names, ...(row.files || [])]))].sort(), wanted = JSON.stringify(list);
+			if (wanted === serial && JSON.stringify(notes) === JSON.stringify(current.lockedNotes || []) && JSON.stringify(early) === JSON.stringify(before)) return;
+			turning = wanted;
+			await updateSyncState(folder, state => ({...state, lockedFiles: list, lockedNotes: notes, lockedWaits: early}), {guard: parentGuard});
+			serial = wanted; hashes = new Set(list); turning = null;
 		},
 		async guard() {
 			const passed = await parentGuard();
 			const current = passed && typeof passed === 'object' && passed.v === 1 ? passed : await readSyncStateFrozen(folder.store);
-			if (JSON.stringify(current.lockedFiles || []) !== serial)
+			if (![serial, turning].includes(JSON.stringify(current.lockedFiles || [])))
 				throw Object.assign(new Error('A note was locked. Run Sync again; locked notes stay on this phone.'), {code: 'notes_locked'});
 			return current;
 		},

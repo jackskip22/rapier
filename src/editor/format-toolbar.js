@@ -384,3 +384,12 @@ function _rapierRememberToolbarSelection(selection, editDiv) {
 		_rapierToolbarRuntime.editLength = _rapierToolbarRuntime.editDiv ? (_rapierToolbarRuntime.editDiv.textContent || '').length : null;
 	} catch (_) {}
 }
+
+function _rapierVoiceAsk() {
+	const app = globalThis.RapierPlatform?.environment?.id;
+	if (!(app && app !== 'web' || 'processLocally' in (globalThis.SpeechRecognition?.prototype || {}))) return;
+	if (typeof RapierParts !== 'undefined' && RapierParts.has('listen')) void RapierParts.need('listen').catch(() => {});
+}
+(globalThis.requestIdleCallback || setTimeout)(_rapierVoiceAsk);
+addEventListener('online', _rapierVoiceAsk);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) _rapierVoiceAsk(); });

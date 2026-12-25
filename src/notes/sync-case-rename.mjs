@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {isNestedFile} from './opfs-paths.mjs';
+import {isNestedFile, isNestedRootNote} from './opfs-paths.mjs';
 const fail = (code, file) => Object.assign(new Error(code), {code, file});
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fold = s => s.normalize('NFC').toLowerCase();
 const caseOnly = (from, to) => from !== to && fold(from) === fold(to);
-const area = name => isNestedFile(name) ? 'files' : (name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '');
-const full = (name, leaf) => !isNestedFile(name) && area(name) ? area(name) + '/' + leaf : leaf;
+const whole = name => isNestedFile(name) || isNestedRootNote(name);
+const area = name => whole(name) ? 'files' : (name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '');
+const full = (name, leaf) => !whole(name) && area(name) ? area(name) + '/' + leaf : leaf;
 
 export async function reconcileCaseNames({store, state, change, guard, get, at, remote, refused, incomplete, moveCards, readBlob, failed}) {
 	if (!store.caseInsensitive) return;
@@ -30,7 +31,7 @@ export async function reconcileCaseNames({store, state, change, guard, get, at, 
 				return move;
 			};
 			await guard(); await readBlob(old.hash);
-			const temporary = '.rapier-case-' + native.operationId;
+			const temporary = (whole(from) ? from.slice(0, from.lastIndexOf('/') + 1) : '') + '.rapier-case-' + native.operationId;
 			let seen = await target.locate(native.id, native);
 			await guard();
 			if (!planned.native && (seen?.id !== native.id || ![sourceName, finalName].includes(seen.name))) throw fail('rename', to);

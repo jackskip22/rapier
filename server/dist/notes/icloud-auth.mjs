@@ -6,6 +6,8 @@ export const CLOUDKIT_API_ORIGIN = 'https://api.apple-cloudkit.com';
 export const DEFAULT_CONTAINER_ID = 'iCloud.website.rapier';
 export const CALLBACK_URI = 'https://rapier.website/notes';
 export const ICLOUD_SESSION_SECONDS = 14 * 24 * 60 * 60;
+export const appleUnfinishedLine = services => 'Apple didn’t finish signing you in. Advanced Data Protection blocks this on websites. Keep it on' +
+	(services.length ? ', and choose ' + (services.length > 2 ? services.slice(0, -1).join(', ') + ', or ' + services.at(-1) : services.join(' or ')) + ' here instead.' : '.');
 export const SCOPES = '';
 export const REVOKE_ENDPOINT = null;
 const AUTH_RESPONSE_BYTES = 32 * 1024;

@@ -283,7 +283,7 @@ function _rapierBgSyncPanel() {
 	const waterPro = _rapierWaterProAvailable();
 	if (papers.dataset.pro !== String(waterPro)) {
 		papers.dataset.pro = String(waterPro); papers.replaceChildren();
-		for (const paper of _rapierBg.RAPIER_DRAW_PAPERS.filter(p => !p.pro || waterPro)) {
+		for (const paper of _rapierBg.RAPIER_DRAW_PAPERS.filter(p => (!p.pro || waterPro) && _rapierWaterCarried('paper', p.id))) {
 			const button = document.createElement('button'); button.type = 'button'; button.className = 'rapier-draw-chip';
 			button.setAttribute('role','radio'); button.dataset.drawBgPaper = paper.id; button.textContent = paper.name; papers.append(button);
 		}

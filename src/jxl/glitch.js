@@ -5,7 +5,6 @@
 	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
 	const LONG_MAX = 1280, LONG_MIN = 512;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
-	const size = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB' : (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB';
 	const icon = paths => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
 	const ICONS = Object.freeze({
 		undo: '<polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>',
@@ -199,10 +198,10 @@
 			if (!self.live) return;
 			self.captured = {bytes: made, png: null};
 			self.saves.hidden = false;
-			say(self, 'Glitch ' + size(made.length));
+			say(self, 'Glitch ' + C.sizeWords(made.length));
 			progress(0);
 			const original = await codec('encode', {width, height, data: self.picture.data.slice()}, options, {signal, progress});
-			if (self.live && self.captured?.bytes === made) say(self, 'Glitch ' + size(made.length) + ' · original ' + size(original.length));
+			if (self.live && self.captured?.bytes === made) say(self, 'Glitch ' + C.sizeWords(made.length) + ' · original ' + C.sizeWords(original.length));
 		} catch (error) {
 			if (self.live) say(self, error?.name === 'AbortError' ? 'Canceled' : C.exhausted(error) ? 'This device ran out of memory.' : C.refusal(error));
 		} finally { self.making = false; self.make.disabled = false; self.line.hidden = true; }

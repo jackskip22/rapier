@@ -66,7 +66,7 @@ export class PageDoor {
     this.state = structuredClone(handover.state);
     this.journal = structuredClone(handover.journal);
     this.head = {documentId: handover.head.documentId, capabilityHash: handover.head.capabilityHash,
-      version: handover.head.version, revision: this.state.revision, expiresAt: FOREVER, agentAccess: true};
+      version: handover.head.version, ...(handover.head.line ? {line: handover.head.line, lineBase: handover.head.lineBase} : {}), revision: this.state.revision, expiresAt: FOREVER, agentAccess: true};
     const sockets = this.localSockets = [];
     const head = () => this.head;
     this.ctx = {
@@ -249,6 +249,7 @@ export class PageDoor {
           ({id, start, end, incomingStart, incomingEnd, removed, inserted}))} : null;
       const snapshot = {documentId: state.documentId, revision: state.revision, text: state.text, filename: state.filename, docKind: state.docKind,
         journal: pageJournal(state.text, state.journal), historyComplete: state.history.complete === true, compare, collaboration, viewIntent: null,
+        ...(head.line ? {line: head.line, lineBase: head.lineBase} : {}),
         ...(this.bearer ? {} : {agentAccess: true})};
       return {structuredContent: {outcome: 'current', unchanged: false, ...agent, documentId: state.documentId, revision: state.revision,
         version: head.version, filename: state.filename, docKind: state.docKind, chars: state.text.length}, _meta: {rapier: {snapshot}}};

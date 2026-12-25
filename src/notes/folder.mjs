@@ -3,13 +3,14 @@ import {deleteIdleScratch} from './delete-intent.mjs';
 import {encodeImportReceipt, isImportReceiptFile, importReceiptMembers} from './import-storage.mjs';
 import {mapImportBatch} from './import-concurrency.mjs';
 import {createOwner, OWNER_JOURNAL_FILE, isStagingFile} from './owner.mjs';
+import {syncAlone} from './sync-alone.mjs';
 import {SYNC_STATE_FILE, readSyncStateBytes, syncStateWrite, decodeSyncState, encodeSyncState} from './sync-state.mjs';
 import {createRecordings} from './recording.mjs';
 import {escapeImageAlt} from '../spec/md-assets.mjs';
 import {isFilePath, isStoredFile, fileHref, filesOf, filePaths, relinkFiles, noteFolder, noteFilePath, planFileMove, linkSeconds, placeImported} from './note-files.mjs';
 import {attachmentIntake} from './attachments.mjs';
 import {exactBytes, sha256, storedFileDigest, checkByteAbort, blobByteChunks, digestByteChunks} from './integrity.mjs';
-import {NOTES_INDEX_FILE, isNoteFile, isMarkdownNote, isCodeFile, codeFileName, noteNameKey, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS, sameButSpacing} from './model.mjs';
+import {NOTES_INDEX_FILE, isNoteFile, isSigned, isMarkdownNote, isCodeFile, codeFileName, noteNameKey, isAttachmentName, attachmentFileName, reconcile, noteFileName, admitIdentities, parseIndex, serializeIndex, addSection, admitSection, isBuiltinSectionName, setCollapsed, orderAfter, noteControlValues, setNoteControls, noteControlGroups, noteControlsSnapshot, stampNoteControls, NOTE_CONTROL_GROUPS, sameButSpacing} from './model.mjs';
 import {cardPropertiesOf, setCardProperties} from './frontmatter.mjs';
 import {recoverTrash, runTrash, markTrashed, reviveTrashed, deletionRefusal, syncHistoryReferences, createHistoryReferenceClient} from './trash.mjs';
 import {buildLinkIndex, resolveLinkIndex, renameLinks, renameFiles, scanLinks} from './links.mjs';
@@ -22,7 +23,8 @@ import {applyReminderActions, changeReminders} from './model.mjs';
 import {restoreSnapshot as planSnapshot, restoreSnapshotStream as planSnapshotStream} from './restore.mjs';
 import {backupNames} from './backup-folder.mjs';
 import {prepareLockedNote, dropConflicts, createPrivateDrafts as privateDraftStorage} from './locked.mjs';
-import {lockReplicaCheckpoint, readReplicaCheckpoint} from './sync-checkpoint.mjs';
+import {lockReplicaCheckpoint, readReplicaCheckpoint, withoutProofs} from './sync-checkpoint.mjs';
+import {cardMarks, cleanMarks, markOf} from './sync-card-parts.mjs';
 const NOT_ADDED = 'Couldn’t add the file. Try again.';
 export function createPrivateDrafts(options) { return privateDraftStorage(options); }
 
@@ -809,8 +811,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const extra = item.extra || {};
 				rows.push({name: file, text: item.text, extra: inheritJSON({created: now, modified: now, ...extra}, extra)});
 			}
-			const next = createEntries(index, rows), writesMap = new Map(), canonical = [];
-			for (const row of rows) {
+			const next = createEntries(index, rows), writesMap = new Map(), canonical = await mapImportBatch(rows, async row => {
 				const file = row.name, text = row.text, id = next.notes[file].id;
 				const requestDigest = context.requestScope ? await sha256(JSON.stringify({text, wanted: file})) : null;
 				const manifest = history.freshCanonical(history.parseManifest(null, {noteId: id, now}), {filename: leafFilename(file), docKind: isCodeFile(file) ? 'code' : 'markdown'});
@@ -821,8 +822,8 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				next.notes[file].revision = 'sha256:' + bodySha;
 				writesMap.set(file, {file, bytes: bodyBytes, createOnly: true});
 				for (const hw of await canonicalWrites(result.manifest, {file, text, entry: next.notes[file], prior: null, now, history})) writesMap.set(hw.file, hw);
-				canonical.push(canonicalProof(file, id, result.ledger));
-			}
+				return canonicalProof(file, id, result.ledger);
+			});
 			await active();
 			return {kind: 'canonical-create', index: next, writes: [...writesMap.values()], canonical, historyPreparation: history};
 		}), {admissionGuard: () => prepareMutation(active)});
@@ -946,7 +947,8 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const stale = !proved || !landed && !settlesInput && (!!carryFault || !admitted.includes(actual) || expectedLedgers.length > 0 && !expectedLedgers.includes(proved.ledger.sha256));
 				const stood = stale && proved && !undo && !options.canonical && typeof options.base === 'string' && text !== proved.text && syncedOver.get(id)?.find(row => admitted.includes(row.digest) && (!expectedLedgers.length || expectedLedgers.includes(row.ledger)));
 				const spaced = stale && proved && !undo && !options.canonical && typeof options.base === 'string' && sameButSpacing(options.base, proved.text) && !sameButSpacing(text, proved.text);
-				if (spaced || stood && await sha256(options.base) === stood.digest) {
+				const apart = (spaced || stood) && [options.base, text, proved.text].some(isSigned);
+				if (!apart && (spaced || stood && await sha256(options.base) === stood.digest)) {
 					const both = spaced ? {text, conflicts: []} : mergeText(options.base, text, proved.text, {oursId: 'here', theirsId: 'files'});
 					if (!both.conflicts.length) {
 						joined = {digest: await sha256(text)}; text = both.text; carried = null; inverseMedia = manifest.media;
@@ -1078,14 +1080,14 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		}
 		return {pastKept, pastFailed, unplaced, pastWhy, pastObjectsFailed, created};
 	});
-	const historyInventory = async (includeBytes = false, index) => {
+	const historyInventory = async (includeBytes = false, index, only) => {
 		index ||= (await owner.read(scope)).index;
 		const list = [], unreadable = [], bytes = includeBytes ? new Map() : null;
 		const listed = new Set((await store.list('history/manifests')).filter(name => !name.startsWith('.')).map(name => 'manifests/' + name));
 		const entries = new Map([...Object.values(index.missingFiles || {}).map(row => row.entry), ...Object.values(index.notes)]
 			.filter(entry => entry?.id).map(entry => [manifestName(entry.id), entry]));
 		const roots = new Set([...listed, ...entries.keys(), ...Object.keys(index.tombstones || {}).map(manifestName)]);
-		const paths = [...roots];
+		const paths = only ? [...roots].filter(only) : [...roots];
 		for (let at = 0; at < paths.length; at += 16) {
 			const batch = paths.slice(at, at + 16);
 			const read = await Promise.allSettled(batch.map(path => store.read('history/' + path)));
@@ -1112,7 +1114,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		if (roots.unreadable.length) throw fail('history', 'Retained history could not be checked. No private copy was removed.');
 		const {state: sync} = await readSyncStateBytes(store);
 		if (sync.plain?.replica) await readReplicaCheckpoint(sync.plain.replica);
-		delete sync.lockedFiles;
+		delete sync.lockedFiles; delete sync.lockedNotes; delete sync.lockedWaits;
 		const kept = new Set(), scan = createHistoryReferenceClient();
 		try {
 			await scan.candidates(hashes);
@@ -1299,10 +1301,23 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				const {state, bytes} = await readSyncStateBytes(store), sync = copy(state);
 				if (sync.plain?.base?.[id]) { paths.push(sync.plain.base[id].name); delete sync.plain.base[id]; }
 				if (priors.length && sync.plain?.replica) { const {base} = await readReplicaCheckpoint(sync.plain.replica); for (const row of priors) if (base[row.file]?.hash === row.hash && !next.notes[row.file]) paths.push(row.file); }
+				const note = markOf(id), known = sync.lockedNotes?.find(row => row.note === note);
+				let card = null, replica = null;
+				if (sync.plain?.replica) { replica = await readReplicaCheckpoint(sync.plain.replica); const cards = replica.files['.rapier-cards.json'] && await store.read('history/blobs/' + replica.files['.rapier-cards.json']); try { card = JSON.parse(new TextDecoder().decode(cards)).notes?.[file] || null; } catch {} }
+				const said = cleanMarks(card?.marks), mine = cleanMarks(entry?.marks);
+				if (said.length && entry && (mine.length ? !said.some(mark => mine.includes(mark)) : !entry.pulledFrom && !said.includes(note))) card = null;
+				const own = [...mine, ...cleanMarks(card?.marks)], early = !sync.plain?.syncedAt || !replica, was = new Set([...paths, ...priors.map(row => row.file)]);
+				const alone = known ? known.alone === true : !early && Boolean(entry) && !entry.pulledFrom && !entry.marks && own.every(mark => mark === note) && !card?.was && !replica.moves.some(row => was.has(row.from) || was.has(row.to))
+					&& ![...was].some(path => replica.base[path] || replica.pending[path] || replica.holds[path] || replica.excluded[path]) && !Object.values(replica.outcomes).some(row => was.has(row.name));
+				const marks = cleanMarks([...own, ...(entry && !entry.pulledFrom ? [note] : []), ...(alone ? [] : [markOf(file), ...(card && !cleanMarks(card.marks).length ? cardMarks(file, card) : [])])]);
+				const loose = alone ? [] : cleanMarks([markOf(file), ...(typeof card?.was?.file === 'string' ? [markOf(card.was.file)] : [])]), young = Boolean(entry?.pulledFrom) && !card && !own.length;
 				const retired = await lockReplicaCheckpoint(sync.plain?.replica, paths);
 				if (retired.checkpoint) sync.plain.replica = retired.checkpoint;
 				for (const path of retired.names) { if (sync.plain?.media) delete sync.plain.media[path]; if (sync.plain?.cards?.notes) delete sync.plain.cards.notes[path]; }
-				sync.lockedFiles = [...new Set([...(sync.lockedFiles || []), ...await Promise.all(retired.names.map(path => sha256(path)))])].sort();
+				const shut = await Promise.all(retired.names.map(path => sha256(path))), files = shut.filter((_, i) => isFilePath(retired.names[i]));
+				if (!sync.lockedFiles?.length) sync.lockedSwept = true;
+				sync.lockedFiles = [...new Set([...(sync.lockedFiles || []), ...shut])].sort();
+				sync.lockedNotes = [...(sync.lockedNotes || []).filter(row => row !== known), {...(known || {note, ...(alone ? {alone} : {}), ...(early ? {early} : {}), ...(young ? {young} : {})}), made: [...new Set([...(known?.made || []), ...[...was].flatMap(path => { const op = replica?.pending[path]; return op?.ifAbsent ? [op.id, op.after].filter(Boolean) : []; })])], names: [...new Set([...(known?.names || []), ...shut.filter(name => !files.includes(name))])].sort(), files: [...new Set([...(known?.files || []), ...files])].sort(), marks: cleanMarks([...(known?.marks || []), ...marks]), loose: cleanMarks([...(known?.loose || []), ...loose])}];
 				const write = await syncStateWrite(sync, bytes); expected = await sha256(write.bytes);
 				return {kind: 'lock-note', index: next, writes: [write]};
 			}, {brief: true});
@@ -1347,6 +1362,70 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return lease.read();
 	};
 	const resumeLock = target => owned((lease, before) => finishLockOwned(lease, before, target));
+	const sweepOldCopies = async (turn = async () => true) => {
+		const waiting = async () => { const {state} = await readSyncStateBytes(store); return state.lockedFiles?.length && !state.lockedSwept; };
+		if (!await waiting()) return;
+		const alone = job => {
+			let gone = false;
+			const run = () => underLease(lease => lease.transact(async state => {
+				const plan = await job(state);
+				if (gone) throw fail('busy', 'Another Rapier syncs these notes. No private copy was removed.');
+				return plan;
+			}, {brief: true}));
+			return locks?.request ? syncAlone(locks, 'rapier-notes-sync:' + scope, run, {lost: () => { gone = true; }}) : run();
+		};
+		const folders = ['history/texts', 'history/blobs'], kept = new Set(), seen = new Map(), scan = createHistoryReferenceClient();
+		const retain = async bytes => { for (const hash of await scan.scan(exactBytes(bytes))) kept.add(hash); };
+		const readHistories = async (index, {most = Infinity, tried = new Set(), strict = true} = {}) => {
+			const stats = await store.statAll('history/manifests'), ledgers = new Map(Object.values(index.notes).map(entry => [manifestName(entry.id), entry.canonicalHistory])), marks = new Map();
+			const roots = await historyInventory(true, index, path => {
+				if (tried.has(path) || marks.size >= most) return false;
+				const stat = stats.get(path.slice('manifests/'.length)), mark = JSON.stringify([ledgers.get(path), stat?.size, stat?.modified]);
+				if ((!stat || stat.modified !== null) && seen.get(path) === mark) return false;
+				marks.set(path, mark); return true;
+			});
+			if (strict && roots.unreadable.length) throw fail('history', 'Retained history could not be checked. No private copy was removed.');
+			for (const [path, mark] of marks) {
+				tried.add(path); if (roots.unreadable.includes(path)) continue;
+				const bytes = roots.bytes.get(path); if (bytes != null) await retain(bytes);
+				seen.set(path, mark);
+			}
+			return marks.size;
+		};
+		try {
+			const left = [...new Set((await Promise.all(folders.map(folder => store.list(folder)))).flat())].filter(name => /^[0-9a-f]{64}$/.test(name));
+			await scan.candidates(left);
+			const {index} = await owner.read(scope), tried = new Set();
+			do { if (!await turn()) return; } while (await readHistories(index, {most: 32, tried, strict: false}));
+			await alone(async ({index}) => {
+				const {state, bytes} = await readSyncStateBytes(store), replica = await withoutProofs(state.plain?.replica);
+				return replica ? {kind: 'lock-cleanup', index, writes: [await syncStateWrite({...state, plain: {...state.plain, replica}}, bytes)]} : {index};
+			});
+			for (let at = 0, last = false; !last;) {
+				if (!await turn()) return;
+				let next;
+				await alone(async ({index}) => {
+					await readHistories(index);
+					const {state, bytes: held} = await readSyncStateBytes(store), sync = copy(state); if (sync.plain?.replica) await readReplicaCheckpoint(sync.plain.replica);
+					delete sync.lockedFiles; delete sync.lockedNotes; delete sync.lockedWaits;
+					await retain(encodeSyncState(sync)); await retain(serializeIndex(index));
+					for (const name of await store.list('imports')) {
+						const bytes = await store.read('imports/' + name);
+						try { JSON.parse(decodeIndex(bytes)); } catch { throw fail('history', 'Retained import custody is unreadable.'); }
+						await retain(bytes);
+					}
+					const removes = [];
+					for (next = at; next < left.length && removes.length < 16; next++) if (!kept.has(left[next])) for (const folder of folders) {
+						const file = folder + '/' + left[next], bytes = await store.read(file);
+						if (bytes != null) removes.push({file, expectedDigest: await sha256(bytes)});
+					}
+					last = next >= left.length;
+					return {kind: 'lock-cleanup', index, removes, writes: last ? [await syncStateWrite({...state, lockedSwept: true}, held)] : []};
+				});
+				at = next;
+			}
+		} finally { scan.close(); }
+	};
 	const sweepLocked = async () => {
 		if (!dropGone(copy((await owner.read(scope)).index)).length) return;
 		await underLease(lease => lease.transact(({index}) => {
@@ -1711,6 +1790,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 			if (result.notes.length) index = createEntries(index, result.notes.map(note => ({name: note.file, extra: note.entry || {}})));
 			const prepared = await mapImportBatch(result.notes, async note => {
 				const entry = inheritJSON({...index.notes[note.file]}, index.notes[note.file]), id = entry.id, path = 'history/' + manifestName(id);
+				delete entry.controlVersions;
 				const prior = writes.get(path)?.bytes || await store.read(path), now = clock();
 				let text; try { text = decode(writes.get(note.file).bytes); } catch (_) { return null; }
 				let manifest, ledger = null, sameRestored = false;
@@ -1771,7 +1851,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		owner.assertRestore({replace});
 		const admit = async () => { checkByteAbort(signal); await guard?.(); checkByteAbort(signal); };
 		await admit();
-		const plan = entries?.parts ? await planSnapshotStream(entries) : await planSnapshot(entries), sidecar = plan.files.find(row => row.name === NOTES_INDEX_FILE);
+		const plan = entries?.parts ? await planSnapshotStream(entries, {salvage: true}) : await planSnapshot(entries, {salvage: true}), sidecar = plan.files.find(row => row.name === NOTES_INDEX_FILE);
 		const identity = [];
 		for (const row of plan.files) identity.push([row.name, row.size ?? row.bytes.length, row.sha256 ?? await sha256(row.bytes ?? await row.read())]);
 		identity.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
@@ -2034,5 +2114,5 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 		return {...result, moves: pairs, movedTexts, patchedFiles};
 	});
 	return {moveFiles, beginRecording: recordingCustody.begin, recoverRecordings: recordingCustody.recover, openRecording: recordingCustody.open, readRecording: recordingCustody.preview, acknowledgeRecording: recordingCustody.acknowledge,
-		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, writeHistory, restoreHistory, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, sweepLocked, discardEmpty, mark, addFile, createFiles, fileReferences, reviewFileDeletion, deleteFile, relocateSyncMedia, removeSyncedMedia, deleteRecording, asset, discardFile, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
+		admitOpen: owner.admitOpen, admitMutation: () => admissionGuard?.(), captureDeletionRecovery: () => owner.captureDeletion(scope), owner, store, scope, locks, read, readCanonical: readCanonicalNote, planCanonicalChange, checkEditorInverse, rebuildIndex, metadata, controls, controlsUndo, reminderActions, reminderChange, leaveVault, create, createPulledBatch, createShared, receiveOverTrash, save, writeHistory, restoreHistory, recordHistory, historyInventory, tidyHistory, rename, trash, lockNote, resumeLock, sweepLocked, sweepOldCopies, discardEmpty, mark, addFile, createFiles, fileReferences, reviewFileDeletion, deleteFile, relocateSyncMedia, removeSyncedMedia, deleteRecording, asset, discardFile, importBatch, checkpointImportReceipt, readImportReceipt, restoreSnapshot, previewImportUndo, undoImport, backupSnapshot, capture, readFile, settle, get deviceId() { return deviceId; }, get pending() { return pending.size + owner.pending; }, close: () => { recordingCustody.close(); owner.close(); channel?.close?.(); }};
 }

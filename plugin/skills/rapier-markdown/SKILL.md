@@ -20,7 +20,7 @@ other Markdown readers show the same words and ignore what they don't know. No i
 particular app is needed.
 
 The standard is [Self-contained Markdown](https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md), also at
-https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md. The MIT reader and writer is `npm install rapier-markdown-kit@1.3.15`.
+https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md. The MIT reader and writer is `npm install rapier-markdown-kit@1.3.16`.
 Rapier renders it and writes it back exactly, and so can any editor.
 
 Rapier has two kinds of diagram, kept apart:
@@ -169,8 +169,8 @@ file keeps the source. Say whether you read the export back and whether a save w
 
 ## Optional: Will/1
 
-Will/1 is a separate, optional [standard](https://github.com/jackskip22/rapier/blob/main/docs/will.md). A person can mark a region `keep`, `append` or
-`edit` with HTML comment lines of their own (`<!-- will/1 keep: my own words -->` … `<!-- /will -->`). Most
+Will/1 is a separate, optional [standard](https://github.com/jackskip22/rapier/blob/main/docs/will.md). A person can mark a region `keep` or `append`
+with HTML comment lines of their own (`<!-- will/1 keep -->` … `<!-- /will -->`). Most
 documents have none. If you find one, honor it:
 
 - Never change a `keep` region.

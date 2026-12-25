@@ -25,6 +25,9 @@ export {
   removeMarkdownSignatureBox,
   formatSignatureFence,
 } from './box.mjs';
+export {drawnMarkdown, numberNotes} from './drawn.mjs';
+export {isFileLine, codeFence, signatureFence, signatureMark, pictureLine} from './lines.mjs';
+export {pictureSources, splitPictures, decodeEntities, pictureName, writtenWords, withoutLook, setPictureReader} from './pictures.mjs';
 
 export {
   detectMarkdownSignatures,
@@ -36,6 +39,9 @@ export {
   detectPdfPageTextFields,
   detectPdfDocumentSignatures,
 } from './detect.mjs';
+
+export {asWritten, inlineRuns} from './inline.mjs';
+export {pageLanguage, signedBy} from './signed-by.mjs';
 
 export {
   writeSignedPdf,
@@ -62,6 +68,7 @@ export {
   inspectSignatureDocument,
   stageMarkdown,
   buildSignedDocument,
+  setPageWriter,
 } from './formats.mjs';
 
 export {
@@ -84,6 +91,7 @@ export {
   deflateRaw,
   inflateRaw,
   compactMarkdownForLink,
+  markdownBytesForLink,
   generateLinkCredentials,
   encryptWithLinkKey,
   decryptWithLinkKey,
@@ -174,6 +182,7 @@ export {
 
 export {MAX_PENDING_CHECKS, checkPendingSigning} from './pending.mjs';
 export {listApplePendingLinks} from './apple.mjs';
+export {appleUnfinishedLine} from '../notes/icloud-auth.mjs';
 export {listMicrosoftPendingLinks} from './microsoft.mjs';
 export {listDropboxPendingLinks} from './dropbox.mjs';
 export {listCloudflarePendingLinks} from './cloudflare.mjs';

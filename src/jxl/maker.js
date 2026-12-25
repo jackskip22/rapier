@@ -6,7 +6,6 @@
 	const FIT_WORDS = Object.freeze({contain: 'Fit', cover: 'Fill', none: 'Original'});
 	const SLOP = 6, HOLD = 380;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
-	const size = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB' : (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB';
 	const icon = paths => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
 	const ICONS = Object.freeze({
 		skip: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>',
@@ -416,7 +415,7 @@
 		};
 		self.raf = requestAnimationFrame(tick);
 		const total = self.sources.reduce((sum, each) => sum + each.size, 0), kinds = [...new Set(self.sources.map(each => each.kind))];
-		self.beforeNote.textContent = kinds.join(' + ') + ' · ' + size(total);
+		self.beforeNote.textContent = kinds.join(' + ') + ' · ' + C.sizeWords(total);
 	}
 	function stale(self) {
 		const key = keyOf(self);
@@ -475,7 +474,7 @@
 	async function showResult(self) {
 		const r = self.result, change = Math.round((1 - r.size / r.before) * 100);
 		const video = self.sources.some(each => each.kind === 'Video');
-		self.afterNote.textContent = 'JPEG XL · ' + size(r.size) + (video ? '' : change > 0 ? ' · ' + change + '% smaller' : change < 0 ? ' · ' + -change + '% larger' : '') + (r.exact ? ' · every frame exact' : '');
+		self.afterNote.textContent = 'JPEG XL · ' + C.sizeWords(r.size) + (video ? '' : change > 0 ? ' · ' + change + '% smaller' : change < 0 ? ' · ' + -change + '% larger' : '') + (r.exact ? ' · every frame exact' : '');
 		self.after.hidden = false; self.download.hidden = false;
 		self.shown?.end();
 		self.shown = C.showMade(r.blob, 'rapier-jxl-maker__media', 'The animated JPEG XL');

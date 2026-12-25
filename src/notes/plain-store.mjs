@@ -40,27 +40,27 @@ export function areaName(path, area) {
 }
 export function plainFilesArea(root, {at, list, pick = store => store}) {
 	const folders = new Map();
-	const open = path => {
-		plainName(path, {area: 'files'});
+	const open = (path, operationId) => {
 		const slash = path.lastIndexOf('/'), folder = path.slice(0, slash);
+		plainName(operationId && path.slice(slash + 1) === '.rapier-case-' + operationId ? folder + '/x' : path, {area: 'files'});
 		if (!folders.has(folder)) folders.set(folder, at(folder.split('/')));
 		return [folders.get(folder), path.slice(slash + 1)];
 	};
 	const through = name => async (path, ...rest) => { const [store, leaf] = open(path), got = await store[name](leaf, ...rest); return got && got.name === leaf ? {...got, name: path} : got; };
-	const out = {pause: root.pause, connect: root.connect, beginPoll: root.beginPoll, endPoll: root.endPoll, caseInsensitive: root.caseInsensitive,
+	const out = {pause: root.pause, connect: root.connect, beginPoll: root.beginPoll, endPoll: root.endPoll, caseInsensitive: root.caseInsensitive, caseRenameTemp: root.caseRenameTemp,
 		get place() { return JSON.stringify([...JSON.parse(root.place), 'files']); }, list, get: through('get'), put: through('put'), remove: through('remove')};
 	if (typeof root.observeCreate === 'function') out.observeCreate = through('observeCreate');
 	if (typeof root.locate === 'function') {
 		out.locate = async (id, options) => {
-			const path = (await list()).find(row => row.id === id)?.name;
+			const path = (await list()).find(row => row.id === id)?.name || options?.from;
 			if (!path) return root.locate(id, options);
-			const [store, leaf] = open(path), row = await store.locate(id, options);
+			const [store, leaf] = open(path, options?.operationId), row = await store.locate(id, options);
 			return row && {...row, name: path.slice(0, path.length - leaf.length) + row.name};
 		};
 		out.move = async (from, to, options) => {
 			const slash = from.lastIndexOf('/') + 1;
 			if (from.slice(0, slash) !== to.slice(0, to.lastIndexOf('/') + 1)) refuse('conditional', 'folder');
-			const row = await open(from)[0].move(from.slice(slash), to.slice(slash), options);
+			const row = await open(from, options?.operationId)[0].move(from.slice(slash), to.slice(slash), options);
 			return {...row, name: from.slice(0, slash) + row.name};
 		};
 	}

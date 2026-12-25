@@ -52,6 +52,10 @@
 		"path": "editor/styles/rapier-draw.css"
 	},
 	{
+		"id": "rapier-watercolor-page-style",
+		"path": "editor/styles/rapier-watercolor-page.css"
+	},
+	{
 		"id": "rapier-jxl-style",
 		"path": "editor/styles/rapier-jxl.css"
 	},

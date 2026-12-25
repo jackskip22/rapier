@@ -128,6 +128,7 @@ const _rapierProgressOpen = (() => {
 			return;
 		}
 		if (element && !element.isConnected) element = null;
+		if (!element && document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) return;
 		if (!element) {
 			element = document.createElement('div');
 			element.className = 'rapier-progress';

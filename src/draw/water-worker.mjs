@@ -123,7 +123,7 @@ export function createWaterWorker({postMessage}={}){
    if(options.state||options.pixels||!Array.isArray(offset)||offset.length!==2||!offset.every(Number.isSafeInteger)||replay?.session!==session||Math.abs(replay.scale-(options.pixelScale??3))>1e-9)throw waterError('WATER_INPUT','The Water material does not match this sheet');
    let restored;
    try{
-    restored=await restoreWaterReplay(replay,{waterSession:session,surface:true,...(options.maxBytes==null?{}:{maxBytes:options.maxBytes})});const material=restored.surface;
+    restored=await restoreWaterReplay(replay,{waterSession:session,surface:true,signal:jobs.get(request.id)?.signal,...(options.maxBytes==null?{}:{maxBytes:options.maxBytes})});const material=restored.surface;
     await material.reframe(request.width,request.height,offset[0]-restored.crop[0],offset[1]-restored.crop[1]);material.takeWaterReplay();
     material._dirty={x0:0,y0:0,x1:material.width-1,y1:material.height-1};await material.ready;surfaces.set(request.surfaceId,material);return state(request.surfaceId);
    }catch(error){restored?.surface.dispose();throw error;}
@@ -222,7 +222,7 @@ export function createWaterWorker({postMessage}={}){
  }
  const receive=request=>{
   if(request?.operation==='cancel'){jobs.get(request.requestId)?.abort();return Promise.resolve(true);}
-  if(['agent','replayAgent','sampleAgent','waterVideoOpen','waterVideoNext'].includes(request?.operation))jobs.set(request.id,new AbortController());
+  if(['agent','replayAgent','sampleAgent','waterVideoOpen','waterVideoNext'].includes(request?.operation)||request?.operation==='create'&&request.waterMaterial)jobs.set(request.id,new AbortController());
   queued.add(request);
   const run=async()=>{
    queued.delete(request);const id=request?.id;

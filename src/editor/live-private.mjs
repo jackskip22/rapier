@@ -3,6 +3,7 @@ import {applyEdit} from '../kernel/live-merge.mjs';
 import {validateLiveAct} from '../kernel/live-act.mjs';
 import {readLedger} from '../kit/ledger/format.mjs';
 import {_rapierHistoryEffects as historyEffects} from '../kit/ledger/journal-records.mjs';
+import {authoredBasis} from '../kit/ledger/transport.mjs';
 import {initialLiveLedger, liveRows} from './live-ledger.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {JsonDepthGuard} from '../kit/json-depth.mjs';
@@ -57,7 +58,7 @@ export async function openPrivate(config, kind, ciphertext, client, seq) {
 export async function createPrivateInvitation(value) {
   const initial = privateInitial(value), id = crypto.randomUUID().replaceAll('-', '');
   const key = privateBase64(generateVdk()), access = privateBase64(generateVdk()), owner = privateBase64(generateVdk());
-  const {source: _source, ...payload} = initial;
+  const {source: _source, ...payload} = {...initial, ledger: initialLiveLedger(initial)};
   const ciphertext = await sealPrivate({id, key}, 'initial', payload);
   return {id, key, access, owner, request: {version: 1, id, accessHash: sha256(access), ownerHash: sha256(owner), ciphertext}};
 }
@@ -76,6 +77,11 @@ export function privateAuthor(client, label) {
   if (!privatePeer(client) || !name(label)) fail('live_private_author_invalid');
   return {id: client, name: label, kind: 'human'};
 }
+export function sharedAct(act, earlier) {
+  const known = new Set(earlier.map(row => row.transaction.id));
+  return act.authored ? {...act, authored: {...act.authored, basis: act.authored.basis.filter(id => !known.has(id))}} : act;
+}
+export const ownersAct = (act, earlier) => act.authored && !act.authored.basis.length ? {...act, authored: {...act.authored, basis: authoredBasis(earlier)}} : act;
 export async function openPrivateInitial(config, ciphertext, expectedDigest) {
   const digest = privateInitialHash(config.id, ciphertext);
   if (expectedDigest && expectedDigest !== digest) fail('live_private_initial_changed');

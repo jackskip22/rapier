@@ -134,6 +134,13 @@ export function mergePersonal(a = {}, b = {}) {
 	return out;
 }
 
+const FIRST_DAY = 'early/day';
+function keepFirstDay(profile, day) {
+	if (/^\d{4}-\d{2}-\d{2}$/.test(day) && !(profile.records[FIRST_DAY]?.value <= day))
+		profile.records[FIRST_DAY] = {by: profile.writer, n: 1e8 - Number(day.replaceAll('-', '')), value: day};
+	return profile;
+}
+
 function referencedBlobs(records, ledger = []) {
 	const needed = new Set();
 	for (const [key, row] of Object.entries(records)) {
@@ -277,7 +284,11 @@ export function createPersonalOwner({storage, apply = () => {}, validateAsset = 
 		return value;
 	};
 	const schedule = work => { const job = tail.then(work); tail = job.catch(() => {}); return job; };
-	const ready = schedule(async () => { state = check(await storage.update(value => check(value))); await apply(state); });
+	const ready = schedule(async () => {
+		const empty = storage.read && await storage.read() === null;
+		state = check(empty ? null : await storage.update(value => check(value)));
+		await apply(state);
+	});
 	const read = async () => { state = check(await (storage.read ? storage.read() : storage.update(raw => check(raw)))); return state; };
 	function clock(records) { return Math.max(0, ...Object.values(records).map(row => row.n)); }
 	const tick = seen => personalTick(seen, now());
@@ -305,6 +316,7 @@ export function createPersonalOwner({storage, apply = () => {}, validateAsset = 
 				}));
 			});
 		},
+		firstDay(day) { return schedule(async () => { if (!(state?.records[FIRST_DAY]?.value <= day)) state = check(await storage.update(raw => keepFirstDay(check(raw), day))); }); },
 		putAsset(key, value, assertActive = () => {}) {
 			value = structuredClone(value);
 			return schedule(async () => {
@@ -363,6 +375,7 @@ export function createPersonalOwner({storage, apply = () => {}, validateAsset = 
 					const highWater = Math.max(clock(working), clock(remoteRecords));
 					if (baselineRecords) {
 						for (const [key, row] of Object.entries(working)) {
+							if (key === FIRST_DAY) continue;
 							const baseRow = baselineRecords[key];
 							const editedDuringDownload = !baseRow || baseRow.by !== row.by || baseRow.n !== row.n || !same(baseRow.value, row.value);
 							if (editedDuringDownload && row.by === next.writer && remoteRecords[key] && row.n <= remoteRecords[key].n) {
@@ -375,7 +388,7 @@ export function createPersonalOwner({storage, apply = () => {}, validateAsset = 
 					const additions = [];
 					for (const [key, prior] of Object.entries(working)) {
 						const win = merged[key];
-						if (prior && prior.by === next.writer && win && (win.by !== prior.by || win.n !== prior.n) && !same(win.value, prior.value)) {
+						if (key !== FIRST_DAY && prior && prior.by === next.writer && win && (win.by !== prior.by || win.n !== prior.n) && !same(win.value, prior.value)) {
 							additions.push({
 								key,
 								value: structuredClone(prior.value),

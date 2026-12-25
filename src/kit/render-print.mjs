@@ -6,6 +6,7 @@ import {documentLanguage, pageSizeOf, paperForLanguage} from '../spec/document-s
 import {applyPrintCapitals} from './print-capitals.mjs';
 import {stripOneTerminator as _rapierWillStripOneTerminator} from '../agent/will.mjs';
 import {quotedWillSpan} from '../spec/md-marks.mjs';
+import {sourceForOthers} from '../spec/source-for-others.mjs';
 import {PDF_SOURCE_DIGEST, pdfSourceDigest} from './pdf-source-digest.mjs';
 import {needFrameYield, pause, yieldToFrame} from './render-work.mjs';
 const RAPIER_WILL_SENTINEL_MARK = '⁣';
@@ -228,7 +229,7 @@ function sliceTallDrawings(main, pageHeight) {
 	}
 }
 
-async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = false, filename, title, settings, templatePage = null}, {capture, signal, current, maxBytes = 8 * 1024 * 1024, film, ink, work = null} = {}) {
+async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, docKind = 'markdown', bom = false, filename, title, settings, templatePage = null}, {capture, signal, current, maxBytes = 8 * 1024 * 1024, film, ink, work = null} = {}) {
 	const refuse = code => { throw Object.assign(new Error(code), {code}); };
 	const spoken = error => {
 		const code = error?.code || error?.message, words = REFUSALS[code];
@@ -239,6 +240,7 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, bom = f
 		if (current?.() === false) refuse('document_changed');
 	};
 	if (!root?.ownerDocument || typeof capture !== 'function') refuse('pdf_render_unavailable');
+	if (docKind === 'markdown') canonical = sourceForOthers(canonical);
 	const paper = settings?.papersize || (templatePage ? pageSizeOf(settings) : paperForLanguage(root.ownerDocument.defaultView?.navigator?.language));
 	const width = paper.width / 20, height = paper.height / 20;
 	const margins = Object.fromEntries(['top', 'right', 'bottom', 'left'].map(side =>

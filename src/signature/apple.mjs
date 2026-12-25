@@ -1160,6 +1160,7 @@ export async function checkAndPickupAppleSignature({
 					filename: receipt.filename,
 					signedBytes: signedFile.bytes,
 					signedPdfBytes: signedFile.bytes,
+					openBoxes: Array.isArray(receipt.open) ? receipt.open : [],
 					privateSignedPath: receipt.signedPath,
 					publicDeleted: true,
 					alreadyInICloud: true,
@@ -1239,6 +1240,7 @@ export async function checkAndPickupAppleSignature({
 		signedAt: sig.signedAt,
 		documentSha256: sig.documentSha256,
 		signerName: sig.signerName,
+		signerLanguage: sig.signerLanguage,
 	});
 	const outName = built.filename;
 	const signedBytes = built.bytes;
@@ -1258,6 +1260,7 @@ export async function checkAndPickupAppleSignature({
 			signedPath,
 			signedAt: sig.signedAt,
 			documentSha256: sig.documentSha256,
+			...(built.open.length ? {open: built.open} : {}),
 		})),
 		nowMs,
 		fetchFn,
@@ -1281,6 +1284,7 @@ export async function checkAndPickupAppleSignature({
 		filename: outName,
 		signedBytes,
 		signedPdfBytes: signedBytes,
+		openBoxes: built.open,
 		privateSignedPath: signedPath,
 		publicDeleted,
 		alreadyInICloud: false,

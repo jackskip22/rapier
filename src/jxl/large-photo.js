@@ -123,19 +123,17 @@
 		return pendingBatch.promise;
 	}
 
-	function trimBmffHead(head) {
-		if (head.length < 16) return head;
-		const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
-		let at = 0, seenMeta = false;
-		while (at + 8 <= head.length) {
-			let size = view.getUint32(at), hdr = 8;
-			if (size === 1) { if (at + 16 > head.length || view.getUint32(at + 8)) break; size = view.getUint32(at + 12); hdr = 16; }
-			else if (size === 0) size = head.length - at;
-			if (size < hdr || at + size > head.length) return seenMeta ? head.subarray(0, at) : head;
-			if (head[at + 4] === 0x6d && head[at + 5] === 0x65 && head[at + 6] === 0x74 && head[at + 7] === 0x61) seenMeta = true;
+	async function bmffHead(file) {
+		const parts = [];
+		for (let at = 0, boxes = 0; at + 8 <= file.size && parts.length < 2 && boxes < 64; boxes++) {
+			const box = new DataView(await file.slice(at, at + 16).arrayBuffer());
+			let size = box.getUint32(0);
+			if (size === 1) size = Number(box.getBigUint64(8)); else if (size === 0) size = file.size - at;
+			if (size < 8) break;
+			if (!at || box.getUint32(4) === 0x6d657461) parts.push(file.slice(at, at + size));
 			at += size;
 		}
-		return seenMeta && at < head.length ? head.subarray(0, at) : head;
+		return new Uint8Array(await new Blob(parts).arrayBuffer());
 	}
 	function trimPngHead(head) {
 		if (head.length < 33 || head[0] !== 137 || head[1] !== 80 || head[2] !== 78 || head[3] !== 71) return null;
@@ -163,7 +161,7 @@
 			let info = null;
 			try { info = assets.inspectRaster(head, limits); }
 			catch (error) {
-				if (error?.code === 'RASTER_SIGNATURE') info = assets.inspectHEIF(trimBmffHead(head), limits);
+				if (error?.code === 'RASTER_SIGNATURE') info = assets.inspectHEIF(await bmffHead(file), limits);
 				else {
 					const pngCut = trimPngHead(head);
 					if (pngCut) info = assets.inspectRaster(pngCut, limits);

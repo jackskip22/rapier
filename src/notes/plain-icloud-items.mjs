@@ -136,7 +136,7 @@ export function createICloudPlainStore(options = {}) {
 		const value = record?.fields?.about?.value; let out = null;
 		try { out = typeof value === 'string' ? JSON.parse(value) : null; } catch {}
 		if (!out || typeof out !== 'object' || out.v !== 1) {
-			if (Number.isSafeInteger(out?.v) && out.v > 1) refuse('newer', 'update rapier to sync this folder.');
+			if (Number.isSafeInteger(out?.v) && out.v > 1) refuse('newer', 'update rapier to sync everything.');
 			refuse('response', 'icloud sent incomplete file details. try syncing again');
 		}
 		return out;

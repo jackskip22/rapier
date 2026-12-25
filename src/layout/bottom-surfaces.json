@@ -2520,9 +2520,9 @@
       "reason": "The landing bar exists only while a section is dragged; the drag sets its top to a gap between blocks, never a viewport-bottom surface."
     },
     {
-      "id": "will-choice-input",
+      "id": "will-lock",
       "file": "editor/styles/rapier-editor.css",
-      "selector": ".will-controls__choice input",
+      "selector": ":is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper:has(> .block-read .will-plate[data-will-plate=\"open\"]:not(.will-plate--fault)) .will-plate",
       "rule": {
         "origin": "stylesheet",
         "at": [],
@@ -2534,14 +2534,38 @@
             "important": false
           },
           {
-            "property": "inset",
-            "value": "0",
+            "property": "inset-block-start",
+            "value": "calc((var(--md-line) * var(--lock-line) - 44px) / 2)",
+            "important": false
+          },
+          {
+            "property": "inset-inline-end",
+            "value": "calc(0px - var(--editor-h-pad))",
             "important": false
           }
         ]
       },
-      "owner": ".will-controls__choice",
-      "reason": "The transparent input fills its choice label inside a panel; it does not create another surface."
+      "owner": ".block-wrapper",
+      "reason": "The lock stands in the side margin on the first line of the part it locks, not on a viewport-bottom surface."
+    },
+    {
+      "id": "will-lock-heading",
+      "file": "editor/styles/rapier-editor.css",
+      "selector": ":is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper:has(> .block-read .will-plate[data-will-plate=\"open\"]:not(.will-plate--fault)):has(+ .block-wrapper--heading) .will-plate",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "inset-inline-end",
+            "value": "calc(44px - var(--editor-h-pad))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".block-wrapper",
+      "reason": "On a heading's line the lock stands before the arrow, not on a viewport-bottom surface."
     },
     {
       "id": "format-plus",
@@ -3640,6 +3664,35 @@
       },
       "reason": "The box glyph is placed inside its own 44px target.",
       "owner": ".rapier-notes-check-box"
+    },
+    {
+      "id": "notes-quote-mark",
+      "file": "editor/styles/rapier-notes.css",
+      "selector": "body.rapier-notes-mode #editor-blocks .md-render blockquote:not(.callout)::before",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "absolute",
+            "important": false
+          },
+          {
+            "property": "inset-inline-end",
+            "value": "calc(100% + 2px)",
+            "important": false
+          },
+          {
+            "property": "top",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "reason": "The opening quote mark hangs in the margin beside its own quote.",
+      "owner": ".md-render blockquote"
     }
   ]
 }

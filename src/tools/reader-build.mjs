@@ -147,7 +147,7 @@ async function renderFactorySlice(file, factory, names) {
 		source = source.slice(0, node.start) + source.slice(node.start, node.end).replace(/[^\n]/g, ' ') + source.slice(node.end);
 	const exportImports = new Set(['../spec/md-marks.mjs', '../spec/document-fonts.mjs',
 		'./export-fonts.mjs', '../spec/document-settings.mjs', '../layout/typography.mjs', '../layout/model.mjs', '../layout/preparation.mjs',
-		'./print-capitals.mjs', './render-ink.mjs', './artifact-modules.mjs', '../spec/template-page.mjs']);
+		'./print-capitals.mjs', './render-ink.mjs', './artifact-modules.mjs', '../spec/template-page.mjs', '../spec/source-for-others.mjs']);
 	for (const node of ast.body.filter(node => node.type === 'ImportDeclaration').reverse()) {
 		if (node.source.value === '../spec/md-marks.mjs' && node.specifiers.length &&
 			node.specifiers.every(row => row.type === 'ImportSpecifier' && row.imported.name === 'typography' && row.local.name === 'typography')) {

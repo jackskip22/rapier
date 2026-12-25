@@ -2864,6 +2864,54 @@
     });
   }
 
+  const wovenKept = new Set(), actId = act => act.remoteTransactionId || act.id;
+  function keepWoven() {
+    checkSigned();
+    const rows = rapier.undo.ledger, at = rows.findLastIndex(entry => entry.transaction?.operation === 'document.signed_aside'), act = rows[at]?.transaction;
+    if (!act || wovenKept.has(actId(act))) return;
+    wovenKept.add(actId(act));
+    const splicesOf = entry => _rapierRecordSplices(entry, rows) || [], count = (text, words) => text.split(words).length - 1;
+    const lost = splicesOf(rows[at]).some(({removed, inserted}) => rows.slice(0, at).some(entry => entry.transaction && _rapierLive.typed(actId(entry.transaction)) &&
+      splicesOf(entry).some(row => row.inserted.trim() && count(removed, row.inserted) > count(inserted, row.inserted))));
+    const text = lost && rows.slice(at).reduceRight((source, entry) => source === null ? null : RapierLedger._rapierTransformSplices(source, splicesOf(entry), true), _rapierSourceText());
+    if (!text) return;
+    const row = {text, filename: rapier.document.filename, docKind: rapier.document.docKind, documentId: String(rapier.identity.authority)};
+    void (globalThis.RapierMcpApp?.keepAside?.(row) || Promise.resolve(false)).then(kept => kept || _rapierKeepStrandedCustody({state: row}));
+  }
+
+  const SIGNED = 'rapier-signature-signed', paperRoot = text => RapierLedger.textRoot(globalThis.RapierKernel.paperOf(text));
+  const signedHere = () => { try { const rows = JSON.parse(localStorage.getItem(SIGNED)); return Array.isArray(rows) ? rows.filter(row => row?.act && row.read) : []; } catch (_) { return []; } };
+  function keepSigned(read) {
+    const act = rapier.undo.ledger.findLast(entry => entry.transaction?.operation === 'document.signature')?.transaction;
+    if (act) try { localStorage.setItem(SIGNED, JSON.stringify([...signedHere(), {document: String(rapier.identity.authority), act: actId(act), read: paperRoot(read)}].slice(-50))); } catch (_) {}
+  }
+  const signAgain = () => showToast('Someone changed this. Read it again, then sign.', 'success', {stay: true, id: 'signature-waits'});
+  let signedCheck = 0;
+  const signedOn = new Map();
+  function checkSigned() {
+    clearTimeout(signedCheck);
+    signedCheck = setTimeout(async () => {
+      const rows = rapier.undo.ledger, source = _rapierSourceText(), here = String(rapier.identity.authority), gone = new Set();
+      const kept = signedHere().filter(row => row.document === here).map(row => ({...row, at: rows.findLastIndex(({transaction}) => transaction && [transaction.id, transaction.remoteTransactionId].includes(row.act))})).filter(row => row.at >= 0);
+      if (!kept.length) return;
+      const texts = [source], first = Math.min(...kept.map(row => row.at));
+      for (const entry of rows.slice(first).reverse()) { if (texts[0] === null) return; texts.unshift(RapierLedger._rapierTransformSplices(texts[0], _rapierRecordSplices(entry, rows) || [], true)); }
+      if (texts[0] === null) return;
+      let next = source;
+      for (const {act, read, at} of kept) {
+        const from = at - first;
+        if (signedOn.get(act) === texts[from]) continue;
+        if (texts.slice(from, from + 5).some(text => paperRoot(text) === read)) { signedOn.set(act, texts[from]); continue; }
+        next = globalThis.RapierKernel.unsign(texts[from], texts[from + 1], next); gone.add(act);
+      }
+      const forget = () => { if (gone.size) try { localStorage.setItem(SIGNED, JSON.stringify(signedHere().filter(row => !gone.has(row.act)))); } catch (_) {} };
+      if (next === source) return forget();
+      const {pos, removed, inserted} = _rapierPrefixSuffixDiff(source, next);
+      if (await _rapierCommitSourceProjection([{pos, removed, inserted}], 'document.human_edit') === true) { forget(); signAgain(); }
+      else checkSigned();
+    }, 1200);
+  }
+
   async function replaceDocument(value, expected = {}) {
     await ready;
     if (composing() || _rapierMutationBarrierActive() || Date.now() - lastInputAt < 900 ||
@@ -2881,7 +2929,7 @@
     const drawingReceipts = [];
     let sourceApplied = false;
     try {
-      if (value.documentId !== before.documentId) {
+      if (value.documentId !== before.documentId || expected.anew) {
         const stamp = _rapierMutationStamp();
         let carriedLedger;
         try { carriedLedger = remoteLedger(value, null); }
@@ -2899,6 +2947,7 @@
           value.journal && (value.revision !== before.revision || value.journal.length !== before.journal?.length ||
             value.journal.some((row, index) => (before.journal?.[index]?.remoteTransactionId || before.journal?.[index]?.id) !== row.id ||
               globalThis.RapierKernel.canonicalJson(row.authored ?? null) !== globalThis.RapierKernel.canonicalJson(before.journal?.[index]?.authored ?? null)))) {
+        if (_rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
         const row = _rapierPrefixSuffixDiff(before.text, value.text);
         let carriedLedger, journal, plan;
         const mapped = new Map();
@@ -2951,6 +3000,7 @@
         comparisonBaseRecord = value.comparisonBase ? {authority: value.documentId, base: globalThis.RapierLedgerCarried.readBase(value.comparisonBase)} : null;
         if (apps) host.presence(value.collaboration?.agentPresence || {active: false, inFlight: 0, pointers: []});
       }
+      if (exact) keepWoven();
       const comparison = exact ? await syncComparison(value) : value.compare || remoteComparison ? {...fail('document_changed'), visible: false} : {ok: true, visible: false};
       await refresh();
       if (exact) {
@@ -3404,7 +3454,7 @@
     appToolList, callAppTool,
     executeWebMcp: (name, args, options) => registrations.get(name)?.execute ? registrations.get(name).execute(args, options) : Promise.resolve({outcome: 'refused', reason: 'host_not_connected'}),
     undoDrawingChange, undoHistoryAct,
-    remoteLedger, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
+    remoteLedger, keepWoven, keepSigned, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
     viewPlace: Object.freeze({read: readViewPlace, apply: applyViewPlace, caret: applyViewCaret}),
     prepareSave: () => _rapierDocumentFonts.prepare(),
     isSavePrepared: text => _rapierDocumentFonts.isPrepared(text),
@@ -3416,7 +3466,7 @@
     clearPoint: (id, reason = 'view_changed') => { if (!id || caret.point?.id === id) caretPut(reason); },
     nameAtDoor, noteRemoteCall, doorName: () => doorName, presentCarriedComparison, comparisonExport,
     settled: () => admission() || !_rapierSettlePendingDocumentChange() ? null : current(),
-    replaceDocument, bringWords, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
+    replaceDocument, bringWords, signAgain, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
     resolveEditorRequest, cancelEditorRequest, editorContext, presentDrawing, closeAgentDrawingTurn, drawingNavigationChanged,
     applyView, readFile, notify, agentRecoveryState,
     acceptImport: result => _rapierAcceptDocumentImport(result),

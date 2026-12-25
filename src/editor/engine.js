@@ -1477,7 +1477,8 @@ function rapierConfirm(options) {
 			globalThis.RapierControls.openNativeConfirm(payload)) {
 			return;
 		}
-		_rapierUiOpenConfirm(payload);
+		if (typeof _rapierUiOpenConfirm === 'function' && (typeof _rapierUi === 'undefined' || _rapierUi?.refs)) _rapierUiOpenConfirm(payload);
+		else void Promise.resolve(globalThis._rapierNeedEditorRest?.()).catch(() => globalThis._rapierEditorRestReady).then(() => _rapierUiOpenConfirm(payload));
 	});
 }
 
@@ -1844,6 +1845,10 @@ function _rapierMountToast(toast, lifetimeMs) {
 		dismiss,
 		arm,
 		async activate(action, btn) {
+			if (globalThis._rapierCanvasFirst === true) {
+				await globalThis._rapierNeedEditorRest().catch(() => globalThis._rapierEditorRestReady);
+				_rapierUpdateToastLift();
+			}
 			if (removed || !life.state || !action || typeof action.fn !== 'function') return;
 			_rapierScheduleToastLift();
 			const view = document.getElementById('toast-root')?._rapierViewport;
@@ -1881,7 +1886,10 @@ function _rapierMountToast(toast, lifetimeMs) {
 }
 
 function renderToast(msg, type = 'success', action = null) {
-	const root = document.getElementById('toast-root');
+	let root = document.getElementById('toast-root');
+	if (!root && document.body) { root = document.createElement('div'); root.id = 'toast-root'; root.className = 'toast-container'; document.body.append(root);
+		if (typeof _rapierDrawState !== 'undefined' && _rapierDrawState.open) _rapierDrawToastHome(true);
+	}
 	if (!root) return;
 	if (typeof root._rapierDismissNoticeView !== 'function') {
 		root._rapierDismissNoticeView = leaving => {
@@ -6163,7 +6171,6 @@ function _rapierCommitDocumentIdentity(options) {
 	globalThis.RapierChanges?.reset();
 	_rapierLive.changing(nextAuthority);
 	_rapierHoldReadingPoint(options?.readingPointOwed === true ? nextAuthority : '');
-	_rapierPublishDocumentUrl();
 	rapier.undo.ledger = [];
 	rapier.undo.branch = [];
 	rapier.undo.cursor = 0;
@@ -6182,6 +6189,7 @@ function _rapierCommitDocumentIdentity(options) {
 	rapier.identity.virtualKind = _rapierNormalizeVirtualDocumentKind(
 		options && options.virtualDocumentKind
 	);
+	_rapierPublishDocumentUrl();
 	rapier.identity.saveAsRequired = !!(options && options.saveAsRequired === true);
 	rapier.revision.settled = 0;
 	_rapierDirtyMarkOwner.restore({savedGeneration: -1, savedBaseline: null});
@@ -6448,7 +6456,15 @@ async function _rapierPrepareMarkdownProjection(blocks, sourceLength, loadToken,
 	const head = _rapierProjectionHeadCount(blocks), staged = fresh ? new Map() : null;
 	const ledgerOption = {deferLedger: !fresh, ledger: staged};
 	if (!current()) return abandon();
-	const early = _rapierTakeEarlyBlocks(document.getElementById('editor-blocks'), blocks);
+	const host = document.getElementById('editor-blocks');
+	if (host?._rapierEarlyStands) {
+		await Promise.race([host._rapierEarlyStands, new Promise(done => setTimeout(done, 300))]);
+		host._rapierEarlyStands = null;
+		host.style.visibility = '';
+		if (!current()) return abandon();
+	}
+	const early = _rapierTakeEarlyBlocks(host, blocks);
+	if (!early && !_rapierEarlyActs.coming && !document.body.classList.contains('rapier-first-ready') && typeof _rapierHoldEarlyTap === 'function') _rapierHoldEarlyTap();
 	fragment._rapierEarly = early ? {adopted: [], replace: [], order: []} : null;
 	const reusable = !fresh && !early && options?.reuse === true && state === priorState ? _rapierReusableWrappers() : null;
 	const retained = reusable ? new Set() : null, order = reusable ? [] : null;
@@ -6458,7 +6474,9 @@ async function _rapierPrepareMarkdownProjection(blocks, sourceLength, loadToken,
 	};
 	for (let start = 0; start < blocks.length; start += _RAPIER_RENDER_BATCH) {
 		const slice = blocks.slice(start, start + _RAPIER_RENDER_BATCH);
-		const demanded = slice.filter((block, index) => start + index < head && !_rapierWysiwygRenderHidden(block) && !reusing(block, start + index));
+		const drawn = render(() => slice.map((block, index) => start + index < head && !_rapierWysiwygRenderHidden(block) && early?.[start + index]
+			? _rapierEarlyProjection(early[start + index], block, referenceIndex) : null));
+		const demanded = slice.filter((block, index) => start + index < head && !_rapierWysiwygRenderHidden(block) && !reusing(block, start + index) && !drawn[index]);
 		const prepared = render(() => _rapierRenderBlocksBatched(demanded, referenceIndex, null, true));
 		let at = 0;
 		for (let index = 0; index < slice.length; index++) {
@@ -6474,7 +6492,7 @@ async function _rapierPrepareMarkdownProjection(blocks, sourceLength, loadToken,
 				retained.add(old); order.push(old);
 				continue;
 			}
-			const demand = demanded[at] === block, projection = demand ? prepared[at++] : null;
+			const demand = demanded[at] === block || !!drawn[index], projection = drawn[index] || (demand ? prepared[at++] : null);
 			if (projection) { projection.state = state; block.rendered = projection.html; }
 			const kept = early?.[start + index] ? render(() => makeBlockEl(block, {...ledgerOption, early: early[start + index], unrendered: !demand, projection})) : null;
 			if (kept) {
@@ -9580,7 +9598,6 @@ function _rapierInitBlockInteractionRouter() {
 		const foldButton = event.target?.closest?.('.section-fold-btn');
 		if (foldButton) {
 			event.preventDefault();
-			_rapierProtectionPressStart(event, foldButton);
 			return;
 		}
 		const tableButton = event.target?.closest?.('button[data-table-action]');
@@ -9642,20 +9659,15 @@ function _rapierInitBlockInteractionRouter() {
 		event.preventDefault();
 	}, true);
 
-	host.addEventListener('pointermove', event => _rapierProtectionPressMove(event));
 	host.addEventListener('pointerup', event => {
 		host._rapierLift = { x: event.clientX, y: event.clientY, at: _rapierNow() };
-		_rapierProtectionPressCancel();
 	});
-	host.addEventListener('pointercancel', () => _rapierProtectionPressCancel());
-	host.addEventListener('contextmenu', event => {
-		const foldButton = event.target?.closest?.('.section-fold-btn');
-		if (!foldButton) return;
-		event.preventDefault();
-		_rapierProtectionPressCancel();
-		_rapierProtectionPress.until = _rapierNow() + 800;
-		_rapierOpenSectionWillDoor(Number(foldButton.dataset.blockId));
+
+	host.addEventListener('pointerover', event => {
+		const lock = event.pointerType === 'mouse' && event.target?.closest?.('.will-plate[data-will-plate="open"]');
+		if (lock && !lock.contains(event.relatedTarget)) void _rapierLockDoor(lock, true);
 	});
+	host.addEventListener('focusin', event => { if (event.target.matches('.will-plate[data-will-plate="open"]:focus-visible')) void _rapierLockDoor(event.target, true); });
 
 	host.addEventListener('click', event => {
 
@@ -9665,7 +9677,7 @@ function _rapierInitBlockInteractionRouter() {
 		if (willPlate) {
 			event.preventDefault();
 			event.stopPropagation();
-			_rapierWillPopoverOpenDoor(willPlate);
+			void _rapierLockDoor(willPlate, !!host._rapierPress?.touch && !willPlate.closest('.rapier-will-kept'));
 			return;
 		}
 		const copyButton = event.target?.closest?.('.fence-copy');
@@ -9679,7 +9691,6 @@ function _rapierInitBlockInteractionRouter() {
 		if (foldButton) {
 			event.preventDefault();
 			event.stopPropagation();
-			if (_rapierProtectionPressConsumedClick()) return;
 			if (_rapierDormantCircleClaimsTap(event)) return;
 			_rapierToggleSectionFold(Number(foldButton.dataset.blockId));
 			return;
@@ -10048,7 +10059,7 @@ function _rapierInitBlockInteractionRouter() {
 		const willPlate = event.target?.closest?.('.will-plate[data-will-plate="open"]');
 		if (event.target === willPlate && bare && (event.key === 'Enter' || event.key === ' ')) {
 			event.preventDefault();
-			_rapierWillPopoverOpenDoor(willPlate);
+			void _rapierLockDoor(willPlate);
 			return;
 		}
 		const active = _activeBlockEditContext();
@@ -10124,7 +10135,7 @@ function _rapierAdoptEarlyBlock(early, block, unrendered, projection = null) {
 			element.classList.remove('rapier-jump-list', 'rapier-jump-label', 'rapier-jump-label-candidate');
 			if (!element.className) element.removeAttribute('class');
 		}
-		if (!seen || seen.innerHTML.trimEnd() !== String(html).trimEnd()) return null;
+		if (!seen || !projection?.stands && seen.innerHTML.trimEnd() !== String(html).trimEnd()) return null;
 		block.rendered = html;
 		kept = {root: read, raw: block.raw, html, state: projection?.state || null};
 	}
@@ -10395,9 +10406,12 @@ function _rapierHistoryMark() {
 	};
 }
 
+function _rapierEdgeSteps(edge) {
+	return edge.root === edge.mark.source.rootId ? 0 : 1;
+}
 function _rapierEdgeStands(edge) {
 	return !!edge && !!edge.mark && rapier.revision.settled === edge.revision && rapier.document.source.rootId === edge.root &&
-		rapier.undo.ledger.length === edge.mark.ledger + (edge.root === edge.mark.source.rootId ? 0 : 1);
+		rapier.undo.ledger.length === edge.mark.ledger + _rapierEdgeSteps(edge);
 }
 
 function _rapierUntouchedEdge() {
@@ -10440,7 +10454,7 @@ function _rapierRewindEdgeParagraph(block, removed) {
 	rapier.identity.nextBlockId = mark.nextBlockId;
 	rapier.autosave.dirty = mark.dirty;
 	if (removed.index === 0 && rapier.document.blocks[0]) rapier.document.blocks[0].leading = typeof removed.block.leading === 'string' ? removed.block.leading : null;
-	if (removed.index > 0) _rapierCaretAfterBlock(rapier.document.blocks[removed.index - 1]);
+	if (removed.index > 0) _rapierCaretAfterBlock(rapier.document.blocks[removed.index - 1], true);
 	_notifyDirtyState();
 	Promise.resolve(rapierFlushDirty({ snapshot: true, durable: true })).catch(() => {});
 	return true;
@@ -11918,7 +11932,7 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 			rapier.composition.block || rapier.composition.source) return false;
 
 	const visit = _rapierUntouchedEdge();
-	if (visit && (!redo && rapier.undo.cursor < 2 || !_rapierLeaveEdgeParagraph() || rapier.undo.ledger.length !== visit.mark.ledger)) return false;
+	if (visit && (!redo && rapier.undo.cursor <= _rapierEdgeSteps(visit) || !_rapierLeaveEdgeParagraph() || rapier.undo.ledger.length !== visit.mark.ledger)) return false;
 
 	if (!_rapierCommitPendingHistory({ preserveEmptyBlock: true })) return false;
 	const documentAuthority = String(rapier.identity.authority || '');
@@ -12393,6 +12407,8 @@ function _rapierInsertStrayKey(editDiv, key) {
 	range = selection.getRangeAt(0);
 	if (!range.collapsed) range.deleteContents();
 	let node = range.startContainer, offset = range.startOffset;
+	const typed = key, text = node.nodeType === Node.TEXT_NODE ? node.data : '';
+	if (key === ' ' && (!/\S/.test(text[offset] || '') || !/\S/.test(text[offset - 1] || '')) && !/pre|break-spaces/.test(getComputedStyle(_nodeAsElement(node)).whiteSpace)) key = '\u00a0';
 	if (node.nodeType === Node.TEXT_NODE) {
 		node.insertData(offset, key);
 		offset += key.length;
@@ -12413,7 +12429,7 @@ function _rapierInsertStrayKey(editDiv, key) {
 		selection.removeAllRanges();
 		selection.addRange(caret);
 	} catch (_) {}
-	editDiv.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: key }));
+	editDiv.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: typed }));
 	if (projected) globalThis.RapierImageFlow?.layoutNow?.(wrapper);
 	return true;
 }
@@ -12772,6 +12788,8 @@ function _rapierStrayKeyOpensBlock(target, host, begins, keepCaret = false) {
 	}
 	if (!wrapper || wrapper.hidden || wrapper.classList.contains('block-wrapper--metadata')) return null;
 	const block = _rapierBoundBlock(wrapper);
+	if (block && kept?.blockId === block.id && (kept.line || block.type === 'table' && (kept.end || kept.offset === Infinity)))
+		return _rapierMakeEdgeParagraph(block, true) ? _activeBlockEditContext() : null;
 	if (!block || _rapierLoneControlBlock(block)) return null;
 	if (_rapierPictureOnlyBlock(block) || _rapierIsRuleBlock(block)) return _rapierMakeEdgeParagraph(block, true) ? _activeBlockEditContext() : null;
 	enterBlockEdit(block, wrapper, {charOffset: afterTitle ? Infinity : kept && kept.blockId === block.id ? kept.offset : 0, preserveScroll: true});
@@ -12941,13 +12959,54 @@ function _rapierHistoryActionLabel(entry, fallback) {
 	const operation = String(entry.transaction?.operation || '');
 	const names = {
 		'document.edit-block': 'typing',
+		'document.change-block': 'format',
+		'document.insert-block': 'new block',
+		'document.insert-footnote': 'footnote',
+		'document.insert-reference-link': 'link',
+		'document.replace-one': 'replace',
+		'document.replace-all': 'replace all',
 		'document.edit-diagram-label': 'diagram label',
 		'document.add-diagram-box': 'new box',
+		'document.move-diagram-box': 'move box',
 		'document.connect-diagram-boxes': 'connection',
 		'document.delete-diagram-box': 'delete box',
 		'document.delete-diagram-line': 'delete line',
 		'document.shape-diagram-box': 'box shape',
 		'document.flip-diagram': 'diagram direction',
+		'document.embed-image': 'picture',
+		'document.finish-picture': 'picture',
+		'document.move-image': 'move picture',
+		'document.resize-image': 'resize picture',
+		'document.rotate-image': 'rotate picture',
+		'document.remove-image': 'delete picture',
+		'document.fade-image': 'picture fade',
+		'document.lock-image': 'lock picture',
+		'document.unlock-image': 'unlock picture',
+		'document.image-layout': 'picture layout',
+		'document.html-resize-mode': 'resize mode',
+		'document.lift-picture': 'picture layout',
+		'document.align': 'alignment',
+		'document.first-line': 'first-line indent',
+		'document.indent': 'indent',
+		'document.spacing': 'spacing',
+		'document.geometry': 'margins',
+		'document.metadata': 'frontmatter',
+		'document.typography': 'font',
+		'document.embed-fonts': 'embed fonts',
+		'document.remove-font': 'remove font',
+		'document.remove-page-break': 'remove page break',
+		'document.will': 'will',
+		'document.ink': 'ink',
+		'document.ink-erase': 'erase ink',
+		'document.word-review': 'review change',
+		'document.restore-change': 'restore',
+		'document.check-action': 'fix',
+		'document.draw': 'drawing',
+		'document.rename': 'rename',
+		'document.auto-name': 'rename',
+		'document.merge': 'merge',
+		'document.remote_edit': 'live edit',
+		'document.undo': 'undo',
 		'document.replace-range': 'typing',
 		'document.replace-source-range': 'typing',
 		'document.replace-block-range': 'change',
@@ -12955,7 +13014,9 @@ function _rapierHistoryActionLabel(entry, fallback) {
 		'document.apply-edits': 'agent edit',
 		'document.undo-agent-change': 'undo agent edit',
 	};
-	return names[operation] || fallback;
+	if (names[operation]) return names[operation];
+	if (operation && !operation.includes('.')) return operation.toLowerCase();
+	return fallback;
 }
 
 
@@ -16761,7 +16822,7 @@ function _rapierRestoreSelectionBookmark(bookmark) {
 	}
 }
 
-function _rapierApplyRawRange(state, nextRaw, {keepEditing = false, segments = null} = {}) {
+function _rapierApplyRawRange(state, nextRaw, {keepEditing = false, segments = null, commitOptions = null} = {}) {
 	if (!state || nextRaw.length !== state.wrappers.length) return true;
 	nextRaw = nextRaw.map((raw, index) => _rapierFromLfProjection(state.blocksBefore[index].raw, raw, rapier.document.sourceNewline));
 	const bookmark = _rapierSelectionBookmark(state, segments);
@@ -16790,7 +16851,7 @@ function _rapierApplyRawRange(state, nextRaw, {keepEditing = false, segments = n
 			order: block.order, leading: typeof block.leading === 'string' ? block.leading : null,
 		};
 	});
-	if (!_rapierCommitBlockRange(startIndex, state.blocksBefore, blocksAfter)) {
+	if (!_rapierCommitBlockRange(startIndex, state.blocksBefore, blocksAfter, commitOptions)) {
 		_rapierRestoreEditorViewport(viewport);
 		return false;
 	}
@@ -18057,7 +18118,6 @@ function _rapierSyncSectionFoldControl(wrapper, readDiv, controlHost = wrapper, 
 		button.type = 'button';
 		button.className = 'section-fold-btn';
 		button.setAttribute('contenteditable', 'false');
-		button.setAttribute('aria-keyshortcuts', 'Shift+F10');
 		button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
 		controlHost.appendChild(button);
 	}
@@ -18065,7 +18125,7 @@ function _rapierSyncSectionFoldControl(wrapper, readDiv, controlHost = wrapper, 
 	if (button.dataset.blockId !== blockValue) button.dataset.blockId = blockValue;
 	if (button.getAttribute('aria-expanded') !== expanded) button.setAttribute('aria-expanded', expanded);
 	const title = heading ? String(heading.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 100) : fact.title;
-	const label = (folded ? 'expand section: ' : 'collapse section: ') + (title || 'untitled heading') + '; hold for protection';
+	const label = (folded ? 'expand section: ' : 'collapse section: ') + (title || 'untitled heading');
 	if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
 }
 
@@ -19147,69 +19207,12 @@ function _rapierSpliceNavigationWrappers(editor, scope) {
 	return Array.from(wrappers);
 }
 
-const _RAPIER_PROTECTION_CHOICES = [
-	{ word: 'intent', law: 'edit' },
-	{ word: 'add-only', law: 'append' },
-	{ word: 'lock', law: 'keep' },
-];
+const _RAPIER_WILL_WORD = { edit: 'intent', append: 'add-only', keep: 'Lock' };
 const _RAPIER_WILL_LAW_GLYPH = {
 	edit: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5c3-3 5-3 8 0s5 3 8 0"></path><path d="M4 14.5c3-3 5-3 8 0s5 3 8 0"></path></svg>',
 	append: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>',
 	keep: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>',
 };
-
-const _RAPIER_WILL_INFO = Object.freeze({
-	lead: 'Your instructions for agents, saved in the document.',
-	laws: [
-		{ law: 'edit', line: 'Say what to change.' },
-		{ law: 'append', line: 'Add below; keep existing words.' },
-		{ law: 'keep', line: 'Changes need your approval.' },
-	],
-});
-
-
-const _rapierProtectionPress = Object.seal({ timer: 0, x: 0, y: 0, long: false, until: 0 });
-
-function _rapierProtectionPressCancel() {
-	if (_rapierProtectionPress.timer) clearTimeout(_rapierProtectionPress.timer);
-	_rapierProtectionPress.timer = 0;
-	_rapierProtectionPress.long = false;
-}
-
-function _rapierProtectionPressStart(event, button) {
-	_rapierProtectionPressCancel();
-	if (!event || event.isPrimary === false || (event.button != null && event.button !== 0)) return;
-	const type = String(event.pointerType || '');
-	if (type !== 'touch' && type !== 'pen') return;
-	const blockId = Number(button.dataset.blockId);
-	_rapierProtectionPress.x = Number(event.clientX || 0);
-	_rapierProtectionPress.y = Number(event.clientY || 0);
-	if (typeof RapierParts !== 'undefined' && RapierParts.has('agent') && !RapierParts.ready('agent') && !RapierParts.sealed()) RapierParts.warm('agent');
-	_rapierProtectionPress.timer = setTimeout(() => {
-		_rapierProtectionPress.timer = 0;
-		_rapierProtectionPress.long = true;
-		_rapierProtectionPress.until = _rapierNow() + 800;
-		_rapierOpenSectionWillDoor(blockId);
-	}, 420);
-}
-
-function _rapierProtectionPressMove(event) {
-	if (!_rapierProtectionPress.timer || !event) return;
-	const dx = Number(event.clientX || 0) - _rapierProtectionPress.x;
-	const dy = Number(event.clientY || 0) - _rapierProtectionPress.y;
-	if (dx * dx + dy * dy <= 64) return;
-	_rapierProtectionPressCancel();
-}
-
-function _rapierProtectionPressConsumedClick() {
-	const consumed = _rapierProtectionPress.long ||
-		_rapierNow() < _rapierProtectionPress.until;
-	_rapierProtectionPressCancel();
-	return consumed;
-}
-
-
-
 
 function _rapierWillRenderPlate(raw) {
 	const source = String(raw == null ? '' : raw);
@@ -19217,11 +19220,6 @@ function _rapierWillRenderPlate(raw) {
 	if (!marker) return null;
 	const rawAttr = _rapierWillPlateEncode(source);
 	const proofAttr = _rapierWillPlateMintProof(source);
-	if (marker.kind === 'near') {
-		return '<div class="will-plate will-plate--fault" data-will-plate="fault" data-will-b64="' +
-			rawAttr + '" data-will-proof="' + proofAttr + '"><span class="will-plate__word">will</span>' +
-			'<span class="will-plate__alarm"> · unreadable — agents are held everywhere</span></div>';
-	}
 	if (marker.kind === 'close') {
 		return '<div class="will-plate will-plate--close" data-will-plate="close" data-will-b64="' +
 			rawAttr + '" data-will-proof="' + proofAttr + '"><span class="will-plate__word">/will</span>' +
@@ -19229,7 +19227,7 @@ function _rapierWillRenderPlate(raw) {
 	}
 	return '<div class="will-plate" data-will-plate="open" data-will-law="' + marker.law +
 		'" data-will-b64="' + rawAttr + '" data-will-proof="' + proofAttr +
-		'" contenteditable="false" role="button" tabindex="0" aria-expanded="false">' +
+		'" contenteditable="false" role="button" tabindex="0">' +
 		_rapierWillPlateContent(marker.law, marker.intent) + '</div>';
 }
 
@@ -19530,7 +19528,7 @@ function _rapierModalOpen(overlay, { panel = overlay, raised = false, contain = 
 	const record = { overlay, panel, raised, contain, dismiss, blocking: null, restoreIsolation: _rapierInstallModalIsolation(overlay) };
 	record.onCancel = event => {
 		event.preventDefault();
-		if (!_rapierModalDismiss(record) && _rapierModalOwnsInput(overlay)) _rapierUiHandleBack(overlay);
+		if (!_rapierModalDismiss(record) && _rapierModalOwnsInput(overlay) && typeof _rapierUiHandleBack === 'function') _rapierUiHandleBack(overlay);
 	};
 	overlay.addEventListener('cancel', record.onCancel);
 	if (contain) {
@@ -19556,7 +19554,7 @@ function _rapierModalOpen(overlay, { panel = overlay, raised = false, contain = 
 				event.preventDefault();
 				event.stopPropagation();
 				_rapierModalDismiss(record);
-			} else if (overlay !== _rapierImageRuntime.lightbox && !_rapierUiSurfaces().some(surface => surface.overlay?.() === overlay)) {
+			} else if ((typeof _rapierImageRuntime === 'undefined' || overlay !== _rapierImageRuntime.lightbox) && (typeof _rapierUiSurfaces !== 'function' || !_rapierUiSurfaces().some(surface => surface.overlay?.() === overlay))) {
 				event.preventDefault();
 				event.stopPropagation();
 			}
@@ -19674,11 +19672,31 @@ function _rapierInstallModalIsolation(overlay) {
 	};
 }
 
+function _rapierIsolationJoin(nodes) {
+	const baseline = _rapierDialogRuntime.baseline;
+	if (!baseline) return;
+	for (const node of nodes) if (!node.classList.contains('settings-overlay') && !baseline.some(record => record.node === node))
+		baseline.push({node, inert: node.inert, ariaHidden: node.getAttribute('aria-hidden')});
+	_rapierApplyModalIsolation();
+}
+
 function _rapierIsolationFence(nodes, held) {
 	const baseline = _rapierDialogRuntime.baseline;
 	if (!baseline) return;
 	for (const record of baseline) if (nodes.includes(record.node)) record.inert = held;
 	if (!held && _rapierDialogRuntime.isolation.length) _rapierApplyModalIsolation();
+}
+
+function _rapierHoldBehind(nodes, held) {
+	for (const node of nodes) node.inert = held;
+	_rapierIsolationFence(nodes, held);
+}
+function _rapierPageBehind(...beside) {
+	const found = _rapierDialogRuntime.baseline || [];
+	const nodes = [...document.body.children].filter(node => !beside.includes(node) && !['toast-root', 'sr-live', ...beside].includes(node.id) && !node.matches('.settings-overlay.open, dialog[open]') &&
+		!(found.find(record => record.node === node) || node).inert);
+	_rapierHoldBehind(nodes, true);
+	return nodes;
 }
 
 function _rapierProgressFollowModal(held = null) {
@@ -19734,7 +19752,7 @@ function _rapierApplyModalIsolation() {
 	document.documentElement.classList.toggle('rapier-engine-modal-locked', !!top);
 	if (!stack.length) _rapierDialogRuntime.baseline = null;
 	_rapierProgressFollowModal();
-	if (!top && !_rapierBootstrapRuntime.failed) _rapierSeenSweep();
+	if (!top && !_rapierBootstrapRuntime.failed && typeof _rapierSeenSweep === 'function') _rapierSeenSweep();
 }
 
 function _rapierCaptureEngineDialogTarget() {
@@ -19763,14 +19781,15 @@ function _rapierRestoreEngineDialogTarget(capture) {
 function _rapierBeginEngineDialog(overlay, onCancel) {
 	const inheritedCapture = _rapierDialogRuntime.active?.capture || null;
 	if (_rapierDialogRuntime.active) _rapierDialogRuntime.active.cancel(false);
-	const capture = inheritedCapture || _rapierCaptureEngineDialogTarget();
+	const ready = typeof rapier !== 'undefined' && typeof _rapierCaptureEngineDialogTarget === 'function';
+	const capture = inheritedCapture || (ready ? _rapierCaptureEngineDialogTarget() : { origin: document.activeElement, viewport: null });
 
 	try { window.getSelection?.()?.removeAllRanges(); } catch (_) {}
 	document.body.appendChild(overlay);
 	const state = _rapierModalOpen(overlay, { contain: true, dismiss: () => cancel(true) });
-	_rapierRestoreEditorViewport(capture.viewport);
+	if (ready) _rapierRestoreEditorViewport(capture.viewport);
 	let closed = false;
-	Object.assign(state, { capture, documentGuard: Object.freeze(_rapierMutationStamp()), close, cancel });
+	Object.assign(state, { capture, documentGuard: Object.freeze(typeof _rapierMutationStamp === 'function' ? _rapierMutationStamp() : {}), close, cancel });
 
 	function close(restoreTarget = true) {
 		if (closed) return false;
@@ -19778,7 +19797,7 @@ function _rapierBeginEngineDialog(overlay, onCancel) {
 		if (_rapierDialogRuntime.active === state) _rapierDialogRuntime.active = null;
 		if (overlay.parentNode) overlay.remove();
 		_rapierModalClose(state);
-		if (restoreTarget) _rapierRestoreEngineDialogTarget(_rapierMutationStampIsCurrent(state.documentGuard)
+		if (restoreTarget && typeof _rapierRestoreEngineDialogTarget === 'function') _rapierRestoreEngineDialogTarget(typeof _rapierMutationStampIsCurrent === 'function' && _rapierMutationStampIsCurrent(state.documentGuard)
 			? capture : { ...capture, viewport: null });
 		return true;
 	}
@@ -19793,6 +19812,7 @@ function _rapierBeginEngineDialog(overlay, onCancel) {
 
 function _rapierEngineDialogSubmitAdmission(state) {
 	if (!state || _rapierDialogRuntime.active !== state) return false;
+	if (typeof rapier === 'undefined') return true;
 	if (_rapierMutationBarrierActive() || rapier.composition.block || rapier.composition.source) {
 		showToast('Still working. Try again.', 'info');
 		return false;
@@ -22418,7 +22438,7 @@ window.addEventListener('rapier:platform-open', async function _rapierOpenHostDo
 	if (!_rapierBootstrapRuntime.complete) return;
 	const payload = event && event.detail;
 	if (window.RapierPlatform?.environment?.app === 'watercolor' && await _rapierWatercolorRefusesFile(payload)) return;
-	if (payload && payload.purpose === 'external' && typeof _rapierExternalFileRoute === 'function' &&
+	if (payload && payload.purpose === 'external' && !_rapierViewsUp().length && typeof _rapierExternalFileRoute === 'function' &&
 			_rapierExternalFileRoute(RapierPreferences.read('lastMode'), true) === 'notes') {
 		void _rapierPresentExternalFileInNotes(payload);
 		return;
@@ -22429,7 +22449,7 @@ window.addEventListener('rapier:platform-open', async function _rapierOpenHostDo
 		try { document.documentElement.classList.remove('rapier-notes-start', 'rapier-draw-start'); } catch (_) {}
 		void _rapierReleaseEmptyPaintOverExternalFile();
 	}
-	rapierOpenPlatformPayload(payload);
+	_rapierOpenArrived(payload);
 });
 async function _rapierHostNewDocument(detail) {
 	const name = String(detail?.name || ''), superseded = typeof detail?.superseded === 'function' ? detail.superseded : () => false;
@@ -22733,6 +22753,7 @@ async function _rapierPlatformCloseRequested() {
 			for (let step = 0; step < 8 && (_rapierDialogRuntime.isolation.at(-1) && _rapierDialogRuntime.isolation.at(-1) !== _rapierDrawPart?.state?.surface ||
 					document.querySelector('dialog[open]')) && _rapierDialogsHandleBack(); step++)
 				await new Promise(done => requestAnimationFrame(() => done()));
+			for (let step = 0; step < 8 && _rapierNotesPart?.backOver(true); step++) { _rapierNotesPart.backOver(); await new Promise(done => requestAnimationFrame(() => done())); }
 		}
 		if (_rapierDrawShown() && typeof _rapierDrawPart?.leaveForClose === 'function') {
 			if (!await _rapierDrawPart.leaveForClose()) { _rapierLifecycleRuntime.departing = false; return; }
@@ -23336,6 +23357,9 @@ function _rapierBoundSaveDocument(files = globalThis.RapierPlatform?.files, auth
 	const bound = files.boundDocument?.(authority);
 	return bound && _rapierDocumentNameIsAdmissible(bound.filename) && typeof bound.editablePage === 'boolean' ? bound : null;
 }
+function _rapierFileSource(source, metadata) {
+	return metadata?.docKind === 'markdown' ? RapierWordRecord.withoutTakenOut(source) : source;
+}
 async function _rapierPerformSaveWork(options) {
 	options = options || {};
 	const requested = _rapierMutationStamp(), requestedMetadata = _rapierGetDocumentMetadata();
@@ -23499,10 +23523,11 @@ async function _rapierPerformSaveWork(options) {
 		};
 		let plainWritten = null;
 		const writePlain = (encoding = metadata.encoding) => withinDeadline((async () => {
-			const written = await RapierFileBytes.saveFileBytes(canonicalText, {
+			const parts = _rapierLedgerParts(canonicalText, ledger, options.carried);
+			const written = await RapierFileBytes.saveFileBytes(ledger ? canonicalText : _rapierFileSource(canonicalText, metadata), {
 				encoding: encoding === 'windows-1252' ? 'windows-1252' : 'utf-8',
 				bom: metadata.bom === true,
-				trailer: RapierLedgerCarried.documentTrailer(canonicalText, _rapierLedgerParts(canonicalText, ledger, options.carried)),
+				trailer: RapierLedgerCarried.documentTrailer(canonicalText, parts),
 				type: /\.rapier\.html$/i.test(metadata.saveName) ? (metadata.docKind === 'markdown' ? 'text/markdown' : 'text/plain') : metadata.mime,
 				signal: options.signal, yield: typeof _rapierYieldUserVisibleWork === 'function' ? _rapierYieldUserVisibleWork : undefined,
 			});
@@ -24032,9 +24057,9 @@ function rapierSave(options = {}) {
 }
 
 function _rapierStyleText(id) {
-	if (id === 'rapier-font-style' && globalThis.RapierDocxFonts) return globalThis.RapierDocxFonts.DOCX_FONTS.map(font =>
-		'@font-face{font-family:' + JSON.stringify(font.family) + ';src:url("data:font/ttf;base64,' + font.data +
-		'") format("truetype");font-weight:' + font.weight + ';font-display:swap}').join('');
+	if (id === 'rapier-font-style' && globalThis.RapierDocxFonts) return globalThis.RapierDocxFonts.DOCX_FONTS.flatMap(font => [font.family, font.also].filter(Boolean).map(family =>
+		'@font-face{font-family:' + JSON.stringify(family) + ';src:url("data:font/ttf;base64,' + font.data +
+		'") format("truetype");font-weight:' + font.weight + ';font-display:swap}')).join('');
 	const style = document.getElementById(id);
 	return style ? String(style.textContent || '').trim() : '';
 }
@@ -24357,7 +24382,7 @@ async function _rapierBuildEditorExport(action, expected = {}, options = {}) {
 		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
 		const hostRoot = typeof _rapierCreatePrintHostAsync === 'function' ? await _rapierCreatePrintHostAsync(artifact, captured.work) : _rapierCreatePrintHost(artifact);
 		const made = await _rapierRenderModule('render-print')._rapierWritePrintPdf({root: hostRoot,
-			css: artifact.css, fontCss: artifact.fontCss, canonical: captured.canonical, bom: captured.metadata.bom === true, filename: captured.metadata.filename, title: artifact.documentTitle,
+			css: artifact.css, fontCss: artifact.fontCss, canonical: captured.canonical, docKind: captured.metadata.docKind, bom: captured.metadata.bom === true, filename: captured.metadata.filename, title: artifact.documentTitle,
 			settings: artifact.settings, templatePage: artifact.templatePage},
 			{capture: globalThis.RapierVisualCapture?.captureVisual, film: globalThis.RapierVisualCapture?.openVisualFilm, ink: _rapierInkDrawInto, signal: options.signal, current, maxBytes: options.maxBytes, work: captured.work});
 		check();
@@ -24480,7 +24505,7 @@ async function rapierExport(fmt) {
 		}
 		if (fmt === 'html-page') return await _rapierExportPage(captured, exportTo, task);
 		if (fmt === 'md') {
-			const mdBlob = await _rapierTextBlobAsync((captured.metadata.bom ? '\uFEFF' : '') + captured.canonical, 'text/markdown', work);
+			const mdBlob = await _rapierTextBlobAsync((captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata), 'text/markdown', work);
 			task.check(); task.end();
 			return await _rapierExportSave(mdBlob,
 				_rapierExportStem(captured.metadata.filename) + '.md', exportTo, task);
@@ -24795,6 +24820,7 @@ function _rapierCreatePersistenceRuntime() { return Object.seal({
 	recoveryHeld: false,
 	heldWarnedGeneration: undefined,
 	recoveryRetry: null,
+	recoveryUnsure: false,
 	historyUnavailable: false,
 	tabSlotReady: false,
 	downloadDrafts: new Map(),
@@ -25235,6 +25261,7 @@ function _rapierSuppressMutationEvent(event) {
 	}
 	else if (word && !word.ended && (word.end != null || word.outside && word.text) && word.commit == null && word.live !== true && type === 'insertText' && typeof event.data === 'string') word.commit = event.data;
 	else if (surface && steps.length) (surface._rapierHeld || (surface._rapierHeld = [])).push(...steps.map(step => ({...step, ..._rapierEditingRuntime.inputOwner()})));
+	else if (!surface && event.type === 'keydown' && !_rapierBootstrapRuntime.complete) _rapierHoldEarlyKey(event);
 	if (_rapierEditingRuntime.nativeInput && _rapierNotesPart) {
 		const job = _rapierEditingRuntime.pasteJob;
 		if (job?.notes && !job.committed) {
@@ -26244,7 +26271,8 @@ async function _rapierReadRecoveryCandidate(header) {
 			skipSyncDigest: typeof owner.recoveryHistoryDigestAsync === 'function',
 		};
 	}
-	if (preverified && _rapierIntegrityMatches(record.canonicalIntegrity || record.integrity, preverified.integrity)) await _rapierShowDraftStart(body.text, record).catch(error => console.warn('[rapier] the first screen could not stand early', error));
+	if (preverified && _rapierIntegrityMatches(record.canonicalIntegrity || record.integrity, preverified.integrity))
+		document.getElementById('editor-blocks')._rapierEarlyStands = _rapierShowDraftStart(body.text, record).catch(error => console.warn('[rapier] the first screen could not stand early', error));
 	let ledger = body.ledger ? RapierLedger.ledgerWithStart(body.ledger, body.text) : null;
 	if (ledger && yieldSlice && typeof RapierLedger.readLedgerAsync === 'function') {
 		try {
@@ -26626,11 +26654,22 @@ async function _rapierOfferHeldAtBoot(context) {
 		if (typed.length) _rapierOfferHeldRecovery(typed[0], typed.slice(1));
 		return;
 	}
+	if (RAPIER_LIVE_AT_BIRTH && !context.liveAwaited) {
+		context.liveAwaited = true;
+		let timer = 0, off = null;
+		const look = () => { if (!timer) return; clearTimeout(timer); timer = 0; off?.(); void _rapierOfferHeldAtBoot(context); };
+		timer = setTimeout(look, 10000);
+		off = _rapierLive.subscribe(value => { if (!value.joining && (value.ready || value.state === 'stopped')) look(); });
+		return;
+	}
 	let held = _rapierTypedHeld();
 	try { held = held.concat(_rapierHeldRecoveries(await _rapierReadDbState(await openRapierDB(), 'held'))); } catch (_) { if (!held.length) return; }
 	const open = _rapierGetCanonicalText();
-	for (const record of held.filter(item => _rapierSetAsideCopyOf(item, open))) await _rapierClearHeldRecovery(record);
-	held = held.filter(item => !_rapierSetAsideCopyOf(item, open));
+	const roots = context.liveAwaited ? new Set([_rapierUndoEarliestHash(), ...rapier.undo.ledger.map(row => row.afterHash)]) : null;
+	const had = item => _rapierSetAsideCopyOf(item, open) || roots !== null && item.setAside === true && item.picture !== true &&
+		item.documentAuthority === String(rapier.identity.authority) && roots.has(item.sourceRootId);
+	for (const record of held.filter(had)) await _rapierClearHeldRecovery(record);
+	held = held.filter(item => !had(item));
 	if (held.length) _rapierOfferHeldRecovery(held[0], held.slice(1));
 }
 
@@ -26645,7 +26684,7 @@ function _rapierBeginBootRecovery(context) {
 }
 
 function _rapierOfferUnreadRecovery() {
-	if (rapierHolds('other-window')) return;
+	if (rapierHolds('other-window') || _rapierPersistenceRuntime.recoveryUnsure) return;
 	_rapierPersistenceRuntime.heldWarnedGeneration = Number(rapier.revision.generation || 0);
 	if ([...document.querySelectorAll('#toast-root .toast[data-rapier-backup-warning]')].some(shown =>
 			shown._rapierLife?.state && !['running', 'closed'].includes(shown._rapierLife.state.phase))) return;
@@ -27984,12 +28023,13 @@ async function _rapierDecodeRaster(blob) {
     return globalThis.RapierEmbeddedImages.nativeImage(await _rapierBlobDataUrl(blob));
 }
 async function _rapierDecodeAdded(blob, decode = _rapierDecodeRaster) {
-	await globalThis.RapierDamagedPicture.refuseBroken(blob);
+	const checks = await _rapierPictureChecks();
+	await checks.refuseBroken(blob);
 	const decoded = await decode(blob), small = document.createElement('canvas');
 	small.width = small.height = 16;
 	const context = small.getContext('2d', {willReadFrequently: true});
 	context.drawImage(decoded, 0, 0, 16, 16);
-	if (!context.getImageData(0, 0, 16, 16).data.some((value, at) => at % 4 === 3 && value)) await globalThis.RapierDamagedPicture.refuseEmpty(blob);
+	if (!context.getImageData(0, 0, 16, 16).data.some((value, at) => at % 4 === 3 && value)) await checks.refuseEmpty(blob);
 	return decoded;
 }
 function _rapierCanvasBlob(canvas, type, quality) {
@@ -29891,6 +29931,7 @@ function _rapierWysiwygRememberHeight(raw, height) {
 	if (_rapierWysiwygHeightMemo.size > 4096) _rapierWysiwygHeightMemo.delete(_rapierWysiwygHeightMemo.keys().next().value);
 }
 function _rapierWysiwygRememberedHeight(raw) {
+	if (String(raw).startsWith('<!-- will/1 ')) return .001;
 	if (!_rapierWysiwygHeightMemo.size) return 0;
 	const key = _rapierWysiwygHeightKey(raw);
 	return key ? _rapierWysiwygHeightMemo.get(key) || 0 : 0;
@@ -29980,7 +30021,7 @@ function _rapierWysiwygCalibrate(fresh) {
 	calibration.stage++;
 	const sums = new Map(), seenText = new Set();
 	for (const entry of ledger.entries.values()) {
-		if (!entry.measured || entry.renderHidden || entry.foldedHidden || seenText.has(entry.raw)) continue;
+		if (!(entry.measured >= 1) || entry.renderHidden || entry.foldedHidden || seenText.has(entry.raw)) continue;
 		seenText.add(entry.raw);
 		const kind = _rapierWysiwygCalibrationKey(entry.raw);
 		if (kind === 'picture') continue;
@@ -31099,7 +31140,7 @@ const _RAPIER_COMMAND_ICONS = Object.freeze({
 	link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
 	clear: '<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 7 20"/><line x1="22" y1="2" x2="2" y2="22"/>',
 	grid: '<rect x="3" y="3" width="18" height="18"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="12" y1="3" x2="12" y2="21"/>',
-	will: _rapierWillG(),
+	lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
 	'chevron-right': '<polyline points="9 18 15 12 9 6"/>',
 	'chevron-down': '<polyline points="6 9 12 15 18 9"/>',
 	'line-solid': '<line x1="3" y1="12" x2="21" y2="12"/>',
@@ -31148,9 +31189,6 @@ const RAPIER_COMMAND_FAMILIES = Object.freeze({
 	diagram: Object.freeze({ label: 'Diagram', icon: 'diagram' }),
 	html: Object.freeze({ label: 'HTML', icon: 'layout' }),
 });
-function _rapierWillG() {
-	return '<path d="M3 5l3.6 14L12 8l5.4 11L21 5"/>';
-}
 function _rapierIndents() {
 	return [
 		{ id: 'format.indent', label: 'Increase indent', group: 'format', icon: 'indent', glyph: '→', keywords: ['indent', 'increase indent', 'nest paragraph'], mutates: true, run: () => rapierIndent(1) },
@@ -31222,9 +31260,9 @@ const RAPIER_COMMANDS = _rapierCommandSet([
 		keywords: ['remove', 'reset', 'plain'], mutates: true, run: () => rapierFmt('clear') },
 	{ id: 'insert.table', label: 'Table', group: 'insert', icon: 'grid', glyph: '▦',
 		keywords: ['grid', 'gfm', 'columns', 'rows'], mutates: true, run: () => rapierInsertBlock('table') },
-	{ id: 'document.protection', label: 'Will', group: 'document', icon: 'will', glyph: 'W',
+	{ id: 'document.protection', label: 'Lock', group: 'document', icon: 'lock', glyph: 'L',
 		keywords: ['will', 'protect', 'protection', 'lock', 'locked', 'add-only', 'agent', 'hold', 'keep', 'append', 'intent'], section: true,
-		run: () => _rapierWillMenuForCaretDoor() },
+		run: () => _rapierLockDoor() },
 	{ id: 'insert.details', label: 'Expanding section', group: 'insert', icon: 'chevron-right', glyph: '⌄',
 		keywords: ['details', 'disclosure', 'summary', 'collapsible', 'expand', 'fold'], mutates: true, run: () => rapierInsertBlock('details') },
 	{ id: 'insert.divider', label: 'Solid', family: 'line', group: 'insert', icon: 'line-solid', glyph: '—',
@@ -31602,7 +31640,7 @@ function _rapierShowShortcuts() {
 		_rapierChordWords('Mod+Shift+A — Select the block; again, its section. Then Up or Down — The next block; Alt+Shift+Up or Down — Move it; ' +
 			'Mod+C, Mod+X, Delete — Copy, cut, delete; Enter — Edit; Escape — Let go'),
 		'Tab, Shift+Tab — Indent a list or move between table cells; Escape, then Tab, leaves the page', ...(table ? [table] : []),
-		'Enter on a picture — Picture tools; Shift+F10 on a section’s arrow — Will',
+		'Enter on a picture — Picture tools',
 		...(_rapierPartAvailable('notes') ? ['In Notes: J, K or arrows — Next or previous note; Enter — Open; C — New note; / — Search; F — Pin; E — Archive; # — Trash; X — Select'] : []));
 	return _rapierInfoSheetShow('keyboard', lines);
 }
@@ -32467,7 +32505,7 @@ async function _rapierConsumeFileLaunch(context) {
 		return false;
 	}
 	const opened = context ? await _rapierBootOpenPayload(context, result.payload, {outgoingSettled: true})
-		: await rapierOpenPlatformPayload(result.payload, {outgoingSettled: false});
+		: await _rapierOpenArrived(result.payload, {outgoingSettled: false});
 	if (context && opened !== false) context.documentConsumed = true;
 	await _rapierBootKeepSetAsideOnce(context, opened);
 	return opened !== false;
@@ -32619,15 +32657,16 @@ function _rapierCleanBootPath() {
 function _rapierDocumentUrlBase() {
 	if (_rapierEmbed.active || _rapierEmbed.local || globalThis.RAPIER_APPS_HOST === true) return '';
 	const authority = String(rapier.identity.authority || '');
-	if (!authority) return '';
+	if (!authority || rapier.identity.virtualKind === 'welcome') return '';
 	if (authority.startsWith('notes:')) { const own = /^#(n\/[^/]+)/.exec(String(location.hash || '')); return own ? '#' + own[1] : ''; }
 	return '#d/' + encodeURIComponent(authority);
 }
 function _rapierPublishDocumentUrl(anchor = '') {
 	const base = _rapierDocumentUrlBase();
-	if (!base && !anchor) return;
+	if (!base && !anchor && rapier.identity.virtualKind !== 'welcome') return;
 	const tail = anchor ? (base ? '/' : '') + encodeURIComponent(anchor) : '';
-	try { history.replaceState(history.state, '', _rapierBootPathAndQuery() + (base || '#') + tail); } catch (_) {}
+	try { history.replaceState(history.state, '', _rapierBootPathAndQuery() + (base || tail && '#') + tail); } catch (_) {}
+	if (base) window.RapierDocumentClaim?.listen();
 }
 function _rapierConsumeDocumentUrl(context) {
 	const hash = String(context.hash || '');
@@ -32635,8 +32674,8 @@ function _rapierConsumeDocumentUrl(context) {
 	if (!wanted) return;
 	let id = wanted[1]; try { id = decodeURIComponent(id); } catch (_) {}
 	if (id === String(rapier.identity.authority || '')) { if (_rapierRenderModule('render-markdown')._rapierDecodeHash(hash)) _rapierJumpToHash(hash); return; }
-	if (!document.getElementById('rapier-document')) showToast('That document isn’t on this device.', 'info');
 	_rapierPublishDocumentUrl();
+	if (!document.getElementById('rapier-document') && !RAPIER_LIVE_AT_BIRTH) context.linked = Promise.resolve(window.RapierDocumentClaim?.find({address: encodeURIComponent(id)}));
 }
 
 async function _rapierConsumeShareTarget(context) {
@@ -33055,6 +33094,13 @@ async function _rapierPublishBootReady(context) {
 	}
 	_rapierBackHold();
 	await _rapierYieldPaintIfExternalShare();
+	if (typeof _rapierDrawState !== 'undefined' && _rapierDrawState?.open) {
+		if (!_rapierDrawState.editing  && !_rapierDrawState.notes ) {
+			_rapierDrawState.heldRoot = globalThis.RapierDocumentPort?.rootId?.();
+			_rapierDrawState.insertTarget = globalThis.RapierDocumentPort?.imageInsertionTarget?.() || null;
+		}
+		if (_rapierDrawState.backupRecovery && typeof _rapierDrawPart !== 'undefined') try { _rapierBackHold(); } catch (_) {}
+	}
 	_rapierPublishBootFacts();
 	_rapierWebMcpSync(context.agentRecovery);
 	if (window.RapierPlatform && window.RapierPlatform.files.finishBoot) {
@@ -33356,6 +33402,7 @@ async function _rapierBootStep(context, name, run, fallback, {progressCap = 0} =
 		(context.missed ||= new Set()).add(name);
 		if (_rapierBootSteps()[name] === null) {
 			_rapierPersistenceRuntime.recoveryHeld = true;
+			_rapierPersistenceRuntime.recoveryUnsure = true;
 			context.recoveryUnread = true;
 		}
 		context.epoch = ++rapier.identity.userLoadEpoch;
@@ -33366,17 +33413,28 @@ async function _rapierBootStep(context, name, run, fallback, {progressCap = 0} =
 function _rapierBootNotice(context) {
 	if (!context.missed) return;
 	const said = new Set(), steps = _rapierBootSteps();
+	const again = !context.recoveryAttempt?.held && !window.RapierBootAttempts?.state()?.held && (context.missed.has('recovery') || context.missed.has('restore')) && !context.missed.has('lease') && !rapierHolds('other-window');
+	if (!again) _rapierPersistenceRuntime.recoveryUnsure = false;
 	for (const name of context.missed) {
 		const words = steps[name];
 		if (words === null) { if (!said.has(null)) _rapierOfferUnreadRecovery(); }
-		else if (words && !said.has(words)) showToast(words, 'error');
+		else if (words && !said.has(words)) {
+			const behind = (name === 'notes' || name === 'personal') && context.late?.get(name);
+			if (behind) Promise.resolve(behind).catch(() => showToast(words, 'error'));
+			else showToast(words, 'error');
+		}
 		said.add(words);
 	}
-	if (!context.recoveryAttempt?.held && !window.RapierBootAttempts?.state()?.held && (context.missed.has('recovery') || context.missed.has('restore')) && !context.missed.has('lease') && !rapierHolds('other-window')) {
+	if (again) {
 		const behind = context.late?.get('restore');
 		context.recoveryRetry = _rapierPersistenceRuntime.recoveryRetry = (behind
 			? Promise.race([Promise.resolve(behind).catch(() => undefined), new Promise(done => setTimeout(done, 30000))]) : Promise.resolve())
-			.then(() => _rapierRetryUnreadRecoveryQuietly());
+			.then(() => _rapierRetryUnreadRecoveryQuietly())
+			.then(read => {
+				_rapierPersistenceRuntime.recoveryUnsure = false;
+				if (_rapierPersistenceRuntime.recoveryHeld) _rapierOfferUnreadRecovery();
+				return read;
+			});
 	}
 }
 
@@ -33438,6 +33496,7 @@ async function _rapierBoot() {
 		handledShortcut: false,
 	};
 	_rapierEarlyActs.linked = context.params.get('open') === '1';
+	_rapierEarlyActs.coming = _rapierEarlyActs.linked || !!context.params.get('share-target');
 	const platform = window.RapierPlatform;
 	if (typeof platform?.environment.ready === 'function') await _rapierBootStep(context, 'host', () => platform.environment.ready());
 	if (globalThis.RapierBenchSession?.active === true) {
@@ -33500,7 +33559,8 @@ async function _rapierBoot() {
 
 	_rapierPersistenceRuntime.bootSettled = true;
 	await _rapierPublishBootReady(context);
-	if (context.elsewhere && _rapierBootstrapRuntime.complete) _rapierUiRestore.show({tier: 1, title: 'Open in another window'});
+	if (context.linked && !await context.linked) showToast('That document isn’t on this device.', 'info');
+	else if ((context.linked || context.elsewhere) && _rapierBootstrapRuntime.complete) _rapierUiRestore.show({tier: 1, title: 'Open in another window'});
 	if (context.sharedAsk && _rapierBootstrapRuntime.complete) void _rapierAskBootShare(context.sharedAsk).catch(error => console.warn('[rapier] shared item', error));
 	if (context.params.get('open') === '1' && _rapierBootstrapRuntime.complete) {
 		history.replaceState(null, '', _rapierCleanBootPath());
@@ -38310,7 +38370,7 @@ function _rapierReplaceCanonicalSourceRange(start, end, inserted, direction, opt
 	const committed = _rapierCommitSplices([{pos: from, removed, inserted: text}], {
 		operation: rapier.document.docKind === 'markdown' ? 'document.replace-source-range' : 'document.replace-range',
 		selectionBefore: dir ? {start: from, end: to, direction: dir} : {start: from, end: to},
-		selectionAfter: {start: from + text.length, end: from + text.length},
+		selectionAfter: options?.selection || {start: from + text.length, end: from + text.length},
 		...(options?.keepPictures ? {retiredImages: []} : {}),
 	});
 	if (!committed) return false;
@@ -39025,14 +39085,18 @@ function _rapierSyncSingleLineHighlight() {
 	function _composedChange(draft, value = ta.value) {
 		const source = rapier.document.source;
 		if (!draft.settled && value === draft.value) return null;
-		if (draft.whole) return {from: 0, to: source.length, text: value};
+		const newline = rapier.document.sourceNewline || '\n', lengthOf = text => text.replace(/\r\n?|\n/g, newline).length;
+		const standing = place => ({start: place(ta.selectionStart), end: place(ta.selectionEnd), direction: ta.selectionDirection});
+		if (draft.whole) return {from: 0, to: source.length, text: value, selection: standing(at => lengthOf(value.slice(0, at)))};
 		const win = _rapierHeavyRuntime.window, first = win?.startChar || 0, last = win?.endChar ?? source.length;
 		const held = _rapierNormalizeSourceNewlines(source.readSlice(first, last));
 		if (held === value) return null;
 		const diff = _rapierPrefixSuffixDiff(held, value), grown = value.length - held.length;
 		let at = diff.pos, end = Math.max(at + diff.removed.length, ta.selectionEnd - grown);
 		if (!draft.settled) { at = Math.min(at, draft.at); end = Math.max(end, draft.until); }
-		return {from: source.sourceOffsetFromProjection(at, first, last), to: source.sourceOffsetFromProjection(end, first, last), text: value.slice(at, end + grown)};
+		const from = source.sourceOffsetFromProjection(at, first, last);
+		return {from, to: source.sourceOffsetFromProjection(end, first, last), text: value.slice(at, end + grown),
+			selection: standing(place => place < at ? source.sourceOffsetFromProjection(place, first, last) : from + lengthOf(value.slice(at, place)))};
 	}
 
 	if (typeof _rapierSourceRuntime === 'object' && _rapierSourceRuntime && Object.hasOwn(_rapierSourceRuntime, 'settleComposition')) _rapierSourceRuntime.settleComposition = function () {
@@ -39172,7 +39236,7 @@ function _rapierSyncSingleLineHighlight() {
 		if (draft && _rapierHeavyRuntime.owns(draft) && draft.mode === rapier.view.mode && _rapierFlatSurface()) {
 			const change = _composedChange(draft);
 			if (change) {
-				_rapierReplaceCanonicalSourceRange(change.from, change.to, change.text, draft.direction);
+				_rapierReplaceCanonicalSourceRange(change.from, change.to, change.text, draft.direction, {selection: change.selection});
 			} else {
 				_rapierProjectSourceSurface(draft.whole && !draft.settled ? draft : _rapierHeavyRuntime.selection(ta));
 				if (wasDirty) { _bumpDocGeneration(); _rapierArmAutosave(); }
@@ -41333,8 +41397,8 @@ function _rapierBackHold() {
 	publish(consumes);
 }
 
-function _rapierCaretAfterBlock(block) {
-	if (block) rapier.view.caret = {blockId: block.id, offset: Infinity, at: _rapierNow(), authority: rapier.identity.authority};
+function _rapierCaretAfterBlock(block, line = false) {
+	if (block) rapier.view.caret = {blockId: block.id, offset: Infinity, line, at: _rapierNow(), authority: rapier.identity.authority};
 }
 
 function _rapierCaretLeavesHidden(block) {
@@ -42056,10 +42120,10 @@ function renderHistory() {
 		_rapierDialSay(refs.redo, 'redo your change', locked || !live.canRedo);
 		return;
 	}
-	const visit = !!_rapierUntouchedEdge();
+	const visit = _rapierUntouchedEdge();
 	const pending = !visit && (_rapierHasPendingBlockEdit() || !!rapier.undo.flatBurstOpen);
 	const locked = !!rapier.access.readOnly;
-	const depth = rapier.undo.cursor - (visit ? 1 : 0);
+	const depth = rapier.undo.cursor - (visit ? _rapierEdgeSteps(visit) : 0);
 	const undoLabel = pending ? 'undo typing'
 		: 'undo ' + _rapierHistoryActionLabel(rapier.undo.branch[depth - 1] || null, 'change');
 	const redoLabel = 'redo ' + _rapierHistoryActionLabel(rapier.undo.branch[rapier.undo.cursor] || null, 'change');
@@ -43365,7 +43429,7 @@ function _rapierScheduleToastLift() {
 		const since = _rapierNow() - (root._rapierLiftAt || 0);
 		if (since < 500) { _rapierToastLiftFrame = setTimeout(() => { _rapierToastLiftFrame = 0; _rapierScheduleToastLift(); }, 500 - since); return; }
 	}
-	_rapierToastLiftFrame = requestAnimationFrame(() => { _rapierToastLiftFrame = 0; root._rapierLiftAt = _rapierNow(); _rapierUpdateToastLift(); });
+	_rapierToastLiftFrame = requestAnimationFrame(() => { _rapierToastLiftFrame = 0; root._rapierLiftAt = _rapierNow(); if (typeof _rapierUpdateToastLift === 'function') _rapierUpdateToastLift(); });
 }
 function _rapierUpdateToastLift() {
 	_rapierProgressFollowModal();
@@ -43511,6 +43575,10 @@ function _rapierUpdateToastLift() {
 				if (decl.on) surface.on = decl.on;
 				surfaces.push(surface);
 			}
+		}
+		for (const el of root.closest('.rapier-signature-view')?.querySelectorAll('.rapier-signature-bar, .rapier-signature-sheet') || []) {
+			const seen = painted(el);
+			if (seen) surfaces.push({id: 'signature-bar:' + surfaces.length, role: 'bar', interactive: true, rect: {left: seen.box.left, top: seen.box.top, right: seen.box.right, bottom: seen.box.bottom}});
 		}
 		return surfaces;
 	};

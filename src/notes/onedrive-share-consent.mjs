@@ -48,3 +48,12 @@ export async function finishShareConsent({search, storage, fetchFn = fetch, clie
 		return {accessToken: token.accessToken, expiresAt: now() + token.expiresIn * 1000};
 	} catch (_) { return {denied: true}; }
 }
+
+export function shareConsentAnswer(popup, {channel = new BroadcastChannel(SHARE_CHANNEL), every = 800} = {}) {
+	return new Promise(resolve => {
+		let gone = false;
+		const done = value => { clearInterval(watch); channel.close(); resolve(value); };
+		const watch = setInterval(() => { if (gone) done({denied: true}); gone = popup.closed; }, every);
+		channel.onmessage = event => done(event.data || {denied: true});
+	});
+}

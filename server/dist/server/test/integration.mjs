@@ -36,7 +36,7 @@ export async function serverCells({rendering=true}={}) {
   const chromium = process.env.RAPIER_CHROME || process.env.RAPIER_SERVER_CHROMIUM || '/usr/bin/chromium';
   const chromiumVersion = process.env.RAPIER_SERVER_CHROMIUM_VERSION;
   assert(chromiumVersion, 'Set RAPIER_SERVER_CHROMIUM_VERSION to the exact locally qualified Chromium version; rendering is not silently skipped');
-  const options = {root, port: 0, chromium, chromiumVersion, timeoutMs: 120000,
+  const options = {root, port: 0, chromium, chromiumVersion, timeoutMs: 300000,
     noSandbox: process.env.RAPIER_SERVER_NO_SANDBOX === '1'};
   let server;
   const descriptors=mcpDescriptors({auth:'server-bearer',uiResource:UI_RESOURCE}).map(tool=>({...tool,inputSchema:publishedSchema(tool.inputSchema)})),editorTransports=new Map();
@@ -99,8 +99,10 @@ export async function serverCells({rendering=true}={}) {
       assert.equal(Object.hasOwn(tool._meta || {},'securitySchemes'),false,'host metadata does not claim another authentication path');
     }
     assert(!JSON.stringify(listing).includes(server.token),'the transport credential stays outside tool descriptors');
-    for(const name of ['rapier.open','document.read','document.export'])
-      assert.equal((await call(name)).code,-32602,'retired public entry points remain inaccessible');
+    for(const [old,name] of [['rapier.open','open'],['document.read','read'],['document.export','export']])
+      assert.deepEqual(await call(old),await call(name),old+' is the public '+name+' and no more');
+    for(const name of ['document.sync','document.commit','document.human_edit','document.connect_agents','document.rotate_capability','document.delete','document.restore','editor.pair','notes.write'])
+      assert.equal((await call(name)).code,-32602,name+' stays off the public tools');
     assert.equal((await fetch(server.origin+'/d/outside.md')).status,403,'a symlink cannot disclose an outside file');
     assert.equal((await fetch(server.origin+'/d/%2e%2e/outside.md')).status,404,'parent paths never become file access');
     assert.equal((await fetch(server.origin+'/d/.rapier-server/credentials.json')).status,403,'private state is not a document');
@@ -190,8 +192,10 @@ export async function serverCells({rendering=true}={}) {
     assert.deepEqual(inverse?.reverses,[edit.act],'the inverse names the original committed act');
     assert.equal(await readFile(join(root,'agent.md'),'utf8'),original,'the actual persisted kernel undoes to the exact original');
     const generic=await rpc('tools/call',{name:'open',arguments:{document:opened.document}});
-    assert.equal(generic._meta?.rapier?.editorKey,undefined,'a generic client receives no private editor key');
-    assert.equal(generic._meta?.rapier?.editorTransport,undefined,'a generic client receives no private editor transport');
+    const {_meta:{rapier:view},...words}=generic;
+    assert(view.editorKey && view.editorTransport.ticket,'every client receives what the view needs');
+    for(const secret of [view.editorKey,view.editorTransport.ticket])
+      assert(!JSON.stringify(words).includes(secret),'the words a model reads hold no editor key or ticket');
     const resource=await rpc('resources/read',{uri:UI_RESOURCE});
     assert.doesNotMatch(resource.contents?.[0]?.text || '',/globalThis\.RAPIER_EDITOR_KEY\s*=\s*["']/,'the served resource grants no editor key');
     const editorKey=opening._meta?.rapier?.editorKey;

@@ -40,7 +40,7 @@ html:not([data-layout="plain"]) .md-render img[data-rapier-image-geometry="auto"
 	--color-warning-muted:light-dark(rgba(178,97,5,0.10),rgba(245,166,35,0.10));
 
 	--font-sans:'Geist',system-ui,sans-serif;
-	--font-mono:'Geist Mono',monospace;
+	--font-mono:'Gothic Web Mono',monospace;
 	--track-caps:.035em;
 	--track-caps-ui:.055em;
 

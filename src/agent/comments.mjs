@@ -6,7 +6,7 @@ import {_rapierTransformSplices as transformSplices} from '../kit/ledger/journal
 import {createCommentText, createCommentBlocks} from './comment-index.mjs';
 import {MARKER, validAnchor, validData, encodeCommentValue, encodeCommentRecord, freezeCommentRecord,
   createCommentSourceOwner, validCommentTimestamp, validCommentDate, commentDigest,
-  commentProjectionParts, commentSourceRange, commentAnchor, serializeComments, transport} from '../spec/md-comments.mjs';
+  commentProjectionParts, commentSourceRange, commentAnchor, serializeComments, transport, findCommentWords, remarkComment} from '../spec/md-comments.mjs';
 export {validCommentTimestamp, validCommentDate, commentDigest, commentProjectionParts,
   commentSourceRange, commentAnchor, serializeComments};
 
@@ -47,12 +47,13 @@ const bodySlice = (state, start, end) => {
 
 function liveIndexedThreads(state) {
   const {parsed, text: source} = state, view = {slice: source.readSlice, length: source.length};
+  const body = parsed.current ? '' : parsed.body;
   return parsed.threads.map(thread => {
     let anchor = thread.anchor;
-    if (anchor.kind !== 'document' && anchor.status === 'attached') {
-      const reason = !parsed.current ? 'source_changed_without_history' :
-        commentDigest(bodySlice(state, anchor.start, anchor.end)) !== anchor.exact ? 'target_changed' :
-          !objectPresent(view, anchor, parsed) ? 'object_missing' : '';
+    if (!parsed.current) anchor = findCommentWords(anchor, body, parsed.record, placed => objectPresent(view, placed, parsed));
+    else if (anchor.kind !== 'document' && anchor.status === 'attached') {
+      const reason = commentDigest(bodySlice(state, anchor.start, anchor.end)) !== anchor.exact ? 'target_changed' :
+        !objectPresent(view, anchor, parsed) ? 'object_missing' : '';
       if (reason) anchor = {...anchor, status: 'stale', reason};
     }
     return {...thread, anchor, messages: thread.messages.slice()};
@@ -296,7 +297,10 @@ function indexedCommentSplices(source, splices) {
     return anchor === thread.anchor ? thread : {...thread, anchor};
   });
   const view = {slice: next.text.readSlice, length: next.text.length};
+  const nextLength = next.text.length - next.parsed.record.raw.length;
   for (let index = 0; index < threads.length; index++) {
+    const beside = remarkComment(threads[index].anchor, (from, to) => bodySlice(next, from, to), nextLength);
+    if (beside !== threads[index].anchor) threads[index] = {...threads[index], anchor: beside};
     const thread = threads[index];
     if (thread.anchor.status === 'attached' && (next.definitionsChanged || changedTargets.has(index)) &&
         !objectPresent(view, thread.anchor, next.parsed)) {

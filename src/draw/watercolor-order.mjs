@@ -6,7 +6,8 @@ const firstThenRest = (first, rows) => [...first.map(id => rows.find(row => row.
 export const watercolorOrdered = rows => firstThenRest(WATERCOLOR_FIRST, rows);
 export const watercolorBrushesOrdered = rows => firstThenRest(WATERCOLOR_BRUSH_FIRST, rows);
 
-export const WATERCOLOR_CARRIED = Object.freeze({ios: Object.freeze({colors: 12, brushes: 6})});
+const FIRST_TWELVE = Object.freeze({colors: 12, brushes: 6});
+export const WATERCOLOR_CARRIED = Object.freeze({ios: FIRST_TWELVE, linux: FIRST_TWELVE});
 export const watercolorCarriedColors = (pigments, host) => new Set(watercolorOrdered(pigments).slice(0, WATERCOLOR_CARRIED[host].colors).map(row => row.id));
 export const watercolorCarriedBrushes = (brushes, host) => new Set(watercolorBrushesOrdered(brushes).slice(0, WATERCOLOR_CARRIED[host].brushes).map(row => row.id));
 

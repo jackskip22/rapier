@@ -55,10 +55,11 @@ function _rapierWatercolorPageShow() {
 	const leave = () => {
 		close();
 		try { history.replaceState(history.state, '', '/' + location.search); } catch (_) {}
-		_rapierDrawOfferArrival();
+		if (typeof _rapierDrawOfferArrival === 'function') _rapierDrawOfferArrival();
 	};
 	shut.addEventListener('click', leave);
-	paint.addEventListener('click', () => {
+	paint.addEventListener('click', async () => {
+		if (typeof rapierOpenDraw !== 'function' && (typeof _rapierPartReady !== 'function' || !await _rapierPartReady('drawing'))) return;
 		close();
 		_rapierDrawState.painterNext = true;
 		try { rapierOpenDraw( null,  'water'); } finally { _rapierDrawState.painterNext = false; }
@@ -68,4 +69,16 @@ function _rapierWatercolorPageShow() {
 	document.body.append(root);
 	paint.focus({preventScroll: true});
 	return root;
+}
+if (typeof window !== 'undefined' && typeof RAPIER_DRAW_DOOR_AT_BIRTH !== 'undefined' && RAPIER_DRAW_DOOR_AT_BIRTH === 'watercolor' && _rapierWatercolorPageWanted()) {
+	const booted = globalThis._rapierCanvasFirst === true || typeof _rapierBootFactsPublished === 'undefined' ? Promise.resolve() : _rapierBootFactsPublished;
+	booted.then(() => {
+		if (globalThis._rapierDrawDoorYielded === true || globalThis._rapierDrawDoorHandled === true) return;
+		globalThis._rapierDrawDoorHandled = true;
+		if (!document.querySelector('.rapier-watercolor-page:not([data-rapier-early-part])')) _rapierWatercolorPageShow();
+		setTimeout(() => { if (typeof RapierParts !== 'undefined' && RapierParts.has('drawing')) RapierParts.need('drawing').catch(() => {}); }, 1500);
+	}).finally(() => {
+		if (typeof _rapierDrawStartClass === 'function') _rapierDrawStartClass(false);
+		if (globalThis._rapierCanvasFirst === true && typeof _rapierRevealFirstScreen === 'function') _rapierRevealFirstScreen();
+	});
 }

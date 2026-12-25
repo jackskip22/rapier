@@ -7,7 +7,8 @@ const SCOPE = 'rapier-notes:notes', RECORDING_SCOPE = 'rapier-notes-recording:no
 const FILE_BYTES = 16 * 1024 * 1024, SOURCE_BYTES = 2 * 1024 * 1024, PAGE_BYTES = 1024 * 1024, FILES = 4096;
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const abortError = () => Object.assign(new Error(''), {name: 'AbortError', code: 'cancelled'});
-const strongEtag = value => {
+const strongEtag = answered => {
+	const value = answered?.replace(/^W\//, '');
 	if (typeof value !== 'string' || !/^"[\x21\x23-\x7e]+"$/.test(value)) throw fail('protocol', 'A saved file could not be read; nothing was lost.');
 	return value;
 };

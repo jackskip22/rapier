@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as fs from 'node:fs/promises';
 import {constants} from 'node:fs';
+import net from 'node:net';
+import {tmpdir} from 'node:os';
 import {join, dirname, basename, resolve, relative, sep} from 'node:path';
 import {createHash, randomBytes} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -62,6 +64,20 @@ async function atomicFile(path, bytes, {mode=0o600, create=false, beforePublish}
     else await fs.rename(temp,path);
     await syncDirectory(dirname(path));
   } finally { await handle?.close(); await fs.unlink(temp).catch(error=>{if(!absent(error))throw error;}); }
+}
+async function socketPath(directory,name,use) {
+  const path=join(directory,name);if(Buffer.byteLength(path)<100)return use(path);
+  const short=await fs.mkdtemp(join(tmpdir(),'rapier-'));
+  try {await fs.symlink(directory,join(short,'d'));return await use(join(short,'d',name));}
+  finally {await fs.rm(short,{recursive:true,force:true});}
+}
+export async function ownerLives(directory,lock) {
+  const answer=lock.socket ? await socketPath(directory,'lock-'+lock.token+'.sock',path=>new Promise(done=>{
+    const socket=net.connect(path,()=>{socket.destroy();done('open');});socket.on('error',error=>done(error.code));
+  })).catch(()=>null) : null;
+  if(answer==='open')return true;
+  if(answer==='ECONNREFUSED')return false;
+  try {process.kill(lock.pid,0);return true;} catch(error) {return error.code!=='ESRCH';}
 }
 const RECOVERING=new AsyncLocalStorage();
 export function stateText(record) {return workspaceState(record)?.text ?? null;}
@@ -302,22 +318,25 @@ export class FileStore extends WorkspaceStore {
     } catch(error) {await this.close();throw error;}
   }
   async acquireLock() {
-    const path=join(this.private,'lock.json');
+    const path=join(this.private,'lock.json'),token=randomBytes(24).toString('hex');
+    const held=net.createServer(socket=>socket.on('error',()=>{}).destroy()).unref();
+    const socket=await socketPath(this.private,'lock-'+token+'.sock',at=>new Promise(done=>held.once('error',()=>done(false)).listen(at,()=>done(true)))).catch(()=>false);
+    const lock={pid:process.pid,token,socket};
+    this.release=()=>{held.close();return fs.rm(join(this.private,'lock-'+token+'.sock'),{force:true});};
     for(let attempt=0;attempt<2;attempt++) {
       try {
         const handle=await fs.open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|NOFOLLOW,0o600);
-        const lock={pid:process.pid,token:randomBytes(24).toString('hex')};
         try {await handle.writeFile(JSON.stringify(lock));await handle.sync();} finally {await handle.close();}
         await syncDirectory(this.private);this.lock=lock;return;
       } catch(error) {
         if(error.code!=='EEXIST')throw error;
-        const old=await this.readPrivate('lock.json');
+        const changed=()=>refusal('ROOT_LOCKED','The root lock changed while it was checked.',503);
+        const read=()=>this.readPrivate('lock.json').catch(error=>{throw ['DOCUMENT_NOT_FOUND','FILE_CHANGED'].includes(error.code) || error instanceof SyntaxError ? changed() : error;});
+        const old=await read(),left=join(this.private,'lock-'+old?.token+'.sock'),marked=await fs.lstat(left).then(()=>true,()=>false);
         if(!Number.isSafeInteger(old?.pid) || old.pid<1)throw refusal('ROOT_LOCKED','The root lock is invalid. An administrator must verify no service is running before removing it.',503);
-        let dead=false;
-        try {process.kill(old.pid,0);} catch(e) {if(e.code==='ESRCH')dead=true;}
-        if(!dead)throw refusal('ROOT_LOCKED','Another service already owns this document folder.',503);
-        const current=await this.readPrivate('lock.json');
-        if(current?.token!==old.token)throw refusal('ROOT_LOCKED','The root lock changed while it was checked.',503);
+        if(await ownerLives(this.private,old))throw refusal('ROOT_LOCKED','Another service already owns this document folder.',503);
+        if(marked)await fs.unlink(left).catch(error=>{throw absent(error) ? changed() : error;});
+        if((await read())?.token!==old.token)throw changed();
         await fs.unlink(path);await syncDirectory(this.private);
       }
     }
@@ -495,5 +514,6 @@ export class FileStore extends WorkspaceStore {
       if(current?.token===this.lock.token) {await fs.unlink(this.privatePath('lock.json'));await syncDirectory(this.private);}
       this.lock=null;
     }
+    await this.release?.();
   }
 }

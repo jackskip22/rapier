@@ -140,7 +140,7 @@ export function createPlainKeySession({folder, fetch: fetchFn, device = null, do
 			transport.connectionId !== previous?.connectionId || transport.destination !== destination)) { transport.store.pause(); transport = null; }
 		if (!transport) {
 			const metadata = createProviderMetadata({folder, provider, admit: saved => transport?.store === store && (transport.connectionId ? saved?.connectionId === transport.connectionId : !saved)});
-			const guardedFetch = async (input, init) => { active(ticket); const response = await fetchFn(input, init); active(ticket); return response; };
+			const guardedFetch = async (input, init) => { active(ticket); const response = await fetchFn(input, init, settings.endpoint.replace(/^(?!https:\/\/)/i, 'https://')); active(ticket); return response; };
 			const store = plainStore(provider, {place: where, settings: {...settings, place: previous?.binding?.storePlace, disk: metadata.disk}, fetch: guardedFetch, authorizeEndpoint});
 			transport = {store, epoch: ticket, provider, place: where, settings, connectionId: previous?.connectionId, destination};
 			const identity = await store.destinationIdentity({create: connect && !previous}); active(ticket);
@@ -228,7 +228,7 @@ export function createPlainKeySession({folder, fetch: fetchFn, device = null, do
 			const settings = plainKeySettings(plain.provider, typed);
 			const where = plainPlace(plain.provider, plain.place), nextDestination = await destinationOf(plain.provider, settings); active(ticket);
 			const metadata = createProviderMetadata({folder, provider: plain.provider, admit: saved => saved?.connectionId === plain.connectionId});
-			const guardedFetch = async (input, init) => { active(ticket); const response = await fetchFn(input, init); active(ticket); return response; };
+			const guardedFetch = async (input, init) => { active(ticket); const response = await fetchFn(input, init, settings.endpoint.replace(/^(?!https:\/\/)/i, 'https://')); active(ticket); return response; };
 			const probeStore = plainStore(plain.provider, {place: where, settings: {...settings, disk: metadata.disk}, fetch: guardedFetch, authorizeEndpoint});
 			let markerIdentity;
 			try {

@@ -76,6 +76,7 @@ function _rapierTodoScheduleScan() {
 function _rapierTodoStrip(wrapper) {
 	if (!wrapper) return;
 	for (const row of wrapper.querySelectorAll(':scope > .rapier-todo-add-row')) row.remove();
+	_rapierTodoDropEditingChips(wrapper);
 	const read = wrapper.querySelector(':scope > .block-read');
 	if (!read) return;
 	const head = read.querySelector(':scope > .rapier-todo-head'); if (head) head.remove();
@@ -155,7 +156,7 @@ function _rapierTodoScanBody() {
 	const seen = new Set();
 	_rapierTodo.decorated = true;
 	for (const wrapper of host.querySelectorAll(':scope > .block-wrapper')) {
-		if (wrapper.classList.contains('block-wrapper--editing')) { _rapierTodoDecorateEditing(wrapper); continue; }
+		if (wrapper.classList.contains('block-wrapper--editing')) { _rapierTodoDecorateEditing(wrapper); ordinal++; if (wrapper._rapierTodoKey) seen.add(wrapper._rapierTodoKey); continue; }
 		const read = wrapper.querySelector(':scope > .block-read');
 		const list = read && read.querySelector(':scope > ul, :scope > ol');
 		if (!read || !list || !list.querySelector(':scope > li')) { _rapierTodoStrip(wrapper); continue; }
@@ -163,6 +164,8 @@ function _rapierTodoScanBody() {
 		const lineIndex = _rapierTodoBlockLine(text, wrapper);
 		const range = lineIndex == null ? null : T.listAt(text, lineIndex);
 		const key = file + ' ' + (ordinal++);
+		_rapierTodoDropEditingChips(wrapper);
+		wrapper._rapierTodoKey = key;
 		if (boxed && range && range.boxed === true) { seen.add(key); _rapierTodoDecorateBoxed(file, key, read, list, range); continue; }
 		if (!boxed && range && range.boxed === false && _rapierTodo.hidden.get(file) && _rapierTodo.hidden.get(file).has(key)) {
 			seen.add(key); _rapierTodoDecoratePlain(key, read, list); continue;
@@ -195,6 +198,71 @@ function _rapierTodoDecorateEditing(wrapper) {
 		if (li.textContent.trim()) { _rapierTodoUnwrapLabel(li); _rapierTodoDropTrailingBreaks(li); }
 		else _rapierTodoEmptyRowKeepsOneLabel(li, box);
 	}
+	_rapierTodoEditingTicked(wrapper, edit);
+}
+function _rapierTodoEditingTicked(wrapper, edit) {
+	const file = _rapierNotesCurrentFile(), list = edit.querySelector(':scope > ul.rapier-todo-list, :scope > ol.rapier-todo-list');
+	const chips = [];
+	if (file && list) {
+		const all = [...list.querySelectorAll('li.rapier-todo-item')], key = wrapper._rapierTodoKey || file + ' edit';
+		for (const li of all) {
+			const box = li.querySelector(':scope > input[type="checkbox"], :scope > .task-list-item-checkbox');
+			li.classList.toggle('rapier-todo-done', !!box?.checked);
+			li.classList.remove('rapier-todo-chip-before');
+		}
+		for (const group of [list, ...list.querySelectorAll('ul, ol')]) {
+			group.classList.toggle('rapier-todo-list', true);
+			const rows = _rapierTodoRows(group);
+			for (const li of rows) li.classList.toggle('rapier-todo-branch-open', !!li.querySelector('li.rapier-todo-item:not(.rapier-todo-done)'));
+			const done = rows.filter(li => li.classList.contains('rapier-todo-done') && !li.classList.contains('rapier-todo-branch-open'));
+			const groupKey = group === list ? key : key + ':' + all.indexOf(rows[0]);
+			const closed = done.length > 0 && _rapierTodoIsCollapsed(file, groupKey);
+			group.classList.toggle('rapier-todo-list--closed', closed);
+			group.classList.toggle('rapier-todo-chip-after', closed);
+			if (!done.length) continue;
+			if (!closed) done[0].classList.add('rapier-todo-chip-before');
+			chips.push({group, first: closed ? null : done[0], count: done.length, closed, key: groupKey});
+		}
+	}
+	const places = [...wrapper.querySelectorAll(':scope > .rapier-todo-chip')];
+	for (const extra of places.splice(chips.length)) extra.remove();
+	chips.forEach((chip, i) => {
+		let button = places[i];
+		if (!button) {
+			button = _rapierNotesEl('button', 'rapier-notes-chip rapier-todo-ticked rapier-todo-chip'); button.type = 'button';
+			button.appendChild(_rapierTodoChevronIcon()); button.appendChild(document.createElement('span'));
+			button.addEventListener('pointerdown', evt => evt.preventDefault());
+			button.addEventListener('click', evt => { evt.stopPropagation(); _rapierTodoToggleCollapsed(file, button._rapierTodoKey); _rapierTodoScan(); });
+			wrapper.appendChild(button);
+		}
+		button._rapierTodoKey = chip.key; button._rapierTodoAt = chip;
+		const words = 'Checked (' + chip.count + ')', label = button.querySelector('span');
+		if (label.textContent !== words) label.textContent = words;
+		button.setAttribute('aria-expanded', String(!chip.closed));
+		button.classList.toggle('rapier-todo-ticked--closed', chip.closed);
+	});
+	_rapierTodoPlaceChips(wrapper);
+	_rapierTodoFootAddRow(wrapper);
+	_rapierTodo.sizes ||= typeof ResizeObserver === 'function' ? new ResizeObserver(entries => { for (const entry of entries) _rapierTodoPlaceChips(entry.target.closest('.block-wrapper')); }) : null;
+	if (list && chips.length) _rapierTodo.sizes?.observe(list);
+}
+function _rapierTodoPlaceChips(wrapper) {
+	if (!wrapper) return;
+	const chips = [...wrapper.querySelectorAll(':scope > .rapier-todo-chip')];
+	if (!chips.length) return;
+	wrapper.style.setProperty('--rapier-todo-chip', chips[0].offsetHeight + 'px');
+	for (const button of chips) {
+		const {group, first} = button._rapierTodoAt;
+		if (!group.isConnected) continue;
+		const base = wrapper.getBoundingClientRect(), own = group.getBoundingClientRect();
+		const top = first ? first.getBoundingClientRect().top - base.top - button.offsetHeight : own.bottom - base.top - button.offsetHeight;
+		button.style.top = top + 'px'; button.style.left = own.left - base.left + 'px'; button.style.width = own.width + 'px';
+	}
+}
+function _rapierTodoDropEditingChips(wrapper) {
+	for (const chip of wrapper.querySelectorAll(':scope > .rapier-todo-chip')) chip.remove();
+	wrapper.style.removeProperty('--rapier-todo-chip');
+	for (const node of wrapper.querySelectorAll('.rapier-todo-chip-before, .rapier-todo-chip-after')) node.classList.remove('rapier-todo-chip-before', 'rapier-todo-chip-after');
 }
 function _rapierTodoDropTrailingBreaks(li) {
 	let node = li.lastChild;
@@ -746,6 +814,7 @@ function _rapierTodoInit() {
 		host.addEventListener('beforeinput', _rapierTodoDeleteAcrossRows, true);
 		host.addEventListener('keydown', _rapierTodoIndentKey, true);
 		host.addEventListener('compositionend', _rapierTodoScheduleScan);
+		host.addEventListener('change', _rapierTodoScheduleScan);
 		window.addEventListener('keydown', _rapierTodoHandleKey, true);
 		window.addEventListener('keydown', _rapierTodoCancelGesture, true);
 		window.addEventListener('pointerdown', _rapierTodoCancelGesture, true);

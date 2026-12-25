@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {mergeText} from '../kit/ledger/text-merge.mjs';
+import {isSigned} from './model.mjs';
 
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -37,6 +38,14 @@ export async function reconcileCreated({store, state, change, guard, at, readBlo
 		const noteErr = facts.note?.error || origFacts.note?.error || ourFacts.note?.error;
 		if (noteErr) {
 			await change(async next => { await guard(); current(next); next.holds[name] = noteErr; next.last = 'waiting'; });
+			continue;
+		}
+		if ([original, ours, bytes].some(value => isSigned(td.decode(value)))) {
+			await change(async next => {
+				await guard(); current(next);
+				next.outcomes[operation.id] = {name, operation, receipt: {id: operation.id, reason: 'superseded'}, disposition: 'kept', acknowledged: true};
+				delete next.pending[name]; next.base[name] = {hash: operation.hash, rev: 'made', size: original.length}; next.last = 'waiting';
+			});
 			continue;
 		}
 		let merged;

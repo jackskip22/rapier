@@ -175,7 +175,16 @@ export function normalizeSignatureFence(block, prior = null) {
 	const attrDate = typeof attrs.signed === 'string' && DATE_RE.test(attrs.signed) ? attrs.signed : '';
 	const date = explicitClear ? '' : (typeof body.date === 'string' && DATE_RE.test(body.date) ? body.date : attrDate || (keepPriorSigned ? prior.date : ''));
 	const signed = explicitClear ? false : Boolean(body.signed === true || attrDate || strokes.length || paths.length || keepPriorSigned);
-	return normalizeSignatureBox({id, label, width, height, signed, date, strokes, paths});
+	const signer = explicitClear ? '' : typeof body.signer === 'string' ? body.signer : keepPriorSigned ? prior.signer : '';
+	return normalizeSignatureBox({id, label, width, height, signed, date, signer, strokes, paths});
+}
+
+export function claimsSignature(block) {
+	const attrs = block?.attrs || {};
+	let body = {};
+	try { body = JSON.parse(block.body) || {}; } catch (_) {}
+	return [body.signed, attrs.signed].some(value => value !== undefined && value !== null && value !== false && value !== '' && value !== 'false') ||
+		[body.date, body.signer, body.strokes, body.paths, attrs.date, attrs.signer].some(value => value?.length > 0);
 }
 
 export function normalizeSignatureLayout(layout) {
@@ -363,6 +372,7 @@ export async function updateMarkdownSignatureBox(source, id, patch = {}) {
 		...(patch.paths !== undefined ? {paths: patch.paths} : {}),
 		...(patch.signed !== undefined ? {signed: patch.signed} : {}),
 		...(patch.date !== undefined ? {date: patch.date} : {}),
+		...(patch.signer !== undefined ? {signer: patch.signer} : patch.strokes !== undefined && JSON.stringify(normalizeSignatureStrokes(patch.strokes)) !== JSON.stringify(target.box.strokes) ? {signer: ''} : {}),
 	});
 	const nextLayout = patch.layout !== undefined ? normalizeSignatureLayout(patch.layout) : target.layout;
 	const svg = buildSignatureSVG(nextBox);
@@ -391,6 +401,23 @@ export function removeMarkdownSignatureBox(source, id) {
 	if (from > 0 && text[from - 1] === '\n' && to < text.length && text[to] === '\n') to++;
 	const next = text.slice(0, from) + text.slice(to);
 	return {source: dropUnusedDefinition(next, target.assetLabel), removed: target};
+}
+
+export function putSignatureBoxBack(source, id, prior) {
+	const target = findMarkdownSignatureBoxes(source).find(row => row.id === id), before = findMarkdownSignatureBoxes(prior).find(row => row.id === id);
+	if (!target) return source;
+	if (!before) return removeMarkdownSignatureBox(source, id).source;
+	const end = before.kind === 'fence' && /\n$/.test(prior.slice(before.start, before.end)) && source[target.end] === '\n' ? target.end + 1 : target.end;
+	const text = dropUnusedDefinition(source.slice(0, target.start) + prior.slice(before.start, before.end) + source.slice(end), target.assetLabel);
+	const kept = before.assetLabel && !documentAssets(text).assets.has(normalizeLabel(before.assetLabel)) && documentAssets(prior).blocks.find(row => row.id === normalizeLabel(before.assetLabel));
+	return kept ? text.trimEnd() + '\n\n' + prior.slice(kept.start, kept.end).trim() + '\n' : text;
+}
+
+export function wordsBesideSignatures(source) {
+	let text = String(source || '');
+	const found = findMarkdownSignatureBoxes(text);
+	for (const {id, start, end, box} of found.toReversed()) text = text.slice(0, start) + '\n\n[' + id + ' ' + box.label + ']\n\n' + text.slice(end);
+	return found.reduce((words, row) => dropUnusedDefinition(words, row.assetLabel), text);
 }
 
 export function formatSignatureFence(box, layout = '') {

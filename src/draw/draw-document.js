@@ -644,7 +644,8 @@ function _rapierDrawLineTarget() {
 	const atStart = split ? !split.before : !String(block.raw || '').trim();
 	return edge(atStart ? span.start : span.end);
 }
-function _rapierDrawInANote() { return typeof _rapierNotesDrawFor === 'function' ? _rapierNotesDrawFor(false) : null; }
+function _rapierDrawInANote() {
+	if (typeof _rapierNotes === 'undefined' && !_rapierNotesPart) return null; return typeof _rapierNotesDrawFor === 'function' ? _rapierNotesDrawFor(false) : null; }
 async function _rapierDrawOnPicture() {
 	const blockId = _rapierImageRuntime.blockId, imageIndex = _rapierImageRuntime.imageIndex;
 	const record = globalThis.RapierDocumentPort.imageRecord(blockId, imageIndex);
@@ -704,7 +705,9 @@ function _rapierDrawDocumentToastHome() {
 }
 function _rapierDrawDocumentAgentNoteHome(surface) { if (typeof _rapierAgentNoteHome === 'function') _rapierAgentNoteHome(surface); }
 async function _rapierDrawDocumentOpenNotes() {
-	return await _rapierPartReady('notes') && (await _rapierNotesPart.open(false, {unseen: true}), _rapierNotesPart.state.open);
+	if (globalThis._rapierNeedEditorRest) await globalThis._rapierNeedEditorRest();
+	await RapierParts.need('notes');
+	return !!_rapierNotesPart && (await _rapierNotesPart.open(false, {unseen: true}), _rapierNotesPart.state.open);
 }
 globalThis.RapierDrawDocument = Object.freeze({
 	toastHome: _rapierDrawDocumentToastHome, agentNoteHome: _rapierDrawDocumentAgentNoteHome, openNotes: _rapierDrawDocumentOpenNotes,

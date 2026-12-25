@@ -7,14 +7,14 @@ import {homedir} from 'node:os';
 import {createServer} from './index.mjs';
 import {bridgeStdio, runningDoor, recordDoor} from './stdio.mjs';
 
-const HELP=`rapier-server serve <folder> --chromium <absolute executable> --chromium-version <four-part version>
+const HELP=`node dist/server/cli.mjs serve <folder> --chromium <absolute executable> --chromium-version <four-part version>
 
-rapier-server mcp [folder] [browser options]
+node dist/server/cli.mjs mcp [folder] [browser options]
   The local Door: an MCP server over stdio for Cursor, Claude Code and other local hosts.
   Documents live in the folder (default ~/Rapier); nothing is sent to a hosted service. Without
   --chromium, page, txt, docx and pdf exports answer unavailable; markdown and html work.
 
-rapier-server serve --bucket <name> --endpoint <https origin> [browser options]
+node dist/server/cli.mjs serve --bucket <name> --endpoint <https origin> [browser options]
 
 Options:
   --bucket <name>        S3-compatible bucket instead of a document folder
@@ -38,7 +38,7 @@ Keys and endpoint credentials are never printed at startup.
 export async function main(argv=process.argv.slice(2),{log=console.log}={}) {
   if(!argv.length || argv.includes('--help')) {log(HELP);return null;}
   if(argv[0]==='mcp')return localDoor(argv.slice(1));
-  if(argv[0]!=='serve')throw new TypeError('Use rapier-server serve with a folder or bucket, or rapier-server mcp; see --help.');
+  if(argv[0]!=='serve')throw new TypeError('Use serve with a folder or bucket, or mcp; see --help.');
   const options={chromium:process.env.RAPIER_SERVER_CHROMIUM,chromiumVersion:process.env.RAPIER_SERVER_CHROMIUM_VERSION};
   let at=1;
   if(argv[at] && !argv[at].startsWith('--'))options.root=resolve(argv[at++]);

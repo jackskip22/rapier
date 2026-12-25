@@ -398,6 +398,16 @@ export function createTypography() {
 
   function floatMeasures(paragraph, style, box, width) {
     const view = paragraph.ownerDocument.defaultView;
+    const pictures = paragraph.ownerDocument.getElementsByClassName('rapier-wrap-picture');
+    if (pictures.length) {
+      const lines = [...paragraph.getClientRects()];
+      for (const picture of pictures) {
+        const computed = view.getComputedStyle(picture);
+        if (computed.cssFloat === 'none' || paragraph.contains(picture)) continue;
+        const bounds = picture.getBoundingClientRect(), bottom = bounds.bottom + (parseFloat(computed.marginBottom) || 0);
+        if (lines.some(line => line.left < bounds.right && line.right > bounds.left && line.top < bottom && line.bottom > bounds.top)) return {refuse: true};
+      }
+    }
     const floats = [...paragraph.children].filter(element => element.matches(flowFloat) && view.getComputedStyle(element).cssFloat !== 'none');
     if (!floats.length) return null;
     const lineHeight = parseFloat(style.lineHeight);

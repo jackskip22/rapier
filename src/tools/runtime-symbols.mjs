@@ -65,6 +65,20 @@ export function sliceSymbols(code, map, from, text, lead) {
   return {sha256: hash(text), names: map.names, offsets};
 }
 
+export function joinSymbols(pieces) {
+  const offsets = [], names = pieces.find(([, map]) => map).at(1).names;
+  let from = 0, last = 0;
+  for (const [text, map] of pieces) {
+    if (map) assert(map.names === names && map.sha256 === hash(text), 'a joined text needs its own map');
+    for (let i = 0, start = 0; i < (map?.offsets.length || 0); i += 3) {
+      start += map.offsets[i];
+      offsets.push(from + start - last, map.offsets[i + 1], map.offsets[i + 2]); last = from + start;
+    }
+    from += text.length;
+  }
+  return {sha256: hash(pieces.map(([text]) => text).join('')), names, offsets};
+}
+
 export function filledSymbols(map, before, after) {
   if (before === after) return map;
   assert.equal(hash(before), map.sha256, 'symbol metadata belongs to different compiled bytes');

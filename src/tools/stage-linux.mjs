@@ -6,19 +6,22 @@ import {chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFil
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {gzipSync} from 'node:zlib';
 import {VERSION} from '../version.mjs';
-import {PAGE_FONTS} from './page-fonts.mjs';
 import {pluginPackFiles, stagePluginPack} from './stage-plugin-pack.mjs';
-import {PART_DIRECTORY, PART_IDS} from './parts.mjs';
+import {PART_DIRECTORY} from './parts.mjs';
+import {appSet} from './app-sets.mjs';
 import {checkBuildInputs} from './build-reuse.mjs';
+import {namedWords} from './words-meta.mjs';
+import {stripJs} from './strip-comments.mjs';
 import {digestRecords, treeRecords} from './release-digest.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const appDir = join(root, 'linux/app');
 const ccBin = () => process.env.CC || 'cc';
-const CC_FLAGS = ['-pipe', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong', '-D_FORTIFY_SOURCE=3'];
+const CC_FLAGS = ['-pipe', '-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong', '-D_FORTIFY_SOURCE=3', '-D_GNU_SOURCE',
+  '-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_72', '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_72'];
+const pkgConfig = flag => execFileSync('pkg-config', [flag, 'gio-unix-2.0'], {encoding: 'utf8'}).trim().split(/\s+/);
 const record = file => [file.name, file.bytes.length, sha256(file.bytes)];
 const buildId = payload => {
   try { return execFileSync('git', ['-C', root, 'rev-parse', '--short=10', 'HEAD'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim(); }
@@ -36,7 +39,7 @@ async function pageFiles() {
     throw new Error('refused: the page differs from its full build receipt');
   const files = [{name: 'rapier.html', bytes: page}];
   const folder = join(root, PART_DIRECTORY);
-  for (const id of PART_IDS) {
+  for (const id of appSet('linux').parts) {
     const names = (await readdir(folder)).filter(name => new RegExp('^rapier-' + id + '-[0-9a-f]{16}\\.txt$').test(name));
     const part = built.parts?.find(part => part.id === id || part.file === names[0]);
     const bytes = names.length === 1 ? await readFile(join(folder, names[0])) : null;
@@ -44,18 +47,23 @@ async function pageFiles() {
       throw new Error('refused: the ' + id + ' part does not belong to the built page');
     files.push({name: PART_DIRECTORY + '/' + names[0], bytes});
   }
+  for (const {file, integrity} of namedWords(page.toString())) {
+    const bytes = await readFile(join(root, file));
+    if ('sha384-' + createHash('sha384').update(bytes).digest('base64') !== integrity) throw new Error('refused: ' + file + ' does not belong to the built page');
+    files.push({name: file, bytes});
+  }
   return {files, certificate: built.reuse.digest};
 }
 
 async function resourceFiles() {
   const cache = join(root, 'dist/plugin-pack');
   await stagePluginPack(cache);
-  return Promise.all([...(await pluginPackFiles()).map(file => ['plugins/' + file.id, join(cache, file.id)]), ...PAGE_FONTS.map(path => [path, join(root, path)])]
+  return Promise.all([...(await pluginPackFiles()).map(file => ['plugins/' + file.id, join(cache, file.id)]), ...appSet('linux').fonts.map(path => [path, join(root, path)])]
     .map(async ([name, path]) => ({name, bytes: await readFile(path)})));
 }
 
 async function nativeSources() {
-  const records = (await treeRecords(join(root, 'linux/app'), {exclude: ['build', 'target', 'tests', 'examples']}))
+  const records = (await treeRecords(join(root, 'linux/app'), {exclude: ['tests']}))
     .map(([path, ...rest]) => ['linux/app/' + path, ...rest]);
   for (const path of ['tools/stage-linux.mjs', 'linux/rapier', 'linux/rapier.desktop', 'linux/rapier-mime.xml']) {
     const bytes = await readFile(join(root, path));
@@ -68,7 +76,7 @@ async function licenses() {
   const notices = [
     'Rapier for Linux\n\n' + await readFile(join(root, 'LICENSE'), 'utf8'),
     'libheif 1.23.7 (LGPL-3.0-or-later)\n' + await readFile(join(root, 'images/vendor/libheif/NOTICES.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/LGPL-3.0.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/GPL-3.0.txt'), 'utf8'),
-    ...await Promise.all([['The fonts Rapier offers by name', 'fonts/house/SOURCE.md'], ['M PLUS U', 'fonts/house/OFL-mplus-u.txt'],
+    ...await Promise.all([['The fonts Rapier offers by name', 'fonts/house/SOURCE.md'], ['M PLUS U', 'fonts/house/OFL-mplus-u.txt'], ['Gothic Web', 'fonts/house/OFL-gothic-web.txt'],
       ['Noto Sans JP and Noto Sans KR', 'fonts/letters/OFL-noto.txt'], ['Carlito', 'shell/fonts/carlito/LICENSE']]
       .map(async ([name, path]) => name + '\n\n' + await readFile(join(root, path), 'utf8')))
   ];
@@ -138,42 +146,20 @@ export async function stageLinuxSingle(file) {
     for (const [name, path] of [['rapier.desktop', 'linux/rapier.desktop'], ['rapier-mime.xml', 'linux/rapier-mime.xml'], ['rapier.png', 'icon-512.png']])
       files.push({name, bytes: await readFile(join(root, path))});
     files.sort((a, b) => a.name.localeCompare(b.name));
-    const inventory = Buffer.from(JSON.stringify(files.map(record)) + '\n');
-    files.push({name: 'CONTENTS.json', bytes: inventory});
+    const inventory = Buffer.from(JSON.stringify(files.map(record)) + '\n'), build = buildId(inventory);
     for (const entry of files) {
       await mkdir(dirname(join(app, entry.name)), {recursive: true});
-      await writeFile(join(app, entry.name), entry.bytes, {mode: 0o644});
+      await writeFile(join(app, entry.name), entry.bytes);
     }
-    const names = join(dir, 'names');
-    await writeFile(names, files.map(f => f.name).sort().join('\n') + '\n');
-    const tar = execFileSync('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--mode=0644', '--format=gnu', '-C', app, '-cf', '-', '-T', names], {maxBuffer: 512 * 1024 * 1024});
-    await rm(app, {recursive: true, force: true});
-    const payload = gzipSync(tar, {level: 9}), tarball = join(dir, 'payload.tar.gz'), contentsFile = join(dir, 'CONTENTS.json');
-    const payloadSha = sha256(payload), build = buildId(payload);
-    await writeFile(tarball, payload);
-    await writeFile(contentsFile, inventory);
+    await writeFile(join(dir, 'page.js'), stripJs(await readFile(join(appDir, 'src/page.js'), 'utf8'), {module: false}));
+    const listed = names => names.map(name => '<file compressed="true">' + name + '</file>').join('');
+    const resource = join(dir, 'app.gresource'), candidate = join(dir, 'rapier-linux'), cc = ccBin();
+    await writeFile(resource + '.xml', '<gresources><gresource prefix="/app">' + listed(files.map(file => file.name)) +
+      '</gresource><gresource prefix="/host">' + listed(['page.js']) + '</gresource></gresources>');
+    execFileSync('glib-compile-resources', ['--sourcedir=' + app, '--sourcedir=' + dir, '--target=' + resource, resource + '.xml'], {stdio: 'inherit'});
     const cSources = (await readdir(join(appDir, 'src'))).filter(name => name.endsWith('.c')).sort().map(name => join('src', name));
-    const payloadObj = join(dir, 'payload.o');
-    const candidate = join(dir, 'rapier-linux');
-    const cc = ccBin();
-    const defines = [
-      '-DRAPIER_PAYLOAD=' + JSON.stringify(tarball),
-      '-DRAPIER_CONTENTS=' + JSON.stringify(contentsFile),
-      '-DRAPIER_VERSION=' + JSON.stringify(VERSION),
-      '-DRAPIER_BUILD=' + JSON.stringify(build),
-    ];
-    execFileSync(cc, [...CC_FLAGS, ...defines, '-c', 'src/payload.c', '-o', payloadObj], {cwd: appDir, stdio: 'inherit'});
-    await rm(tarball, {force: true});
-    await rm(contentsFile, {force: true});
-    execFileSync(cc, [
-      ...CC_FLAGS,
-      ...defines,
-      ...cSources.filter(src => src !== 'src/payload.c'),
-      payloadObj,
-      '-o', candidate,
-      '-lz', '-ldl', '-lpthread', '-lm',
-    ], {cwd: appDir, stdio: 'inherit'});
-    await rm(payloadObj, {force: true});
+    const defines = Object.entries({RAPIER_APP: resource, RAPIER_VERSION: VERSION, RAPIER_BUILD: build}).map(([name, value]) => '-D' + name + '=' + JSON.stringify(value));
+    execFileSync(cc, [...CC_FLAGS, ...defines, ...pkgConfig('--cflags'), ...cSources, '-o', candidate, ...pkgConfig('--libs')], {cwd: appDir, stdio: 'inherit'});
     const bytes = await readFile(candidate);
     const runtime = elfInfo(bytes);
     const versions = execFileSync('readelf', ['--version-info', candidate], {encoding: 'utf8'});
@@ -182,10 +168,11 @@ export async function stageLinuxSingle(file) {
       for (let i = 0; i < Math.max(x.length, y.length, 0); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
       return 0;
     }).at(-1);
+    if (Number(glibc.split('.')[1]) > 35) throw new Error('refused: rapier-linux needs glibc ' + glibc + '; Ubuntu 22.04 has 2.35');
     const built = {schema: 'rapier-linux/1', version: VERSION, file: basename(file), bytes: bytes.length, sha256: sha256(bytes),
-      payload: payloadSha, pageCertificate: page.certificate, page: page.files.map(record), resources: resources.map(record),
+      pageCertificate: page.certificate, page: page.files.map(record), resources: resources.map(record),
       sourceDigest: digestRecords(sources), sources, runtime: {...runtime, glibc, kernel: '5.6 or newer (openat2)',
-        browser: 'installed Chromium-compatible browser', portal: 'session D-Bus and xdg-desktop-portal with a desktop backend for file choosers'},
+        glib: '2.72', browser: 'installed Chromium-compatible browser', portal: 'session D-Bus and xdg-desktop-portal with a desktop backend for file choosers'},
       toolchain: {cc: execFileSync(cc, ['--version'], {encoding: 'utf8'}).split('\n')[0].trim(), node: process.version}};
     if (digestRecords(await nativeSources()) !== built.sourceDigest || (await pageFiles()).certificate !== page.certificate)
       throw new Error('refused: inputs changed during the Linux build');

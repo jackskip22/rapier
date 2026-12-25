@@ -239,12 +239,12 @@ body{margin:0;min-height:100dvh;background:#000;color:#fafafa;font:400 16px/1.5 
 #rapier-bench *{box-sizing:border-box;border-radius:0}
 #rapier-bench h1{margin:0 0 8px;font-size:28px;font-weight:500;line-height:1.2}
 #rapier-bench p{margin:12px 0;color:var(--bench-muted)}
-#rapier-bench .bench-mark{margin:0 0 24px;font:500 12px/1.4 'Geist Mono',monospace;letter-spacing:.035em;text-transform:uppercase}
+#rapier-bench .bench-mark{margin:0 0 24px;font:500 12px/1.4 'Gothic Web Mono',monospace;letter-spacing:.035em;text-transform:uppercase}
 #rapier-bench label{display:block;margin:24px 0 8px}
 #rapier-bench select,#rapier-bench input{display:block;width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--bench-line);background:transparent;color:inherit;font:inherit}
 #rapier-bench option{background:Canvas;color:CanvasText}
 #rapier-bench .bench-actions{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0}
-#rapier-bench button{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-width:64px;min-height:44px;padding:0 16px;border:0;background:transparent;color:inherit;font:500 14px 'Geist Mono',monospace;letter-spacing:.035em;text-transform:uppercase;cursor:pointer;touch-action:manipulation}
+#rapier-bench button{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-width:64px;min-height:44px;padding:0 16px;border:0;background:transparent;color:inherit;font:500 14px 'Gothic Web Mono',monospace;letter-spacing:.035em;text-transform:uppercase;cursor:pointer;touch-action:manipulation}
 #rapier-bench button:first-child{background:#12a594;color:#000}
 #rapier-bench button:disabled{opacity:.5;cursor:default}
 #rapier-bench button:focus-visible,#rapier-bench button:active{outline:2px solid currentColor;outline-offset:2px}
@@ -254,7 +254,7 @@ body{margin:0;min-height:100dvh;background:#000;color:#fafafa;font:400 16px/1.5 
 #rapier-bench .bench-status{color:inherit;min-height:3em;overflow-wrap:anywhere}
 #rapier-bench .bench-notice{font-size:14px}
 #rapier-bench .bench-results{border-top:1px solid var(--bench-line);margin-top:28px;padding-top:12px}
-#rapier-bench textarea{display:block;width:100%;min-height:260px;padding:12px;border:1px solid var(--bench-line);background:transparent;color:inherit;font:12px/1.5 'Geist Mono',monospace;resize:vertical;white-space:pre;overflow:auto}
+#rapier-bench textarea{display:block;width:100%;min-height:260px;padding:12px;border:1px solid var(--bench-line);background:transparent;color:inherit;font:12px/1.5 'Gothic Web Mono',monospace;resize:vertical;white-space:pre;overflow:auto}
 #rapier-bench [hidden]{display:none!important}
 #rapier-bench[data-running="true"]>.bench-panel{position:fixed;inset:0 0 auto;z-index:2;padding:8px max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));background:#000;color:#fafafa;border-bottom:1px solid var(--bench-line)}
 #rapier-bench[data-running="true"]>.bench-panel .bench-actions{position:absolute;right:12px;top:8px;margin:0}

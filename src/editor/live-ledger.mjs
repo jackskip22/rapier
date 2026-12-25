@@ -9,9 +9,9 @@ import {_rapierTransformSplices as transformSplices, _rapierReplayMetadata as re
   _rapierHistoryEffects as historyEffects, _rapierMetadataState as metadataState,
   _rapierMetadataDelta as metadataDelta} from '../kit/ledger/journal-records.mjs';
 
-export function initialLiveLedger({documentId, source, filename, docKind = 'markdown'}) {
+export function initialLiveLedger({documentId, source, filename, docKind = 'markdown', revision = 0}) {
   return exportLedger({documentAuthority: documentId, text: source, metadata: {filename, docKind},
-    records: [], revision: 0, root: textRoot(source), complete: true});
+    records: [], revision, root: textRoot(source), complete: revision === 0});
 }
 
 export function liveRows(source, splices) {
@@ -19,6 +19,18 @@ export function liveRows(source, splices) {
     removed: source.slice(row.at, row.at + row.remove), inserted: row.insert}));
   if (transformSplices(source, rows) !== applySplices(source, splices)) throw new Error('live_canonical_source_invalid');
   return rows;
+}
+
+export function earlierLiveLedger(own, shared, log) {
+  if (!own || shared.records.length || own.documentAuthority !== shared.documentAuthority) return null;
+  const live = new Set(log.map(row => row.actId)), first = own.records.findIndex(row => live.has(row.transaction.id));
+  const records = first < 0 ? own.records : own.records.slice(0, first);
+  if (!records.length) return null;
+  const text = records.reduce((text, row) => text === null ? null : transformSplices(text, row.splices), own.start.text);
+  const metadata = replayMetadata(own.start.metadata, records);
+  if (text !== readLedger(shared).text || canonicalJSON(metadata) !== canonicalJSON(shared.head.metadata)) return null;
+  return exportLedger({documentAuthority: own.documentAuthority, text, metadata, records,
+    revision: own.start.revision + records.length, root: records.at(-1).afterHash, complete: own.complete});
 }
 
 export function carriedLiveLedger(baseline, accepted, pending = [], expectedText) {

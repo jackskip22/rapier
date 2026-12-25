@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {editorSecretUsable, editorSecretHmacKey} from './editor-keys.mjs';
+import {mint, open, fingerprintOf} from './stamp.mjs';
 import {fromBase64url} from '../agent/door-identity.mjs';
 import {sourceHash} from './custody-wire.mjs';
 import {createKernel, createState} from '../agent/kernel.mjs';
@@ -12,14 +13,11 @@ const encoder = new TextEncoder();
 
 const body = (documentId, revision, hash, paged) => encoder.encode(documentId + '.' + revision + '.' + hash + (paged ? '.page' : ''));
 
-export async function copyStamp(secret, documentId, revision, hash, paged) {
-  if (!editorSecretUsable(secret) || !/^[a-f0-9]{64}$/.test(hash || '')) return null;
-  const key = await editorSecretHmacKey(secret, 'rapier-copy-stamp-v1:');
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, body(documentId, revision, hash, paged)));
-  return (paged ? 'rp1.' : 'rc1.') + documentId + '.' + revision + '.' + btoa(String.fromCharCode(...mac)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
+export const copyStamp = mint;
 
 export async function stampedCopy(secret, stamp, text) {
+  const said = typeof text === 'string' ? await open(secret, stamp) : null;
+  if (said) return said.fingerprint === fingerprintOf(sourceHash(text)) ? {documentId: said.documentId, revision: said.revision, paged: said.paged} : null;
   const found = typeof stamp === 'string' && typeof text === 'string' && editorSecretUsable(secret) ? STAMP.exec(stamp) : null;
   if (!found || !Number.isSafeInteger(Number(found[3]))) return null;
   const key = await editorSecretHmacKey(secret, 'rapier-copy-stamp-v1:');

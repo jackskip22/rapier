@@ -7,8 +7,8 @@ import {exportLedger, readLedger} from '../kit/ledger/format.mjs';
 import {canonicalJSON} from '../kit/ledger/data.mjs';
 import {authoredBasis, authoredPlacement} from '../kit/ledger/transport.mjs';
 import {canonicalLiveAct, placedLiveAct} from '../kernel/live-act.mjs';
-import {initialLiveLedger, carriedLiveLedger, appendLiveJournal, liveLedgerPrefix, liveLedgerPatch, liveRows} from './live-ledger.mjs';
-import {createPrivateInvitation, sealPrivate, openPrivateInitial, openPrivatePresence, openPrivateRecord, privateAuthor} from './live-private.mjs';
+import {initialLiveLedger, earlierLiveLedger, carriedLiveLedger, appendLiveJournal, liveLedgerPrefix, liveLedgerPatch, liveRows} from './live-ledger.mjs';
+import {createPrivateInvitation, sharedAct, ownersAct, sealPrivate, openPrivateInitial, openPrivatePresence, openPrivateRecord, privateAuthor} from './live-private.mjs';
 import {PRIVATE_LIVE_PROTOCOL, privateId, privatePeer, privateInteger, privateSecret} from '../kernel/live-private-wire.mjs';
 import {portSocket} from './port-socket.mjs';
 import {JsonDepthGuard} from '../kit/json-depth.mjs';
@@ -23,18 +23,20 @@ function movePresence(source, presence, changes, client) {
 }
 
 function freshPlainLog(message) {
-  if (!Array.isArray(message.log) || !Array.isArray(message.history) || message.log.length !== message.gen ||
+  const base = message.base ?? 0;
+  if (!Array.isArray(message.log) || !Array.isArray(message.history) || !Number.isSafeInteger(base) || base < 0 ||
+      message.log.length !== message.gen - base ||
       message.history.length !== message.log.length) throw new Error('live_history_unavailable');
   let source = message.source, metadata = {filename: message.filename, docKind: message.docKind};
   for (let index = message.history.length - 1; index >= 0; index--) {
     const act = message.history[index], entry = message.log[index];
-    if (!act || act.id !== entry.actId || act.revision !== index + 1 || act.baseRevision !== index || entry.gen !== index + 1)
+    if (!act || act.id !== entry.actId || act.revision !== base + index + 1 || act.baseRevision !== base + index || entry.gen !== base + index + 1)
       throw new Error('live_history_invalid');
     source = transformSplices(source, act.splices, true);
     metadata = transformMetadata(metadata, act.metadata, true);
     if (source === null || !metadata) throw new Error('live_history_invalid');
   }
-  const baseline = initialLiveLedger({documentId: message.documentId, source, ...metadata});
+  const baseline = initialLiveLedger({documentId: message.documentId, source, ...metadata, revision: base});
   const log = message.log.map((entry, index) => {
     const act = message.history[index], undo = inverseSplices(source, entry.splices);
     const next = applySplices(source, entry.splices);
@@ -149,9 +151,17 @@ function durableStore(indexedDB, name, slot) {
       const db = await open();
       return new Promise((resolve, reject) => {
         const tx = db.transaction('sessions', 'readwrite');
-        tx.objectStore('sessions').put(value, slot);
+        tx.objectStore('sessions').put({...value, keptAt: Date.now()}, slot);
         tx.oncomplete = () => resolve();
         tx.onerror = tx.onabort = () => reject(tx.error || new Error('live_store_failed'));
+      });
+    },
+    async beside(url) {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const request = db.transaction('sessions').objectStore('sessions').getAll();
+        request.onsuccess = () => resolve(request.result.find(row => row?.url === url && row.private && row.baselineLedger?.records.length)?.baselineLedger || null);
+        request.onerror = () => reject(request.error);
       });
     },
     async close() { if (opened) (await opened).close(); },
@@ -201,13 +211,22 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
   const save = async () => { await store.write({...state, url: descriptor.url,
     ui: {...state.ui, source: view}, corrections}); };
   const noteLedgerChanged = () => { ledgerEpoch++; };
+  let proven = null;
+  const historyOf = rows => canonicalJSON([state.baselineLedger.sha256, state.text, rows.map(row => {
+    const {actor: _actor, baseRevision: _base, revision: _revision, splices: _splices, ...act} = row.act;
+    return {id: row.actId, act: JSON.parse(JSON.stringify(act)), splices: row.splices};
+  })]);
   const ledgerFor = () => {
     if (canonical) return canonical;
     const saved = state.ui?.ledger;
     if (saved && ledgerEpoch === ledgerSavedEpoch && !corrections.length && !state.pending.length && view === state.text &&
         state.ui.digest === sha256(view) && saved.documentAuthority === state.documentId) return canonical = saved;
-    return canonical = carriedLiveLedger(state.baselineLedger, state.log.filter(row => !row.baseline), state.pending, state.text);
+    const log = state.log.filter(row => !row.baseline), key = historyOf([...log, ...state.pending]);
+    if (proven?.key !== key) proven = {key, ledger: carriedLiveLedger(state.baselineLedger, log, state.pending, state.text)};
+    return canonical = proven.ledger;
   };
+  let handed = null;
+  const hand = () => (handed = {ledger: state.ui?.ledger || ledgerFor(), epoch: ledgerEpoch}).ledger;
   const checkpoint = (revision, root, journal = null, carried = null) => {
     const prior = state.ui, checkpoints = prior?.checkpoints?.slice() || [];
     let ledger = carried;
@@ -236,8 +255,32 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
   const packet = value => {
     if (descriptor.private && !['hello', 'private-edit', 'private-presence'].includes(value.type)) throw new Error('live_private_plaintext_refused');
     if (!ws || ws.readyState !== 1 || !connected) return false;
+    if (descriptor.handsBack && ready && !descriptor.private && !['hello', 'check', 'restore'].includes(value.type)) {
+      if (handing) return false;
+      if (gone) return value.type === 'presence' || handBack();
+      if (asking || clock() - busy > 5000) {
+        if (!asking) { asking = []; ws.send('{"type": "check"}'); }
+        if (value.type === 'presence') asking = asking.filter(row => row.type !== 'presence');
+        if (!asking.includes(value)) asking.push(value);
+        return true;
+      }
+    }
+    busy = clock();
     ws.send(JSON.stringify(value));
     return true;
+  };
+  let busy = 0, asking = null, gone = false, handing = false;
+  const handBack = () => {
+    if (!descriptor.kept) return false;
+    handing = packet({type: 'restore', documentId: descriptor.documentId, revision: state.gen, ...descriptor.kept, text: state.base, ...state.back});
+    return false;
+  };
+  const answered = message => {
+    if (message.type === 'alive') return;
+    busy = clock();
+    if (message.type === 'changed' && message.forgotten === true) gone = true;
+    const held = asking; asking = null;
+    for (const value of held || []) packet(value);
   };
   const projectedPeers = () => {
     if (!state?.client) return;
@@ -259,7 +302,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     emit({type: 'peers', peers: rows, atLocal: localSerial});
   };
   const project = () => {
-    if (!mounted || projection || stopped || lastError) return;
+    if (!mounted || projection || anew || stopped || lastError) return;
     const ledger = ledgerFor();
     if (!corrections.length && state.ui?.ledger?.sha256 === ledger.sha256) {
       if (view !== state.text) throw new Error('live_projection_history_missing');
@@ -271,7 +314,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     for (const correction of corrections) {rows.push(...liveRows(text, correction.splices)); text = applySplices(text, correction.splices);}
     if (text !== state.text) throw new Error('live_projection_history_missing');
     projection = {id: ++projectionId, atLocal: localSerial, text, before: view,
-      splices: parallelSplices(view, rows), ledger, correctionCount: corrections.length, actCount: pendingActs.length,
+      splices: parallelSplices(view, rows), ledger, ...(state.aside ? {aside: true} : {}), correctionCount: corrections.length, actCount: pendingActs.length,
       acts: [...pendingActs, ...corrections.flatMap(row => row.act ? [row.act] : [])]};
     emit({type: 'project', ...projection});
   };
@@ -310,7 +353,8 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       await save();
     }
     if (descriptor.private && !head.ciphertext) {
-      head.ciphertext = await sealPrivate(descriptor.private, 'edit', head.sent, state.client, head.seq);
+      head.ciphertext = await sealPrivate(descriptor.private, 'edit', state.private.earlier
+        ? {...head.sent, act: sharedAct(head.sent.act, state.baselineLedger.records)} : head.sent, state.client, head.seq);
       await save();
     }
     if (packet(descriptor.private ? {type: 'private-edit', seq: head.seq, ciphertext: head.ciphertext} : head.sent)) {
@@ -341,11 +385,14 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     }
     return group.length > 1 ? group.map(row => ({client: row.client, seq: row.seq})) : null;
   };
+  const unproven = (act, placed) => !act.reverts && !act.reapplies && act.authored && (!act.authored.basis.length && state.doorBase > 0 ||
+    act.authored.basis.some(id => placed.has(id) ||
+      state.log.some(row => row.actId === id && (row.gen <= state.doorBase || !row.act.authored && corrections.length > 0))));
   const placePending = () => {
     const placed = new Set();
     for (const row of state.pending) {
-      if (placedLiveAct(row.act, row.splices) !== row.act) placed.add(row.actId);
-      else if (!row.sent && row.act.authored?.basis.some(id => placed.has(id))) {
+      if (!row.act.authored || placedLiveAct(row.act, row.splices) !== row.act) placed.add(row.actId);
+      else if (!row.sent && unproven(row.act, placed)) {
         const {authored: _, ...act} = row.act;
         row.act = act; placed.add(row.actId);
       }
@@ -387,6 +434,45 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       ...(row.undoTargets ? {undoTargets: row.undoTargets.map(move)} : {})}));
     state.redo = state.redo.map(move); state.nextSeq++; staleRefusals = null; canonical = null;
   };
+  let before = null, anew = false, waits = false;
+  const comes = () => descriptor.handsBack && !descriptor.private ? {back: !!(descriptor.kept && state.back), ...(state.line ? {line: state.line} : {})} : {};
+  const elsewhere = error => descriptor?.handsBack && !descriptor.private && state?.client && !anew && (before || error?.message === 'generation_unavailable');
+  const joinAnew = () => {
+    if (before) { ({state, corrections, pendingActs} = before); before = null; canonical = null; }
+    const previous = ws; ws = null; connected = ready = replaying = false;
+    try { previous?.close(1000, 'joins_anew'); } catch (_) {}
+    if (projection) { waits = true; return; }
+    anew = true; inFlight = null; staleRefusals = null; sentCopies.clear(); cancelTimer(retry); cancelTimer(reconnect); retry = reconnect = 0;
+    connect();
+  };
+  const between = (from, to) => from === to ? [] : parallelSplices(from, [{pos: 0, removed: from, inserted: to}]);
+  const size = splices => splices.reduce((sum, row) => sum + row.remove + row.insert.length, 0);
+  const takeOver = message => {
+    const fresh = freshPlainLog(message), there = new Set(message.log.map(row => row.actId));
+    let base = state.base, waiting = state.pending, change = between(base, message.source);
+    while (waiting.length) {
+      const next = applySplices(base, waiting[0].splices), rest = between(next, message.source);
+      if (!there.has(waiting[0].actId) && size(rest) !== size(change) - size(waiting[0].splices)) break;
+      base = next; change = rest; waiting = waiting.slice(1);
+    }
+    waiting = waiting.map((row, index) => {
+      const {authored: _a, sourceTransactionId: _s, sourceTransactionIds: _t, reverts: _v, reapplies: _r, ...act} = row.act;
+      return {client: message.client, seq: index + 1, splices: row.splices, localId: row.localId, actId: row.actId,
+        act: {...act, author: {...message.author}, ...(row.undoTarget || row.undoTargets ? {operation: 'document.edit'} : {})}};
+    });
+    const over = change.length ? reconcileQueue(base, waiting, {client: 'door', seq: 1, gen: 1, splices: change}, []) : {pending: waiting};
+    const cuts = message.history.filter(act => (act.actor?.kind ?? act.actor) === 'agent').flatMap(act => act.splices.map(row => row.removed)).filter(Boolean);
+    const stood = ({at, remove}) => cuts.some(cut => { for (let i = cut.indexOf(base.slice(at, at + remove)); i >= 0 && i <= at; i = cut.indexOf(base.slice(at, at + remove), i + 1)) if (base.startsWith(cut, at - i)) return true; return false; });
+    state.aside = !change.every(row => !base.slice(row.at, row.at + row.remove).trim() || stood(row));
+    state.formerly = [...state.formerly ?? [], ...(state.author ? [state.author.id] : [])].slice(-20);
+    state.client = message.client; state.token = message.token; state.author = message.author; delete state.rejoin; delete state.initial;
+    state.base = message.source; state.gen = message.gen; state.log = fresh.log; state.baselineLedger = fresh.baseline;
+    state.pending = over.pending.filter(row => row.splices.length).map((row, index) => ({...row, seq: index + 1}));
+    state.text = state.pending.reduce((text, row) => applySplices(text, row.splices), state.base);
+    state.nextSeq = state.pending.length + 1; state.redo = []; state.foreign = true;
+    corrections = between(view, state.text).length ? [{client: 'door', splices: between(view, state.text)}] : []; pendingActs = [];
+    noteLedgerChanged(); canonical = null; anew = false;
+  };
   const rejoin = async () => {
     const old = state.client, seqs = new Map(state.pending.map((row, index) => [row.seq, index + 1]));
     const move = target => {
@@ -401,7 +487,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     state.rejoin = old; state.token = null; state.nextSeq = state.pending.length + 1;
     inFlight = null; sentCopies.clear(); cancelTimer(retry); retry = 0;
     if (!vouched) await save();
-    packet({type: 'hello', gen: state.gen, name: descriptor.name, ...(descriptor.view ? {view: true} : {})});
+    packet({type: 'hello', gen: state.gen, name: descriptor.name, ...(descriptor.view ? {view: true} : {}), ...comes()});
     status();
   };
   const accepted = (entry, fromReplay = false) => {
@@ -461,6 +547,8 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     if (!value.journal || value.journal.transaction.id !== value.id || !state.ui?.ledger) throw new Error('live_local_act_missing');
     const raw = parallelSplices(view, value.splices, {authoredRanges: true});
     const act = canonicalLiveAct(value.journal, {source: view, basis: authoredBasis(state.ui.ledger.records)});
+    if (state.foreign) delete act.authored;
+    if (state.formerly?.includes(act.author.id) || act.author.kind === 'human' && byDevice(act.author.id)) act.author = {...state.author};
     const pending = {client: state.client, seq: state.nextSeq, splices: raw, localId: value.id, actId: act.id, act,
       ...(!state.client || act.author.id === 'local' ? {prejoin: true} : {})};
     const navigation = value.journal?.transaction, history = [...state.log, ...state.pending];
@@ -500,6 +588,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       else if (navigation?.reapplies && target) state.redo.pop();
       else state.redo = [];
     }
+    placePending();
     checkpoint(value.revision, value.root, value.journal);
     canonical = null;
   };
@@ -573,6 +662,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     }
     return true;
   };
+  const byDevice = id => descriptor?.handsBack === true && !descriptor.private && !!state?.author && typeof id === 'string' && id !== 'local' && !id.startsWith('peer_');
   const ownUnsent = (record, allowId = state?.author?.id) => {
     const tx = record?.transaction, actor = tx?.actor;
     if (!tx || tx.documentAuthority !== state.documentId || tx.remoteTransactionId !== undefined ||
@@ -581,6 +671,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
         tx.contribution !== undefined || tx.contributionBaseRevision !== undefined || actor?.kind !== 'human')
       return false;
     if (allowId && actor.id === allowId) return actor.name === undefined || actor.name === state.author?.name;
+    if (byDevice(actor.id)) return true;
     if (actor.id !== 'local') return false;
     const expectedName = state?.author?.name ?? descriptor?.name;
     return actor.name === undefined || (typeof expectedName === 'string' && expectedName.length > 0 && actor.name === expectedName);
@@ -613,7 +704,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     const accepted = readLedger(ledgerFor(), state.text).ledger;
     if (!current && state.pending.length) throw new Error('live_recovery_history_missing');
     let capturedBaseline = null, baselineIndex = -1;
-    if (!descriptor.private && descriptor.baseline !== undefined) {
+    if (!descriptor.private && descriptor.baseline != null) {
       const base = descriptor.baseline;
       if (!base || typeof base !== 'object' || base.documentId !== state.documentId ||
           !Number.isSafeInteger(base.gen) || base.gen < 0 || typeof base.source !== 'string')
@@ -755,17 +846,23 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     if (state.expected && (state.gen !== state.expected.gen || (descriptor.private
       ? state.private.transcript !== state.expected.transcript : state.base !== state.expected.source))) throw new Error('live_snapshot_mismatch');
     if (privateFresh) {
+      const earlier = earlierLiveLedger(descriptor.local?.ledger, state.baselineLedger, state.log) ||
+        earlierLiveLedger(await store.beside?.(descriptor.url), state.baselineLedger, state.log);
+      if (earlier) {
+        state.private.earlier = true; state.baselineLedger = earlier; canonical = null;
+        state.log = state.log.map(row => ({...row, act: ownersAct(row.act, earlier.records)}));
+      }
       view = state.text; corrections = []; pendingActs = [];
       privateFresh = false;
     }
-    delete state.expected; delete state.rejoin;
+    delete state.expected; delete state.rejoin; before = null;
     ready = true; replaying = false;
     await save();
     if (!greeted) {
       greeted = true;
       emit({type: 'ready', source: view, gen: state.gen, client: state.client, author: state.author,
         documentId: descriptor.documentId, filename: descriptor.filename, docKind: descriptor.docKind, recovered: hadKept || state.pending.length > 0,
-        ledger: state.ui?.ledger || ledgerFor(),
+        ledger: hand(),
         initial: !hadKept && state.initial === true, acts: state.log, ...(!state.pending.length && !corrections.length && view === state.base
           ? {history: state.log.map(row => row.act)} : {})});
     }
@@ -773,6 +870,9 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     if (descriptor.private && !presence) presence = {anchor: 0, head: 0, composing: false};
     await sendPresence(); await send(); status();
   };
+  let waiting = 0, unshown = false;
+  const show = async () => { unshown = false; project(); await sendPresence(); };
+  const moved = async () => { await save(); if (waiting) unshown = true; else await show(); await send(); };
   const receivePrivate = async message => {
     const config = descriptor.private;
     const accept = async row => {
@@ -786,6 +886,10 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       const result = await openPrivateRecord(config, row, {text: state.base, gen: state.gen,
         base: state.log[0]?.gen - 1 || 0, log: state.log, seen: state.private.seen,
         baselineRecords: state.baselineLedger.records, baselineRevision: state.baselineLedger.head.revision}, state.private.transcript);
+      if (state.private.earlier) {
+        const {entry} = result, sent = entry.client === state.client && state.pending.find(own => own.actId === entry.actId)?.sent;
+        entry.act = sent ? {...entry.act, ...sent.act} : ownersAct(entry.act, state.baselineLedger.records);
+      }
       accepted(result.entry); state.private.seen = result.seen; state.private.transcript = result.transcript; return true;
     };
     if (message.type === 'private-hello') {
@@ -800,9 +904,11 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       state.private.transcript ||= opened.digest;
       descriptor.documentId = state.documentId = initial.documentId;
       descriptor.filename = state.filename = initial.filename; descriptor.docKind = initial.docKind;
-      if (state.baselineLedger && state.baselineLedger.sha256 !== initial.ledger.sha256)
-        throw new Error('live_private_initial_changed');
-      state.baselineLedger = initial.ledger; canonical = null;
+      if (state.baselineLedger && state.baselineLedger.sha256 !== initial.ledger.sha256) {
+        if (initial.ledger.records.length || readLedger(state.baselineLedger).text !== initial.source) throw new Error('live_private_initial_changed');
+        state.private.earlier = true;
+      } else state.baselineLedger = initial.ledger;
+      canonical = null;
       if (!state.client) {
         state.client = message.client; state.token = message.token;
         if (state.initial) {
@@ -829,7 +935,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       if (!Array.isArray(rows)) throw new Error('live_private_record_invalid');
       let changed = false;
       for (const row of rows) changed = await accept(row) || changed;
-      if (changed && !replaying) {await save(); project(); await sendPresence(); await send();}
+      if (changed && !replaying) {await moved();}
       return;
     }
     if (message.type === 'private-ready') {
@@ -852,20 +958,25 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     if (!message || typeof message.type !== 'string') throw new Error('live_message_invalid');
     if (descriptor.private && !['error', 'resync'].includes(message.type)) return receivePrivate(message);
     if (message.type === 'hello') {
+      if (!anew && state.client && descriptor.handsBack && message.line && message.line !== state.line)
+        before = {state: {...state, log: state.log.slice()}, corrections: corrections.slice(), pendingActs: pendingActs.slice()};
       if (typeof message.source !== 'string' || !Number.isSafeInteger(message.gen) || message.gen < 0 ||
-          (state.client || state.initial || state.rejoin) && message.gen < state.gen || typeof message.client !== 'string')
+          (state.client || state.initial || state.rejoin) && !anew && message.gen < state.gen || typeof message.client !== 'string')
         throw new Error('live_hello_invalid');
       if (message.records !== undefined && !Array.isArray(message.records)) throw new Error('live_record_invalid');
-      if (state.client && !state.rejoin && state.client !== message.client) throw new Error('live_identity_changed');
+      if (state.client && !state.rejoin && !anew && state.client !== message.client) throw new Error('live_identity_changed');
       if (state.documentId && state.documentId !== message.documentId || descriptor.requestedId && descriptor.requestedId !== message.documentId)
         throw new Error('live_document_identity_changed');
       descriptor.documentId = message.documentId;
-      descriptor.kept = {filename: message.filename, docKind: message.docKind};
+      descriptor.kept = state.kept = {filename: message.filename, docKind: message.docKind};
+      if (typeof message.way === 'string' && typeof message.stamp === 'string') { state.back = {way: message.way, stamp: message.stamp}; state.line = message.line; }
       descriptor.filename = message.filename;
       descriptor.docKind = message.docKind;
       state.documentId = message.documentId;
       state.filename = message.filename;
-      if (!state.client || state.rejoin) {
+      state.doorBase = message.base ?? 0;
+      if (anew) takeOver(message);
+      else if (!state.client || state.rejoin) {
         const old = state.rejoin;
         state.client = message.client; state.token = message.token;
         if (old) {
@@ -875,6 +986,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
             ...(row.undoTargets ? {undoTargets: row.undoTargets.map(target)} : {})}));
           corrections = corrections.map(row => ({...row, client: bind(row.client), ...(row.act ? {act: {...row.act, client: bind(row.act.client)}} : {})}));
           state.redo = state.redo.map(target);
+          placePending();
           for (const row of state.pending) if (row.references) {
             const history = [...state.log, ...state.pending], found = row.references.map(id => history.find(entry => entry.actId === id));
             if (found.some(entry => !entry)) throw new Error('live_undo_history_unavailable');
@@ -882,6 +994,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
             else row.undoTargets = found.map(entry => ({client: entry.client, seq: entry.seq}));
             delete row.references;
           }
+          if (state.author && state.author.id !== message.author.id) state.formerly = [...state.formerly ?? [], state.author.id].slice(-20);
           state.author = message.author;
           state.nextSeq = Math.max(state.nextSeq, Number(message.nextSeq) || 1);
           state.expected = {source: message.source, gen: message.gen};
@@ -951,7 +1064,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       await completeHello(); return;
     }
     if (message.type === 'edit') {
-      if (accepted(message)) { await save(); project(); await sendPresence(); await send(); }
+      if (accepted(message)) { await moved(); }
       return;
     }
     if (message.type === 'ack') {
@@ -960,12 +1073,13 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       if (message.record) changed = accepted(message.record);
       else if (message.status === 'superseded') changed = superseded(message.seq);
       else if (!['duplicate', 'applied', 'noop'].includes(message.status)) throw new Error(message.reason || 'live_edit_refused');
-      if (changed) { await save(); project(); await sendPresence(); await send(); }
+      if (changed) { await moved(); }
       return;
     }
     if (message.type === 'presence') { remotePeers = message.peers || []; projectedPeers(); return; }
     if (message.type === 'changed' && message.wanted === true && descriptor.handsBack && descriptor.kept && !descriptor.private) {
-      packet({type: 'restore', documentId: descriptor.documentId, revision: state.gen, ...descriptor.kept, text: state.base}); return;
+      if (!handing) handBack();
+      return;
     }
     if (message.type === 'changed') { emit({type: 'changed', notice: message}); return; }
     if (message.type === 'asked') { emit({type: 'asked', id: message.id, text: message.text, selection: message.selection ?? null, revision: message.revision}); return; }
@@ -993,27 +1107,34 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     ws = opening;
     opening.onopen = () => run(() => {
       if (ws !== opening || stopped) return;
-      connected = true;
-      packet({type: 'hello', ...(state.client && !state.rejoin ? {client: state.client, token: state.token, gen: state.gen}
-        : state.initial || state.rejoin || descriptor.private ? {gen: state.gen} : {}), ...(descriptor.private ? {} : {name: descriptor.name}), ...(descriptor.view ? {view: true} : {})});
+      connected = true; busy = clock(); asking = null; gone = handing = false;
+      packet({type: 'hello', ...(anew ? {} : state.client && !state.rejoin ? {client: state.client, token: state.token, gen: state.gen}
+        : state.initial || state.rejoin || descriptor.private ? {gen: state.gen} : {}), ...(descriptor.private ? {} : {name: descriptor.name}), ...(descriptor.view ? {view: true} : {}), ...comes()});
       status();
     });
-    opening.onmessage = event => run(async () => {
+    opening.onmessage = event => { waiting++; return run(async () => {
+      waiting--;
       if (ws !== opening || stopped || lastError) return;
       if (typeof event.data !== 'string' || event.data.length > 32 * 1024 * 1024 ||
           new TextEncoder().encode(event.data).byteLength > 32 * 1024 * 1024) throw new Error('message_too_large');
       new JsonDepthGuard(128).write(event.data);
-      await receive(JSON.parse(event.data));
-    });
+      const message = JSON.parse(event.data);
+      answered(message);
+      try { await receive(message); } catch (error) { if (!elsewhere(error)) throw error; joinAnew(); }
+      if (unshown && !waiting) await show();
+    }); };
     opening.onerror = () => {};
     opening.onclose = event => run(() => {
       if (ws !== opening || stopped) return;
+      const forgotten = ready && event.code === 1008 && event.reason === 'document_forgotten' && comes().back;
       connected = ready = false; replaying = false;
       cancelTimer(retry); retry = 0;
-      if (event.code === 1008 || event.code === 1009) lastError ||= event.reason || (event.code === 1009 ? 'message_too_large' : 'session_unavailable');
+      if (forgotten) retryDelay = 300;
+      else if (event.code === 1008 || event.code === 1009) lastError ||= event.reason || (event.code === 1009 ? 'message_too_large' : 'session_unavailable');
       if (lastError === 'session_unavailable' && descriptor.key !== key) lastError = '';
       status();
       if (!lastError) {
+        if (event.code === 1012) retryDelay = 300;
         reconnect = timer(connect, retryDelay);
         retryDelay = Math.min(15000, retryDelay * 2);
       }
@@ -1028,6 +1149,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       if (kept && kept.url !== descriptor.url) throw new Error('live_store_document_mismatch');
       state = kept || {client: '', token: '', author: null, gen: 0, nextSeq: 1, base: '', text: '', pending: [], log: []};
       if (kept?.author?.name) descriptor.name = kept.author.name;
+      if (kept?.back) { descriptor.kept = kept.kept; descriptor.documentId = kept.documentId; }
       if (options.stopKey != null) {
         if (typeof options.stopKey !== 'string' || !options.stopKey) throw new Error('live_stop_credential_invalid');
         state.stopKey = options.stopKey;
@@ -1112,7 +1234,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
           greeted = true;
           emit({type: 'ready', source: view, gen: state.gen, client: state.client, author: state.author,
             documentId: state.documentId, filename: state.filename, recovered: !!kept, initial: !kept && state.initial === true,
-            acts: state.log, ledger: state.ui.ledger,
+            acts: state.log, ledger: hand(),
             ...(recovery ? {recovery} : {}),
             ...(!state.pending.length && !corrections.length && view === state.base
               ? {history: state.log.map(row => row.act)} : {})});
@@ -1153,12 +1275,13 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
           throw new Error('live_checkpoint_history_mismatch');
       } else {
         if (!prior) {
-          const expected = ledgerFor();
+          const expected = handed.ledger;
           if (incoming.records.length !== expected.records.length ||
               incoming.records.length && !liveLedgerPrefix(expected, incoming))
             throw new Error('live_checkpoint_history_mismatch');
         }
         checkpoint(value.revision, value.root, null, incoming);
+        if (!prior) ledgerSavedEpoch = handed.epoch;
       }
       mounted = true;
       if (state.client) state.initial = false;
@@ -1173,8 +1296,10 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
         if (!value.ledger || value.ledger.sha256 !== projection.ledger.sha256) throw new Error('live_projection_history_mismatch');
         checkpoint(value.revision, value.root, null, value.ledger);
         pendingActs = pendingActs.slice(projection.actCount);
+        delete state.aside; delete state.foreign;
       }
       projection = null;
+      if (waits) { waits = false; joinAnew(); return; }
       await save();
       for (const actId of completed) finishUndo(actId, true);
       project(); await sendPresence();

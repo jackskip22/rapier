@@ -8,7 +8,7 @@
 			const result = await globalThis.RapierPdf.readPdf(file, {mode, signal, onProgress, checkCurrent: () => {},
 				embedImage: async image => {
 					const reference = 'page-' + (pictures.size + 1);
-					pictures.set(reference, 'data:image/png;base64,' + RapierBundleIO.toBase64(image.bytes));
+					pictures.set(reference, 'data:' + image.mime + ';base64,' + RapierBundleIO.toBase64(image.bytes));
 					return reference;
 				}});
 			if (typeof result.canonical === 'string') return {markdown: result.canonical, warnings: result.warnings};

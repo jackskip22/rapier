@@ -35,6 +35,9 @@ export function pendingTurnAnswer(operation, args, operationId) {
       : 'Send the same call with the same operation_id once the editor is open. It answers what the page decided.'};
 }
 
+const lineOfHead = head => typeof head?.line === 'string' ? {line: head.line, lineBase: head.lineBase, lineFrom: head.lineFrom,
+  ...(head.lineOf ? {lineOf: head.lineOf} : {}), ...(head.overAgent ? {overAgent: true} : {}), ...(head.lineVersion ? {lineVersion: head.lineVersion} : {})} : {};
+
 export class PageRelay {
   constructor(owner, bind) {
     this.owner = owner; this.bind = bind;
@@ -79,7 +82,7 @@ export class PageRelay {
       createdAt: head.createdAt || Date.now(), pairEpoch: head.pairEpoch || 0,
       ...(head.rotations ? {rotations: head.rotations} : {}),
       ...(head.pairedAt ? {pairedAt: head.pairedAt} : {}),
-      ...(head.notKept ? {notKept: head.notKept} : {}),
+      ...lineOfHead(head), ...(head.notKept ? {notKept: head.notKept} : {}),
       ...(head.notesGrantId ? {notesGrantId: head.notesGrantId, notesGrantHad: true} : head.notesGrantHad ? {notesGrantHad: true} : {}),
       ...(head.syncedNote ? {syncedNote: head.syncedNote} : {}),
       ...(hash ? {hash} : {})};
@@ -325,7 +328,7 @@ export class PageRelay {
       }
     }
     const state = this.owner.readState(head), journal = this.owner.readJournal();
-    const handover = {state, journal, head: {documentId: state.documentId, capabilityHash: head.capabilityHash, version: head.version, ...(head.bearer ? {bearer: true} : {}),
+    const handover = {state, journal, head: {documentId: state.documentId, capabilityHash: head.capabilityHash, version: head.version, ...lineOfHead(head), ...(head.bearer ? {bearer: true} : {}),
       ...(typeof this.owner.keepCustody === 'function' ? {durable: true,
         durabilityPath: this.owner.durabilityPath(head)} : {}),
       inFlight: head.collaboration?.agentPresence?.inFlight || 0}};

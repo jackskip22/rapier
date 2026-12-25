@@ -197,6 +197,13 @@ export function scriptPlaces(source, table, {fileAt = null, names = null, report
 			const made = whole(run);
 			if (made && said(made.text, shown)) taken.fill({...made, from}, from, to);
 		}
+		const lineOf = () => parts.map(item => 'text' in item ? item.text : either(item.node) ? '{' + item.node.consequent.value + '|' + item.node.alternate.value + '}' : '{}').join('');
+		const words = part => 'text' in part ? part.text : either(part.node) ? part.node.consequent.value + ' ' + part.node.alternate.value : '';
+		if (taken.some(Boolean) && parts.some((part, index) => !taken[index] && /[A-Za-z’]{2,}/.test(words(part)))) {
+			report?.({half: true, english: lineOf(), start: node.start});
+			for (const part of parts) if (part.node && !either(part.node)) visit(part.node, shown);
+			return;
+		}
 		if (taken.some(Boolean)) {
 			const out = [];
 			parts.forEach((part, index) => {
@@ -205,7 +212,7 @@ export function scriptPlaces(source, table, {fileAt = null, names = null, report
 			});
 			places.push([node.start, node.end, '(""+' + out.join('+') + ')', [...new Set(taken.filter(Boolean).map(row => row.english))].join(' | ')]);
 		} else for (const part of parts) if (part.node) visit(part.node, shown);
-		parts.forEach((part, index) => { if (!taken[index] && 'text' in part && /[A-Za-z]{3}[^A-Za-z]+[a-z]/.test(part.text)) report?.({piece: true, whole: parts.map(item => 'text' in item ? item.text : either(item.node) ? '{' + item.node.consequent.value + '|' + item.node.alternate.value + '}' : '{}').join(''), english: part.text, start: node.start, around: source.slice(Math.max(0, node.start - 10), Math.min(node.end, node.start + 220))}); });
+		parts.forEach((part, index) => { if (!taken[index] && 'text' in part && /[A-Za-z]{3}[^A-Za-z]+[a-z]/.test(part.text)) report?.({piece: true, whole: lineOf(), english: part.text, start: node.start, around: source.slice(Math.max(0, node.start - 10), Math.min(node.end, node.start + 220))}); });
 	};
 	const texts = node => {
 		if (node.type === 'ConditionalExpression') return [...texts(node.consequent), ...texts(node.alternate)];

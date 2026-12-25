@@ -9,3 +9,5 @@ system's type draws them. M PLUS U is its variable font cut at weights 400 and 7
   Terms: https://pm85122.onamae.jp/851fontTerm.html
 - M PLUS U, by Coji Morishita: https://github.com/coz-m/MPLUS_FONTS (as published in google/fonts, ofl/mplusu)
   SIL Open Font License 1.1, OFL-mplus-u.txt
+- Gothic Web, seven styles, by the Gothic Web Project Authors: https://github.com/jackskip22/gothic-web
+  SIL Open Font License 1.1, OFL-gothic-web.txt. Version 1.1.3 from npm (gothic-web), the Mono too. Each style is the package's seven files joined into one. Gothic Web is its variable font with the default set at weight 400, cut in two: the kanji apart from the rest.

@@ -1,22 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {plainIgnoredName} from './plain-store.mjs';
-import {replica, readReplicaJournal} from './sync-replica.mjs';
+import {replica, readReplicaJournal, readReplicaCheckpoint} from './sync-replica.mjs';
 import {readSyncState, readSyncStateFrozenOwned, readSyncStateFrozen, updateSyncState, commitSyncCheckpoint, lockedSyncBoundary, checkpointWriteCount} from './sync-state.mjs';
 import {plainConflicts, writePlainNote} from './sync-plain-conflicts.mjs';
 import {plainMediaChoice, resolvePlainMedia} from './sync-plain-media.mjs';
 import {withWikiPictures} from './plain-wiki-pictures.mjs';
+import {syncAlone} from './sync-alone.mjs';
 import {isFilePath, isRecordingFile, inFixedFolder, travels, filePaths, renamedForm} from './note-files.mjs';
 import {attachmentKind} from './attachments.mjs';
-import {CARDS_AREA, CARDS_ABOUT, cardPart, cardHome} from './sync-card-parts.mjs';
+import {CARDS_AREA, CARDS_ABOUT, cardPart, cardHome, cardMarks, cleanMarks, markOf} from './sync-card-parts.mjs';
 import {isNoteFile, isMarkdownNote, isBuiltinSectionName, cleanAgent, cleanRemind} from './model.mjs';
 import {recordingStem} from './recording-files.mjs';
 import {markTrashed, reviveTrashed} from './trash.mjs';
 import {sha256} from './integrity.mjs';
 import {manifestName, materialize, parseCanonical} from './history.mjs';
 import {getIndexSingleNoteStep} from './owner.mjs';
+import {mapImportBatch} from './import-concurrency.mjs';
 import {decodePersonalSettings, encodePersonalSettingsWithAssets, PERSONAL_SETTINGS_INLINE_CAP} from './personal.mjs';
 import {syncNoteHistory, readSyncedNoteHistory, restoreSyncedHistoryMedia, listSyncedRemovedNotes, restoreSyncedRemovedNote} from './sync-history.mjs';
 
+const HOLD = 400, FEWEST = 16, MOST = 256;
+const inTurns = async (rows, visit) => {
+	for (let at = 0, size = FEWEST; at < rows.length; ) {
+		const turn = rows.slice(at, at + size), from = performance.now();
+		await visit(turn);
+		at += turn.length; size = Math.max(FEWEST, Math.min(MOST, size * 4, Math.round(size * HOLD / (performance.now() - from + 1))));
+	}
+};
 const te = new TextEncoder(), td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const ROOT = '.rapier-sync-core/', CARDS = '.rapier-cards.json', SETTINGS = '.rapier-settings.json', SETTINGS_AREA = '.rapier-settings';
 const fold = s => s.normalize('NFC').toLowerCase();
@@ -24,7 +34,7 @@ const nextCardAt = (clock, prev = 0) => { const n = Number(clock), t = Number.is
 const BUILTIN_COLLAPSED = Object.freeze({skills: true, pinned: false, others: false, archive: true, trash: true});
 const REMIND_MAX_DATE = 8_640_000_000_000_000;
 const FIELDS = ['pinned', 'colour', 'category', 'archived', 'order'];
-const SPARSE_NOTE_FIELDS = ['skill', 'kind', 'files', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers'];
+const SPARSE_NOTE_FIELDS = ['skill', 'kind', 'files', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers', 'marks'];
 const sameAgent = (a, b) => (!a && !b) || (!!a && !!b && a.by === b.by && a.at === b.at);
 const hasNonDefaultCollapsed = col => !!col && Object.entries(BUILTIN_COLLAPSED).some(([k, def]) => (col[k] ?? def) !== def);
 const notices = {config: 'sync needs the folder and its store.', connection: 'the sync folder changed.', busy: 'let the current sync finish.', cancelled: 'sync stopped. your notes, and what waits to upload, are kept.'};
@@ -90,6 +100,8 @@ const fields = row => {
 		...(rem || {}),
 	};
 };
+const sameMarks = (card, entry) => entry.marks?.length ? equal(cleanMarks(card.marks), cleanMarks(entry.marks))
+	: Boolean(entry.marks || entry.pulledFrom || !card.marks?.length) || card.marks.includes(markOf(entry.id));
 const sameFields = (a, b) => !!a && !!b && (a.pinned === true) === (b.pinned === true) && (a.colour || '') === (b.colour || '') && (a.category || '') === (b.category || '') && (a.archived === true) === (b.archived === true) && (a.order || '') === (b.order || '') && (a.skill === true) === (b.skill === true) && (a.kind || '') === (b.kind || '') && (a.files || '') === (b.files || '') && sameAgent(cleanAgent(a.agent), cleanAgent(b.agent)) && equal(boundReminder(a), boundReminder(b));
 const sameStringList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 const samePlace = (a, b) => !!a && !!b && ['provider', 'place', 'destination'].every(key => a[key] === b[key]) && equal(a.binding, b.binding);
@@ -103,9 +115,9 @@ export function createReplicaSession({folder, store: given, record, connectionId
 	let admittedPlace;
 	const rememberPlace = () => { if (admittedPlace === undefined) try { admittedPlace = store.place; } catch {} return admittedPlace; };
 	rememberPlace();
-	let epoch = 0, running = null, historyRunning = null, historyEpoch = 0, bound = connectionId, core = null, coreSlot = null, handoffs = Promise.resolve(), queuedHandoff = null;
+	let epoch = 0, stops = 0, running = null, historyRunning = null, historyEpoch = 0, bound = connectionId, core = null, coreSlot = null, handoffs = Promise.resolve(), queuedHandoff = null;
 	let cachedCardsPrior = null, cachedCardsParsed = null, cachedCardsNoteCount = -1, cachedCardsBlobId = null, cachedCardsIndex = null, observedGeneration = folder.owner?.contentGeneration ?? 0;
-	let lastObserved = null;
+	let lastObserved = null, sameName = false;
 	const cachedCardsEntries = new Map();
 	function traceIndexNoteSteps(fromIndex, toIndex, maxHops = 16) {
 		if (!fromIndex || !toIndex) return null;
@@ -121,9 +133,12 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		return null;
 	}
 	const active = async ticket => { await parentGuard(); if (ticket !== epoch) throw fail('cancelled'); };
-	const withFolderLock = fn => typeof folder?.locks?.request === 'function'
-		? folder.locks.request('rapier-notes-sync:' + (folder.scope || 'notes'), () => fn())
-		: fn();
+	const withFolderLock = fn => {
+		if (typeof folder?.locks?.request !== 'function') return fn();
+		let gone = false;
+		return syncAlone(folder.locks, 'rapier-notes-sync:' + (folder.scope || 'notes'), fn, {lost: () => { gone = true; epoch++; }})
+			.catch(error => { throw gone ? fail('busy') : error; });
+	};
 	const once = (work, join = false, {lowPriority = false} = {}) => {
 		if (running && !lowPriority && historyRunning) {
 			historyEpoch++;
@@ -144,16 +159,16 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		}
 	};
 	async function stop() {
-		epoch++;
+		epoch++; stops++;
 		queuedHandoff = null;
 		lastObserved = null;
 		const results = await Promise.allSettled([...transports].map(remote => Promise.resolve().then(() => remote.pause?.())).concat(running ? [running.catch(() => {})] : []));
 		const failed = results.find(row => row.status === 'rejected');
 		if (failed) throw failed.reason;
 	}
-	async function retire(snapshot, names, guard, keepUnknown = false, place = () => given.place) {
+	async function retire(snapshot, names, guard, keepUnknown = false, place = () => given.place, goesOn = false) {
 		const check = async () => { await guard(); if (snapshot.place && place() !== snapshot.place) throw fail('destination'); };
-		await check(); await store.pause?.(); await check();
+		await check(); if (!goesOn || typeof store.resume === 'function') await store.pause?.(); await check();
 		const selected = name => !names || names.includes(name), ids = new Map(), known = new Map(), fenced = new Set();
 		for (const [name, row] of Object.entries(snapshot.pending || {})) { known.set(row.id, row.hash); if (selected(name)) ids.set(row.id, row.hash); }
 		for (const [id, row] of Object.entries(snapshot.outcomes || {})) { known.set(id, row.operation.hash); if (!row.acknowledged && selected(row.name)) ids.set(id, row.operation.hash); }
@@ -232,9 +247,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			return state;
 		};
 		const lockedFiles = initialState.lockedFiles || [];
-		const lockedSerial = JSON.stringify(lockedFiles);
 		const noLocked = lockedFiles.length === 0 && !folder.store.deviceOnly;
-		const locked = await lockedSyncBoundary(folder, connectionGuard, initialState), guard = locked.guard;
+		const locked = await lockedSyncBoundary(folder, connectionGuard, initialState), guard = locked.guard; sameName = locked.held;
 		const allAllowed = noLocked && includeMedia && includeCards;
 		const privacy = {
 			allAllowed,
@@ -245,8 +259,32 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if ((!includeMedia && media(name)) || (!includeCards && name === CARDS)) return false;
 				return noLocked ? true : locked.allows(name);
 			},
+			another: name => locked.another(name),
 		};
 		await active(ticket);
+		let renamedCopies = null, shutHere = false;
+		const followLocked = () => renamedCopies ??= (async () => {
+			if (!includeCards) return;
+			const nested = includeMedia ? store.area('files') : null, cards = store.area(CARDS_AREA), {index} = await folder.read({readonly: true}), parts = new Map(), seen = [];
+			const agreed = saved.replica ? (await readReplicaCheckpoint(saved.replica)).base : {};
+			for (const {name: file, rev, made} of (await Promise.all([store.list(), nested?.list() || []])).flat()) {
+				if (!isNoteFile(file)) continue;
+				const shut = !await locked.allows(file);
+				if (!shut && index.notes[file] && !index.notes[file].trashed && agreed[file]?.rev === rev) continue;
+				const home = cardHome(file);
+				if (!parts.has(home)) { let notes = {}; try { notes = JSON.parse(td.decode((await cards.get(home.slice(CARDS_AREA.length + 1)))?.bytes)).notes || {}; } catch (error) { if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error; } parts.set(home, notes); }
+				const card = Object.hasOwn(parts.get(home), file) ? parts.get(home)[file] : null, from = card?.was?.file;
+				seen.push({file, made, shut, nested: file.includes('/'), card, here: Boolean(index.notes[file] && !index.notes[file].trashed), live: typeof from === 'string' && index.notes[from] && !index.notes[from].trashed});
+			}
+			for (const {card, file} of seen) {
+				const row = typeof card?.was?.file === 'string' && card.was.file !== file && seen.find(one => one.file === card.was.file);
+				if (!row || row.still) continue;
+				const got = await (row.nested ? nested : store).get(row.file);
+				if (got && await sha256(got.bytes) === card.was.hash) row.still = true;
+			}
+			await locked.follow(seen); sameName = locked.held;
+			for (const row of seen) if (row.here && !row.shut && !await locked.allows(row.file)) shutHere = true;
+		})();
 		function guarded(target, area = '', allowHiddenAreas = false) {
 			transports.add(target);
 			return new Proxy({}, {get(_target, key) {
@@ -261,6 +299,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (typeof value !== 'function') return value;
 				return async (...args) => {
 					await guard();
+					if (key === 'list' && !noLocked && (target === store || area === '')) await followLocked();
 					for (const name of key === 'move' ? args.slice(0, 2) : ['get', 'put', 'remove', 'observeCreate'].includes(key) ? [args[0]] : []) {
 						const check = privacy.allows(area + name);
 						if (!(typeof check === 'boolean' ? check : await check)) throw fail('locked', area + name);
@@ -282,7 +321,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				};
 			}});
 		}
-		return {saved, initialState, privacy, guard, checkActive: () => active(ticket), remote: guarded(store), historyRemote: guarded(store, '', true), lockedSerial};
+		return {saved, initialState, privacy, guard, checkActive: () => active(ticket), remote: guarded(store), historyRemote: guarded(store, '', true), get lockedSerial() { return locked.serial; }, get shutHere() { return shutHere; }};
 	}
 	async function allowedBy(privacy, name) {
 		const check = privacy.allows(name);
@@ -346,7 +385,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		await guard(); return {snapshot, files: out, fileList};
 	}
 	const pendingArrivals = new Map();
-	async function cardBytes(snapshot, prior, privacy, uncheckpointedPulls = null, editedNotes = null, {awaitingFirstCards = false, connectionId: activeConnectionId = null} = {}) {
+	async function cardBytes(snapshot, prior, privacy, uncheckpointedPulls = null, editedNotes = null, {awaitingFirstCards = false, connectionId: activeConnectionId = null, renamed = null, taken = null, agreed = null} = {}) {
 		let old = {notes: {}, sections: {at: 0, list: []}};
 		if (prior) {
 			if (cachedCardsPrior && same(prior, cachedCardsPrior)) old = cachedCardsParsed;
@@ -392,7 +431,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					activeNotes++;
 					if (cachedCardsEntries.get(name) === entry) continue;
 					const was = oldNotes[name];
-					if (!was || !sameFields(was, fields(entry))) { fastUnchanged = false; break; }
+					if (!was || !sameFields(was, fields(entry)) || !sameMarks(was, entry)) { fastUnchanged = false; break; }
 					if (Object.isFrozen(entry)) cachedCardsEntries.set(name, entry);
 				}
 				if (fastUnchanged && activeNotes === cachedCardsNoteCount) {
@@ -407,13 +446,21 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			}
 		}
 		const rawNotes = {}, pulledCats = new Set(), authoredCats = new Set();
+		const marksOf = entry => entry.marks?.length ? entry.marks : entry.pulledFrom || entry.marks ? [] : [markOf(entry.id)];
+		const another = (file, entry) => { const had = cleanMarks(oldNotes[file]?.marks), has = marksOf(entry); return had.length > 0 && has.length > 0 && !has.some(mark => had.includes(mark)); };
+		const changedPlaces = (name, entry) => {
+			if (!agreed?.[name] || !oldNotes[name] || !another(name, entry)) return undefined;
+			const has = marksOf(entry), file = Object.keys(oldNotes).find(other => other !== name && agreed[other]?.hash && cleanMarks(oldNotes[other].marks).some(mark => has.includes(mark)));
+			const there = file && snapshot.index.notes[file];
+			return there && !there.trashed && another(file, there) ? {file, hash: agreed[file].hash, at: now()} : undefined;
+		};
 		let anyFieldChanged = false;
 		for (const [name, entry] of Object.entries(snapshot.index.notes)) {
 			if (entry.trashed || plainIgnoredName(name)) continue;
 			if (uncheckpointedPulls && uncheckpointedPulls.size && uncheckpointedPulls.has(name)) continue;
 			const check = privacy.allows(name);
 			if (!(typeof check === 'boolean' ? check : await check)) continue;
-			const was = oldNotes[name];
+			const was = taken?.has(name) ? undefined : oldNotes[name], moved = renamed?.get(name) || changedPlaces(name, entry);
 			const pf = awaitingFirstCards && (!was || !was.order) && entry.pulledFrom?.connectionId === activeConnectionId ? entry.pulledFrom : null;
 			const pfCat = typeof pf?.category === 'string' ? pf.category : (pf ? pulledFolderCategory(name) : '');
 			if (pf && !was && typeof pf.order === 'string' && !editedNotes?.has(name) && sameFields(entry, {order: pf.order, ...(pfCat ? {category: pfCat} : {})})) {
@@ -436,10 +483,12 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				}
 			}
 			const writerSame = (was?.by || '') === by && equal(was?.writers || null, writers);
+			const anew = !entry.pulledFrom && !entry.marks && was?.marks && !cleanMarks(was.marks).includes(markOf(entry.id));
+			const marks = anew ? [markOf(entry.id)] : [entry.marks, was?.marks, moved && cardMarks(moved.file, oldNotes[moved.file])].map(cleanMarks).find(list => list.length) || (was || entry.pulledFrom || entry.marks ? [] : [markOf(entry.id)]);
 			const unchanged = was && sameFields(was, value) && writerSame;
-			if (!unchanged) anyFieldChanged = true;
-			const extra = was ? Object.fromEntries(Object.entries(was).filter(([k]) => k !== 'at' && !FIELDS.includes(k) && !SPARSE_NOTE_FIELDS.includes(k)).sort(([a], [b]) => a.localeCompare(b))) : {};
-			rawNotes[name] = {at: unchanged ? was.at : nextCardAt(now(), was?.at || 0), ...value, ...(by ? {by} : {}), ...(writers && Object.keys(writers).length ? {writers} : {}), ...extra};
+			if (!unchanged || !equal(cleanMarks(was.marks), marks)) anyFieldChanged = true;
+			const extra = was ? Object.fromEntries(Object.entries(was).filter(([k]) => k !== 'at' && !(anew && k === 'was') && !FIELDS.includes(k) && !SPARSE_NOTE_FIELDS.includes(k)).sort(([a], [b]) => a.localeCompare(b))) : {};
+			rawNotes[name] = {at: unchanged ? was.at : nextCardAt(now(), was?.at || 0), ...value, ...(by ? {by} : {}), ...(writers && Object.keys(writers).length ? {writers} : {}), ...extra, ...(moved ? {was: moved} : {}), ...(marks.length ? {marks} : {})};
 		}
 		for (const [name, row] of Object.entries(oldNotes)) {
 			const from = snapshot.index.notes[row?.was?.file];
@@ -502,7 +551,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		cachedCardsNoteCount = Object.keys(notes).filter(isNoteFile).length;
 		if (!awaitingFirstCards && (!uncheckpointedPulls || !uncheckpointedPulls.size)) {
 			for (const [name, entry] of Object.entries(snapshot.index.notes)) {
-				if (!entry.trashed && Object.hasOwn(notes, name) && Object.isFrozen(entry) && sameFields(notes[name], fields(entry))) cachedCardsEntries.set(name, entry);
+				if (!entry.trashed && Object.hasOwn(notes, name) && Object.isFrozen(entry) && sameFields(notes[name], fields(entry)) && sameMarks(notes[name], entry)) cachedCardsEntries.set(name, entry);
 			}
 		}
 		return encoded;
@@ -525,7 +574,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		if (!privacy.allAllowed) {
 			const live0 = typeof r.peek === 'function' ? r.peek() : r.snapshot();
 			for (const name of new Set([...Object.keys(live0.files), ...Object.keys(live0.base), ...Object.keys(live0.pending)])) if (!await allowedBy(privacy, name)) excluded.push(name);
-			if (excluded.length) { const ids = await retire(r.snapshot(), excluded, guard); if (ids.length) await r.retire(ids); await r.exclude(excluded); }
+			if (excluded.length) { const ids = await retire(r.snapshot(), excluded, guard, false, undefined, true); if (ids.length) await r.retire(ids); await r.exclude(excluded); await store.resume?.(); await guard(); }
 		}
 		const live1 = typeof r.peek === 'function' ? r.peek() : r.snapshot();
 		const omission = live1.excluded;
@@ -582,7 +631,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 									cardsUnchanged = true;
 									for (const [f] of noteRevs) {
 										const was = cachedCardsParsed.notes[f];
-										if (!was || !sameFields(was, fields(snap.index.notes[f]))) { cardsUnchanged = false; break; }
+										if (!was || !sameFields(was, fields(snap.index.notes[f])) || !sameMarks(was, snap.index.notes[f])) { cardsUnchanged = false; break; }
 									}
 									if (cardsUnchanged) cachedCardsIndex = snap.index;
 								}
@@ -590,7 +639,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						}
 						if (!cardsUnchanged && (cardsId || typeof given.enqueueBatch !== 'function' || Object.keys(snap.index.notes).length || snap.index.sections?.length || hasNonDefaultCollapsed(snap.index.collapsed))) {
 							const old = cardsId && (cardsId === cachedCardsBlobId && cachedCardsPrior ? cachedCardsPrior : await folder.store.read('history/blobs/' + cardsId));
-							const bytes = await cardBytes(snap, old, privacy, null, editedNotes, {awaitingFirstCards: false, connectionId: saved?.connectionId});
+							const bytes = await cardBytes(snap, old, privacy, null, editedNotes, {awaitingFirstCards: false, connectionId: saved?.connectionId, agreed: live1.base});
 							if (!same(old, bytes)) fastSaves.push([CARDS, bytes]);
 							else if (cardsId) { cachedCardsBlobId = cardsId; cachedCardsIndex = snap.index; }
 						}
@@ -616,7 +665,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		const added = Object.keys(here.files).filter(name => !Object.hasOwn(prior, name));
 		const listed = new Set([...Object.keys(here.snapshot.index.notes), ...here.fileList]), arrived = new Set(added.map(fold));
 		for (const name of gone) if (!listed.has(name) && !arrived.has(fold(name)) && !plainIgnoredName(name.slice(name.lastIndexOf('/') + 1)) && (isNoteFile(name) || isFilePath(name)) && await folder.store.read(name)) throw fail('changed', name);
-		const uncheckpointedPulls = new Set(), editedNotes = new Set(), batchSaves = [];
+		const uncheckpointedPulls = new Set(), editedNotes = new Set(), renamedCards = new Map(), batchSaves = [];
 		const journaled = r.snapshot().base, kept = Object.entries(here.snapshot.index.notes).filter(([, entry]) =>
 			entry?.pulledFrom && !entry.pulledFrom.kept && entry.pulledFrom.connectionId === saved?.connectionId && journaled[entry.pulledFrom.file || '']).map(([file]) => file);
 		if (kept.length) {
@@ -632,7 +681,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		scanning = true;
 		try {
 			const origins = new Map(), goneNotes = gone.filter(isNoteFile);
-			if (goneNotes.length) for (const name of added) if (isNoteFile(name)) {
+			const taken = Object.keys(prior).filter(name => isNoteFile(name) && here.files[name] && here.files[name].hash !== prior[name]);
+			if (goneNotes.length || taken.length) for (const name of added) if (isNoteFile(name)) {
 				try { for (const key of await renamedFrom(name, here.snapshot.index.notes[name])) if (!origins.has(key)) origins.set(key, name); }
 				catch (error) { if (goneNotes.some(from => fold(from) === fold(name))) throw error; }
 			}
@@ -647,6 +697,10 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				await r.rename(from, to, {unseen: true});
 				prior[to] = prior[from]; delete prior[from];
 				gone.splice(gone.indexOf(from), 1); added.splice(added.indexOf(to), 1);
+			}
+			for (const from of taken) {
+				const to = origins.get(nameAndWords(from, prior[from]));
+				if (added.includes(to) && journaled[from]) renamedCards.set(to, {file: from, hash: journaled[from].hash, at: now()});
 			}
 			if (typeof r.recoverPulled === 'function' && saved?.connectionId) {
 				const knownBase = r.snapshot().base;
@@ -746,7 +800,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			const hasPulledHere = awaitingFirstCards && Object.values(here.snapshot.index.notes).some(e => !e?.trashed && e?.pulledFrom?.connectionId === saved?.connectionId);
 			if (cards || typeof given.enqueueBatch !== 'function' || Object.keys(here.files).some(isNoteFile) || here.snapshot.index.sections?.length || hasNonDefaultCollapsed(here.snapshot.index.collapsed)) {
 				const old = cards && await folder.store.read('history/blobs/' + cards);
-				const bytes = await cardBytes(here.snapshot, old, privacy, uncheckpointedPulls, editedNotes, {awaitingFirstCards, connectionId: saved?.connectionId});
+				const bytes = await cardBytes(here.snapshot, old, privacy, uncheckpointedPulls, editedNotes, {awaitingFirstCards, connectionId: saved?.connectionId, agreed: cardsSnap.base, renamed: renamedCards, taken: new Set([...renamedCards.values()].map(row => row.file))});
 				const skipEmptyMidPull = hasPulledHere && !old && cachedCardsParsed && !Object.keys(cachedCardsParsed.notes).length && !cachedCardsParsed.sections?.list?.length && !cachedCardsParsed.collapsed;
 				if (!skipEmptyMidPull && !same(old, bytes)) {
 					if (typeof r.saveBatch === 'function') batchSaves.push([CARDS, bytes]);
@@ -815,10 +869,10 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		const arrivals = new Map(), deferredMedia = new Map(), stagedBatchBlobs = new Map();
 		let stagedBatchBytes = 0;
 		const flushStagedBlobs = async () => {
-			if (!stagedBatchBlobs.size) return;
-			const flushEntries = [...stagedBatchBlobs.entries()].map(([f, b]) => [ROOT + 'bytes/' + f.slice('history/blobs/'.length), b]);
-			stagedBatchBlobs.clear(); stagedBatchBytes = 0;
-			await writeCoreBlobs(flushEntries);
+			while (stagedBatchBlobs.size) await inTurns([...stagedBatchBlobs], async turn => {
+				await writeCoreBlobs(turn.map(([f, b]) => [ROOT + 'bytes/' + f.slice('history/blobs/'.length), b]));
+				for (const [f, b] of turn) if (stagedBatchBlobs.get(f) === b && stagedBatchBlobs.delete(f)) stagedBatchBytes -= b.byteLength;
+			});
 		};
 		const guard = () => activeCtx.guard();
 		const privacy = {
@@ -854,13 +908,12 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			if (!unique.size) return;
 			await guard();
 			await folder.owner.transact(folder.scope, async ({index}) => {
-				const writes = [];
-				for (const [file, bytes] of unique) {
+				const writes = await mapImportBatch([...unique], async ([file, bytes]) => {
 					const old = await folder.store.read(file);
 					if (old && !same(old, bytes)) throw fail('storage', file);
-					if (!old) writes.push({file, bytes, createOnly: true});
-				}
-				return {kind: 'sync-core-bytes', index, writes};
+					return old ? null : {file, bytes, createOnly: true};
+				});
+				return {kind: 'sync-core-bytes', index, writes: writes.filter(Boolean)};
 			}, {brief: true, syncOnly: true, admissionGuard: guard});
 		}
 		let coalescedBlobs = null;
@@ -916,6 +969,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				const curSkill = cur.skill === true, baseSkill = base.skill === true, wantSkill = des.skill === true;
 				if (curSkill !== baseSkill && curSkill !== wantSkill) throw fail('changed', CARDS);
 				wanted.notes[name].skill = wantSkill;
+				const marks = await privacy.another?.(name) ? [markOf(wanted.notes[name].id)] : cleanMarks(row.marks);
+				if (marks.length && !(entry.marks?.length && equal(marks, cleanMarks(old.notes[name]?.marks)))) wanted.notes[name].marks = marks;
 				const curFiles = cur.files || '', baseFiles = base.files || '', wantFiles = des.files || '';
 				if (wantFiles !== baseFiles && curFiles === baseFiles) { if (wantFiles) wanted.notes[name].files = wantFiles; else delete wanted.notes[name].files; }
 				const curKind = cur.kind || '', baseKind = base.kind || '', wantKind = des.kind || '';
@@ -1131,14 +1186,17 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						baseline.set(item.name, fields(entry)); arrivals.set(item.name, entry);
 					}
 				} else {
-					const receipt = await folder.createPulledBatch(items, {guard});
-					currentIndex = receipt.index;
+					await inTurns(items, async turn => { currentIndex = (await folder.createPulledBatch(turn, {guard})).index; });
 					for (const item of items) {
 						const entry = currentIndex.notes[item.name];
 						if (!entry) throw fail('taken', item.name);
 						baseline.set(item.name, fields(entry)); arrivals.set(item.name, entry);
 					}
 				}
+			};
+			const unmark = async name => {
+				const unmarked = structuredClone(currentIndex); unmarked.notes[name].marks = [];
+				await folder.metadata(currentIndex, unmarked, {guard}); currentIndex = (await folder.read()).index;
 			};
 			if (noteChanged.length) await guard();
 			for (const name of noteChanged) {
@@ -1179,8 +1237,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				if (actual && entry?.trashed && !before.files[name] && !before.base?.[name]) {
 					await folder.readCanonical({file: name, id: entry.id});
 					const receipt = await folder.receiveOverTrash({file: name, id: entry.id, expectedDigest: await sha256(actual), text: td.decode(bytes)}, {guard});
-					currentIndex = receipt.index;
-					entry = receipt.index.notes[name]; baseline.set(name, fields(entry)); arrivals.set(name, entry);
+					currentIndex = receipt.index; await unmark(name);
+					entry = currentIndex.notes[name]; baseline.set(name, fields(entry)); arrivals.set(name, entry);
 					continue;
 				}
 				const wasTrashed = Boolean(entry?.trashed);
@@ -1202,7 +1260,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						else await folder.save({file: name, id: entry.id, expectedDigest: exp, text: td.decode(bytes)}, {admissionGuard: guard, canonical: {operation: 'notes.sync.pull'}});
 						currentIndex = (await folder.read()).index;
 						if (wasTrashed && before.files[name] && currentIndex.notes[name]?.trashed) currentIndex = (await folder.metadata(currentIndex, reviveTrashed(currentIndex, name), {guard}), await folder.read()).index;
-						if (wasTrashed) { entry = currentIndex.notes[name]; baseline.set(name, fields(entry)); arrivals.set(name, entry); }
+						if (wasTrashed) { await unmark(name); entry = currentIndex.notes[name]; baseline.set(name, fields(entry)); arrivals.set(name, entry); }
 					}
 				}
 				if (proof?.hash === next.files[name] && !equal(proof, before.merges?.[name]) && same(actual, bytes)) {
@@ -1306,6 +1364,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 						for (const row of notes) await folder.readCanonical({file: row.file});
 						await folder.relocateSyncMedia({...relocated[0], content: next.files[relocated[0].path], bytes: await bytesOf(next.files[relocated[0].path]), notes}, {guard, checkpoint: makeCheckpoint(null)});
 					} else {
+						if (stagedBatchBlobs.size > FEWEST) await flushStagedBlobs();
 						await project(before, next, heldFull.plain);
 						const remaining = deferredMedia.size ? Object.fromEntries(await Promise.all([...deferredMedia].map(async ([name, hash]) => [await sha256(name), hash]))) : null;
 						const pendingBlobs = stagedBatchBlobs.size ? new Map(stagedBatchBlobs) : null;
@@ -1428,13 +1487,14 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		return {queued: true, batchId: batch.id, count: batch.operations.length};
 	}
 	function handoffLocal() {
-		const ticket = epoch;
+		let ticket = epoch; const since = stops;
 		if (queuedHandoff && queuedHandoff.ticket === ticket && !queuedHandoff.started) {
 			return queuedHandoff.promise;
 		}
 		const entry = {ticket, started: false, promise: null};
 		const work = async () => {
 			for (;;) {
+				if (since === stops) ticket = epoch;
 				await active(ticket);
 				if (running) { await running.catch(() => {}); continue; }
 				return once(async () => {
@@ -1458,10 +1518,11 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		handoffs = task.catch(() => {});
 		return task;
 	}
+	const withSameName = status => sameName ? {...status, attention: [...status.attention, {name: '', reason: 'same_name'}]} : status;
 	const result = r => {
 		const status = r.status(), held = status.attention.map(({name, reason}) => ({name, why: reason}));
 		if (status.state === 'waiting' && !held.length) held.push({name: '', why: 'waiting'});
-		return {...status, held: held.filter(row => !media(row.name)), media: {held: held.filter(row => media(row.name))}, cards: {held: []},
+		return {...withSameName(status), held: held.filter(row => !media(row.name)), media: {held: held.filter(row => media(row.name))}, cards: {held: []},
 			conflicts: held.filter(row => row.why === 'conflict' && /\.md$/i.test(row.name)).length};
 	};
 	return Object.freeze({
@@ -1469,8 +1530,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		handoffLocal,
 		status: () => {
 			const st = core?.status() || {state: 'saved', attention: []};
-			if (st.state === 'synced' && (folder.owner?.contentGeneration ?? 0) !== observedGeneration) return {...st, state: 'waiting'};
-			return st;
+			if (st.state === 'synced' && (folder.owner?.contentGeneration ?? 0) !== observedGeneration) return withSameName({...st, state: 'waiting'});
+			return withSameName(st);
 		},
 		async pending() {
 			const frozen = await readSyncStateFrozen(folder.store);
@@ -1595,6 +1656,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				}
 				const priorBatchId = core.snapshot().batch?.id ?? null;
 				await ctx.guard(); await core.sync({onProgress}); await ctx.guard();
+				if (ctx.shutHere) throw fail('changed');
 				const afterSync = core.snapshot();
 				if (!afterSync.batch ? Object.keys(afterSync.pending).length > 0 : afterSync.batch.id !== priorBatchId) await handoff(core, ctx);
 				await ctx.guard();

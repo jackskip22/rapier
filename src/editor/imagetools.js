@@ -483,7 +483,7 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
             }
             if (decoded?.nodeName === 'CANVAS' && !resized) { canvas = decoded; decoded = null; }
             else { canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; }
-            globalThis.RapierDamagedPicture.checkCanvas();
+            (await _rapierPictureChecks()).checkCanvas();
             const context = canvas.getContext('2d', {alpha: !!transform || mime !== 'image/jpeg', willReadFrequently: true});
             if (!context) throw new Error('Image conversion is unavailable.');
             if (decoded) {
@@ -495,8 +495,9 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
                 options.status?.('Making the compact image on this device…');
                 const rgba = context.getImageData(0, 0, width, height);
                 canvas.width = 0; canvas.height = 0; canvas = null;
-                const encoded = await globalThis.RapierEmbeddedImages.codec('encode', {width, height, data: rgba.data},
-                    {fidelity: mime === 'image/png' ? 'exact' : {quality: 90}, effort: 7},
+                const choice = {fidelity: mime === 'image/png' ? 'exact' : {quality: 90}, effort: 7};
+                if (mime === 'image/png' && options.effort) choice.effort = options.effort;
+                const encoded = await globalThis.RapierEmbeddedImages.codec('encode', {width, height, data: rgba.data}, choice,
                     {signal: options.signal, progress: value => options.progress(0.05 + value * 0.9)});
                 check();
                 options.status?.('Preparing the embedded image…');

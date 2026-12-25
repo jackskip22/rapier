@@ -189,13 +189,27 @@ document.getElementById('agent-note-open')?.addEventListener('click', () => {
 	});
 });
 document.getElementById('agent-note-undo')?.addEventListener('click', () => { void _rapierAgentUndoSpell(); });
-document.getElementById('agent-note-paint')?.addEventListener('click', () => {
-	const found = _rapierAgentPaintedPicture(_rapierAgentSpell.painted);
-	_rapierAgentNoteRetire();
-	_rapierAgentNoteQuiet();
-	_rapierAgentBarRender();
+let _rapierAgentPaintOpening = false;
+document.getElementById('agent-note-paint')?.addEventListener('click', async () => {
+	if (_rapierAgentPaintOpening) return;
+	_rapierAgentPaintOpening = true;
+	const painted = _rapierAgentSpell.painted, offered = _rapierAgentNote.identity;
+	const own = () => _rapierAgentSpell.kind === 'finished' && _rapierAgentNote.identity === offered;
+	try {
+		for (const [part, said] of [['imagetools', 'Draw'], ['drawing', '']]) {
+			if (_rapierPartAvailable(part) && !RapierParts.ready(part) && !await _rapierPartReady(part, said)) { if (own()) _rapierAgentNoteShow(); return; }
+		}
+	} finally { _rapierAgentPaintOpening = false; }
+	const found = _rapierAgentPaintedPicture(painted);
+	if (own()) {
+		_rapierAgentNoteRetire();
+		_rapierAgentNoteQuiet();
+		_rapierAgentBarRender();
+	}
 	if (!found || !_rapierSelectImage(found.block, found.image)) { showToast('Drawing not found.', 'info'); return; }
-	document.querySelector('.rapier-image-tools [data-image-act="draw"]')?.click();
+	const press = () => document.querySelector('.rapier-image-tools [data-image-act="draw"]')?.click();
+	if (typeof _rapierRefreshImageTools === 'function') press();
+	else void RapierParts.need('imagetools').then(press, () => {});
 });
 function _rapierAgentPresenceBindNavigator() {
 	const nav = document.getElementById('navigator-overlay');

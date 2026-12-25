@@ -490,6 +490,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 	}
 
 	const MAX_DOOR_NOTES_FETCHES = 36, MAX_DOOR_FETCHES = 44;
+	const SEARCH_BATCH = 30;
 
 	async function loadAllTexts(store, noteRows) {
 		if (noteRows.size > MAX_DOOR_NOTES_FETCHES) {
@@ -592,7 +593,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 
 		async notesFind(request = {}) {
 			return withStore(request.signal, async session => {
-				const {query = ''} = request;
+				const {query = '', from} = request;
 				const catalog = await loadCatalog(session);
 				if (!query) await catalog.readCards(null);
 				if (!query && (catalog.noteRows.size > MAX_DOOR_NOTES_FETCHES || catalog.noteRows.size + catalog.cardFiles > MAX_DOOR_FETCHES)) {
@@ -608,7 +609,12 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 						};
 					});
 				}
-				const {texts} = await loadAllTexts(session.store, catalog.noteRows);
+				let batch = null, rest = null;
+				if (query && catalog.noteRows.size > MAX_DOOR_NOTES_FETCHES) {
+					rest = [...catalog.noteRows.keys()].sort().filter(file => !from || file > from);
+					batch = new Map(rest.slice(0, SEARCH_BATCH).map(file => [file, catalog.noteRows.get(file)]));
+				}
+				const {texts} = await loadAllTexts(session.store, batch || catalog.noteRows);
 				let matchedFiles = null;
 				if (query) {
 					const built = buildSearchIndex(texts, catalog.index);
@@ -630,7 +636,9 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 						...(Number.isFinite(entry.modified) ? {modified: entry.modified} : {}),
 					});
 				}
-				return rows;
+				if (!batch) return rows;
+				return {rows, next: rest.length > batch.size ? [...batch.keys()].at(-1) : null,
+					searched: catalog.noteRows.size - rest.length + batch.size, total: catalog.noteRows.size};
 			});
 		},
 

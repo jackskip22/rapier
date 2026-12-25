@@ -187,7 +187,7 @@ async function checkAndPickup({
 	const statusRes = await fetchFn(`${doorBase}/signature/s/${id}`, {headers: {'X-Rapier-Sender': senderToken}});
 	if (statusRes.status === 403) throw fail('forbidden', 'Invalid status token.', {status: 403});
 	if (statusRes.status === 404) {
-		const receiptFile = await getFile({target, id, name: 'signed-receipt.json', maxBytes: 64 * 1024, fetchFn, wait});
+		const receiptFile = await getFile({target, id, name: 'signed-receipt.json', maxBytes: 512 * 1024, fetchFn, wait});
 		if (receiptFile) {
 			const receipt = JSON.parse(decoder.decode(receiptFile.bytes));
 			const signedFile = await getFile({target, id, name: receipt.signedName, maxBytes: maxDocumentBytes * 4, fetchFn, wait});
@@ -202,6 +202,7 @@ async function checkAndPickup({
 					filename: receipt.filename,
 					signedBytes: signedFile.bytes,
 					signedPdfBytes: signedFile.bytes,
+					openBoxes: Array.isArray(receipt.open) ? receipt.open : [],
 					[store.signedFlag]: true,
 				};
 			}
@@ -229,6 +230,7 @@ async function checkAndPickup({
 		signedAt: sig.signedAt,
 		documentSha256: sig.documentSha256,
 		signerName: sig.signerName,
+		signerLanguage: sig.signerLanguage,
 	});
 	const outName = built.filename;
 	const signedBytes = built.bytes;
@@ -246,6 +248,7 @@ async function checkAndPickup({
 			signedName: outName,
 			signedAt: sig.signedAt,
 			documentSha256: sig.documentSha256,
+			...(built.open.length ? {open: built.open} : {}),
 			...(sig.signerName ? {signerName: sig.signerName} : {}),
 		})),
 		fetchFn,
@@ -262,6 +265,7 @@ async function checkAndPickup({
 		filename: outName,
 		signedBytes,
 		signedPdfBytes: signedBytes,
+		openBoxes: built.open,
 		[store.signedFlag]: false,
 	};
 }

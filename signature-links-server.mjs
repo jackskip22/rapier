@@ -8,6 +8,7 @@ export const SIGNATURE_DAILY_LIMIT_MESSAGE = 'Daily free signing limit reached. 
 export const SIGNATURE_RATE_LIMIT_MESSAGE = 'Too many requests. Try again shortly.';
 export const ALLOWED_TTL_SECONDS = Object.freeze([86400, 604800, 2592000]);
 export const DEFAULT_TTL_SECONDS = 604800;
+export const SIGNED_FACT_MS = 604800 * 1000;
 export const SIGNATURE_IP_RATE_LIMITS = Object.freeze({
 	create: Object.freeze({max: 20, windowMs: 3600 * 1000}),
 	sign: Object.freeze({max: 30, windowMs: 3600 * 1000}),
@@ -183,10 +184,23 @@ async function readBoundedJson(request, maxBytes = MAX_SIGNATURE_BODY_BYTES) {
 }
 
 
-export async function receiveSignatureLinks(request, env, ctx) {
-	const url = new URL(request.url);
-	if (!url.pathname.startsWith('/signature/s/')) return null;
+const APP_ORIGIN = 'https://rapier.local';
 
+export async function receiveSignatureLinks(request, env, ctx) {
+	if (!new URL(request.url).pathname.startsWith('/signature/s/')) return null;
+	const app = request.headers.get('origin') === APP_ORIGIN;
+	const answer = app && request.method === 'OPTIONS'
+		? new Response(null, {status: 204, headers: {'Access-Control-Allow-Methods': 'GET, PUT, DELETE', 'Access-Control-Allow-Headers': 'Content-Type, X-Rapier-Sender', 'Access-Control-Max-Age': '86400'}})
+		: await answerSignatureLinks(request, env, ctx);
+	if (app) {
+		answer.headers.set('Access-Control-Allow-Origin', APP_ORIGIN);
+		answer.headers.append('Vary', 'Origin');
+	}
+	return answer;
+}
+
+async function answerSignatureLinks(request, env, ctx) {
+	const url = new URL(request.url);
 	const method = request.method.toUpperCase();
 	const match = /^\/signature\/s\/([^/]+)$/.exec(url.pathname);
 	if (!match || !ID_RE.test(match[1])) {
@@ -290,6 +304,13 @@ export async function receiveSignatureLinks(request, env, ctx) {
 			if (!row) {
 				return jsonReply({error: 'not_found', message: 'Link expired or deleted.'}, 404);
 			}
+			if (method !== 'DELETE' && !request.headers.has('x-rapier-sender') && Number(row.expires_at) > nowMs &&
+				row.signature_blob !== null && row.signature_blob !== undefined) {
+				return jsonReply({error: 'already_signed', message: 'This document has already been signed.'}, 409);
+			}
+			if (row.signature_blob === '') {
+				return jsonReply({error: 'not_found', message: 'Link expired or deleted.'}, 404);
+			}
 			const presentedToken = (request.headers.get('x-rapier-sender') || '').trim();
 			if (!TOKEN_RE.test(presentedToken)) {
 				return jsonReply({error: 'forbidden', message: 'Invalid status token.'}, 403);
@@ -303,7 +324,10 @@ export async function receiveSignatureLinks(request, env, ctx) {
 				return jsonReply({error: 'expired', message: 'Link expired.'}, 404);
 			}
 			if (method === 'DELETE') {
-				await db.prepare('DELETE FROM signature_links WHERE id = ?').bind(id).run();
+				await db.prepare('DELETE FROM signature_links WHERE id = ? AND signature_blob IS NULL').bind(id).run();
+				await db.prepare(
+					"UPDATE signature_links SET signature_blob = '', sender_hash = '', signed_at = NULL, created_at = 0, expires_at = MIN(expires_at, ?) WHERE id = ?"
+				).bind(nowMs + SIGNED_FACT_MS, id).run();
 				return jsonReply({deleted: true, id}, 200);
 			}
 			const signed = row.signature_blob !== null && row.signature_blob !== undefined;

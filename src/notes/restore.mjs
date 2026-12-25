@@ -111,22 +111,23 @@ function manifestFrom(bytes) {
 		|| typeof manifest.appVersion !== 'string' || !manifest.appVersion || !Number.isFinite(manifest.stamp)) throw new Error('rapier-backup.json has an unsupported shape');
 	return manifest;
 }
-function manifestDeclarations(manifest, files, index, sizeOf, partOnly = false) {
+function manifestDeclarations(manifest, files, index, sizeOf, partOnly = false, lose = (name, error) => { throw error; }, lost = new Set()) {
 	const digests = new Map();
 	if (!manifest) return digests;
 	if (index.transaction || Object.keys(index.deletions || {}).length) throw new Error('a folder transaction is pending in the backup');
 	if (manifest.folderGeneration !== index.folderGeneration) throw new Error('the backup manifest folder generation does not match notes.json');
 	if (JSON.stringify(manifest.revision) !== JSON.stringify(index.revision ?? null)) throw new Error('the backup manifest sidecar revision does not match notes.json');
 	const byName = new Map(files.map(file => [file.name, file]));
-	if (manifest.files.length !== files.length) throw new Error('the backup manifest file set does not match the archive');
 	for (const entry of manifest.files) {
 		backupPath(entry?.name);
 		if (entry.name === BACKUP_MANIFEST_FILE) throw new Error('a manifest cannot list itself');
-		const file = entry && byName.get(entry.name);
-		if (!file || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || !/^[0-9a-f]{64}$/.test(entry.sha256)) throw new Error('the backup manifest has a missing, duplicate or invalid file: ' + String(entry?.name));
-		if (sizeOf(file) !== entry.bytes) throw new Error(`backup length mismatch: ${entry.name}`);
+		const file = byName.get(entry.name), invalid = () => new Error('the backup manifest has a missing, duplicate or invalid file: ' + String(entry.name));
+		if (digests.has(entry.name) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || !/^[0-9a-f]{64}$/.test(entry.sha256)) throw invalid();
 		digests.set(entry.name, entry.sha256); byName.delete(entry.name);
+		if (!file) lose(entry.name, invalid());
+		else if (sizeOf(file) !== entry.bytes) lose(entry.name, new Error(`backup length mismatch: ${entry.name}`));
 	}
+	if (byName.size) throw new Error('the backup manifest file set does not match the archive');
 	if (!partOnly) {
 		const omitted = manifest.omitted || [], names = new Set(files.map(row => row.name));
 		if (!Array.isArray(omitted)) throw new Error('the backup omission list is invalid');
@@ -135,7 +136,7 @@ function manifestDeclarations(manifest, files, index, sizeOf, partOnly = false) 
 			if (names.has(row.name) || row.name === 'notes.json' || row.name === BACKUP_MANIFEST_FILE || !Number.isSafeInteger(row.bytes) || row.bytes < 0 || typeof row.reason !== 'string' || !row.reason) throw new Error('the backup omission list is invalid');
 			names.add(row.name);
 		}
-		const {missing, unindexed} = coherence([...files, ...omitted], index);
+		const {missing, unindexed} = coherence([...files, ...omitted, ...[...lost].map(name => ({name}))], index);
 		if (missing.length || unindexed.length) throw new Error('the verified backup sidecar and note set disagree: ' + [...missing, ...unindexed].join(', '));
 	}
 	return digests;
@@ -188,13 +189,15 @@ export async function verifyBackup(entries, options = {}) {
 		entries: files.map(file => ({name: file.name, size: file.bytes.length, read: async () => file.bytes}))}))}, options);
 	const originals = new Map();
 	for (const part of parts) for (const file of part) if (!originals.has(file.name)) originals.set(file.name, file);
+	if (checked.verification.lost) originals.set('notes.json', {name: 'notes.json', bytes: checked.indexBytes});
 	return {...checked, files: checked.files.map(file => originals.get(file.name))};
 }
 
-export async function verifyBackupStream(archive, {subtle, signal, notes = false, partial = false} = {}) {
+export async function verifyBackupStream(archive, {subtle, signal, notes = false, partial = false, salvage = false} = {}) {
 	const input = archive?.parts || [archive];
 	if (!Array.isArray(input) || !input.length || input.length > 65533) throw new TypeError('a streamed backup needs its ZIP parts');
 	const check = () => { if (signal?.aborted) throw signal.reason || new Error('backup verification was canceled'); };
+	const lost = new Set(), lose = (name, error) => { check(); if (!salvage || name === 'notes.json') throw error; lost.add(name); };
 	const read = async file => {
 		check(); const bytes = exactBytes(await file.read()); check();
 		if (bytes.length !== file.size) throw new Error('backup length mismatch: ' + file.name);
@@ -243,36 +246,59 @@ export async function verifyBackupStream(archive, {subtle, signal, notes = false
 	const files = new Map(), digests = new Map();
 	for (const part of parts) {
 		const local = set ? inheritJSON({...part.manifest, files: set.parts[part.manifest.set.part - 1].files}, part.manifest) : part.manifest;
-		const declared = manifestDeclarations(local, part.files, part.index, file => file.size, !!set);
+		const declared = manifestDeclarations(local, part.files, part.index, file => file.size, !!set, lose, lost);
 		for (const file of part.files) {
-			const bytes = file === part.sidecar ? part.indexBytes : await read(file), digest = await sha256(bytes, {subtle}); check();
-			if (local && digest !== declared.get(file.name)) throw new Error(`backup SHA-256 mismatch: ${file.name}`);
-			if (notes && isNoteFile(file.name)) {
-				try { decode(bytes); } catch (_) { throw new Error(`the backup note is not valid UTF-8: ${file.name}`); }
-			}
+			if (lost.has(file.name)) continue;
+			let digest;
+			try {
+				const bytes = file === part.sidecar ? part.indexBytes : await read(file); digest = await sha256(bytes, {subtle}); check();
+				if (local && digest !== declared.get(file.name)) throw new Error(`backup SHA-256 mismatch: ${file.name}`);
+				if ((notes || salvage) && isNoteFile(file.name)) {
+					try { decode(bytes); } catch (_) { throw new Error(`the backup note is not valid UTF-8: ${file.name}`); }
+				}
+			} catch (error) { lose(file.name, error); continue; }
 			if (!files.has(file.name)) { files.set(file.name, file); digests.set(file.name, digest); }
 		}
 	}
-	if (!partial || !missing.length && !manifest?.omitted?.length) await importReceiptMembers(first.index, row => readImportReceiptFile(row, async name => {
+	const receipt = row => readImportReceiptFile(row, async name => {
 		const file = files.get(name); if (!file) return null;
 		const bytes = await read(file);
 		if (await sha256(bytes, {subtle}) !== digests.get(name)) throw new Error('the backup source changed: ' + name);
 		return bytes;
-	}));
-	for (const [file, entry] of Object.entries(first.index.notes)) if (entry.canonicalHistory !== undefined && files.has(file)) {
+	});
+	const index = salvage ? copy(first.index) : first.index;
+	for (const name of lost) delete index.notes[name];
+	if (!partial || !missing.length && !manifest?.omitted?.length) {
+		if (!salvage || !lost.size) await importReceiptMembers(index, receipt);
+		else if (index.imports) {
+			const kept = [];
+			for (const row of index.imports) try { await importReceiptMembers({...index, imports: [row]}, receipt); kept.push(row); } catch (_) { check(); }
+			index.imports = kept;
+		}
+	}
+	for (const [file, entry] of Object.entries(index.notes)) if (entry.canonicalHistory !== undefined && files.has(file)) try {
 		const bodyFile = files.get(file), historyFile = files.get('history/' + manifestName(entry.id));
 		if (!historyFile) throw new Error('The backup is missing canonical history for ' + file);
 		const body = await read(bodyFile), historyBytes = await read(historyFile);
 		if (await sha256(body, {subtle}) !== digests.get(file) || await sha256(historyBytes, {subtle}) !== digests.get(historyFile.name)) throw new Error('The backup source changed during canonical history verification');
 		const past = parseManifest(historyBytes, {noteId: entry.id, now: 0}), proved = readCanonical(past, decode(body));
 		if (proved.ledger.sha256 !== entry.canonicalHistory) throw new Error('The backup note identity does not prove its canonical history: ' + file);
+	} catch (error) {
+		const past = 'history/' + manifestName(entry.id); lose(past, error);
+		files.delete(past); delete entry.canonicalHistory;
+	}
+	let {raw, indexBytes} = first;
+	if (lost.size) {
+		const text = serializeIndex(index); raw = parseJSON(text); indexBytes = exactBytes(text);
+		files.set('notes.json', {name: 'notes.json', size: indexBytes.length, read: () => indexBytes}); digests.set('notes.json', await sha256(indexBytes, {subtle}));
 	}
 	const verification = verificationOf(manifest);
+	if (lost.size) verification.lost = [...lost];
 	if (set || manifest?.omitted?.length) Object.assign(verification, {parts: parts.length, partCount: set?.count || 1, missingParts: missing,
 		omitted: manifest.omitted || [], complete: !missing.length && !manifest.omitted?.length,
 		message: 'Verified ' + parts.length + ' of ' + (set?.count || 1) + ' backup parts.' + (missing.length ? ' Missing parts: ' + missing.join(', ') + '.' : '')
 			+ (manifest.omitted?.length ? ' Not included: ' + manifest.omitted.map(row => row.name).join(', ') + '.' : '')});
-	return {index: first.index, rawIndex: first.raw, indexBytes: first.indexBytes, manifest, verification, files: [...files.values()].map(file => Object.freeze({
+	return {index, rawIndex: raw, indexBytes, manifest, verification, files: [...files.values()].map(file => Object.freeze({
 		name: file.name, size: file.size, sha256: digests.get(file.name), async read() {
 			const bytes = await read(file);
 			if (await sha256(bytes, {subtle}) !== digests.get(file.name)) throw new Error('the backup source changed: ' + file.name);
@@ -318,13 +344,15 @@ function rootsOf(entries, rootId) {
 function allocateFile(name, taken) {
 	if (!taken.has(fold(name))) { taken.add(fold(name)); return name; }
 	let result;
-	if (isMarkdownNote(name)) result = noteFileName(name.slice(0, -3).normalize('NFC'), [...taken]);
+	const place = isMarkdownNote(name) ? name.slice(0, name.lastIndexOf('/') + 1) : '';
+	const beside = () => place ? [...taken].filter(path => path.startsWith(fold(place))).map(path => path.slice(fold(place).length)) : [...taken];
+	if (isMarkdownNote(name)) result = place + noteFileName(name.slice(place.length, -3).normalize('NFC'), beside());
 	else {
 		const slash = name.lastIndexOf('/'), dot = name.lastIndexOf('.'), split = dot > slash ? dot : name.length;
 		let n = 2;
 		do { result = name.slice(0, split) + ' ' + n++ + name.slice(split); } while (taken.has(fold(result)));
 	}
-	while (taken.has(fold(result))) result = noteFileName(result.slice(0, -3).normalize('NFC'), [...taken]);
+	while (taken.has(fold(result))) result = place + noteFileName(result.slice(place.length, -3).normalize('NFC'), beside());
 	taken.add(fold(result)); return result;
 }
 
@@ -379,7 +407,7 @@ export async function addBackup(entries, options = {}) {
 		if (!grouped.has(key)) grouped.set(key, {rootId: root.rootId, parts: []});
 		grouped.get(key).parts.push(root.entries);
 	}
-	for (const root of grouped.values()) checked.push({...await verifyBackup(root.parts, {...options, partial: true}), rootId: root.rootId});
+	for (const root of grouped.values()) checked.push({...await verifyBackup(root.parts, {...options, partial: true, salvage: true}), rootId: root.rootId});
 	if (!checked.length) throw new Error('no backup was supplied');
 	if (checked.some(root => root.files.some(file => recordingStem(file.name)))) throw new Error('This backup holds an unfinished recording: restore it into an empty Notes folder, then keep or discard the recording. Nothing was added.');
 	const index = options.index ? parseIndex(serializeIndex(options.index)) : emptyIndex();
@@ -479,5 +507,5 @@ export async function addBackup(entries, options = {}) {
 			sourceIndex: copy(root.rawIndex)});
 	}
 	return {mode: 'add', index, indexComplete: !!options.index || existing.length === 0, notes, files, sections: sectionsAdded.map(section => section.name), sectionsAdded, fileMap, backups, lastOrder,
-		skipped: [], pictures: [], verification: {status: checked.every(root => root.verification.status === 'verified') ? 'verified' : 'unverified', message: 'Each source backup was checked independently; its verification is recorded in backups.'}};
+		skipped: checked.flatMap(root => { const here = new Set(entries.flatMap(row => row.name ?? (row.entries || row).map(file => file.name))); return (root.verification.lost || []).filter(name => here.has(name)).map(name => ({name, why: 'it could not be read in this backup'})); }), pictures: [], verification: {status: checked.every(root => root.verification.status === 'verified') ? 'verified' : 'unverified', message: 'Each source backup was checked independently; its verification is recorded in backups.'}};
 }

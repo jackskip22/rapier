@@ -26,9 +26,9 @@ const _rapierNotesSyncUi = (() => {
 		_rapierRequireFeature('sync', {source: 'notes-sync'});
 		return false;
 	}
-	const environment = () => ({url: location.href, native: ['android', 'windows'].includes(platformId()), framed: window.top !== window,
+	const environment = () => ({url: location.href, native: ['android', 'windows', 'linux'].includes(platformId()), linux: platformId() === 'linux', framed: window.top !== window,
 		verification: verificationDoor || location.hash === '#sync-verify'});
-	const oauthGate = () => platformId() === 'windows' ? {ready: false, reason: api()?.SYNC_UNAVAILABLE || 'sign in with cloudflare will be available soon.'} : (api()?.syncAvailability(environment()) || {ready: false, reason: 'Sync didn’t load. Use Backup for now.'});
+	const oauthGate = () => ['windows', 'linux'].includes(platformId()) ? {ready: false, reason: api()?.SYNC_UNAVAILABLE || 'sign in with cloudflare will be available soon.'} : (api()?.syncAvailability(environment()) || {ready: false, reason: 'Sync didn’t load. Use Backup for now.'});
 	const providerGate = () => providerId === 'cloudflare' ? oauthGate() : api()?.providerGate(providerId, environment(), windowsAccess) || {ready: false, reason: oauthGate().reason};
 	const signsIn = id => id === 'cloudflare' || !!api()?.providerUsesSignIn(id);
 	const offerGate = (id, gate) => id === 'icloud' && plainKept?.provider !== 'icloud' && globalThis._rapierAppleSyncSoon?.() === true
@@ -51,9 +51,9 @@ const _rapierNotesSyncUi = (() => {
 	const SIGN_OUT_FIRST = 'sign out of the current service first before signing in with another.';
 	async function signedInElsewhere(id) {
 		if (session?.status?.().authorized && sessionProvider(session) !== id) return session;
-		if (platformId() !== 'web' || typeof api()?.createRememberedDevice !== 'function') return null;
+		if (!['web', 'linux'].includes(platformId()) || typeof api()?.createRememberedDevice !== 'function') return null;
 		try {
-			const seen = await api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope})}).read('');
+			const seen = await api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope}), ...(platformId() === 'linux' ? {keyring: linuxKeyring} : {})}).read('');
 			const held = seen?.retired?.grant ? JSON.parse(seen.binding || '{}').provider : null;
 			if (typeof held !== 'string' || held === id || !signsIn(held)) return null;
 			await _rapierNotesReady(); await _rapierNotesStore.kind();
@@ -108,7 +108,7 @@ const _rapierNotesSyncUi = (() => {
 		if (text != null) el.textContent = text;
 		return el;
 	}
-	function paragraph(text) { if (text && text === message) return; body.append(node('p', 'export-choice__description', text)); }
+	function paragraph(text) { if (text && text === message) return; body.append(node('p', 'export-choice__description', /\.$/.test(text) ? sentences(text) : text)); }
 	function input(label, {secret = false, value: initial = ''} = {}) {
 		const row = node('label', 'export-choice');
 		row.append(node('span', 'export-choice__label', label));
@@ -156,7 +156,7 @@ const _rapierNotesSyncUi = (() => {
 	const WAITS = {'sync now': 'Syncing notes', 'save storage settings': 'Connecting', 'sign out': 'Signing out', 'try again': 'Syncing notes', 'retry removing access': 'Signing out', 'stop syncing': 'Stopping sync', 'sign in to your workspace': 'Signing in', 'keep this version': 'Saving', 'Sync': 'Connecting. This can take a minute',
 		'review conflicts': 'Reading notes', 'turn on r2': 'Turning on R2', 'turn limit off': 'Turning the limit off', 'keep this device’s copy': 'Saving', 'keep the other copy': 'Saving', 'devices': 'Loading devices'};
 	const bytesWords = n => typeof _rapierNotesBytesWords === 'function' ? _rapierNotesBytesWords(n)
-		: n >= 1048576 ? (n / 1000000).toLocaleString('en', {maximumSignificantDigits: 4}) + ' MB' : (n / 1000).toLocaleString('en', {maximumSignificantDigits: 4}) + ' kB';
+		: n >= 1000000 ? (n / 1000000).toLocaleString('en', {maximumSignificantDigits: 4}) + ' MB' : (n / 1000).toLocaleString('en', {maximumSignificantDigits: 4}) + ' KB';
 	let progress = null, activePopup = null, activePopupFirstConnect = false, waitingWords = '', waitingRefresh = 0;
 	const reportUploadProgress = info => {
 		if (!activePopup || typeof activePopup.set !== 'function') return;
@@ -234,7 +234,7 @@ const _rapierNotesSyncUi = (() => {
 		[['r2_not_enabled'], 'turn on r2 in your cloudflare dashboard first.'],
 		[['r2_scope_required'], 'sign in with cloudflare again to allow r2 setup.'],
 		[['account_choice_required'], 'choose a cloudflare account to continue.'],
-		[['newer'], 'update rapier to sync this folder.'],
+		[['newer'], 'update rapier to sync everything.'],
 		[['readback', 'transfer'], 'the file changed during transfer. sync again. your notes are safe here.'],
 		[['state', 'pkce', 'code', 'verifier', 'challenge'], 'sign-in expired before it finished. try signing in again.'],
 		[['denied'], 'sign-in was canceled. sign in again when you are ready.'],
@@ -257,16 +257,18 @@ const _rapierNotesSyncUi = (() => {
 		[['conflict'], 'a note changed in two places at once. open it to choose which version to keep.'],
 		[['attachment'], 'a linked file is not ready to sync yet. sync again. your notes are safe here.'],
 		[['rename'], 'a renamed note could not be matched yet. sync again. your notes are safe here.'],
+		[['same_name'], 'A note here has the same name as a locked note. Rename it on your other device to see it.'],
 		[['unreadable', 'corrupt', 'journal', 'integrity'], 'a sync file could not be read. your notes are safe here.'],
 		[['locked', 'taken', 'changed', 'destination', 'area', 'head', 'head_changed', 'batch_pending', 'pending', 'waiting', 'retired', 'never_dispatched', 'dependencies', 'outbox', 'acknowledgment', 'attention', 'revision', 'receipt', 'batch_receipt', 'disk', 'file', 'missing', 'retire', 'delete', 'notes_media_replaced'], 'sync could not finish that step. try syncing again. your notes are safe here.'],
 		[['config', 'client', 'secret', 'bytes', 'random', 'refresh', 'token', 'unsupported', 'discovery', 'issuer', 'credential', 'installation', 'time', 'replay', 'hash', 'repository', 'relay', 'bucket'], 'sync could not finish with these settings. check your sync settings or sign in again. your notes are safe here.'],
 	].flatMap(([codes, words]) => codes.map(code => [code, words])));
+	const LEADS_ON = 'that address leads to another one. use that one.', WAITS_FOR_ANOTHER = new Set(['attachment', 'dependencies', 'waiting', 'pending', 'batch_pending']);
 	const firstTry = (id, code) => {
 		const dav = id === 'webdav';
 		if (navigator.onLine === false) return PLAIN.get('offline');
 		if (code === 'auth') return dav ? 'wrong user name or app password.' : 'wrong access key or secret.';
 		if (['network', 'fetch', 'offline', 'dns', 'timeout'].includes(code)) return 'could not reach that address.';
-		if (code === 'redirect') return 'that address leads to another one. use that one.';
+		if (code === 'redirect') return LEADS_ON;
 		if (dav && code === 'collection') return 'no folder at that address.';
 		if (!dav && code === 'bucket') return 'no bucket with that name.';
 		return '';
@@ -289,9 +291,14 @@ const _rapierNotesSyncUi = (() => {
 		await readSaved();
 		if (appleAsked() === at && !visible && !plainKept && !status().authorized) appleUnfinished();
 	}
-	const HELD_REASONS = new Set(['auth', 'permission', 'quota', 'too_large', 'clock', 'rate', 'server', 'unconfirmed', 'missing_root', 'newer', 'browser_blocked', 'reply_unreadable', 'cookies_blocked']);
 	let newerFolderBlocked = false;
 	const isWholeFolderNewer = run => Array.isArray(run?.attention) && run.attention.some(row => row?.reason === 'newer' && !row.name);
+	const NAMES = ['Rapier Sync', 'Rapier', 'Cloudflare', 'R2', 'UTC', 'OneDrive', 'Microsoft', 'iCloud Drive', 'iCloud', 'Apple', 'Google Drive', 'Google Play', 'Google', 'Dropbox', 'GitHub', 'WebDAV', 'S3', 'ChatGPT'];
+	const NAMED = new RegExp('(?<![\\w./@:-])(?:' + NAMES.join('|') + ')(?![\\w-]|\\.\\w)', 'gi');
+	const sentences = text => {
+		const at = text.indexOf(': ') + 1;
+		return text.slice(0, at) + text.slice(at).replace(NAMED, name => NAMES.find(own => own.toLowerCase() === name.toLowerCase())).replace(at ? /([.] )([a-z])(?!Cloud)/g : /(^|[.] )([a-z])(?!Cloud)/g, (_, before, letter) => before + letter.toUpperCase());
+	};
 	const cleanWords = text => String(text || '').replace(/;/g, '.').replace(/\s+/g, ' ').trim();
 	const safeLine = text => {
 		const line = cleanWords(text).toLowerCase().replace(/\.?$/, '.');
@@ -329,6 +336,22 @@ const _rapierNotesSyncUi = (() => {
 		}
 		return PLAIN.get(code) || cleanWords(otherwise || 'that did not finish. your notes are unchanged.').toLowerCase();
 	};
+	const endBox = () => { activePopup?.end(); activePopup = null; activePopupFirstConnect = false; };
+	async function showing(run) {
+		let timer = null, ended = false, seen = _rapierNotesStore.folder?.owner?.contentGeneration;
+		const look = async () => {
+			const from = monoNow(), at = _rapierNotesStore.folder?.owner?.contentGeneration;
+			try {
+				if (at !== seen || !_rapierNotes.syncState?.plain && (await api().readSyncState(_rapierNotesStore.folder)).plain) {
+					if (!ended && !_rapierNotesIsLocked()) { seen = at; await _rapierNotesFolderChanged(); }
+				}
+				if (!ended && !visible && _rapierNotes.syncState?.plain) endBox();
+			} catch (_) {}
+			if (!ended) timer = setTimeout(look, Math.max(3000, 10 * (monoNow() - from)));
+		};
+		timer = setTimeout(look, 3000);
+		try { return await run; } finally { ended = true; clearTimeout(timer); }
+	}
 	const passEnded = async () => { for (let at = Date.now(); Date.now() - at < 60000 && (session?.status?.().busy || syncing); ) await new Promise(done => setTimeout(done, 400)); };
 	async function perform(action, clear = true, words = '', again = true) {
 		if (clear) message = ''; acting++;
@@ -395,13 +418,28 @@ const _rapierNotesSyncUi = (() => {
 		sw.dataset.syncKey = 'door-grant';
 		if (on && doorGrant.code && !doorGrant.paired && !doorGrant.ownerBound) paintDoorStateLine('pair code ' + doorGrant.code + '.', 'on');
 	}
+	function leaveFor(address) {
+		if (platformId() !== 'linux') { location.assign(address); return; }
+		const callback = api().LINUX_SYNC[providerId].redirectUri;
+		void companionSeam().syncTransport('sync.authorize', {url: address, back: new URL(callback).pathname}).then(answer => {
+			if (answer?.search) consume({callback, params: new URLSearchParams(answer.search), hash: ''});
+		}).catch(error => showToast(/busy/.test(error?.message) ? 'Finish the other sign-in first' : 'Couldn’t open your browser', 'error', null, error));
+	}
+	let keyringKey = null;
+	const linuxKeyring = async needed => {
+		if (needed && keyringKey && !await keyringKey) keyringKey = null;
+		return keyringKey ||= askKeyring().catch(() => null);
+	};
+	const askKeyring = () => companionSeam().syncTransport('sync.key', {}).then(({key}) => key && api().sealingKey(key));
+	const programFetch = (address, {headers, ...rest} = {}) => { const own = new Headers(headers); own.delete('origin'); return plainFetch(address, {...rest, credentials: 'omit', headers: own}); };
 	const readPendingStorage = () => {
 		try { return sessionStorage; }
 		catch (_) { return {getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); }}; }
 	};
 	const detectBrowserBlock = (request = {}) => api().detectBrowserBlock(request, {fetch: window.fetch.bind(window), pageOrigin: location.origin});
 	function providerOwner(provider) {
-		const access = windowsAccess ? {windows: windowsAccess} : {fetch: window.fetch.bind(window),
+		const access = windowsAccess ? {windows: windowsAccess} : platformId() === 'linux' ? {fetch: programFetch, pendingStorage: readPendingStorage(), registrations: api().LINUX_SYNC, doorStorage: doorStorage(),
+			device: api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope}), keyring: linuxKeyring})} : {fetch: window.fetch.bind(window),
 			...(provider === 'cloudflare' ? {storageFetch: plainFetch} : {}), pendingStorage: readPendingStorage(),
 			detectBlock: detectBrowserBlock,
 			doorStorage: doorStorage(),
@@ -462,13 +500,14 @@ const _rapierNotesSyncUi = (() => {
 		others = false; keyDraft = {}; keySecret = '';
 		if (!keyState?.connection) keyId = null;
 		if (!folderState?.connection) folderMode = false;
+		endBox();
 		progress?.release(); clearBody(); if (overlay) closeDialog(overlay); wearBox();
 	}
 	function paint() {
 		if (!visible || !body) return;
 		const hadFocus = !document.activeElement || document.activeElement === document.body || overlay?.contains?.(document.activeElement);
 		clearBody(); title();
-		if (message) { const p = node('p', 'export-choice__description', message); p.setAttribute('role', 'alert'); body.append(p); }
+		if (message) { const p = node('p', 'export-choice__description', sentences(message)); p.setAttribute('role', 'alert'); body.append(p); }
 		if (mode() === 'companion') paintCompanion();
 		else if (mode() === 'folder') paintFolder();
 		else if (mode() === 'key') paintKeyPlain();
@@ -500,6 +539,7 @@ const _rapierNotesSyncUi = (() => {
 	function paintOtherList() {
 		if (plainKept) {
 			notPrivate(plainKept.place, labelOf(plainKept.provider));
+			if (soonProvider(plainKept.provider)) paragraph(PLAIN.get('unavailable'));
 			stopChoice('', async () => {
 				const id = plainKept.provider;
 				if (id === 'folder') { await folderOwner().forget(); folderState = await folderSession.status(); folderMode = false; }
@@ -524,6 +564,7 @@ const _rapierNotesSyncUi = (() => {
 			const gate = offerGate(id, api().providerGate(id, environment(), windowsAccess));
 			if (web && !gate.ready && !gate.soon) continue;
 			if ((id === 'dropbox' || id === 'drive') && globalThis._rapierSignInOff?.(id === 'drive' ? 'google' : id) === false) continue;
+			if (gate.soon && platformId() === 'linux') continue;
 			if (gate.soon) { choice(labelOf(id), 'coming soon', () => comingSoon(gate), {enabled: !acting && !status().busy, key: 'provider:' + id, muted: true}); continue; }
 			choice(labelOf(id), '', () => pickProvider(id), {enabled: !acting && !status().busy, key: 'provider:' + id, provider: id});
 		}
@@ -533,18 +574,10 @@ const _rapierNotesSyncUi = (() => {
 		if (workspaceReady()) choice('cloudflare workspace', '', async () => { if (await blockedBySignIn('workspace', () => visible)) return; workspace = true; }, {enabled: !acting, key: 'workspace', provider: 'workspace'});
 	}
 	const namedConflicts = run => (run?.attention || []).filter(row => row?.reason === 'conflict' && typeof row.name === 'string' && row.name);
+	const sameNameLine = run => (run?.attention || []).some(row => row?.reason === 'same_name') ? PLAIN.get('same_name') : '';
 	const plainWords = run => {
 		heldFrom(run);
-		if (Array.isArray(run?.attention) && run.attention.length) {
-			const newerRows = run.attention.filter(row => row?.reason === 'newer');
-			if (newerRows.length && newerRows.length === run.attention.length) {
-				if (newerRows.some(row => !row.name)) return PLAIN.get('newer');
-				if (newerRows.every(row => row.name === '.rapier-cards.json' || row.name === '.rapier-settings.json')) {
-					return 'notes synced. update rapier to sync newer card settings.';
-				}
-				return 'other notes synced. update rapier to sync newer note features.';
-			}
-		}
+		const sameName = sameNameLine(run);
 		const rows = namedConflicts(run), both = rows.filter(row => /\.md$/i.test(row.name)).length, files = rows.length - both;
 		if (run?.state === 'synced') {
 			if (typeof srAnnounce === 'function') srAnnounce('Notes synced');
@@ -552,16 +585,25 @@ const _rapierNotesSyncUi = (() => {
 		}
 		const conflictWords = (both ? both + (both === 1 ? ' note has' : ' notes have') + ' both versions to review. ' : '')
 			+ (run?.state === 'synced' ? '' : files ? files + (files === 1 ? ' file waits' : ' files wait') + ' for the next sync: it changed in two places at once.' : '');
-		const held = run?.state === 'attention' ? (run.attention || []).find(row => HELD_REASONS.has(row?.reason)) || (run.attention || []).find(row => row?.reason === 'authority' ? row.name && !row.name.startsWith('.') : row?.reason === 'redirect' && !row.name)
-			: run?.state === 'waiting' ? (run.attention || []).find(row => row && !row.name && ['server', 'rate', 'network', 'timeout'].includes(row.reason)) : null;
-		const which = ['too_large', 'authority'].includes(held?.reason) && held.name && !held.name.startsWith('.') ? held.name.slice(held.name.lastIndexOf('/') + 1).replace(/\.md$/i, '') + ': ' : '';
-		const heldWords = held ? which ? which + PLAIN.get(held.reason).replace('. your', '. Your')
-			: held.reason === 'redirect' ? 'your storage leads to another address. nothing was sent there. your notes are safe here.' : PLAIN.get(held.reason) || '' : '';
+		const waits = run?.state === 'synced' ? [] : (run?.attention || []).filter(row => row?.reason && row.reason !== 'conflict' && row.reason !== 'same_name');
+		const first = waits.find(row => !row.name) || waits.find(row => !WAITS_FOR_ANOTHER.has(row.reason)) || waits[0];
+		const words = first && (first.reason === 'redirect' ? LEADS_ON : PLAIN.get(first.reason) || PLAIN.get('attention'));
+		const name = first?.name && !first.name.startsWith('.') ? first.name.slice(first.name.lastIndexOf('/') + 1).replace(/\.md$/i, '') + ': ' : '';
+		const heldWords = first ? name + words : '';
 		const offline = run?.state !== 'synced' && globalThis.navigator?.onLine === false ? PLAIN.get('offline') : '';
-		return [heldWords, conflictWords].filter(Boolean).join(' ') || offline || null;
+		return [heldWords, conflictWords, sameName].filter(Boolean).join(' ') || offline || null;
 	};
 	let heldLine = '';
-	const runWords = run => { const words = plainWords(run); if (namedConflicts(run).length) conflictsKnown = true; if (run?.state === 'attention') heldLine = words || ''; else if (run?.state === 'synced') heldLine = ''; return words; };
+	let unnamed = false, goesOn = false;
+	const runWords = (run, again = goesOn && atRest()) => {
+		let words = plainWords(run);
+		const bare = !words && !!run && run.state !== 'synced' && plainKept?.provider !== 'companion';
+		if (bare && (!again || unnamed)) words = PLAIN.get('attention');
+		unnamed = bare;
+		if (namedConflicts(run).length) conflictsKnown = true;
+		if (run) heldLine = run.state === 'synced' ? sameNameLine(run) : words || '';
+		return words;
+	};
 	const notPrivate = (place, label) => paragraph(label === 'a folder' ? String(place).replace(/^\//, '') : label);
 	const heldFrom = run => { if (run?.media) heldFiles = (run.media.held || []).map(row => row.name).filter(name => typeof name === 'string'); };
 	async function readHeldChoices(own) {
@@ -705,14 +747,14 @@ const _rapierNotesSyncUi = (() => {
 			await flush(true); active(ticket);
 			const url = await session.beginSignIn({r2: true});
 			await flush(true);
-			if (ticket === epoch && visible && typeof url === 'string' && url) location.assign(url);
+			if (ticket === epoch && visible && typeof url === 'string' && url) leaveFor(url);
 		}, {cloudflare: true, key: 'r2-enable', provider: 'cloudflare'});
 		choice('not now', '', async () => { r2StepOpen = false; r2StepDismissed = true; }, {key: 'r2-cancel'});
 	}
 	function paintProvider() {
 		const id = providerId, state = status(), label = labelOf(id);
 		if (!session && acting) { loading(); return; }
-		if (!message && state.notice) { const p = node('p', 'export-choice__description', cleanWords(state.notice)); p.setAttribute('role', 'status'); body.append(p); }
+		if (!message && state.notice) { const p = node('p', 'export-choice__description', sentences(cleanWords(state.notice))); p.setAttribute('role', 'status'); body.append(p); }
 		if (state.revocationPending) {
 			choice('remove access again', '', () => session.signOut());
 			paintBack();
@@ -763,11 +805,11 @@ const _rapierNotesSyncUi = (() => {
 					if (!admitProvider(id)) return;
 					await flush(); active(ticket);
 					if (!admitProvider(id)) return;
-					const run = await session.plainConnect({place: 'Rapier Notes', ...(accountField ? {accountId: accountField.value} : {}), onProgress: reportUploadProgress});
+					const run = await showing(session.plainConnect({place: 'Rapier Notes', ...(accountField ? {accountId: accountField.value} : {}), onProgress: reportUploadProgress}));
 					cloudflareAccounts = null;
 					await readSaved(); await _rapierNotesFolderChanged();
 					if (id === 'cloudflare' && visible) await refreshCloudflareStorage(ticket);
-					automatic = true; scheduleIdle();
+					automatic = true; scheduleIdle(run?.state === 'waiting');
 					firstFailed = run?.state !== 'synced';
 					if (visible) message = runWords(run);
 				} catch (error) {
@@ -804,7 +846,7 @@ const _rapierNotesSyncUi = (() => {
 		if (id === 'cloudflare' && visible && !run?.attention?.some(row => row?.reason === 'daily_limit')) await refreshCloudflareStorage(ticket);
 		automatic = true; scheduleAfterRun(run); if (visible) message = runWords(run);
 	};
-	let firstFailed = false, signingIn = null, connecting = null;
+	let firstFailed = false, firstOwed = false, signingIn = null, connecting = null;
 	async function firstSync(own, ticket) {
 		connecting = providerId; wearBox();
 		try { await firstRun(own, ticket); } finally { connecting = null; wearBox(); }
@@ -814,7 +856,7 @@ const _rapierNotesSyncUi = (() => {
 		const slow = providerId === 'cloudflare', popup = _rapierProgressOpen({label: slow ? WAITS.Sync : 'Syncing notes'});
 		activePopup = popup; activePopupFirstConnect = slow;
 		let run;
-		try { run = await own.plainConnect({place: 'Rapier Notes', onProgress: reportUploadProgress}); }
+		try { run = await showing(own.plainConnect({place: 'Rapier Notes', onProgress: reportUploadProgress})); }
 		catch (error) {
 			if (error?.code === 'account_choice_required' && Array.isArray(error.accounts)) { cloudflareAccounts = error.accounts; chosenAccountId = error.accounts[0]?.id || ''; }
 			else firstFailed = true;
@@ -822,8 +864,9 @@ const _rapierNotesSyncUi = (() => {
 		}
 		finally { if (activePopup === popup) { activePopup = null; activePopupFirstConnect = false; } popup.end(); }
 		await readSaved(); await _rapierNotesFolderChanged();
-		automatic = true; scheduleIdle();
-		const words = runWords(run);
+		automatic = true; scheduleIdle(run?.state === 'waiting');
+		const words = runWords(run, true);
+		firstOwed = run?.state !== 'synced' && !words;
 		if (run?.state !== 'synced' && words) { firstFailed = true; message = words; openUnasked(); }
 	}
 	function signIn(id) {
@@ -866,7 +909,7 @@ const _rapierNotesSyncUi = (() => {
 			await flush(true); if (!current() || providerId !== id) return;
 			const url = await own.beginSignIn();
 			await flush(true); if (!current() || providerId !== id) return;
-			if (typeof url === 'string' && url) location.assign(url); else sheet();
+			if (typeof url === 'string' && url) leaveFor(url); else sheet();
 		} catch (error) {
 			if (error?.name === 'AbortError' || !current()) return;
 			message = error?.code === 'busy' ? '' : said(error, 'that did not finish. your notes are unchanged.');
@@ -881,10 +924,10 @@ const _rapierNotesSyncUi = (() => {
 		await flush(true); if (!current()) return;
 		const own = await owner(screen); if (!current() || !own) return;
 		const url = await own.beginSignIn();
-		await flush(true); if (current() && typeof url === 'string' && url) location.assign(url);
+		await flush(true); if (current() && typeof url === 'string' && url) leaveFor(url);
 	}
 	const relayPossible = () => location.protocol === 'https:' && !environment().native && typeof api().createPlainRelay === 'function';
-	const hostPlainPossible = () => platformId() === 'windows' && Boolean(companionSeam()) && typeof api()?.createWindowsPlainFetch === 'function';
+	const hostPlainPossible = () => ['windows', 'linux'].includes(platformId()) && Boolean(companionSeam()) && typeof api()?.createWindowsPlainFetch === 'function';
 	function keyReachable() {
 		if (relayPossible() || hostPlainPossible()) return true;
 		const policy = document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '';
@@ -892,10 +935,10 @@ const _rapierNotesSyncUi = (() => {
 		return !policy || connect.includes('https:');
 	}
 	let relay = null, hostPlain = null;
-	const plainFetch = (url, init) => {
+	const plainFetch = (url, init, storage) => {
 		if (hostPlainPossible()) {
 			hostPlain ||= api().createWindowsPlainFetch({call: (operation, args) => companionSeam().syncTransport(operation, args)});
-			return hostPlain(url, init);
+			return hostPlain(url, init, platformId() === 'linux' ? storage : '');
 		}
 		if (!relayPossible()) return window.fetch(url, init);
 		relay ||= api().createPlainRelay({document, window, origin: location.origin});
@@ -911,9 +954,9 @@ const _rapierNotesSyncUi = (() => {
 		return keyState;
 	}
 	function keyOwner() {
-		return keySession ||= api().createPlainKeySession({folder: _rapierNotesStore.folder, personal: personalShelf(), fetch: plainFetch, doorFetch: window.fetch.bind(window), origin: location.origin,
+		return keySession ||= api().createPlainKeySession({folder: _rapierNotesStore.folder, personal: personalShelf(), fetch: plainFetch, doorFetch: platformId() === 'linux' ? programFetch : window.fetch.bind(window), origin: platformId() === 'linux' ? 'https://rapier.website' : location.origin,
 			doorStorage: doorStorage(),
-			device: api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope + '/plain-keys'})}),
+			device: api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope + '/plain-keys'}), ...(platformId() === 'linux' ? {keyring: linuxKeyring} : {})}),
 			onLock() {
 				replacingKey = false; joinLink = ''; keyDraft = {}; keySecret = '';
 				if (keyState) keyState = {...keyState, keyHeld: false};
@@ -1132,7 +1175,7 @@ const _rapierNotesSyncUi = (() => {
 						if (!admitProvider(id)) return;
 						const run = await keySession.replaceSettings({settings: next});
 						replacingKey = false; keyDraft = {}; keySecret = '';
-						keyState = await keySession.status(); await refreshDoorGrant(keySession); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
+						keyState = await keySession.status(); await refreshDoorGrant(keySession); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle(run?.state === 'waiting');
 						if (visible) message = runWords(run);
 					}, {key: 'save-replaced-key', provider: id});
 					choice('cancel', '', () => { replacingKey = false; keyDraft = {}; keySecret = ''; }, {enabled: !acting, key: 'cancel-replace-key'});
@@ -1143,7 +1186,7 @@ const _rapierNotesSyncUi = (() => {
 					choice('connect another device', 'qr code or link, without your key', async () => {
 						const coords = await keySession.coordinates?.();
 						if (!coords) throw Object.assign(new Error('type the key and sync once before sharing this folder’s address.'), {code: 'share_needs_sync'});
-						joinLink = api().encodeJoinPayload({provider: id, place: kept.place, settings: coords, origin: location.origin.startsWith('http') ? location.origin : 'https://rapier.website'});
+						joinLink = api().encodeJoinPayload({provider: id, place: kept.place, settings: coords, origin: environment().native || !location.origin.startsWith('http') ? 'https://rapier.website' : location.origin});
 					}, {key: 'connect-device', provider: id});
 				} else {
 					renderQrBox(joinLink);
@@ -1171,18 +1214,18 @@ const _rapierNotesSyncUi = (() => {
 			const settings = fields.values();
 			await flush(); active(ticket);
 			if (!admitProvider(id)) return;
-			const run = await keySession.connect({provider: id, place: place.value, settings, onProgress: reportUploadProgress}).catch(error => {
+			const run = await showing(keySession.connect({provider: id, place: place.value, settings, onProgress: reportUploadProgress})).catch(error => {
 				const words = firstTry(id, error?.code);
 				throw words ? Object.assign(new Error(words, {cause: error}), {code: 'gate'}) : error;
 			});
-			keyState = await keySession.status(); keyDraft = {}; keySecret = ''; await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
+			keyState = await keySession.status(); keyDraft = {}; keySecret = ''; await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle(run?.state === 'waiting');
 			if (visible) message = runWords(run);
 		}, {key: 'plain-connect', provider: id});
 		choice('back', '', () => { others = true; keyId = null; keyDraft = {}; keySecret = ''; }, {enabled: !acting, key: 'back'});
 	}
 	const FOLDER_CHOICE_SHOWN = true;
 	let windowsFolderPick = null;
-	const hostFolderPicker = () => platformId() === 'windows' && typeof globalThis.RapierPlatform?.host?.originalFolder?.choose === 'function' && typeof api()?.createWindowsFolderPicker === 'function'
+	const hostFolderPicker = () => ['windows', 'linux'].includes(platformId()) && typeof globalThis.RapierPlatform?.host?.originalFolder?.choose === 'function' && typeof api()?.createWindowsFolderPicker === 'function'
 		? (windowsFolderPick ||= api().createWindowsFolderPicker(globalThis.RapierPlatform.host.originalFolder)) : null;
 	const pickDirectory = opts => { const hostPick = hostFolderPicker(); return hostPick ? hostPick(opts) : globalThis.showDirectoryPicker(opts); };
 	const folderReachable = () => typeof api()?.createPlainFolderSession === 'function' && ((!environment().native && typeof globalThis.showDirectoryPicker === 'function') || Boolean(hostFolderPicker()));
@@ -1217,7 +1260,7 @@ const _rapierNotesSyncUi = (() => {
 				}
 				await flush(); await drainLocalHandoffs(ticket);
 				const run = await folderOwner().syncNow({interactive: true, ...(handle ? {handle} : {}), onProgress: reportUploadProgress});
-				folderState = await folderSession.status(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
+				folderState = await folderSession.status(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle(run?.state === 'waiting');
 				if (visible) message = runWords(run);
 			}, {key: 'sync', provider: 'folder'});
 			paintConflicts(folderOwner());
@@ -1234,8 +1277,8 @@ const _rapierNotesSyncUi = (() => {
 			catch (error) { if (error?.name === 'AbortError') return; throw error; }
 			await flush(); active(ticket);
 			if (!admitProvider('folder')) return;
-			const run = await folderOwner().connect({handle, onProgress: reportUploadProgress});
-			folderState = await folderSession.status(); await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle();
+			const run = await showing(folderOwner().connect({handle, onProgress: reportUploadProgress}));
+			folderState = await folderSession.status(); await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle(run?.state === 'waiting');
 			if (visible) message = runWords(run);
 		}, {key: 'plain-connect', provider: 'folder'});
 		choice('back', '', () => { folderMode = false; others = true; }, {enabled: !acting, key: 'back'});
@@ -1301,7 +1344,7 @@ const _rapierNotesSyncUi = (() => {
 		for (const place of places) choice(serviceLabel(place.service), 'the folder rapier sync chose', async () => {
 			const ticket = epoch;
 			await flush(); active(ticket);
-			const run = await plainThroughCompanion().connect(place.id);
+			const run = await showing(plainThroughCompanion().connect(place.id));
 			await readSaved(); await _rapierNotesFolderChanged(); automatic = true; scheduleIdle(run?.state === 'waiting');
 			if (visible) message = runWords(run);
 		}, {key: 'plain-place:' + place.id});
@@ -1319,7 +1362,7 @@ const _rapierNotesSyncUi = (() => {
 		if (plainKept.provider === 'workspace') return workspaceSession?.status().authorized && workspaceSession.status().connection ? '' : 'notes_sync_sign_in_required';
 		return session?.status().authorized && session.status().hasConnection ? '' : 'notes_sync_sign_in_required';
 	}
-	let midSyncChange = '';
+	let midSyncChange = '', putOffSince = 0;
 	const recordMidSyncChange = kind => {
 		if (kind !== 'settings') pendingChange = Date.now();
 		if (midSyncChange !== 'edit') midSyncChange = kind === 'settings' ? 'settings' : 'edit';
@@ -1354,7 +1397,7 @@ const _rapierNotesSyncUi = (() => {
 		if (_rapierNotesIsLocked() || noteLocking()) throw Object.assign(new Error('unlock your notes before syncing.'), {code: 'notes_locked', notesSyncStarted: false});
 		const ticket = epoch;
 		clearHistoryTimer();
-		syncing = true; midSyncChange = ''; wearBox();
+		syncing = true; goesOn = false; midSyncChange = ''; putOffSince = 0; wearBox();
 		try {
 			message = ''; paint();
 			try {
@@ -1368,11 +1411,11 @@ const _rapierNotesSyncUi = (() => {
 				{name: error?.name || 'Error', code: error?.code, cause: error, notesSyncStarted: false}); }
 			const provider = plainKept?.provider;
 			const progressOpt = activePopup ? {onProgress: reportUploadProgress} : {};
-			const rawResult = provider === 'companion' ? await plainThroughCompanion().syncNow(progressOpt)
-				: provider === 'folder' ? await folderOwner().syncNow(progressOpt)
-				: keyProvider(provider) ? await keySession.syncNow(progressOpt)
-				: provider === 'workspace' ? await workspaceOwner().plainSyncNow(progressOpt)
-				: await session.plainSyncNow(progressOpt);
+			const rawResult = await showing(provider === 'companion' ? plainThroughCompanion().syncNow(progressOpt)
+				: provider === 'folder' ? folderOwner().syncNow(progressOpt)
+				: keyProvider(provider) ? keySession.syncNow(progressOpt)
+				: provider === 'workspace' ? workspaceOwner().plainSyncNow(progressOpt)
+				: session.plainSyncNow(progressOpt));
 			const result = await finishRun(ticket, rawResult);
 			active(ticket); untold = null; firstFailed = false;
 			if (provider === 'folder') folderState = await folderSession.status();
@@ -1418,10 +1461,11 @@ const _rapierNotesSyncUi = (() => {
 			submitted = true;
 			const result = await runSync(stopped);
 			if (result?.attention?.some(row => row?.reason === 'auth')) return refused('notes_sync_sign_in_required');
-			automatic = true; scheduleAfterRun(result);
+			automatic = true; scheduleAfterRun(result); message = runWords(result) || '';
 			const held = result?.attention?.length || 0, both = namedConflicts(result).filter(row => /\.md$/i.test(row.name)).length;
 			return {action: 'now', synced: true, complete: result?.state === 'synced', held, conflicts: both};
 		} catch (error) {
+			if (submitted && ticket === epoch && error?.code !== 'busy' && error?.name !== 'AbortError') message = said(error, 'that did not finish. your notes are unchanged.');
 			if (error?.code === 'busy' && error?.notesSyncStarted === false) return refused('notes_sync_busy');
 			if (error?.code === 'auth') return refused('notes_sync_sign_in_required');
 			if (proRefusal(error)) return refused('pro_required');
@@ -1430,15 +1474,15 @@ const _rapierNotesSyncUi = (() => {
 			if (error?.code === 'notes_locked') throw Object.assign(new Error(error.message), {code: error.code, cause: error, notesSyncStarted: false});
 			if (error?.name === 'AbortError') return {refused: 'cancelled'};
 			return refused(error?.code === 'auth' ? 'notes_sync_sign_in_required' : 'notes_sync_failed');
-		}
+		} finally { if (submitted && ticket === epoch && !acting) { paint(); refreshWaitingWords(); } }
 	}
 	let dueAt = 0, settingsQuiet = false;
 	const monoNow = () => (typeof performance === 'object' && typeof performance?.now === 'function' ? performance.now() : Date.now()) + 1;
 	const noteHistoryCache = new Map();
 	function clearHistoryTimer() { clearTimeout(historyTimer); historyTimer = null; }
 	function halt() {
-		firstFailed = false;
-		epoch++; suspended = true; automatic = false; pendingChange = 0; midSyncChange = '';
+		firstFailed = false; firstOwed = false;
+		epoch++; suspended = true; automatic = false; pendingChange = 0; midSyncChange = ''; putOffSince = 0;
 		clearTimeout(timer); timer = null; clearHistoryTimer(); dueAt = 0; settingsQuiet = false;
 		noteHistoryCache.clear();
 	}
@@ -1453,15 +1497,19 @@ const _rapierNotesSyncUi = (() => {
 		return null;
 	}
 	const localHandoffs = new Map();
+	let draining = false;
+	const underway = new Map();
 	function handoffLocal() {
 		if (suspended || _rapierNotesIsLocked() || noteLocking() || !api()) return Promise.resolve({queued: false, state: 'saved'});
+		const same = [...underway].filter(([, at]) => at === epoch);
+		if (same.length > 1) return Promise.all(same.map(([handoff]) => handoff)).then(all => all.at(-1));
 		let own = null;
 		const handoff = (async () => {
 			const ticket = epoch, kept = await readSaved(); active(ticket);
 			if (!kept || proLocked(kept.provider)) return {queued: false, state: 'saved'};
 			own = localOwner(kept);
 			if (!own) return;
-			const out = await own.handoffLocal();
+			const out = await own.handoffLocal().finally(() => underway.delete(handoff));
 			if (ticket === epoch) {
 				const nextState = typeof api().readSyncStateFrozen === 'function' && _rapierNotesStore?.bytes
 					? await api().readSyncStateFrozen(_rapierNotesStore.bytes)
@@ -1473,16 +1521,20 @@ const _rapierNotesSyncUi = (() => {
 			}
 			return out;
 		})();
-		localHandoffs.set(handoff, () => own);
-		const clear = () => localHandoffs.delete(handoff);
+		localHandoffs.set(handoff, () => own); underway.set(handoff, epoch);
+		const clear = () => { localHandoffs.delete(handoff); underway.delete(handoff); };
 		handoff.then(clear, clear);
 		return handoff;
 	}
+	const othersBusy = () => !localHandoffs.size && (folderSession?.busy?.() || keySession?.busy?.() || session?.status().busy || workspaceSession?.status().busy);
 	async function drainLocalHandoffs(ticket) {
-		while (localHandoffs.size) {
-			active(ticket);
-			await Promise.allSettled([...localHandoffs.keys()]);
-		}
+		draining = true;
+		try {
+			while (localHandoffs.size) {
+				active(ticket);
+				await Promise.allSettled([...localHandoffs.keys()]);
+			}
+		} finally { draining = false; }
 		active(ticket);
 	}
 	async function pause() {
@@ -1512,12 +1564,15 @@ const _rapierNotesSyncUi = (() => {
 		} finally { await Promise.all(pending); if (failure) throw failure; }
 	}
 	function scheduleIdle(soon) {
-		const wait = pendingChange ? (Date.now() - pendingChange >= 1600 ? 0 : 1600) : soon ? 1600 : 60000;
+		goesOn = soon === true;
+		const wait = pendingChange ? (Date.now() - pendingChange >= 1600 ? 0 : 1600) : soon ? visible && message ? 10000 : 1600 : 60000;
 		pendingChange = 0; schedule(wait);
 	}
+	const atRest = () => !!plainKept && mode() !== 'start' && !conflicts?.length && !heldChoices?.length && !cloudflareAccounts && !cloudflareDevices && !r2StepOpen && !r2LimitConfirm && !replacingKey && !body?.querySelector?.('input, select, textarea');
 	function schedule(delay) {
 		clearTimeout(timer); dueAt = 0; settingsQuiet = false;
 		if (!automatic || suspended || newerFolderBlocked) return;
+		if (putOffSince && delay <= 1600) delay = Math.max(0, Math.min(delay, putOffSince + 20000 - monoNow()));
 		dueAt = monoNow() + delay;
 		timer = setTimeout(async () => {
 			dueAt = 0;
@@ -1527,32 +1582,38 @@ const _rapierNotesSyncUi = (() => {
 				if (blocked === 'notes_sync_sign_in_required') { heldLine = message = PLAIN.get('auth'); paint(); }
 				wearBox(); return;
 			}
-			if (visible || document.hidden || (navigator.onLine === false && plainKept?.provider !== 'folder') || acting || syncing || folderSession?.busy?.() || keySession?.busy?.() || session?.status().busy || workspaceSession?.status().busy) { schedule(10000); return; }
+			if (visible && !(goesOn && atRest()) || document.hidden || (navigator.onLine === false && plainKept?.provider !== 'folder') || acting || syncing || othersBusy()) { schedule(10000); return; }
 			try {
 			let run;
 			try {
 				run = await runSync();
-				if (run?.state === 'attention' || visible) message = runWords(run) || '';
+				message = runWords(run, true) || '';
+				if (run?.state === 'synced') firstOwed = false;
 			}
 			catch (error) {
-				if (error?.code !== 'busy') message = said(error, 'sync is waiting for a connection. your notes are safe here.');
+				if (error?.code === 'batch_pending' && plainKept?.provider === 'companion') message = '';
+				else if (error?.code !== 'busy') message = said(error, 'sync is waiting for a connection. your notes are safe here.');
 				if (['daily_limit', 'auth', 'connection', 'newer', 'browser_blocked', 'reply_unreadable', 'cookies_blocked'].includes(error?.code)) { automatic = false; if (error.code === 'connection') void refreshKept(); return; }
 				if (error?.code === 'batch_pending' && plainKept?.provider === 'companion') run = {state: 'waiting'};
 			}
 			const quiet = run?.state === 'synced' && !midSyncChange && !pendingChange;
 			scheduleAfterRun(run);
 			if (quiet) scheduleHistory();
-			} finally { if (!acting) paint(); }
+			} finally {
+				if (firstOwed && message) { firstOwed = false; firstFailed = true; openUnasked(); }
+				if (!acting) paint(); refreshWaitingWords();
+			}
 		}, delay);
 	}
 	function changed(kind) {
 		clearHistoryTimer();
-		if (kind === 'saved') {
+		if (kind === 'saved' && !draining && !(syncing && midSyncChange === 'edit')) {
 			const ticket = epoch;
 			void handoffLocal().catch(error => { if (ticket === epoch && error?.code !== 'busy') { message = said(error, 'sync is waiting for a connection. your notes are safe here.'); paint(); wearBox(); } });
 		}
-		if (syncing || folderSession?.busy?.() || keySession?.busy?.() || session?.status().busy || workspaceSession?.status().busy) { recordMidSyncChange(kind); return; }
+		if (syncing || othersBusy()) { recordMidSyncChange(kind); return; }
 		if (!visible || !firstFailed) { message = ''; paint(); }
+		if (kind !== 'settings') putOffSince ||= monoNow();
 		if (kind !== 'settings') { schedule(1600); return; }
 		if (dueAt && !settingsQuiet && dueAt - monoNow() <= 15000) return;
 		schedule(15000); settingsQuiet = true;
@@ -1755,7 +1816,7 @@ const _rapierNotesSyncUi = (() => {
 		try { rawSent = sessionStorage.getItem(providerPendingKey()); } catch (_) { storageBlocked = true; }
 		if (!storageBlocked && rawSent !== null) { try { sent = JSON.parse(rawSent); } catch (_) {} }
 		const icloudCallback = icloudReturn || (!fragment && sent?.provider === 'icloud' && !returnedState && !context.params.has('code') && (context.params.has('error') || bareHashError));
-		const at = new URL(location.href), search = fragment || (icloudCallback ? raw : context.params.toString()), callback = handoff?.callback || at.origin + at.pathname;
+		const at = new URL(location.href), search = fragment || (icloudCallback ? raw : context.params.toString()), callback = context.callback || handoff?.callback || at.origin + at.pathname;
 		history.replaceState(null, '', _rapierBootPathAndQuery());
 		if (storageBlocked) {
 			message = PLAIN.get('cookies_blocked');
@@ -1793,7 +1854,7 @@ const _rapierNotesSyncUi = (() => {
 			heldLine = '';
 			if (typeof next === 'string' && own === session && here()) {
 				await flush(true);
-				if (own === session && here()) location.assign(next);
+				if (own === session && here()) leaveFor(next);
 				return;
 			}
 			if (!syncBlocked()) { automatic = true; schedule(1600); }
@@ -1826,7 +1887,7 @@ const _rapierNotesSyncUi = (() => {
 		try { if (!sessionStorage.getItem('rapier:github:return' + RapierStorage.scope)) return; } catch (_) { return; }
 		consume({params: new URLSearchParams(), hash: ''});
 	});
-	void booted.then(() => { if (platformId() === 'web') return wake().then(sayRemovalOwed); }).catch(() => {});
+	void booted.then(() => { if (['web', 'linux'].includes(platformId())) return wake().then(sayRemovalOwed); }).catch(() => {});
 	const appleAnswered = () => /(?:^[?#&]*|&)(?:ckSession|ckWebAuthToken|ckError|error)=/.test((globalThis.RapierReturnAtBirth?.search || '') + '&' + String(globalThis.RapierReturnAtBirth?.hash || '').replace(/^#/, ''));
 	void booted.then(() => { if (platformId() === 'web' && !appleAnswered()) return appleLeft(); }).catch(() => {});
 	globalThis.addEventListener?.('pageshow', event => { if (event.persisted && platformId() === 'web') void appleLeft().catch(() => {}); });
@@ -1876,11 +1937,10 @@ const _rapierNotesSyncUi = (() => {
 		const own = await choiceOwner();
 		if (typeof own?.resolve !== 'function') throw Object.assign(new Error('this note changed. read both versions again before choosing.'), {code: 'merge_stale'});
 		const stamp = await flush();
-		const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 		for (let attempt = 0; attempt < 50; attempt++) {
 			await drainLocalHandoffs(ticket);
 			const now = (await own.conflicts()).find(next => next.file === row.file && next.id === row.id &&
-				next.conflict?.block === row.conflict?.block && same(next.conflict?.variants, row.conflict?.variants));
+				next.conflict?.blockHash === row.conflict?.blockHash);
 			if (!now) throw Object.assign(new Error('this note changed. read both versions again before choosing.'), {code: 'merge_stale'});
 			try {
 				const receipt = await own.resolve({...now, variant});
@@ -2072,12 +2132,7 @@ const _rapierNotesSyncUi = (() => {
 		if (!popup) return {blocked: true};
 		const {url} = await api().beginShareConsent({provider, clientId: reg.clientId, redirectUri: reg.redirectUri, storage: popup.sessionStorage});
 		popup.location.href = url;
-		const result = await new Promise(resolve => {
-			const channel = new BroadcastChannel(api().SHARE_CHANNEL);
-			const done = value => { clearInterval(watch); channel.close(); resolve(value); };
-			const watch = setInterval(() => { if (popup.closed) done({denied: true}); }, 800);
-			channel.onmessage = event => done(event.data || {denied: true});
-		});
+		const result = await api().shareConsentAnswer(popup);
 		if (result.accessToken) { shareTokens[provider] = result; return {accessToken: result.accessToken}; }
 		return result;
 	}

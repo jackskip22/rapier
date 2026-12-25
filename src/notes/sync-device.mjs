@@ -33,7 +33,8 @@ export function createDeviceStorage({scope = '', factory = defaultIndexedDB()} =
   },
  });
 }
-export function createRememberedDevice({storage} = {}) {
+export const sealingKey = text => crypto.subtle.importKey('raw', Uint8Array.from(atob(text), c => c.charCodeAt(0)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+export function createRememberedDevice({storage, keyring} = {}) {
  if (!storage || typeof storage.update !== 'function') throw fail();
  let observed = null, enabled = true, inspected = false;
  async function readRecord() {
@@ -50,12 +51,12 @@ export function createRememberedDevice({storage} = {}) {
  }
  async function seal(binding,data,extra={}) {
   const before=observed;
-  const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  const held=await keyring?.(), key=held || await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   const nonce=crypto.getRandomValues(new Uint8Array(12)), plain=te.encode(JSON.stringify(data));
   let payload;
   try {payload=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,additionalData:te.encode(binding)},key,plain));}
   finally {plain.fill(0);}
-  return commit({enabled:true,binding,key,nonce,payload,...extra},before);
+  return commit({enabled:true,binding,...(held ? {} : {key}),nonce,payload,...extra},before);
  }
  return Object.freeze({
   available: storage.available !== false,
@@ -66,11 +67,16 @@ export function createRememberedDevice({storage} = {}) {
    if (pending.revocationPending && !record.payload && typeof record.service==='string') pending.service=record.service;
    if (!enabled || !record?.payload) return {enabled,data:null,...pending,revocationRecoverable:false};
    try {
-    if (typeof record.binding!=='string' || record.key?.type!=='secret' || record.key.extractable!==false || record.key.algorithm?.name!=='AES-GCM' ||
-     record.key.algorithm.length!==256 || !['encrypt','decrypt'].every(use => record.key.usages?.includes(use)) || record.nonce?.length!==12) throw fail();
+    const key=record.key || await keyring?.(true);
+    const hides=keyring && !record.key && !pending.revocationPending, hidden={enabled,data:null,...pending,revocationRecoverable:false};
+    if (hides && !key) return hidden;
+    if (typeof record.binding!=='string' || key?.type!=='secret' || key.extractable!==false || key.algorithm?.name!=='AES-GCM' ||
+     key.algorithm.length!==256 || !['encrypt','decrypt'].every(use => key.usages?.includes(use)) || record.nonce?.length!==12) throw fail();
     const stored=originOf(record.binding), asked=originOf(binding);
     if (stored && asked && stored!==asked) throw fail();
-    const bytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:record.nonce,additionalData:te.encode(record.binding)},record.key,record.payload));
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:record.nonce,additionalData:te.encode(record.binding)},key,record.payload).catch(error => { if (!hides) throw error; });
+    if (!plain) return hidden;
+    const bytes=new Uint8Array(plain);
     try {
      const data=JSON.parse(td.decode(bytes));
      if (pending.revocationPending) return {enabled,data:null,retired:{grant:null,credentials:data.credentials,reauthorization:data.reauthorization},binding:record.binding,...pending,revocationRecoverable:true};
@@ -191,7 +197,7 @@ export function pendingSyncWords(counts, formatBytes = attachmentSizeWords) {
 	if (counts.files > 0) parts.push(counts.files === 1 ? '1 file' : counts.files + ' files');
 	if (counts.removals > 0) parts.push(counts.removals === 1 ? '1 removal' : counts.removals + ' removals');
 	if (!parts.length) return '';
-	const size = Number.isFinite(counts.bytes) && counts.bytes > 0 ? ' (' + formatBytes(counts.bytes) + ')' : '';
+	const size = Number.isFinite(counts.bytes) && counts.bytes >= 1000 ? ' (' + formatBytes(counts.bytes) + ')' : '';
 	return parts.join(', ') + size + ' waiting';
 }
 

@@ -21,23 +21,11 @@
         "sha256": "6e3a140e3812161e292fbe42a1fc90533b2407b699c65abc7a098b0979df4e82"
       }
     },
-    "Geist Mono": {
-      "original": {
-        "file": "GeistMono.original.woff2",
-        "bytes": 45272,
-        "sha256": "cc7a1bb39d3d071dd52ca55c79d4f29a5e1ebfa09e9d6c8bd8ec188948e24841",
-        "axes": {
-          "wght": [
-            100.0,
-            400.0,
-            900.0
-          ]
-        }
-      },
+    "Gothic Web Mono": {
       "instanced": {
-        "file": "GeistMono.wght400-700.woff2",
-        "bytes": 33492,
-        "sha256": "f6bf8e09d57605526b93e48996bff6e98d41515db5d9b761b3e5789560e79198"
+        "file": "GothicWebMono.wght400-700.woff2",
+        "bytes": 24004,
+        "sha256": "7037c864284fdea3a45386cc386dc22898e1aef5463d245cce0b44e54fc0f3c4"
       }
     }
   },
@@ -52,30 +40,40 @@
         "family": "Geist",
         "style": "Regular",
         "weight": 400,
-        "bytes": 56616,
-        "sha256": "e7cc872d38e00d78630a741522cd6160ffc908fa36180c2f77fb51a680beda76"
+        "bytes": 58016,
+        "sha256": "5b7de1629eb0bf4727996f5810b1fedb2ae64a4694a369a2b687cd60b128231e"
       },
       {
         "family": "Geist",
         "style": "Bold",
         "weight": 560,
-        "bytes": 56616,
-        "sha256": "4efc9a160685cd5b4646bfd878838cd331b74a482ddcb36a3cce831a01b5927f"
+        "bytes": 58016,
+        "sha256": "989020539476761370dc2e258ab064ac8547f28029d043027cd1b4e4d9cc1d53"
       },
       {
-        "family": "Geist Mono",
+        "family": "Gothic Web Mono",
         "style": "Regular",
         "weight": 400,
-        "bytes": 69436,
-        "sha256": "000646090efed1bc6c1d3c4b1e9fcf1d66bbebf1ef08931655fe18e9330ed31b"
+        "also": "Geist Mono",
+        "bytes": 65884,
+        "sha256": "c456cc3fe7abfe5ce324ff772486db24d36bce278768801cc5a6aee53d4421bd"
       },
       {
-        "family": "Geist Mono",
+        "family": "Gothic Web Mono",
         "style": "Bold",
         "weight": 560,
-        "bytes": 69336,
-        "sha256": "0f15ed7963e737a2073a539899d4fc9369aa0b03af856f9d1d45728321adb7a4"
+        "also": "Geist Mono",
+        "bytes": 65940,
+        "sha256": "107edcdf355e6b55786f2bcdd0a8b23b6727abaeb63a0aafc997346a51220997"
       }
     ]
+  },
+  "title": {
+    "file": "notes/title-font.mjs",
+    "family": "Rapier Title",
+    "from": "Geist.original.woff2",
+    "instancing": "static wght 700, the characters of the 560 face, every advance 15 units of 1000 narrower, woff2",
+    "bytes": 18840,
+    "sha256": "ad5170f8c013209c692b9a27eba462c3d9917d9eef8fffdaa0be99454fe4c62a"
   }
 }

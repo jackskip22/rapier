@@ -3,7 +3,7 @@ import { PaintSurface, PaintBrush, parseBrush, serializeBrush, createPaintPNGCod
 import { RAPIER_PAINT_BRUSHES, paintBrushById } from './brushes.mjs';
 import {oilTimedArgs} from './oil-material.mjs';
 import {admitPaintReplay, paintReplayFits, PAINT_REPLAY_MAX_BYTES} from './paint-history.mjs';
-import {AGENT_PAINT_LIMITS, storedPaintPointCount} from './paint-limits.mjs';
+import {AGENT_PAINT_LIMITS, storedPaintPointCount, layerMap} from './paint-limits.mjs';
 import {PICTURE_EDGE} from '../images/limits.mjs';
 export {PAINT_REPLAY_MAX_BYTES, paintReplayFits};
 export {AGENT_PAINT_LIMITS};
@@ -304,22 +304,14 @@ export function prepareAgentPainting(raw, seed = 1, options = {}) {
 	return {frame, run: new AgentPaintRun(strokes, {x: 0, y: 0, w: frame.w, h: frame.h}, seed), options};
 }
 
-function layerMap(target, side = AGENT_PAINT_LIMITS.side) {
-	const geom = target?.geom, px = target?.paint?.px, scale = target?.paint?.scale;
-	if (!geom || !Array.isArray(px) || px.length !== 2 || !px.every(n => Number.isInteger(n) && n > 0 && n <= side) || px[0] * px[1] > 12000000 || !(finite(scale) && scale > 0 && scale <= 16)) return null;
-	let corners = geom.p;
-	if (!corners) {
-		if (![geom.cx, geom.cy, geom.w, geom.h, geom.rot ?? 0].every(finite) || geom.w <= 0 || geom.h <= 0) return null;
-		const a = (geom.rot || 0) * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
-		corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [geom.cx + x * geom.w / 2 * cs - y * geom.h / 2 * sn, geom.cy + x * geom.w / 2 * sn + y * geom.h / 2 * cs]);
-	}
-	if (!Array.isArray(corners) || corners.length !== 4 || !corners.every(p => Array.isArray(p) && p.length === 2 && p.every(finite))) return null;
-	const [c0, c1, c2, c3] = corners, ux = (c1[0] - c0[0]) / px[0], uy = (c1[1] - c0[1]) / px[0], vx = (c3[0] - c0[0]) / px[1], vy = (c3[1] - c0[1]) / px[1], det = ux * vy - uy * vx;
-	if (!finite(det) || Math.abs(det) < 1e-12 || Math.hypot(c2[0] - c1[0] - c3[0] + c0[0], c2[1] - c1[1] - c3[1] + c0[1]) > 1e-6) return null;
-	return {px, scale, at: (x, y) => [c0[0] + x * ux + y * vx, c0[1] + x * uy + y * vy],
-		local: ([x, y, ...rest]) => [((x - c0[0]) * vy - (y - c0[1]) * vx) / det / scale, ((y - c0[1]) * ux - (x - c0[0]) * uy) / det / scale, ...rest]};
+const agentReliefBrush = stroke => (paintBrushById(stroke?.brush)?.myb.settings.rapier_body?.base_value || 0) > 0;
+const reliefEntry = entry => entry.actor === 'agent' ? entry.strokes.some(agentReliefBrush)
+	: entry.brushes.some(({definition: {rapier}}) => rapier?.rapier_body > 0 || rapier?.rapier_oil > 0);
+export async function paintReplayHolds(shape, options = {}) {
+	const replay = admitPaintReplay(shape?.paint?.replay);
+	if (!replay || replay.mode === 'water' || !replay.entries.some(entry => !entry.removed && reliefEntry(entry))) return true;
+	return samePixels(await decodePaintRaster(shape.raster, options), await replayPaintEntries(replay, options));
 }
-
 export async function prepareAgentLayerPainting(raw, target, seed = 1, options = {}) {
 	cancelled(options.signal);
 	if(target?.paint?.mode==='water')throw Object.assign(new Error('Use Water for this layer, or paint on a new layer.'),{code:'paint_mode_mismatch'});
@@ -339,14 +331,14 @@ export async function prepareAgentLayerPainting(raw, target, seed = 1, options =
 	const grow = [left, top, right, bottom], strokes = local.map(s => ({...s, points: s.points.map(([x, y, ...p]) => [round(x + left / map.scale), round(y + top / map.scale), ...p])}));
 	const geom = grow.some(Boolean) ? {p: [[-left, -top], [pixels.width + right, -top], [pixels.width + right, pixels.height + bottom], [-left, pixels.height + bottom]].map(p => map.at(...p))} : copy(target.geom);
 	const replay = target.paint.replay == null ? {baseRaster: target.raster, px: map.px.slice(), scale: map.scale, entries: []} : admitPaintReplay(target.paint.replay);
+	let resume = null;
 	if (!replay) return null;
 	if (target.paint.replay != null) {
 		const sheet = replayPaintSheet(replay);
 		if (!sheet || sheet.px[0] !== pixels.width || sheet.px[1] !== pixels.height || !sameScale(sheet.scale, map.scale)) return null;
-		const expected = await replayPaintEntries(replay, {...options, onProgress: undefined});
-		if (!samePixels(pixels, expected)) return null;
+		if (!samePixels(pixels, await replayPaintEntries(replay, {...options, onProgress: undefined}))) resume = {raster: target.raster, px: map.px.slice(), scale: map.scale};
 	}
-	return {frame, target, geom, grow, replay, options, run: new AgentPaintRun(strokes, frame, seed, {pixels, offset: [left, top], scale: map.scale})};
+	return {frame, target, geom, grow, replay, resume, options, run: new AgentPaintRun(strokes, frame, seed, {pixels, offset: [left, top], scale: map.scale})};
 }
 
 export async function encodeAgentPainting(prepared) {
@@ -362,9 +354,10 @@ export async function encodeAgentPainting(prepared) {
 	cancelled(options.signal);
 	const replay = prepared.replay || {baseRaster: null, px: [frame.w, frame.h], scale: run.scale, entries: []};
 	const contribution = typeof options.contribution === 'string' ? options.contribution : 'paint-' + seed + '-' + (replay.entries.length + 1);
-	const entry = {id: contribution, actor: 'agent', strokes, seed, px: [frame.w, frame.h], scale: run.scale, grow: prepared.grow || [0, 0, 0, 0], ...(run.flatGpu ? {gpu: true} : {})};
+	const entry = {id: contribution, actor: 'agent', strokes, seed, px: [frame.w, frame.h], scale: run.scale, grow: prepared.grow || [0, 0, 0, 0], ...(prepared.resume ? {standsOn: prepared.resume} : {}), ...(run.flatGpu ? {gpu: true} : {})};
 	if (replay.entries.some(row => row.id === contribution)) throw new Error('Paint contribution is already present');
-	const grown = {...replay, entries: [...replay.entries, entry]};
+	const kept = prepared.resume ? replay.entries.map(({standsOn, ...row}) => row) : replay.entries;
+	const grown = {...replay, entries: [...kept, entry]};
 	if (!paintReplayFits(grown)) throw paintHistoryFull();
 	const paint = {...(target?.paint || {}), brush: strokes[0].brush, px: [frame.w, frame.h], scale: run.scale, strokes, seed, replay: grown};
 	return {...(target || {}), recognized: 'paint', geom: prepared.geom || {cx: frame.x + w / 2, cy: frame.y + h / 2, w, h}, raster, paint};
@@ -398,7 +391,7 @@ export async function agentPaintReplayRun(paint) {
 	}
 	const plan = agentPaintReplayPlan(paint);
 	if (!plan) return null;
-	const prior = {...plan.replay, entries: plan.replay.entries.slice(0, -1)}, last = plan.replay.entries.at(-1);
+	const last = plan.replay.entries.at(-1), prior = last.standsOn ? {...plan.replay, baseRaster: last.standsOn.raster, px: last.standsOn.px, scale: last.standsOn.scale, entries: [], views: []} : {...plan.replay, entries: plan.replay.entries.slice(0, -1)};
 	const pixels = await replayPaintEntries(prior);
 	return new AgentPaintRun(plan.strokes, plan.frame, plan.seed, {pixels, offset: last.grow.slice(0, 2), scale: plan.scale, gpu: last.gpu === true});
 }
@@ -422,7 +415,7 @@ function replayPaintSheet(replay) {
 		}
 		const entry = replay.entries[index];
 		if (!entry) break;
-		if(entry.resume){if(entry.mode!=='water'||entry.resume.px.some((value,i)=>value!==px[i])||!sameScale(entry.resume.scale,scale))return null;live=null;}
+		{const from=savedUnder(entry);if(from){if(from.px.some((value,i)=>value!==px[i])||!sameScale(from.scale,scale))return null;live=null;}}
 		if (entry.actor === 'agent') {
 			const [left, top, right, bottom] = entry.grow;
 			px = [px[0] + left + right, px[1] + top + bottom];
@@ -498,13 +491,17 @@ async function finishRun(run, {signal, onProgress} = {}) {
 }
 
 export function replayPaintPixels(replay, options = {}) { const admitted = admitPaintReplay(replay); if (!admitted) throw new Error('Invalid paint replay'); return replayPaintEntries(admitted, options); }
+const savedUnder = entry => entry.resume || entry.standsOn;
+function replayFromSaved(replay) {
+	const at = replay.entries.findLastIndex(savedUnder);
+	if (at < 0) return replay;
+	const {resume: water, standsOn: paint, ...first} = replay.entries[at], resume = water || paint;
+	return {...replay, baseRaster: resume.raster, px: resume.px.slice(), scale: resume.scale, ...(resume.paper ? {paper: resume.paper} : {}), entries: [first, ...replay.entries.slice(at + 1)], views: (replay.views || []).filter(view => view.at > at).map(view => ({...view, at: view.at - at}))};
+}
 async function replayPaintEntries(replay, options = {}) {
 	cancelled(options.signal);
 	checkPaintReplayGpu(replay);
-	if(replay.mode==='water'&&!options.observeWater){
-		const at=replay.entries.findLastIndex(entry=>entry.resume);
-		if(at>=0){const {resume,...first}=replay.entries[at];replay={...replay,baseRaster:resume.raster,px:resume.px.slice(),scale:resume.scale,paper:resume.paper,entries:[first,...replay.entries.slice(at+1)],views:(replay.views||[]).filter(view=>view.at>at).map(view=>({...view,at:view.at-at}))};}
-	}
+	if(replay.mode!=='water'||!options.observeWater)replay=replayFromSaved(replay);
 	let pixels = replay.baseRaster === null ? {width:replay.px[0],height:replay.px[1],data:new Uint8ClampedArray(replay.px[0]*replay.px[1]*4)} : await decodePaintRaster(replay.baseRaster, options), live = null, brushes = new Map();
 	if (!pixels || pixels.width !== replay.px[0] || pixels.height !== replay.px[1]) throw new Error('The paint replay base does not match its raster');
 	if (options.requireEmptyBase === true && pixels.data.some(value => value !== 0)) throw new Error('The new paint layer has unrecorded base material');
@@ -919,10 +916,10 @@ export async function replayAgentPainting(shape, omitIds, options = {}) {
 	if (!replay || !replayPaintSheet(replay) || !ids.size || [...ids].some(id => !replay.entries.some(entry => !entry.removed && entry.id === id))) return null;
 	const water=shape.paint.mode==='water', session=options.waterSession || waterSession();
 	if (water && (replay.session !== session || !options.waterAuthorized && !waterPaintingIsLive(shape, session))) return null;
-	if(water){const boundary=replay.entries.findLastIndex(entry=>entry.resume);if(replay.entries.some((entry,index)=>index<boundary&&ids.has(entry.id)))return null;}
+	{const boundary=replay.entries.findLastIndex(savedUnder);if(replay.entries.some((entry,index)=>index<boundary&&ids.has(entry.id)))return null;}
 	const actual=await decodePaintRaster(shape.raster, options);
 	const revised = {...replay, entries: replay.entries.map(entry => ids.has(entry.id) ? {...entry, removed: true} : entry)};
-	const pixels = water ? await replayPaintEntries(revised, options) : await replayPaintUndo(replay, revised, actual, options);
+	const pixels = water ? await replayPaintEntries(revised, options) : await replayPaintUndo(replayFromSaved(replay), replayFromSaved(revised), actual, options);
 	if (!pixels) return null;
 	if (pixels.width !== actual.width || pixels.height !== actual.height) throw new Error('Paint replay changed the current pixel frame');
 	const raster = await encodePaintRaster(pixels,options);

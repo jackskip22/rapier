@@ -1,10 +1,10 @@
 {
   "version": 1,
   "limits": {
-    "mutableRoots": 69,
+    "mutableRoots": 68,
     "domSinks": 33,
     "storageKeys": 6,
-    "remainderBytes": 55068
+    "remainderBytes": 54768
   },
   "engineRoots": {
     "_pendingLeaves@module/iife1": {
@@ -142,10 +142,6 @@
     "_rapierProjectionRefreshRuntime@module/iife1": {
       "name": "_rapierProjectionRefreshRuntime",
       "reason": "The live document projection owns its pending block set and refresh frame."
-    },
-    "_rapierProtectionPress@module/iife1": {
-      "name": "_rapierProtectionPress",
-      "reason": "The Will gesture owner owns the active long-press timing and coordinates."
     },
     "_rapierReadProjectionRuntime@module/iife1": {
       "name": "_rapierReadProjectionRuntime",

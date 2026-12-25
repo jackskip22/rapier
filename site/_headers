@@ -34,6 +34,9 @@
 /svg.html
   Vary: Accept
 
+/gothic-web.html
+  Vary: Accept
+
 /drive-picker.html
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https: data:; frame-src https://docs.google.com https://drive.google.com https://content.googleapis.com; connect-src https://apis.google.com https://www.googleapis.com https://content.googleapis.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

@@ -8,6 +8,8 @@ import {
 	removeMarkdownSignatureBox,
 } from './box.mjs';
 import {detectMarkdownSignatures, applyDetectedMarkdownBoxes} from './detect.mjs';
+import {cleanSignerLanguage} from './signed-by.mjs';
+import {withoutRecords} from '../spec/source-for-others.mjs';
 import {
 	isSignatureKind,
 	classifySignatureFormat,
@@ -162,8 +164,13 @@ function formatCompactSignatureFence(entry, override = null) {
 	return '```rapier-signature ' + attrs.join(' ') + '\n```' + layout;
 }
 
+export function markdownBytesForLink(bytes) {
+	const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes), clean = withoutRecords(text);
+	return clean === text ? bytes : encoder.encode(clean);
+}
+
 export async function compactMarkdownForLink(rawMarkdown, boxOverrides = null) {
-	let text = String(rawMarkdown || '').replace(/\r\n?/g, '\n').trim();
+	let text = withoutRecords(String(rawMarkdown || '').replace(/\r\n?/g, '\n')).trim();
 	if (!text) {
 		throw Object.assign(new Error('Write or paste a document first.'), {code: 'empty_document'});
 	}
@@ -262,7 +269,7 @@ export async function decryptWithLinkKey({key, id, ciphertextBytes}) {
 	}
 }
 
-export async function encryptSignaturePayload({key, id, boxes, signedAt, documentSha256, signerName = ''}) {
+export async function encryptSignaturePayload({key, id, boxes, signedAt, documentSha256, signerName = '', signerLanguage = ''}) {
 	if (!HEX64_RE.test(String(documentSha256 || ''))) {
 		throw Object.assign(new Error('Missing document SHA-256 digest.'), {code: 'invalid_digest'});
 	}
@@ -289,6 +296,7 @@ export async function encryptSignaturePayload({key, id, boxes, signedAt, documen
 		signedAt: iso,
 		documentSha256: String(documentSha256).toLowerCase(),
 		...(cleanSignerName(signerName) ? {signerName: cleanSignerName(signerName)} : {}),
+		...(cleanSignerLanguage(signerLanguage) ? {signerLanguage: cleanSignerLanguage(signerLanguage)} : {}),
 		boxes: cleanBoxes,
 	};
 	const compressed = await deflateRaw(JSON.stringify(record));
@@ -312,6 +320,7 @@ export async function decryptSignaturePayload({key, id, ciphertext}) {
 		signedAt: parsed.signedAt,
 		documentSha256: parsed.documentSha256,
 		signerName: cleanSignerName(parsed.signerName),
+		signerLanguage: cleanSignerLanguage(parsed.signerLanguage),
 		boxes: parsed.boxes.map((b, idx) => ({
 			...b,
 			id: String(b.id || ('sig-' + (idx + 1))),
@@ -406,10 +415,12 @@ export async function decryptPathwayTwoDocument({key, id, encryptedBytes}) {
 	const payloadBytes = binaryBytes.byteLength || meta.kind !== 'markdown'
 		? binaryBytes
 		: encoder.encode(mdText);
+	const documentSha256 = await sha256Hex(payloadBytes);
+	if (documentSha256 !== meta.documentSha256) throw Object.assign(new Error('Encrypted document is invalid.'), {code: 'invalid_payload'});
 	return {
 		kind: meta.kind,
 		filename: meta.filename,
-		documentSha256: meta.documentSha256,
+		documentSha256,
 		boxes: Array.isArray(meta.boxes) ? meta.boxes : [],
 		bytes: payloadBytes,
 		markdown: mdText,
@@ -428,6 +439,7 @@ export async function encryptPathwayTwoSignedCopy({
 	signedBytes = null,
 	signedPdfBytes = null,
 	signerName = '',
+	open = [],
 }) {
 	const payload = signedBytes ?? signedPdfBytes;
 	const resolvedKind = isSignatureKind(kind) ? kind : (classifySignatureFormat(filename) || 'pdf');
@@ -445,6 +457,7 @@ export async function encryptPathwayTwoSignedCopy({
 			label: b.label || '',
 			strokes: normalizeSignatureStrokes(b.strokes),
 		})),
+		...(open.length ? {open} : {}),
 	};
 	return packEncryptedBinaryEnvelope({key, id, meta, binaryBytes: payload});
 }
@@ -462,6 +475,7 @@ export async function decryptPathwayTwoSignedCopy({key, id, encryptedBytes}) {
 		documentSha256: meta.documentSha256,
 		signerName: cleanSignerName(meta.signerName),
 		boxes: meta.boxes || [],
+		openBoxes: Array.isArray(meta.open) ? meta.open : [],
 		signedBytes: binaryBytes,
 		signedPdfBytes: binaryBytes,
 	};

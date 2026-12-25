@@ -2,8 +2,8 @@ import {parseJSON, numberJSON, inheritJSON, inheritJSONField} from './json-custo
 // SPDX-License-Identifier: AGPL-3.0-only
 import {isNoteFile, isCodeFile, cleanRemind, validNoteId} from './model.mjs';
 
-import {canonicalNote, inspectTextConflicts, mapTextConflictVariants, mergeText, resolveTextConflict} from '../kit/ledger/text-merge.mjs';
-export {canonicalNote, inspectTextConflicts, mapTextConflictVariants, mergeText, resolveTextConflict};
+import {canonicalNote, inspectTextConflicts, mapTextConflictVariants, mergeText, resolveTextConflict, writtenTextConflicts} from '../kit/ledger/text-merge.mjs';
+export {canonicalNote, inspectTextConflicts, mapTextConflictVariants, mergeText, resolveTextConflict, writtenTextConflicts};
 
 const IX_MISSING = Symbol('missing');
 const ixOwn = (value, key) => Object.hasOwn(value, key);

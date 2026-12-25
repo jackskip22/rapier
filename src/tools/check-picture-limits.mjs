@@ -30,6 +30,7 @@ export const SCANNED_TREES = Object.freeze([
   'notes',
   'draw',
   'editor',
+  'reader',
   'packages/rapier-embed',
 ]);
 
@@ -64,6 +65,8 @@ export function skipReason(relPath) {
 const NON_PICTURE_SITES = Object.freeze([
   {file: 'editor/engine.js', value: PICTURE_EDGE, count: 1, line: 'const aLen = a.length, bLen = b.length, chunk = 16384;', why: 'diff token chunk size'},
   {file: 'editor/engine.js', value: PICTURE_EDGE, count: 1, line: 'const ROW_INFO_CHARS = 16384;', why: 'reference index row text cap'},
+  {file: 'reader/app.js', value: PICTURE_EDGE, count: 1, line: 'const READER_PART_FIRST = 16384, READER_PART = 49152, READER_PART_LEAST = 3;', why: 'reader progressive text stream initial chunk characters'},
+  {file: 'reader/app.js', value: PICTURE_EDGE, count: 1, line: 'const READER_LAZY_CODE_BLOCKS = 400, READER_CODE_COLOR_CHARS = 1 << 16, READER_STREAM_CHARS = 1 << 20, READER_STREAM_PART = 16384;', why: 'reader streamed markdown part characters'},
   {file: 'images/assets.mjs', value: PICTURE_EDGE, count: 1, line: 'const SVG_NODE_LIMITS = Object.freeze({nodes: 256, chars: 262000, value: 16384, edits: 128, fields: 64, depth: 64});', why: 'SVG node attribute string length cap'},
   {file: 'images/svg-trace.js', value: PICTURE_EDGE, count: 1, line: 'return polylines.filter(p => p.length >= 2 && p.length <= 16384);', why: 'vector stroke point count cap'},
   {file: 'images/paint-raster.mjs', value: PICTURE_EDGE, count: 2, line: 'for (let at = 0; at < bytes.length; at += 16384) binary += String.fromCharCode(...bytes.subarray(at, at + 16384));', why: 'String.fromCharCode call-stack chunk step'},

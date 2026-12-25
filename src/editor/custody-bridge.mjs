@@ -56,7 +56,7 @@ export function custodyStore(indexedDB, name, slot) {
   }));
   return {
     read: () => run('readonly', store => store.get(slot)),
-    write: value => run('readwrite', store => store.put(value, slot)).then(() => undefined),
+    write: value => run('readwrite', store => store.put({...value, keptAt: Date.now()}, slot)).then(() => undefined),
     clear: () => run('readwrite', store => store.delete(slot)).then(() => undefined),
   };
 }

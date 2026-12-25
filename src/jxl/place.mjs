@@ -53,15 +53,11 @@ const big16 = (bytes, at) => bytes[at] << 8 | bytes[at + 1];
 const big32 = (bytes, at) => (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
 
 const TYPE_BYTES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
-export function tiff(bytes) {
-	if (bytes.length < 8) return null;
-	const little = bytes[0] === 0x49 && bytes[1] === 0x49;
-	if (!little && !(bytes[0] === 0x4D && bytes[1] === 0x4D)) return null;
+function reader(bytes, little) {
 	const u16 = at => little ? bytes[at] | bytes[at + 1] << 8 : bytes[at] << 8 | bytes[at + 1];
 	const u32 = at => (little ? bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | bytes[at + 3] << 24 : bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
-	if (u16(2) !== 42) return null;
 	const entries = at => {
-		if (!at || at + 2 > bytes.length) return [];
+		if (at + 2 > bytes.length) return [];
 		const count = u16(at), out = [];
 		for (let n = 0; n < count && at + 2 + n * 12 + 12 <= bytes.length; n++) {
 			const entry = at + 2 + n * 12, type = u16(entry + 2), length = (TYPE_BYTES[type] || 0) * u32(entry + 4);
@@ -70,7 +66,11 @@ export function tiff(bytes) {
 		return out;
 	};
 	const next = at => { const to = at + 2 + u16(at) * 12; return to + 4 <= bytes.length ? u32(to) : 0; };
-	return {little, u16, u32, entries, next, first: u32(4)};
+	return {little, u16, u32, entries, next};
+}
+export function tiff(bytes) {
+	const read = bytes.length < 8 || !/^(?:II|MM)$/.test(text(bytes, 0, 2)) ? null : reader(bytes, bytes[0] === 0x49);
+	return read?.u16(2) === 42 ? {...read, first: read.u32(4), entries: at => at ? read.entries(at) : []} : null;
 }
 
 
@@ -136,23 +136,48 @@ function cleanPhotoshop(bytes) {
 const within = left => length => (left -= length) >= 0;
 const zero = bytes => { const told = bytes.some(value => value > 0x20 && value !== 0x2D && value !== 0xFF); if (told) bytes.fill(0); return told; };
 const PANASONIC_PLACES = [0x67, 0x69, 0x6B, 0x6D, 0x6F, 0x80];
-function cleanMaker(note, base, at) {
-	const fits = within((base ?? note).length), maker = text(note, 0, 10), skip = maker.startsWith('Panasonic') ? 12 : maker.startsWith('LEICA\0\0\0') ? 8 : 0;
+function cleanMaker(note, block, origin, little) {
+	const fits = within(block.length), maker = text(note, 0, 10), at = maker.startsWith('PENTAX \0') ? 8 : 4;
+	const own = /^[QD](?:VC|CI)\0/.test(maker) ? 'casio' : /^(?:AOC\0|PENTAX \0)/.test(maker) ? 'pentax' : '';
 	let removed = false;
-	if (skip && base) {
-		for (const {tag, length, value} of tiff(base).entries(at + skip))
-			if (PANASONIC_PLACES.includes(tag) && length > 4 && value + length <= base.length && fits(length) && zero(base.subarray(value, value + length))) removed = true;
+	const blank = (part, to) => { if (part.some(value => value !== to)) { part.fill(to); removed = true; } };
+	const letters = (length, from) => { if (length > 4 && from >= 0 && from + length <= block.length && fits(length) && zero(block.subarray(from, from + length))) removed = true; };
+	if (maker.startsWith('Panasonic') || maker.startsWith('LEICA\0\0\0')) {
+		for (const {tag, length, value} of reader(note, little).entries(maker.startsWith('L') ? 8 : 12)) if (PANASONIC_PLACES.includes(tag)) letters(length, value - origin);
 	} else if (maker.startsWith('Nikon\0\x02')) {
-		const own = note.subarray(10), read = tiff(own);
+		const inner = note.subarray(10), read = tiff(inner);
 		for (const {tag, length, value} of read?.entries(read.first) ?? [])
-			if (tag === 0x39 && length > 9 && value + length <= own.length && fits(length) && zero(own.subarray(value + 5, value + length))) removed = true;
+			if (tag === 0x39 && length > 9 && value + length <= inner.length && fits(length) && zero(inner.subarray(value + 5, value + length))) removed = true;
+	} else if (own === 'pentax') {
+		const order = text(note, at, 2);
+		for (const {entry, tag, length} of reader(note, /II|MM/.test(order) ? order === 'II' : little).entries(at + 2)) {
+			if ((tag === 0x23 || tag === 0x24) && length === 2) blank(note.subarray(entry + 8, entry + 10), 0xFF);
+			if (tag === 0x6B && length === 4) blank(note.subarray(entry + 10, entry + 12), 0xFF);
+		}
+	} else if (own === 'casio') {
+		for (const {tag, length, value} of reader(note, !note[7]).entries(6)) if (tag === 0x3006) letters(length, value - origin);
+	} else {
+		const end = note.length - 4, moved = end > 8 && /^(?:II\*\0|MM\0\*)$/.test(text(note, end - 4, 4)) ? reader(note, little).u32(end) : -1;
+		for (const {tag, length, value} of reader(note, little).entries(0)) if (tag === 0x35 && length === 16)
+			for (const [part, from] of [[block, value - origin], [note, value - moved]])
+				if (from >= 0 && from + 16 <= part.length && reader(part, little).u32(from) === 16) { blank(part.subarray(from + 8, from + 12), 0); break; }
+	}
+	return removed;
+}
+function cleanAdobe(bytes) {
+	let removed = false;
+	if (text(bytes, 0, 6) === 'Adobe\0') for (let at = 6; at + 8 <= bytes.length;) {
+		const size = big32(bytes, at + 4), end = at + 8 + size;
+		if (end > bytes.length) break;
+		if (text(bytes, at, 4) === 'MakN' && size > 6 && cleanMaker(bytes.subarray(at + 14, end), bytes.subarray(at + 14, end), big32(bytes, at + 10), bytes[at + 8] === 0x49)) removed = true;
+		at = end + (size & 1);
 	}
 	return removed;
 }
 
-export const cleanTag = (tag, value, base, at) => tag === 0x02BC ? cleanXmp(value) : tag === 0x83BB ? cleanIptc(value)
-	: tag === 0x8649 ? cleanPhotoshop(value) : tag === 0x927C && cleanMaker(value, base, at);
-const PLACE_TAGS = [0x02BC, 0x83BB, 0x8649, 0x927C];
+export const cleanTag = (tag, value, block, origin, little) => tag === 0x02BC ? cleanXmp(value) : tag === 0x83BB ? cleanIptc(value)
+	: tag === 0x8649 ? cleanPhotoshop(value) : tag === 0x927C ? cleanMaker(value, block, origin, little) : tag === 0xC634 && cleanAdobe(value);
+const PLACE_TAGS = [0x02BC, 0x83BB, 0x8649, 0x927C, 0xC634];
 export const MAP_TAGS = [0x830E, 0x8480, 0x8482, 0x85D8, 0x87AF, 0x87B0, 0x87B1];
 
 function cleanExif(bytes) {
@@ -182,7 +207,7 @@ function cleanExif(bytes) {
 			else if (tag === 0x8769 || tag === 0x014A) { if (length <= 4 || once(value, length)) for (let n = 0; n < Math.max(4, length) && value + n + 4 <= bytes.length; n += 4) queue.push(read.u32(value + n)); }
 			else if (value + length > bytes.length) continue;
 			else if (MAP_TAGS.includes(tag)) { if (once(value, length) && zero(bytes.subarray(value, value + length))) removed = true; }
-			else if (PLACE_TAGS.includes(tag) && once(value, length) && cleanTag(tag, bytes.subarray(value, value + length), bytes, value)) removed = true;
+			else if (PLACE_TAGS.includes(tag) && once(value, length) && cleanTag(tag, bytes.subarray(value, value + length), bytes, 0, read.little)) removed = true;
 		}
 		queue.push(next);
 	}

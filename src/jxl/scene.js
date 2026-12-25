@@ -4,7 +4,6 @@
 	const OPTIONS = Object.freeze({exact: {fidelity: 'exact', effort: 2}, fast: {fidelity: {quality: 90}, effort: 3}, small: {fidelity: {quality: 90}, effort: 7}});
 	const PANORAMA = [4096, 2048];
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
-	const size = n => n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
 	function choices(label, entries) {
 		const group = make('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff');
 		group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', label);
@@ -110,11 +109,11 @@
 				urls.push(url);
 				if (kind === 'panorama') last = blob;
 				const seconds = ((t1 - t0) / 1000).toFixed(1) + ' s', frameWords = lost + (lost === 1 ? ' frame' : ' frames') + ' dropped';
-				working.line.textContent = size(bytes.length) + ' · ' + seconds + ' · ' + frameWords;
+				working.line.textContent = globalThis.RapierJxlConvert.sizeWords(bytes.length) + ' · ' + seconds + ' · ' + frameWords;
 				actions(working.node, url, name, blob);
 				const words = await reopened(bytes, target);
 				if (!closed) {
-					working.line.textContent = size(bytes.length) + ' · ' + seconds + ' · ' + frameWords + ' · ' + words;
+					working.line.textContent = globalThis.RapierJxlConvert.sizeWords(bytes.length) + ' · ' + seconds + ' · ' + frameWords + ' · ' + words;
 					document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode('Converted ' + name));
 				}
 				vr.hidden = !(last && offersVr);

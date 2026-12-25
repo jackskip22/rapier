@@ -47,7 +47,7 @@ function workspacePlainStore(options, shared = null, area = null) {
 			: response.status >= 500 && response.status !== 507 ? {error: Object.assign(new Error('your workspace is not answering for now; notes are kept'), {code: 'server'}), delay: retryAfter(response)} : null,
 			method === 'GET' || method === 'HEAD');
 	const unconfirmed = status => refuse(status === 507 ? 'quota' : 'http', `your workspace did not confirm the change (HTTP ${status}); the note is kept`);
-	const tagOf = response => { const tag = response.headers.get('etag')?.trim(); if (!ETAG.test(tag || '')) refuse('etag', 'your workspace gave no ETag; the file cannot be changed safely'); return tag; };
+	const tagOf = response => { const tag = response.headers.get('etag')?.trim().replace(/^W\//, ''); if (!ETAG.test(tag || '')) refuse('etag', 'your workspace gave no ETag; the file cannot be changed safely'); return tag; };
 	const pathOf = file => prefix + plainName(file, {area});
 	if (!shared) {
 		let rows = [], copies = false;

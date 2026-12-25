@@ -54,7 +54,7 @@ const encoder = new TextEncoder();
 const esc = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const squash = text => text.replace(/\s+/g, ' ').trim();
 const kb = bytes => {
-  const k = bytes / 1024;
+  const k = bytes / 1000;
   return 'about ' + (k >= 100 ? Math.round(k / 10) * 10 : k >= 10 ? Math.round(k) : Math.round(k * 10) / 10) + ' KB';
 };
 const firstSentence = text => {
@@ -824,7 +824,7 @@ function indexPage(ctx) {
 }
 
 export const DOCS_CSS = `
-:root{--bg:#fff;--surface:#f7f6f3;--surface-2:#f1f0ee;--hover:#e6e4e0;--text:#121212;--text-2:#444;--icon:#000;--sans:'Geist',system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,monospace;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s6:24px;--s8:32px;--track:.055em;color-scheme:light}
+:root{--bg:#fff;--surface:#f7f6f3;--surface-2:#f1f0ee;--hover:#e6e4e0;--text:#121212;--text-2:#444;--icon:#000;--sans:'Geist',system-ui,sans-serif;--mono:'Gothic Web Mono',ui-monospace,monospace;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s6:24px;--s8:32px;--track:.055em;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--surface:#0d0d0d;--surface-2:#121212;--hover:#1a1a1a;--text:#fafafa;--text-2:#a1a1a1;--icon:#fff;color-scheme:dark}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -994,7 +994,7 @@ export function sha256Hex(text) {
 const RENDERER_BEGIN = '// --- renderer begin ---';
 const RENDERER_END = '// --- renderer end ---';
 
-export const DOCS_TEMPLATE_HASH = '89612e43147596e3';
+export const DOCS_TEMPLATE_HASH = '32d4172ae548f4b6';
 
 export function verifyRendererSourceHash(sourceText) {
   const start = sourceText.indexOf(RENDERER_BEGIN);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.16/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.17/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
@@ -227,15 +227,15 @@ const RapierParts = (() => {
 		if (!runs.has(id)) say(id, local() ? 'carried' : here ? 'stored' : 'absent');
 		return states.get(id);
 	}
-	function warm(id) {
+	function warm(id, active = false) {
 		const pin = pins.get(id);
 		if (!pin || local() || sealed() || carried(pin) || runs.has(id) || pin.held || pin.warmed || kept.has(id)) return false;
-		if (pin.bytes > 262144) {
+		if (!active && pin.bytes > 262144) {
 			const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
 			if (conn && (conn.saveData || conn.type === 'cellular' || (conn.downlink > 0 && conn.downlink < 8))) return false;
 			if (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) return false;
 		}
-		if (pin.needs) for (const req of pin.needs) warm(req);
+		if (pin.needs) for (const req of pin.needs) warm(req, active);
 		pin.warmed = fetched(pin, true);
 		pin.warmed.catch(() => { pin.warmed = null; });
 		return true;
@@ -255,12 +255,12 @@ const RapierParts = (() => {
 			if (!states.has(pin.id)) say(pin.id, 'stored');
 		}
 	}
-	const keepLater = () => setTimeout(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback : setTimeout)(() => { keepSmall().catch(() => {}); }, {timeout: 10000}), 3000);
+	const keepLater = () => setTimeout(() => { if (globalThis._rapierCanvasFirst || document.documentElement?.classList.contains('rapier-draw-start')) { keepLater(); return; } (typeof requestIdleCallback === 'function' ? requestIdleCallback : setTimeout)(() => { keepSmall().catch(() => {}); }, {timeout: 10000}); }, 3000);
 	try { if (typeof setTimeout === 'function') { if (document.readyState === 'complete') keepLater(); else addEventListener('load', keepLater, {once: true}); } } catch (_) {}
 	try {
-		const doorParts = {'/jxl': 'jxl', '/notes': 'notes', '/draw': 'drawing', '/paint': 'drawing', '/watercolor': 'drawing', '/convert': 'convert', '/markdown-to-pdf': 'convert', '/markdown-to-word': 'convert', '/word-to-markdown': 'convert', '/pdf-to-markdown': 'convert', '/diff': 'diff', '/diagrams': 'diagrams', '/math': 'mathview', '/signature': 'signature', '/commercial': 'sheets'};
+		const doorParts = {'/jxl': 'jxl', '/notes': 'notes', '/draw': 'drawing', '/paint': 'drawing', '/watercolor': 'watercolorpage', '/convert': 'convert', '/markdown-to-pdf': 'convert', '/markdown-to-word': 'convert', '/word-to-markdown': 'convert', '/pdf-to-markdown': 'convert', '/diff': 'diff', '/diagrams': 'diagrams', '/math': 'mathview', '/signature': 'signature', '/commercial': 'sheets'};
 		const activePart = doorParts[String(location.pathname || '').replace(/\/+$/, '')];
-		if (activePart && pins.has(activePart)) queueMicrotask(() => { try { warm(activePart); } catch (_) {} });
+		if (activePart && pins.has(activePart)) queueMicrotask(() => { try { warm(activePart, true); if (activePart === 'drawing' || activePart === 'watercolorpage') warm('canvas', true); } catch (_) {} });
 	} catch (_) {}
 	return Object.freeze({
 		has: id => pins.has(id),

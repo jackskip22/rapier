@@ -13,6 +13,7 @@ const exactKeys = (value, required, optional = []) => plain(value) && required.e
 const id = value => typeof value === 'string' && value.length <= 128 && /^[A-Za-z0-9_-]+$/.test(value);
 const text = value => typeof value === 'string' && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uD800-\uDFFF]/u.test(value);
 
+const SOURCE_CHANGED = 'source_changed_without_history';
 const FIRST = 16777619, SECOND = 2246822519;
 export const emptyHash = () => ({length: 0, first: 0, second: 0, firstPower: 1, secondPower: 1});
 
@@ -128,9 +129,74 @@ export function commentAnchor(kind, start, end, source, parsed, objectId) {
   if (!int(start) || !int(end) || end <= start || end > source.length ||
       record && start < record.end && record.start < end) throw new TypeError('comment_anchor_invalid');
   const at = value => record && value >= record.end ? value - record.raw.length : value;
-  const selected = source.slice(start, end);
-  return {kind, status: 'attached', start: at(start), end: at(end), exact: commentDigest(selected),
-    quote: Array.from(selected).slice(0, 256).join(''), ...(objectId ? {objectId} : {})};
+  const selected = source.slice(start, end), exact = commentDigest(selected), quote = Array.from(selected).slice(0, 256).join('');
+  const whole = source.slice(0, source.length), body = record ? whole.slice(0, record.start) + whole.slice(record.end) : whole;
+  const near = nearOf((from, to) => body.slice(from, to), body.length, at(start), at(end));
+  const stop = body.indexOf('\n', at(start)), line = body.slice(body.lastIndexOf('\n', at(start) - 1) + 1, stop < 0 ? body.length : stop);
+  const alone = onePlace(body, quote, exact, end - start, near) === at(start) && body.indexOf(line) === body.lastIndexOf(line);
+  return {kind, status: 'attached', start: at(start), end: at(end), exact, quote,
+    ...(objectId ? {objectId} : {}), ...(alone ? {reason: 'near:' + near} : {})};
+}
+
+function unseenUntil(body, at) {
+  const line = body.lastIndexOf('\n', at - 1) + 1;
+  if (at && /^ {0,3}\[(?!\^)[^\]\n]{1,999}\]:/.test(body.slice(line, line + 1024))) {
+    const end = body.indexOf('\n', at);
+    return end < 0 ? body.length : end;
+  }
+  let start = at;
+  while (start > line && !/\s/.test(body[start - 1])) start--;
+  const run = body.slice(start, at), address = Math.max(run.lastIndexOf(']('), run.lastIndexOf('://'));
+  if (address >= 0 && !/[)>|"]/.test(run.slice(address + 2))) {
+    const stop = /[\s)>|"]/g; stop.lastIndex = at + 1;
+    return stop.exec(body)?.index ?? body.length;
+  }
+  const open = at ? body.lastIndexOf('<', at - 1) : -1;
+  if (open < 0) return 0;
+  const note = body.lastIndexOf('<!--', open), noteEnd = note < 0 ? -1 : body.indexOf('-->', note), close = body.indexOf('>', open);
+  if (noteEnd >= at) return noteEnd + 3;
+  return close >= at && /[a-z/]/i.test(body[open + 1]) && !/\n\s*\n/.test(body.slice(open, close)) ? close + 1 : 0;
+}
+
+const NEAR = /(?:^| )near:([0-9a-z]+\.[0-9a-z]+)$/;
+const REACH = 96, PARAGRAPH = /\r?\n[ \t]*\r?\n/;
+const small = value => Number(commentDigest(value).split(':')[1]).toString(36);
+function nearOf(slice, length, start, end) {
+  const before = slice(Math.max(0, start - REACH), start).split(PARAGRAPH).at(-1).replace(/\s+/g, ' ');
+  const after = slice(end, Math.min(length, end + REACH)).split(PARAGRAPH)[0].replace(/\s+/g, ' ');
+  return small((before.match(/[^ ]+ ?/g) || []).slice(-2).join('').slice(-32)) + '.' +
+    small((after.match(/ ?[^ ]+/g) || []).slice(0, 2).join('').slice(0, 32));
+}
+
+function onePlace(body, quote, exact, length, near) {
+  const slice = (from, to) => body.slice(from, to);
+  let found = -1, tries = 0, at = quote ? body.indexOf(quote, markdownBodyOffset(body)) : -1;
+  while (at >= 0) {
+    if (++tries > 2000) return -1;
+    const unseen = unseenUntil(body, at), end = at + length;
+    if (!unseen && nearOf(slice, body.length, at, end) === near && commentDigest(body.slice(at, end)) === exact) {
+      if (found >= 0) return -1;
+      found = at;
+    }
+    at = body.indexOf(quote, Math.max(at + 1, unseen));
+  }
+  return found;
+}
+
+export function remarkComment(anchor, slice, length) {
+  if (anchor.status !== 'attached' || !NEAR.test(anchor.reason || '')) return anchor;
+  const reason = 'near:' + nearOf(slice, length, anchor.start, anchor.end);
+  return reason === anchor.reason ? anchor : {...anchor, reason};
+}
+
+export function findCommentWords(anchor, body, record, present) {
+  if (anchor.kind === 'document' || anchor.status !== 'attached' && !anchor.reason?.startsWith(SOURCE_CHANGED)) return anchor;
+  const near = NEAR.exec(anchor.reason || '')?.[1], length = anchor.end - anchor.start;
+  const unplaced = {...anchor, status: 'stale', reason: near ? SOURCE_CHANGED + ' near:' + near : SOURCE_CHANGED};
+  const found = near ? onePlace(body, anchor.quote, anchor.exact, length, near) : -1, end = found + length;
+  if (found < 0 || record && found < record.start && end > record.start) return unplaced;
+  const placed = {...anchor, status: 'attached', reason: 'near:' + near, start: found, end};
+  return present(placed) ? placed : unplaced;
 }
 
 export function serializeComments(threads, body) {
@@ -300,10 +366,10 @@ export function createCommentSourceOwner({readDrawing} = {}) {
   function commentThreads(source, parsed = parseComments(source)) {
     return parsed.threads.map(thread => {
       let anchor = {...thread.anchor};
-      if (anchor.kind !== 'document' && anchor.status === 'attached') {
-        const reason = !parsed.current ? 'source_changed_without_history' :
-          commentDigest(parsed.body.slice(anchor.start, anchor.end)) !== anchor.exact ? 'target_changed' :
-            !objectPresent(source, anchor, parsed) ? 'object_missing' : '';
+      if (!parsed.current) anchor = findCommentWords(anchor, parsed.body, parsed.record, placed => objectPresent(source, placed, parsed));
+      else if (anchor.kind !== 'document' && anchor.status === 'attached') {
+        const reason = commentDigest(parsed.body.slice(anchor.start, anchor.end)) !== anchor.exact ? 'target_changed' :
+          !objectPresent(source, anchor, parsed) ? 'object_missing' : '';
         if (reason) anchor = {...anchor, status: 'stale', reason};
       }
       return {...thread, anchor, messages: thread.messages.slice()};
@@ -340,7 +406,7 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     const next = scanComments(after, false, carryDefinitions(after, grammar.get(parsed)?.blocks || [], splices));
     if (!next.record || next.reason || next.record.start !== position || next.record.raw !== parsed.record.raw) return [];
     const threads = commentThreads(before, parsed).map(thread => ({...thread,
-      anchor: bodyRows.reduce(transport, thread.anchor)}));
+      anchor: remarkComment(bodyRows.reduce(transport, thread.anchor), (from, to) => next.body.slice(from, to), next.body.length)}));
     for (const thread of threads) if (thread.anchor.status === 'attached' && !objectPresent(after, thread.anchor, next)) {
       thread.anchor = {...thread.anchor, status: 'stale', reason: 'object_missing'};
     }

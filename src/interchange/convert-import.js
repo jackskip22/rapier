@@ -134,8 +134,9 @@ async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet
     if (kind === 'pdf' && !await _rapierEnsurePdfImportPlugin(run)) return null;
     checkCurrent();
     const assets = new Map(), converted = new Map(), imageWarnings = new Set();
-    let imageCount = 0, embeddedChars = 0;
+    let imageCount = 0, embeddedChars = 0, asked = 0;
     const embedImage = async image => {
+      const turn = image.turn ?? asked++;
       await work.checkpoint();
       const bytes = image.bytes instanceof Uint8Array ? image.bytes : new Uint8Array(image.bytes);
       if (!bytes.length || bytes.length > RapierImageAssets.PICTURE_BYTES) throw new Error('Images must be smaller than 16 MiB.');
@@ -144,33 +145,39 @@ async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet
       if (typeof _rapierCanonicalImportedTransform !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
       const transform = _rapierCanonicalImportedTransform(image.transform);
       const key = RapierBundleIO.toBase64(new Uint8Array(digest)) + ':' + JSON.stringify(transform);
-      if (!converted.has(key)) {
+      if (!converted.has(key)) converted.set(key, (async () => {
         ++imageCount;
         const isJxl = RapierImageAssets.isJxl(bytes), info = isJxl ? RapierImageAssets.inspectJPEGXL(bytes, false, {animatedPixels: RapierImageAssets.PLAYBACK_PIXELS}) : image.mime === 'image/svg+xml' ? null : RapierImageAssets.inspectRaster(bytes, {maximumPixels: RapierImageAssets.ASSET_PIXELS});
-        const normalized = info ? await _rapierNormaliseRaster(null, profile, transform, {
-          input: {bytes, isJxl, info, mime: isJxl ? 'image/jxl' : info.type}, signal: work.signal,
+        const effort = image.count > 10 ? info?.width * info?.height <= 2e5 ? 3 : 5 : 7;
+        const raster = profile => _rapierNormaliseRaster(null, profile, transform, {
+          input: {bytes, isJxl, info, mime: isJxl ? 'image/jxl' : info.type}, signal: work.signal, effort,
           progress: () => work.check(),
-        }) : await _rapierNormaliseVector(null, {input: {bytes, info: RapierImageAssets.inspectSVG(bytes)}, signal: work.signal});
+        });
+        let normalized = info ? await raster(profile) : await _rapierNormaliseVector(null, {input: {bytes, info: RapierImageAssets.inspectSVG(bytes)}, signal: work.signal});
+        if (info && !transform && profile === 'jxl' && normalized.bytes > bytes.length) normalized = await raster('original');
         await work.checkpoint();
-        converted.set(key, {reference: normalized.asset.label, url: normalized.asset.url, width: normalized.width, height: normalized.height});
         if (!assets.has(normalized.asset.id)) {
           const {id, label, url, title} = normalized.asset;
-          assets.set(id, {id, label, url, title});
+          assets.set(id, {id, label, url, title, turn});
           embeddedChars += normalized.asset.block.length;
         }
         if (embeddedChars > (globalThis.RapierImageArchive ? globalThis.RapierImageArchive.ARCHIVE_LIMITS.bytes : archiveByteLimit))
           throw new Error('The embedded pictures exceed 128 MiB.');
-      }
-      const normalized = converted.get(key);
+        return {id: normalized.asset.id, reference: normalized.asset.label, url: normalized.asset.url, width: normalized.width, height: normalized.height};
+      })());
+      const normalized = await converted.get(key), kept = assets.get(normalized.id);
+      kept.turn = Math.min(kept.turn, turn);
       if (image.displayWidth > 0 && image.displayHeight > 0 &&
           Math.abs(normalized.width / normalized.height / (image.displayWidth / image.displayHeight) - 1) > .03)
         imageWarnings.add('Stretched pictures use their natural proportions in Markdown.');
       return kind === 'docx' ? {reference: normalized.reference, url: normalized.url} : normalized.reference;
     };
+    const imagesAtOnce = globalThis.matchMedia?.('(pointer: coarse)').matches || globalThis.navigator?.deviceMemory <= 4 ? 1 : 4;
     _rapierImportProgress(run, words);
     const reader = kind === 'docx' ? globalThis.RapierDocxImport.readDocx : globalThis.RapierPdf.readPdf;
-    const result = await reader(file, {name, mode, embedImage, checkCurrent, signal: work.signal, onProgress, work, plain});
+    const result = await reader(file, {name, mode, embedImage, imagesAtOnce, checkCurrent, signal: work.signal, onProgress, work, plain});
     await work.checkpoint();
+    const ordered = [...assets.values()].sort((a, b) => a.turn - b.turn);
     let text = result.canonical;
     if (typeof text !== 'string') {
       const inert = document.createElement('template');
@@ -191,7 +198,7 @@ async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet
         text = parts.filter(Boolean).join('\n\n');
       } else text = turndown.turndown(inert.content).trim();
       await work.checkpoint();
-      text = (await _rapierAppendImportedImageAssets(text, assets.values(), work)).source;
+      text = (await _rapierAppendImportedImageAssets(text, ordered.filter(asset => text.includes('[' + asset.label + ']')), work)).source;
       const actualImages = _rapierImportedMarkdownImageSources(text, assets);
       if (actualImages.length !== expectedImages.length || actualImages.some((src, index) => src !== expectedImages[index]))
         throw new Error('The pictures could not all be preserved in Markdown. The current document is unchanged.');

@@ -168,7 +168,7 @@ const _sheetsComments = (() => {
       for (const thread of threads) {
         const article = node('article'), heading = node('p', thread.resolved ? 'Resolved' : 'Open');
         article.append(heading);
-        if (thread.anchor.kind !== 'document') article.append(node('blockquote', thread.anchor.quote));
+        if (thread.anchor.kind !== 'document' && thread.anchor.quote) article.append(node('blockquote', thread.anchor.quote));
         if (thread.anchor.status === 'stale') article.append(node('p', 'The original location changed; this thread is kept without a live anchor.'));
         for (const item of thread.messages) {
           const by = item.author.kind === 'human' ? item.author.name || 'Person' : item.author.name;
@@ -305,7 +305,7 @@ async function _rapierConvertImageFormat(blockId, imageIndex, format, alt) {
         controller.signal.throwIfAborted();
         let bytes = assets.decodeDataImage(row.url), type = row.type;
         if (format === 'jpeg' && type !== 'image/jpeg') {
-            globalThis.RapierDamagedPicture.checkCanvas();
+            (await _rapierPictureChecks()).checkCanvas();
             const decoded = await _rapierDecodeAdded(new Blob([bytes], {type}));
             const canvas = document.createElement('canvas');
             canvas.width = row.width; canvas.height = row.height;

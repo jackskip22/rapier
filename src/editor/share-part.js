@@ -287,7 +287,7 @@ function _rapierShareProduced(filename, blob) {
 }
 
 function _rapierShareSize(bytes) {
-	return bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
+	return bytes < 1e3 ? bytes + ' B' : bytes < 1e6 ? (bytes / 1e3).toFixed(1) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB';
 }
 
 function _rapierAnnounceShared(filename, blob) {
@@ -335,7 +335,7 @@ async function _rapierSendBack() {
 							finish({status: data.status, answer: data.answer});
 					};
 					popup.postMessage({type: 'rapier-return-document', name: captured.metadata.filename,
-						source: (captured.metadata.bom ? '\uFEFF' : '') + captured.canonical}, origin, [channel.port2]);
+						source: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata)}, origin, [channel.port2]);
 				} catch (error) { finish(null, error); }
 			};
 			window.addEventListener('message', ready);
@@ -374,7 +374,7 @@ async function _rapierSendBackDirect() {
 		const response = await fetch(_rapierPageReturn.address, {
 			method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
 			headers: {'Content-Type': 'text/markdown;charset=utf-8', 'X-Rapier-Name': encodeURIComponent(captured.metadata.filename)},
-			body: (captured.metadata.bom ? '\uFEFF' : '') + captured.canonical,
+			body: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata),
 		});
 		const answer = await response.json().catch(() => null);
 		const accepted = response.ok && answer?.accepted === true;
@@ -415,7 +415,7 @@ async function rapierShare(kind) {
 				: captured.metadata.docKind === 'markdown' ? 'text/markdown' : 'text/plain';
 			task.check(); task.end();
 			return await _rapierShareFile({
-			blob: new Blob([RapierLedgerCarried.writeDocument((captured.metadata.bom ? '\uFEFF' : '') + captured.canonical,
+			blob: new Blob([RapierLedgerCarried.writeDocument((captured.metadata.bom ? '\uFEFF' : '') + (captured.ledger && captured.carried !== 'none' ? captured.canonical : _rapierFileSource(captured.canonical, captured.metadata)),
 				_rapierLedgerParts(captured.canonical, captured.ledger, captured.carried))], {type: sourceMime}),
 			filename: sourceName, mime: sourceMime,
 			});
@@ -436,7 +436,7 @@ async function _rapierShareForAgent() {
 	const part = _rapierQuoteCurrent()?.markdown || '';
 	const captured = await _rapierCaptureSettledExternalDocument({});
 	if (!captured) return false;
-	const text = _rapierAgentMessage(captured.canonical, part);
+	const text = _rapierAgentMessage(_rapierFileSource(captured.canonical, captured.metadata), part);
 	const platform = window.RapierPlatform;
 	if (platform?.environment.allowsWebShareFallback === true && navigator.share && navigator.canShare?.({text})) {
 		try { await navigator.share({text}); return true; }
@@ -668,8 +668,7 @@ async function rapierCopy(kind, suppliedCapture = null) {
 	if (!captured) return false;
 	task.check();
 	const requested = kind === 'formatted' || kind === 'plain' || kind === 'semantic' ? kind : 'markdown';
-	const canonical = captured.canonical;
-	const metadata = captured.metadata;
+	const metadata = captured.metadata, canonical = _rapierFileSource(captured.canonical, metadata);
 
 	if (requested === 'markdown' || requested === 'semantic') {
 

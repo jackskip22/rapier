@@ -1,3 +1,34 @@
+agent/apps.js | Cancel
+agent/apps.js | Close
+agent/apps.js | Connection interrupted
+agent/apps.js | Copy draft
+agent/apps.js | Document connection
+agent/apps.js | Document unavailable
+agent/apps.js | Download draft
+agent/apps.js | Exit fullscreen
+agent/apps.js | Expand editor
+agent/apps.js | Got it
+agent/apps.js | Keep editing
+agent/apps.js | New document
+agent/apps.js | Opening document
+agent/apps.js | Reconnecting
+agent/apps.js | Retry
+agent/apps.js | Retry save
+agent/apps.js | Review
+agent/apps.js | Saving
+agent/apps.js | Scroll down
+agent/apps.js | Scroll up
+agent/apps.js | Send
+agent/apps.js | Workspace ID
+agent/apps.js | Your documents
+agent/apps.js | allow
+agent/apps.js | cancel
+agent/apps.js | close
+agent/apps.js | copy
+agent/apps.js | done
+agent/apps.js | new code
+agent/apps.js | the picture
+agent/apps.js | {n} pictures
 agent/comments-ui.js | Comments
 agent/controls.mjs | Acrylic (Beta)
 agent/controls.mjs | Bleed
@@ -55,6 +86,7 @@ diagrams/view.js | Diagrams
 diagrams/view.js | Examples
 diagrams/view.js | Export
 diagrams/view.js | Install
+diagrams/view.js | MERMAID
 diagrams/view.js | Mind map
 diagrams/view.js | PNG
 diagrams/view.js | SVG
@@ -292,6 +324,10 @@ draw/draw.js | Purple
 draw/draw.js | Ray
 draw/draw.js | Red
 draw/draw.js | Resize
+draw/draw.js | Resize bottom
+draw/draw.js | Resize left
+draw/draw.js | Resize right
+draw/draw.js | Resize top
 draw/draw.js | Restore Purchase
 draw/draw.js | Right
 draw/draw.js | Rope
@@ -660,6 +696,7 @@ editor/compare-block.js | code block
 editor/compare-block.js | code fence
 editor/compare-block.js | file comparison
 editor/compare-block.js | format
+editor/compare-block.js | formatting before | formatting after
 editor/compare-block.js | line feed
 editor/compare-block.js | line {n}
 editor/compare-block.js | list item
@@ -820,6 +857,7 @@ editor/engine.js | Link added
 editor/engine.js | List
 editor/engine.js | Lock
 editor/engine.js | MATH
+editor/engine.js | MERMAID
 editor/engine.js | Math
 editor/engine.js | Math block
 editor/engine.js | Mind map
@@ -843,16 +881,19 @@ editor/engine.js | Paragraph
 editor/engine.js | Paste
 editor/engine.js | Paste canceled
 editor/engine.js | Pasting
+editor/engine.js | Picture
 editor/engine.js | Purple
 editor/engine.js | Quote
 editor/engine.js | Recover
 editor/engine.js | Red
 editor/engine.js | Reference link
+editor/engine.js | Rename
 editor/engine.js | Rename document
 editor/engine.js | Restore
 editor/engine.js | Restore change
 editor/engine.js | Resume
 editor/engine.js | Right
+editor/engine.js | Rotate picture
 editor/engine.js | Save
 editor/engine.js | Save as
 editor/engine.js | Save it
@@ -881,7 +922,6 @@ editor/engine.js | Undo
 editor/engine.js | Upload file
 editor/engine.js | Warning
 editor/engine.js | Watercolor
-editor/engine.js | Will
 editor/engine.js | Word
 editor/engine.js | Yellow
 editor/engine.js | accent
@@ -895,11 +935,13 @@ editor/engine.js | block tools
 editor/engine.js | box shape
 editor/engine.js | bullet {t}
 editor/engine.js | callout
+editor/engine.js | change
 editor/engine.js | checks
 editor/engine.js | code
 editor/engine.js | code editor
 editor/engine.js | code here
 editor/engine.js | code source
+editor/engine.js | connection
 editor/engine.js | content here
 editor/engine.js | copy
 editor/engine.js | delete
@@ -910,15 +952,19 @@ editor/engine.js | diagram direction
 editor/engine.js | diagram label
 editor/engine.js | dismiss
 editor/engine.js | download
+editor/engine.js | font
 editor/engine.js | footnote
+editor/engine.js | format
 editor/engine.js | frontmatter
 editor/engine.js | in {name}
+editor/engine.js | ink
 editor/engine.js | insert
 editor/engine.js | install now
 editor/engine.js | intent
 editor/engine.js | item moved
 editor/engine.js | just now
 editor/engine.js | kept
+editor/engine.js | link
 editor/engine.js | link text
 editor/engine.js | markdown source
 editor/engine.js | move block
@@ -935,6 +981,9 @@ editor/engine.js | read aloud
 editor/engine.js | recovered document
 editor/engine.js | redo {t}
 editor/engine.js | reference link
+editor/engine.js | replace
+editor/engine.js | replace all
+editor/engine.js | restore
 editor/engine.js | retry
 editor/engine.js | save
 editor/engine.js | save as
@@ -944,18 +993,21 @@ editor/engine.js | section folded
 editor/engine.js | section moved
 editor/engine.js | section selected
 editor/engine.js | selection actions
+editor/engine.js | spacing
 editor/engine.js | table
 editor/engine.js | task
 editor/engine.js | text formatting
 editor/engine.js | this browser
 editor/engine.js | this device
 editor/engine.js | turn into
+editor/engine.js | undo
 editor/engine.js | undo typing
 editor/engine.js | undo {t}
 editor/engine.js | unknown error
 editor/engine.js | unsaved changes
 editor/engine.js | untitled heading
 editor/engine.js | url
+editor/engine.js | will
 editor/engine.js | {name} INSTALLED
 editor/engine.js | {n} MIN
 editor/engine.js | {n} blocks
@@ -1099,6 +1151,7 @@ editor/navigator.js | sun
 editor/navigator.js | untitled heading
 editor/navigator.js | zap
 editor/navigator.js | {name}, choices
+editor/parts.js | DRAWING
 editor/parts.js | Document outline
 editor/parts.js | Downloading {name}
 editor/parts.js | Downloading | Loading
@@ -1110,13 +1163,14 @@ editor/parts.js | Gallery
 editor/parts.js | INSTALL {name}
 editor/parts.js | LETTER SETS
 editor/parts.js | Letter sets
+editor/parts.js | Lock
+editor/parts.js | NOTES
 editor/parts.js | Open rapier.website
 editor/parts.js | PAGE BORDERS
 editor/parts.js | Page borders
 editor/parts.js | Page mode
 editor/parts.js | Starting {name}
 editor/parts.js | Try again
-editor/parts.js | Will
 editor/parts.js | notes
 editor/parts.js | {name} INSTALLED
 editor/paste.js | Paste canceled
@@ -1175,6 +1229,7 @@ editor/share.js | Compare
 editor/share.js | Document layout
 editor/share.js | Draw
 editor/share.js | Fonts
+editor/share.js | MERMAID
 editor/share.js | Math
 editor/share.js | Save
 editor/share.js | Send back
@@ -1256,6 +1311,8 @@ editor/tool-footer.js | Document converter
 editor/tool-footer.js | Math
 editor/ui-open.js | Share
 editor/ui-open.js | discard
+editor/will.js | Unlocked
+editor/will.js | add-only
 editor/word-part.js | Diagram
 editor/word-part.js | Exporting Word
 editor/word-part.js | Image:
@@ -1531,6 +1588,7 @@ notes/notes.js | Restore
 notes/notes.js | Restore {n}
 notes/notes.js | Restoring notes
 notes/notes.js | Save
+notes/notes.js | Save note
 notes/notes.js | Saved files
 notes/notes.js | Saving picture
 notes/notes.js | Search notes
@@ -1761,6 +1819,34 @@ presets/browser.js | Save
 presets/browser.js | Starter saved
 presets/browser.js | Starters
 presets/browser.js | close gallery
+rapier-part-canvas-shared.js | Arabesque
+rapier-part-canvas-shared.js | Canvas
+rapier-part-canvas-shared.js | Dagger
+rapier-part-canvas-shared.js | Dry Brush
+rapier-part-canvas-shared.js | Fan
+rapier-part-canvas-shared.js | Filbert
+rapier-part-canvas-shared.js | Flat
+rapier-part-canvas-shared.js | Gothic
+rapier-part-canvas-shared.js | Hake
+rapier-part-canvas-shared.js | Hot Press
+rapier-part-canvas-shared.js | Illuminated 1490
+rapier-part-canvas-shared.js | Khadi
+rapier-part-canvas-shared.js | Laid
+rapier-part-canvas-shared.js | Leaf
+rapier-part-canvas-shared.js | Mop
+rapier-part-canvas-shared.js | Options
+rapier-part-canvas-shared.js | Renaissance alphabet
+rapier-part-canvas-shared.js | Rigger
+rapier-part-canvas-shared.js | Rough
+rapier-part-canvas-shared.js | Silhouette
+rapier-part-canvas-shared.js | Spatter
+rapier-part-canvas-shared.js | Sponge
+rapier-part-canvas-shared.js | Stipple
+rapier-part-canvas-shared.js | Sugar
+rapier-part-canvas-shared.js | Sumi
+rapier-part-canvas-shared.js | Tuscan 1845
+rapier-part-canvas-shared.js | Washi
+rapier-part-canvas-shared.js | image size
 rapier-part-drawing-shared.js | Acrylic
 rapier-part-drawing-shared.js | Arrows
 rapier-part-drawing-shared.js | Blend
@@ -1825,6 +1911,7 @@ rapier-part-presets-shared.js | Sugar
 rapier-part-presets-shared.js | Tuscan 1845
 rapier-parts.js | Agent
 rapier-parts.js | Archive
+rapier-parts.js | Canvas
 rapier-parts.js | Compare
 rapier-parts.js | Diagrams
 rapier-parts.js | Document converter
@@ -1841,6 +1928,7 @@ rapier-parts.js | Review
 rapier-parts.js | Share
 rapier-parts.js | Source view
 rapier-parts.js | Tables
+rapier-parts.js | Watercolor
 rapier-parts.js | Word
 rapier-parts.js | Zoom
 rapier-parts.js | embed
@@ -1864,6 +1952,8 @@ rapier-shared.js | Laid
 rapier-shared.js | Leaf
 rapier-shared.js | Mop
 rapier-shared.js | Options
+rapier-shared.js | Renaissance alphabet
+rapier-shared.js | Rigger
 rapier-shared.js | Rough
 rapier-shared.js | Silhouette
 rapier-shared.js | Spatter

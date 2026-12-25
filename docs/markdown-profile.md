@@ -36,7 +36,7 @@ Rapier parses and renders every syntax below. Exact round-trip means an unrelate
 | Inline typography `<span style="font-size:13.5pt;color:#175dc4;font-family:serif">…</span>` | ordinary HTML/CSS with a narrow authored profile (`spec/md-marks.mjs`) | Fonts sheet's Selected text / Document scopes and precise size control. Text-color picker | yes. Original units and wrappers survive unrelated edits | new edits use the canonical span | underlying words, emphasis, links and heading levels with HTML enabled. GitHub strips styles. HTML-disabled readers may show tags |
 | Page break `<!--md-break:v1 page-->` | authored convention (`spec/md-marks.mjs`) | Insert ▸ Line ▸ Page break | yes | yes | invisible comment, two ordinary paragraphs |
 | Table captions `Table: …` | established convention (Pandoc's caption line) | Typed as an ordinary paragraph after a table | yes, bytes never change | yes, unchanged | plain paragraph under the table |
-| Will markers `<!-- will/1 … -->` | authored convention ([Will/1](will.md)) | Will menu (Intent / Add only / Lock) | yes, exactly, enforced | yes | invisible comments. Governed content reads as ordinary text |
+| Will markers `<!-- will/1 … -->` | authored convention ([Will/1](will.md)) | Will menu | yes, exactly, enforced | yes | invisible comments. Governed content reads as ordinary text |
 | Layout comments `<!--md-layout:v1 …-->` | authored convention ([layout grammar](markdown-standard.md)) | Drag/resize/align, image tools | yes. Insignificant zeros normalized only on an intentional edit | yes | invisible comment. Natural flow and alignment |
 | Obsidian width `![alt\|320](…)` | read syntax (Obsidian) | never introduced. A resize updates the pipe number in place | yes. A resize changes only the number | verbatim, with the number Rapier last set | Obsidian keeps showing its own width. Rapier reads an unescaped final `\|N` with N from 10 to 9999, drops it from the shown description, and shows the picture N px wide within 32 to 2400 px. A layout `width` wins. |
 | Images as reference definitions with data URLs | CommonMark | Insert picture, paste, Draw | yes | yes | a CommonMark reader that allows `data:` picture sources shows the picture (GitHub's renderer drops them). JPEG XL needs a reader that decodes it |
@@ -139,7 +139,12 @@ phone's display. The JPEG XL conversion policy is the codec-byte exception above
 A Rapier PDF carries its exact source as an attachment, and import restores it exactly. A PDF without a readable
 attachment (another app's PDF, or a Rapier PDF a viewer has since saved, which appends an incremental update) is read
 from its text layer and page geometry. Will markers in that text come back as exact Will markers. A marker inside a
-table or note, or in a page-image import, is reported as WILL LOST. What the text layer does not carry is not
+table or note, or in a page-image import, is reported as WILL LOST. A PDF signed in Rapier holds its signed boxes in
+its properties (`RapierSignatures`), and each comes back signed where it stands (`interchange/pdf.mjs`), so an agent cannot change the
+words. Where another program dropped them, the marks in the page or the keywords still make the document signed: the box
+stands above the paper's own "Signed by" line with the outline of its ink, as the page draws it. Where the page has no
+such outline, the box stands without ink and the signing page offers no signature there. A program that draws the pages anew leaves
+neither, and a page-image import has the ink in the picture only. What the text layer does not carry is not
 recovered: ordered-list numbers and task boxes (drawn by the page, not written as text), equations' `$` delimiters,
 blockquotes and callouts (plain paragraphs), internal links, and comments (never written to the PDF). Pictures come
 back from the page drawing. A page's blank background raster is skipped.

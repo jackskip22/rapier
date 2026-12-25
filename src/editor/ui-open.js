@@ -32,6 +32,7 @@ function _rapierUiOpenPicker(kind, event, pointerOwned = false) {
 	rapierRepositionFormatToolbar();
 }
 function _rapierUiOpenProSheet(detail = {}) {
+	if (globalThis._rapierNeedEditorRest && (typeof _rapierUiPro === 'undefined' || typeof _rapierUi === 'undefined' || !_rapierUi?.refs)) { void globalThis._rapierNeedEditorRest().catch(() => globalThis._rapierEditorRestReady).then(() => _rapierUiOpenProSheet(detail)); return true; }
 	const feature = String(detail.feature || '');
 	const waterOffer = !!(feature && globalThis.RapierProducts?.painting?.includes(feature) &&
 		typeof window.RapierPlatform?.water?.authorize === 'function' && window.RapierPlatform?.water?.available !== true);

@@ -573,13 +573,14 @@ function _rapierPastedTable(html) {
 	root.innerHTML = _rapierPreparePasteHtml(html);
 	const table = root.querySelector('table'), rest = root.cloneNode(true);
 	rest.querySelector('table')?.remove();
-	return {table, alone: !!table && !(rest.textContent || '').trim() && !rest.querySelector('img,svg,table,hr')};
+	const bare = !!table && !(rest.textContent || '').trim() && !rest.querySelector('svg,table,hr'), pictured = bare && !!rest.querySelector('img');
+	return {table, alone: bare && !pictured, pictured};
 }
 function _rapierPasteTableBelow(editDiv, payload) {
 	const wrapper = editDiv?.closest('.block-wrapper--editing.block-wrapper--table');
 	if (!wrapper || !/<table\b/i.test(String(payload?.html || '')) || _rapierUserMutationBlocked(false)) return false;
-	const {table, alone} = _rapierPastedTable(payload.html);
-	if (!alone || !table.querySelector('caption,table')) return false;
+	const {table, alone, pictured} = _rapierPastedTable(payload.html);
+	if (!pictured && (!alone || !table.querySelector('caption,table'))) return false;
 	const markdown = String(_rapierResolveRichPastePayload(payload)?.markdown || '').trim();
 	if (!markdown) return false;
 	_rapierCheckpointEdit(editDiv);

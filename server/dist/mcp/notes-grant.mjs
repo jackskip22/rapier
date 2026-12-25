@@ -2,9 +2,10 @@
 import {base64url, fromBase64url} from '../agent/door-identity.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {editorSecretUsable, editorSecretKeyMaterial} from './editor-keys.mjs';
-import {PAIR_CODE} from './paired.mjs';
 import {DOOR_LIMITS, getKnownDoorRows} from './limits.mjs';
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const NOTES_CODE = /^[A-HJ-NP-Z]{8}$/;
+const shownCode = code => code.slice(0, 4) + '-' + code.slice(4);
 import {consistentGrants, browserOwner, oauthOrigin} from './oauth.mjs';
 import {plainStore, plainPlace} from '../notes/plain-stores.mjs';
 import {createWorkspacePlainStore} from '../notes/plain-workspace.mjs';
@@ -26,9 +27,9 @@ const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: tr
 const randomToken = prefix => prefix + base64url(crypto.getRandomValues(new Uint8Array(32)));
 const randomCode = () => {
 	let code = '';
-	while (code.length < 4) {
+	while (code.length < 8) {
 		for (const b of crypto.getRandomValues(new Uint8Array(8))) {
-			if (b < 240 && code.length < 4) code += PAIR_ALPHABET[b % 24];
+			if (b < 240 && code.length < 8) code += PAIR_ALPHABET[b % 24];
 		}
 	}
 	return code;
@@ -251,8 +252,8 @@ export async function bindOwnerNotesGrant(env, ownerKey, grantId) {
 
 export async function consumeNotesGrantCode(env, rawCode) {
 	const kv = kvOf(env);
-	const code = String(rawCode || '').trim().toUpperCase();
-	if (!kv || !PAIR_CODE.test(code)) return null;
+	const code = String(rawCode || '').replace(/[\s-]/g, '').toUpperCase();
+	if (!kv || !NOTES_CODE.test(code)) return null;
 	const entry = await kv.get('notes-code:' + code, 'json');
 	if (!entry) return null;
 	await kv.delete('notes-code:' + code);
@@ -448,9 +449,9 @@ export async function handleNotesGrant(request, env) {
 		if (!record || record.expiresAt <= Date.now()) return grantJson(200, {granted: false}, origin);
 		if (!constantTimeSameHex(sha256(revokeToken), record.revokeHash)) return grantJson(403, {error: 'forbidden'}, origin);
 		let code = null;
-		if (record.code && !record.paired) {
+		if (NOTES_CODE.test(record.code || '') && !record.paired) {
 			const codeRow = await kv.get('notes-code:' + record.code, 'json');
-			if (codeRow && codeRow.expiresAt > Date.now()) code = record.code;
+			if (codeRow && codeRow.expiresAt > Date.now()) code = shownCode(record.code);
 		}
 		return grantJson(200, {granted: true, paired: !!record.paired, ownerBound: !!record.ownerKey, code}, origin);
 	}
@@ -480,12 +481,12 @@ export async function handleNotesGrant(request, env) {
 		if (prior?.grantId) await deleteGrantById(kv, prior.grantId);
 	}
 	let code = null;
-	for (let attempt = 0; attempt < 16; attempt++) {
+	for (let attempt = 0; !ownerKey && attempt < 16; attempt++) {
 		const candidate = randomCode();
 		const existing = await kv.get('notes-code:' + candidate, 'json');
 		if (!existing || existing.expiresAt <= now) { code = candidate; break; }
 	}
-	if (!code) return grantJson(503, {error: 'pairing_busy', message: 'Try turning Agent access on again in a moment.'}, origin);
+	if (!code && !ownerKey) return grantJson(503, {error: 'pairing_busy', message: 'Try turning Agent access on again in a moment.'}, origin);
 
 	const toSeal = {
 		provider: checked.payload.provider,
@@ -513,5 +514,5 @@ export async function handleNotesGrant(request, env) {
 	await kv.put('notes-code:' + code, JSON.stringify({grantId, expiresAt: now + CODE_TTL_MS}), {expiration: Math.ceil((now + CODE_TTL_MS) / 1000)});
 	if (ownerKey) await kv.put('notes-owner:' + ownerKey, JSON.stringify({grantId}), {expiration: grantExp});
 
-	return grantJson(200, {granted: true, grantId, revokeToken, code, ownerBound: !!ownerKey, paired: !!ownerKey}, origin);
+	return grantJson(200, {granted: true, grantId, revokeToken, code: code && shownCode(code), ownerBound: !!ownerKey, paired: !!ownerKey}, origin);
 }

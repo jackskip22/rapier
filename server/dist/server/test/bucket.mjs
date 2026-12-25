@@ -151,7 +151,8 @@ export async function bucketCells() {
     const newer=await call(other,"read",{...named(opened.document)});
     if(newer.outcome!=='ok')assert.equal((await call(other,"read",{...named(opened.document)})).outcome,"ok");
     const stale=await call(cloud,"read",{...named(opened.document)});
-    assert.deepEqual({outcome:stale.outcome,reason:stale.reason},{outcome:'uncertain',reason:'workspace_unavailable'},'state-only publication cannot be overwritten by a cached owner');
+    assert.deepEqual({outcome:stale.outcome,reason:stale.reason},{outcome:'uncertain',reason:'workspace_error'},'state-only publication cannot be overwritten by a cached owner');
+    assert.match(stale.hint,/so read the document again/);assert.doesNotMatch(stale.hint,/commit/);
 
     const releaseCreate=peer.barrier('create-race.md');
     const creates=await Promise.allSettled([cloud.store.publishDocument('create-race.md','A',null),other.store.publishDocument('create-race.md','B',null)]);

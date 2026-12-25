@@ -1,34 +1,27 @@
-#ifndef RAPIER_FILES_H
-#define RAPIER_FILES_H
+#pragma once
+#include <fcntl.h>
+#include <gio/gio.h>
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <sys/types.h>
+#include <unistd.h>
 
-#define RAPIER_MAX_DOCUMENT (64ULL * 1024ULL * 1024ULL)
+static inline void files_close(int *fd) {
+    if (*fd >= 0) close(*fd);
+}
 
-bool files_is_local_fs_magic(int64_t f_type);
+#define auto_fd __attribute__((cleanup(files_close))) int
+#define FILES_LIMIT (64 << 20)
 
-typedef ssize_t (*FilesReadFn)(void *ctx, uint8_t *buf, size_t len, char **err_out);
-
-bool files_read_document_cb(FilesReadFn fn, void *ctx, uint8_t **out_data, size_t *out_len, char **err_out);
-bool files_read_document_fd(int fd, uint8_t **out_data, size_t *out_len, char **err_out);
-
-void files_sha256(const uint8_t *data, size_t len, char out_hex[65]);
-char *files_normalize(const char *path);
-
-bool files_read_snapshot(const char *path, uint8_t **out_data, size_t *out_len, char **out_generation, char **err_out);
-char *files_generation_of(const char *path);
-char *files_authority_for(const char *path);
-
-bool files_write_verified(const char *path, const uint8_t *data, size_t len, const char *digest,
-                          const char *recovery_dir, char **out_generation, int *err_no_out, char **err_out);
-bool files_write_new_copy(const char *path, const uint8_t *data, size_t len, const char *digest,
-                          char **out_generation, int *err_no_out, char **err_out);
-
-char *files_documents_dir(void);
-char *files_shown(const char *folder);
-char *files_unused_name(const char *folder, const char *name);
-
-#endif
+GBytes *files_read(const char *path, char **version, GError **error);
+char *files_version(const char *path);
+char *files_authority(const char *path);
+gboolean files_write(const char *path, GBytes *bytes, const char *digest, gboolean fresh, char **version, GError **error);
+gboolean files_same(const char *a, const char *b);
+char *files_documents(void);
+char *files_shown_folder(const char *folder);
+char *files_shown_name(const char *path);
+char *files_free_name(const char *folder, const char *name);
+char *files_copy_name(const char *folder, const char *name);
+char *files_place(const char *name);
+char *files_random(void);
+void files_clear_cache(void);
+void files_error(GError **error, const char *what);

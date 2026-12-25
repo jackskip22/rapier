@@ -109,6 +109,7 @@
 				return record.bytes;
 			} finally {
 				held.jobs--;
+				input = null;
 				clearTimeout(timer); signal?.removeEventListener('abort', abort);
 				if (codecs.get(name) === held && !held.jobs) {
 					if (operation === 'encode' && !optional) closeCodec(name);

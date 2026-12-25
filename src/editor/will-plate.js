@@ -62,10 +62,6 @@ function _rapierWillPlateTrustedSource(node) {
 	const source = _rapierWillPlateDecode(node.getAttribute('data-will-b64'));
 	return _rapierWillPlateProvenance.byProof.get(proof) === source ? source : null;
 }
-function _rapierProtectionWord(law) {
-	const found = _RAPIER_PROTECTION_CHOICES.find(choice => choice.law === law);
-	return found ? found.word : '';
-}
 function _rapierWillPlateText(value) {
 	return String(value == null ? '' : value)
 		.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -80,20 +76,9 @@ function _rapierWillPlateDecode(value) {
 }
 function _rapierWillPlateContent(law, intent) {
 	return '<span class="will-plate__law" aria-hidden="true">' + _RAPIER_WILL_LAW_GLYPH[law] + '</span>' +
-		'<span class="will-plate__word will-plate__sr">' + _rapierWillPlateText(_rapierProtectionWord(law)) + '</span>' +
+		'<span class="will-plate__word will-plate__sr">' + _rapierWillPlateText(_RAPIER_WILL_WORD[law]) + '</span>' +
 		(intent ? '<span class="will-plate__intent will-plate__sr">' + _rapierWillPlateText(intent) + '</span>' : '') +
 		'<span class="will-plate__alarm" hidden></span>';
-}
-function _rapierWillPlateHeading(plate) {
-	const wrapper = plate?.closest?.('.block-wrapper');
-	if (!wrapper) return null;
-	let next = _rapierAdjacentBlockWrapper(wrapper, 1);
-	while (next && !next.classList.contains('block-wrapper')) next = next.nextElementSibling;
-	const id = next ? Number(next.dataset.blockId) : NaN;
-	if (!Number.isFinite(id)) return null;
-	const state = _rapierProtectionState(id);
-	return state?.owned && rapier.document.blocks[state.owned.openerIndex]?.id === Number(wrapper.dataset.blockId)
-		? id : null;
 }
 function _rapierWillPlateDecorate(root) {
 	if (!root) return;
@@ -109,7 +94,7 @@ function _rapierWillPlateDecorate(root) {
 }
 function _rapierWillPlateState(plate, fault) {
 	if (!plate) return;
-	const broken = !!fault || plate.dataset.willPlate === 'fault';
+	const broken = !!fault;
 	plate.classList.toggle('will-plate--fault', broken);
 	const alarm = plate.querySelector(':scope > .will-plate__alarm');
 	if (alarm) {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 import {documentFontUsage, CSS_GENERIC_FONT_FAMILIES} from '../spec/document-fonts.mjs';
-import {normalizeFontFamily} from '../spec/md-marks.mjs';
+import {normalizeFontFamily, houseFontName, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
 import {finish, finishAsync, needFrameYield, pause} from './render-work.mjs';
 const FONT_FIELDS = new Set(['font', 'font-family', 'font-weight', 'font-style', 'font-stretch', 'text-transform']);
 const FAMILY = "'Geist',system-ui,sans-serif";
-const MONO = "'Geist Mono',monospace";
+const MONO = "'" + MONO_FAMILY + "',monospace";
 
 const FACTORY_FONT_BYTES = 8 * 1024, FACTORY_FONT_CSS_BYTES = 12 * 1024;
 const decodeCss = value => value.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[ \t\n\r\f])?|([^\n\r\f]))/gi,
@@ -467,7 +467,7 @@ export async function exportFontCss(root, {settings, css = '', fontCss = '', sub
 
 export async function requireDocumentFonts(source, {parser, index, root, settings, css = '', fontCss = '', validateFont, work = null}) {
   const candidates = fontFaces(fontCss), known = new Set(candidates.map(face => face.family));
-  for (const family of ['Geist', 'Geist Mono', ...documentFontUsage(source, parser).keys()]) {
+  for (const family of ['Geist', MONO_FAMILY, ...documentFontUsage(source, parser).keys()]) {
     const name = family.toLowerCase();
     if (!known.has(name)) {
       candidates.push({family: name, properties: {}, runs: []});
@@ -479,7 +479,7 @@ export async function requireDocumentFonts(source, {parser, index, root, setting
   for (const family of used) {
     const assets = index.assets.filter(asset => asset.family.toLowerCase() === family);
     if (!assets.length) {
-      const factory = family === 'geist' || family === 'geist mono' || family === 'kimm' || family === '851 gothic cut' || family === 'm plus u';
+      const factory = family === 'geist' || isMonoFamily(family) || !!houseFontName(family);
       const declared = Object.entries(index.references).some(([label, definition]) => {
         if (!label.startsWith('FONT:')) return false;
         if (label === 'FONT:' + family.toUpperCase() || label.startsWith('FONT:' + family.toUpperCase() + '/')) return true;

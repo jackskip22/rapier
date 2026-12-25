@@ -11,8 +11,9 @@ import {koreanScript, koreanWords} from './korean.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const WORD_LANGUAGES = Object.freeze({ko: 'korean', ja: 'japanese'});
 const QUIET = /worker|-styles\.json$|^dompurify|^turndown|^gpu-lexer|codecs|markdown-binding|^rapier-part-agent-shared|^rapier-part-(?:jxl\w*|acorn|mediabunny|fonts|ocr)(?:-shared)?\.js$/;
-const SEEN = {'rapier-part-agent.js': ['editor/will-popover.js', 'editor/agent-bar.js', 'agent/presence.js']};
+const SEEN = {'rapier-part-agent.js': ['editor/will.js', 'editor/agent-bar.js', 'agent/presence.js']};
 const COUNTED = new Set(['paragraph', 'heading', 'list item', 'task item', 'table row', 'code block', 'code change', 'code fence', 'spacing', 'section', 'table', 'quote', 'rule', 'picture', 'image', 'footnote', 'declaration', 'function', 'variable', 'comment', 'list', 'block', 'cell', 'html', 'math']);
+export const WRITTEN_OUTSIDE = ['Signed text put back'];
 const hash = (value, algorithm = 'sha256', form = 'hex') => createHash(algorithm).update(value).digest(form);
 
 export function pageSpans(html, parts) {
@@ -68,15 +69,15 @@ const askedOf = (table, list) => {
 	return said => { const low = new Set([...asked, ...said].map(text => text.toLowerCase())); return Object.keys(list).filter(text => low.has(text.toLowerCase())); };
 };
 
-export function wordFiles(html, parts, symbols, report = null, {opening = null} = {}) {
-	const spans = pageSpans(html, parts); asks = {};
+export function wordFiles(html, parts, symbols, report = null, {opening = null, more = false} = {}) {
+	const spans = pageSpans(html, parts), before = more && asks; asks = {};
 	const finder = fileFinder(sourceFiles()), matched = new Set([...spans].filter(([name]) => name.endsWith('.js')).flatMap(([, source]) => [...matchedWords(source)]));
 	const read = new Set(existsSync(REVIEWED) ? readFileSync(REVIEWED, 'utf8').split('\n').filter(Boolean) : []), unread = new Set();
 	const made = Object.entries(WORD_LANGUAGES).map(([language, folder]) => {
 		const list = readWords(language), table = wordTable(list), asked = askedOf(table, list), texts = [], known = new Map(), places = {}, thrown = new Set(), loose = new Set(), begun = new Set(), used = new Set();
 		for (const [name, source] of spans) {
 			const map = symbols[name], names = map?.sha256 === hash(source) ? namesAt(map) : null, tell = row => {
-				if (!row.unknown && !row.piece && !row.markup) loose.add(row.english);
+				if (!row.unknown && !row.piece && !row.markup && !row.half) loose.add(row.english);
 				if (row.piece && row.whole.startsWith(row.english) && row.english.trim().includes(' ')) begun.add(row.english.trim());
 				report?.({language, name, ...row});
 			};
@@ -103,11 +104,11 @@ export function wordFiles(html, parts, symbols, report = null, {opening = null} 
 		}
 		const said = {};
 		for (const [key, row] of table) if (typeof row.said === 'string' && (/^\u0000 [a-z][a-z ]*$/.test(key) || COUNTED.has(key.replace(/s$/, '')))) said[row.english] = row.said;
-		for (const english of ['Signature']) if (typeof table.get(english)?.said === 'string') said[english] = table.get(english).said;
+		for (const english of ['Signature', ...WRITTEN_OUTSIDE]) if (typeof table.get(english)?.said === 'string') said[english] = table.get(english).said;
 		const counted = noun => { for (const key of [noun, noun.replace(/s$/, '')].flatMap(word => [word, word[0].toUpperCase() + word.slice(1)])) if (list[key]) return typeof list[key] === 'string' ? list[key] : list[key]['editor/compare-block.js'] ?? list[key]['']; };
 		for (const noun of COUNTED) for (const word of [noun, noun + 's']) { const words = counted(word); if (words) said[word] = words; }
 		for (const {english, said: words} of table.values()) if (typeof words === 'string' && (loose.has(english) || [...begun].some(text => english.startsWith(text)) || thrown.has(english.replace(/\{[a-z]\w*\}/g, '\u0000')))) said[english] = words;
-		asks[language] = asked([...Object.keys(said), ...COUNTED, ...[...COUNTED].map(noun => noun + 's')]);
+		asks[language] = [...new Set([...(before?.[language] || []), ...asked([...Object.keys(said), ...COUNTED, ...[...COUNTED].map(noun => noun + 's')])])];
 		const font = file => 'data:font/woff2;base64,' + readFileSync(resolve(ROOT, 'words', file)).toString('base64');
 		const css = readFileSync(resolve(ROOT, 'words/' + folder + '.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\n+/g, '\n').replace(/url\(([\w-]+\.woff2)\)/g, (_, file) => 'url(' + font(file) + ')').trim();
 		const body = Buffer.from(JSON.stringify({language, css, places, texts, said, welcome: welcomeWords(language), view: {part: 'rapier-part-jxl.js', script: koreanScript([], ['all', 'web'], koreanWords(language), language)}}));

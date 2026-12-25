@@ -134,6 +134,32 @@ export async function openCustodyKey(secret, key, now = Date.now()) {
   } catch { return null; }
 }
 
+const WAY = 'wb1.', WAY_DOMAIN = 'rapier-way-back-v1:', WAY_KEYS = new Map();
+function wayKey(secret) {
+  let key = WAY_KEYS.get(secret);
+  if (!key) {
+    key = crypto.subtle.digest('SHA-256', editorSecretKeyMaterial(secret, WAY_DOMAIN)).then(raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']));
+    key.catch(() => WAY_KEYS.delete(secret));
+    if (WAY_KEYS.size >= 32) WAY_KEYS.delete(WAY_KEYS.keys().next().value);
+    WAY_KEYS.set(secret, key);
+  }
+  return key;
+}
+export async function sealWay(secret, claims, issuedAt) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), body = new TextEncoder().encode(JSON.stringify({...claims, issuedAt}));
+  const locked = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await wayKey(secret), body)), whole = new Uint8Array(12 + locked.length);
+  whole.set(iv); whole.set(locked, 12);
+  return WAY + base64url(whole);
+}
+export async function openWay(secret, way, now = Date.now()) {
+  if (!editorSecretUsable(secret) || typeof way !== 'string' || way.length > 8192 || !/^wb1\.[A-Za-z0-9_-]{40,}$/.test(way)) return null;
+  try {
+    const whole = fromBase64url(way.slice(WAY.length));
+    const claims = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: whole.slice(0, 12)}, await wayKey(secret), whole.slice(12))));
+    return Number.isSafeInteger(claims.issuedAt) && claims.issuedAt <= now + 60000 && now - claims.issuedAt <= EDITOR_KEY_LIFETIME_MS ? claims : null;
+  } catch { return null; }
+}
+
 export async function mintEditorTicket(secret, document, authority, now = Date.now()) {
   const {source, ownerId, connectionId, scopes, grant} = authority;
   const payload = base64url(new TextEncoder().encode(JSON.stringify({document, authority: {source, ownerId, connectionId, scopes, grant}, issued: now})));

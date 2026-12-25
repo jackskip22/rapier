@@ -123,6 +123,7 @@ function cleanEntry(raw, fallbackOrigin = '') {
 		signedAt: typeof raw.signedAt === 'string' ? raw.signedAt : '',
 		documentSha256: typeof raw.documentSha256 === 'string' ? raw.documentSha256 : '',
 		seenAt: Number(raw.seenAt) > 0 ? Number(raw.seenAt) : 0,
+		...(Array.isArray(raw.openBoxes) && raw.openBoxes.length ? {openBoxes: raw.openBoxes.slice(0, 64)} : {}),
 	};
 }
 
@@ -349,6 +350,7 @@ export async function syncCloudflareSignedCopies({
 		link.signedFilename = signedFilename;
 		link.signedPath = signedPath;
 		link.documentSha256 = decrypted.documentSha256 || '';
+		if (decrypted.openBoxes?.length) link.openBoxes = decrypted.openBoxes;
 		etag = await saveState({info, links, etag, fetchFn, storage});
 		dirty = false;
 		await fetchFn(`${info.origin}/signature/s/${link.id}`, {
@@ -407,6 +409,7 @@ export async function readCloudflareSignedCopy({
 		documentSha256: entry.documentSha256,
 		signedBytes: bytes,
 		signedPdfBytes: bytes,
+		openBoxes: entry.openBoxes || [],
 	};
 }
 

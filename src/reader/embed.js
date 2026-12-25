@@ -68,7 +68,7 @@ function readerEmbedConnect(event) {
 		settings = globalThis.RapierEmbedContract.normalizeSettings(data.settings, {
 			features: globalThis.RapierEmbedContract.FEATURES.filter(name => READER_FEATURES.includes(name)),
 			accents: PREFERENCE_ACCENTS.map(preset => preset.name),
-			limits: {documentBytes: RapierTextCodec.maxDocumentBytes, pictureBytes: 16 * 1024 * 1024},
+			limits: {documentBytes: RapierTextCodec.maxDocumentBytes, pictureBytes: globalThis.RapierImageAssets.PICTURE_BYTES},
 		});
 	} catch (error) { refuse(error.code || 'settings_invalid'); return; }
 	if (_rapierEmbed.settings && JSON.stringify(_rapierEmbed.settings) !== JSON.stringify(settings)) { refuse('settings_changed'); return; }

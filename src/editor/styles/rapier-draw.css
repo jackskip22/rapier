@@ -487,9 +487,6 @@ body.rapier-draw-open .settings-overlay.restore-modal-overlay{z-index:950}
 	:is([data-draw-act="waterTools"],[data-draw-act="timelapse"],[data-draw-act="image"],[data-draw-act="gallery"]):hover{opacity:.5}
 }
 .rapier-draw-save--demo :is([data-act="wc-open"],[data-act="wc-new"],[data-download]:not([data-download="jxl"])){opacity:.5}
-.rapier-watercolor-page__part{display:flex;flex-direction:column;gap:var(--space-2)}
-.rapier-watercolor-page__label{margin:0;font:var(--fw-semibold) var(--text-sm)/1.4 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
-.rapier-watercolor-page a.settings-action-btn{text-decoration:none;color:inherit}
 html.rapier-watercolor-app body.rapier-draw-open .settings-overlay{z-index:950}
 html.rapier-watercolor-app .settings-stats-row,html.rapier-watercolor-app .settings-mode-row,html.rapier-watercolor-app #accent-swatches,
 html.rapier-watercolor-app .settings-section__title:has(+ :is(#accent-swatches,.settings-mode-row)){display:none}

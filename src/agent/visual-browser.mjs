@@ -403,6 +403,7 @@ async function mountVisual(root, {clip, signal, current, frame, deferPixels = fa
         'data-rapier-image-url', 'data-rapier-image-source', 'data-rapier-image-alt-source', 'data-diagram-src',
         'data-math-src', 'data-rapier-source'].includes(attr.name)) copy.removeAttribute(attr.name);
     const myValues = await copyStyle(source, copy.style, null, computed, parentValues);
+    if (/^(?:inline-)?table(?:$|-row-group$|-header-group$|-footer-group$)/.test(computed.display) && source.getClientRects().length > 1) copy.style.setProperty('height', 'auto', 'important');
     if (hiddenViewport) {
       if (hiddenImage && computed.display === 'inline') copy.style.setProperty('display', 'inline-block', 'important');
       return copy;

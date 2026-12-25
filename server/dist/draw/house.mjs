@@ -2,6 +2,28 @@
 import {unpackFonts, fontTables, fontCharacterMap} from './font-format.mjs';
 
 export const HOUSE_FONTS = Object.freeze([
+	Object.freeze({name: 'Gothic Web', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-4950b14d.woff2', weight: '1 1000', range: 'U+0-33FF,U+A000-F8FF,U+FB00-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-kanji-efe4f0b4.woff2', weight: '1 1000', range: 'U+3400-9FFF,U+F900-FAFF'}),
+	])}),
+	Object.freeze({name: 'Gothic Web Edge', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-edge', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-edge-79dcc24f.woff2', weight: '400'}),
+	])}),
+	Object.freeze({name: 'Gothic Web Blade', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-blade', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-blade-09ac5039.woff2', weight: '400'}),
+	])}),
+	Object.freeze({name: 'Gothic Web Shadow', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-shadow', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-shadow-95002577.woff2', weight: '400'}),
+	])}),
+	Object.freeze({name: 'Gothic Web Neon', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-neon', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-neon-7c8e904a.woff2', weight: '400'}),
+	])}),
+	Object.freeze({name: 'Gothic Web Retro', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-retro', slants: true, word: true, faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-retro-7655089d.woff2', weight: '400'}),
+	])}),
+	Object.freeze({name: 'Gothic Web Mono', units: 1000, ascent: 1.005, descent: .295, id: 'letters:gothic-web-mono', slants: true, word: false, declared: true, faces: Object.freeze([
+		Object.freeze({path: 'page:Gothic Web Mono', weight: '1 1000'}),
+	])}),
 	Object.freeze({name: 'KIMM', units: 1000, ascent: .82, descent: .18, id: 'letters:kimm', slants: false, word: false, faces: Object.freeze([
 		Object.freeze({path: 'fonts/house/kimm-light-4ad29686.woff2', weight: '1 500'}),
 		Object.freeze({path: 'fonts/house/kimm-bold-c9ba881d.woff2', weight: '501 1000'}),
@@ -14,6 +36,7 @@ export const HOUSE_FONTS = Object.freeze([
 		Object.freeze({path: 'fonts/house/mplus-u-bold-eaafff11.woff2', weight: '501 1000'}),
 	])}),
 ]);
+export const HOUSE_NAMES = Object.freeze(HOUSE_FONTS.map(font => font.name));
 export const houseFont = key => HOUSE_FONTS.find(font => font.id === key || font.name === key) || null;
 
 const loading = new Map(), held = new Map(), kept = new Map();
@@ -113,32 +136,42 @@ export async function readHouseFace(bytes) {
 	});
 }
 
-const facePath = (font, bold) => font.faces[bold && font.faces[1] ? 1 : 0].path;
-export function houseLoaded(key, bold) {
+export function faceHolds(face, text) {
+	if (!face.range) return true;
+	const spans = face.range.split(',').map(span => span.slice(2).split('-').map(end => parseInt(end, 16)));
+	return Array.from(String(text), c => c.codePointAt(0)).some(point => spans.some(([first, last = first]) => point >= first && point <= last));
+}
+function facePaths(font, bold, text) {
+	if (!font.faces[0].range) return [font.faces[bold && font.faces[1] ? 1 : 0].path];
+	return font.faces.filter((face, index) => !index || faceHolds(face, text)).map(face => face.path);
+}
+export function houseLoaded(key, bold, text = '') {
 	const font = houseFont(key);
-	return font ? held.has(facePath(font, bold)) : false;
+	return font ? facePaths(font, bold, text).every(path => held.has(path)) : false;
 }
 export function houseFace(key, bold) {
 	const font = houseFont(key);
 	if (!font) return null;
-	const path = facePath(font, bold), letters = kept.get(path);
-	return held.get(path) || (letters ? Object.freeze({units: font.units, ascent: font.ascent, descent: font.descent,
-		glyph: character => letters.get(character.codePointAt(0)) || null}) : null);
+	const ranged = !!font.faces[0].range, paths = ranged ? font.faces.map(face => face.path) : facePaths(font, bold, '');
+	const parts = paths.map(path => held.get(path)).filter(Boolean), letters = kept.get(paths[0]);
+	if (parts.length && !ranged) return parts[0];
+	if (!parts.length && !letters) return null;
+	return Object.freeze({units: font.units, ascent: font.ascent, descent: font.descent, glyph: character => {
+		for (const part of parts) { const glyph = part.glyph(character); if (glyph) return glyph; }
+		return letters?.get(character.codePointAt(0)) || null;
+	}});
 }
 export function keepHouseGlyph(key, bold, point, advance, outline) {
 	const font = houseFont(key);
 	if (!font || !(advance >= 0 && advance <= 8) || !/^[MLQZ0-9 .-]{0,16000}$/.test(outline)) return false;
-	const path = facePath(font, bold);
+	const path = facePaths(font, bold, '')[0];
 	if (!kept.has(path)) kept.set(path, new Map());
 	const letters = kept.get(path);
 	if (!letters.has(point)) letters.set(point, Object.freeze({advance, path: () => outline}));
 	return true;
 }
 
-export function loadHouse(key, bold, read) {
-	const font = houseFont(key);
-	if (!font) return Promise.resolve(null);
-	const path = facePath(font, bold);
+function loadFace(path, read) {
 	if (held.has(path)) return Promise.resolve(held.get(path));
 	if (!loading.has(path)) {
 		const pending = Promise.resolve(read(path)).then(readHouseFace).then(face => {
@@ -149,4 +182,8 @@ export function loadHouse(key, bold, read) {
 		pending.catch(() => loading.delete(path));
 	}
 	return loading.get(path);
+}
+export function loadHouse(key, bold, read, text = '') {
+	const font = houseFont(key);
+	return font ? Promise.all(facePaths(font, bold, text).map(path => loadFace(path, read))) : Promise.resolve(null);
 }

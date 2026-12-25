@@ -1,6 +1,6 @@
 @font-face{font-family:'Rapier Japanese';font-weight:400 600;unicode-range:U+2E80-9FFF,U+F900-FAFF,U+FF00-FFEF;src:url(japanese.woff2)}
 :root[lang=ja]{--font-sans:'Geist','Rapier Japanese',system-ui,sans-serif;--font-mono:'Geist','Rapier Japanese',system-ui,sans-serif;--track-caps:0;--track-caps-ui:0}
-:root[lang=ja] .md-render{--md-font-sans:var(--rapier-doc-face,'Geist',system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Geist Mono',monospace)}
+:root[lang=ja] .md-render{--md-font-sans:var(--rapier-doc-face,'Geist',system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Gothic Web Mono',monospace)}
 :root[lang=ja] body{word-break:normal;overflow-wrap:anywhere;line-break:strict}
 :root[lang=ja] :is(button,.settings-action-btn,h1,h2,h3,.link-dialog__title,.settings-section__title){word-break:auto-phrase}
 :root[lang=ja] :is(button,button *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
@@ -19,3 +19,13 @@
 :root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.75rem;letter-spacing:0}
 @media (pointer:fine){:root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.625rem}}
 @media (max-width:359px){:root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.25rem}}
+:root[lang=ja] .md-render .callout__label{gap:calc(var(--md-text-body)*.25);font-size:0}
+:root[lang=ja] .md-render .callout__label>svg{width:var(--md-text-body);height:var(--md-text-body)}
+:root[lang=ja] .md-render .callout__label::after{font-size:var(--md-text-body)}
+:root[lang=ja] .md-render .callout-note>p>.callout__label::after{content:'補足'}
+:root[lang=ja] .md-render .callout-info>p>.callout__label::after{content:'情報'}
+:root[lang=ja] .md-render .callout-tip>p>.callout__label::after{content:'ヒント'}
+:root[lang=ja] .md-render .callout-important>p>.callout__label::after{content:'重要'}
+:root[lang=ja] .md-render .callout-warning>p>.callout__label::after{content:'警告'}
+:root[lang=ja] .md-render .callout-caution>p>.callout__label::after{content:'注意'}
+:root[lang=ja] .md-render .callout-danger>p>.callout__label::after{content:'危険'}

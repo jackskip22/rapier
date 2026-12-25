@@ -617,8 +617,8 @@
             },
             "code": {
               "type": "string",
-              "maxLength": 4,
-              "description": "4-letter code (target:\"pair\")."
+              "maxLength": 9,
+              "description": "Shown code (target:\"pair\")."
             },
             "close": {
               "type": "boolean"

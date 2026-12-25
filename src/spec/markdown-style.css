@@ -5,7 +5,7 @@
 	--md-unit:1rem;
 	--md-hair:calc(var(--md-unit) / 16);
 	--md-measure:39.6rem;
-	--md-font-mono:'Geist Mono',monospace;
+	--md-font-mono:'Gothic Web Mono',monospace;
 	--md-font-sans:'Geist',system-ui,sans-serif;
 	--md-text-sm:calc(0.875 * var(--md-unit));
 	--md-color-text:light-dark(#121212,#fafafa);

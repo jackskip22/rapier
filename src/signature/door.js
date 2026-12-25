@@ -42,6 +42,7 @@ const _rapierSignatureDoor = (() => {
 		committing: false,
 		dismissedKey: '',
 		pendingMarkdown: false,
+		touchedAt: 0,
 		initialHash,
 		hasLinkHash,
 		startsWithSignature,
@@ -55,6 +56,11 @@ const _rapierSignatureDoor = (() => {
 			void _rapierPartRetry('signature', error, 'Signature');
 		});
 	};
+	state.atText = () => Date.now() - state.touchedAt < 10000
+		|| globalThis.RapierMcpApp?.status?.dirty === true && !!document.activeElement?.closest?.('#editor-blocks, #source-textarea')
+		;
+	for (const type of ['keydown', 'beforeinput', 'compositionstart', 'pointerdown'])
+		window.addEventListener(type, event => { if (event.target?.closest?.('#editor-blocks, #source-textarea')) state.touchedAt = Date.now(); }, {capture: true, passive: true});
 	if (born) loadPart();
 	window.addEventListener('hashchange', () => {
 		if (!hasLinkHash()) return;
@@ -66,6 +72,7 @@ const _rapierSignatureDoor = (() => {
 
 function _rapierSignatureShouldTakePdf(filename) {
 	if (!_rapierSignatureDoor || (!_rapierSignaturePart && typeof _rapierPartAvailable === 'function' && !_rapierPartAvailable('signature'))) return false;
+	if (_rapierSignaturePart?.unfinished()) return false;
 	if (_rapierSignaturePart?.isOpen?.()) return true;
 	if (_rapierSignatureDoor.born || /^\/signature\/?$/.test(String(location.pathname || ''))) return true;
 	return _rapierSignatureDoor.startsWithSignature(filename);
@@ -81,6 +88,7 @@ function _rapierOpenSignaturePart() {
 	if (!_rapierSignaturePart && (typeof _rapierPartAvailable !== 'function' || !_rapierPartAvailable('signature'))) return;
 	void _rapierPartReady('signature', 'Signature').then(ready => {
 		if (!ready || !_rapierSignaturePart) return;
+		if (_rapierSignaturePart.unfinished()) { if (!_rapierSignaturePart.isOpen()) _rapierSignaturePart.aside(false); return; }
 		try { document.documentElement.classList.remove('rapier-signature-start'); } catch (_) {}
 		const fname = typeof rapier !== 'undefined' ? rapier?.document?.filename || '' : '';
 		const md = typeof _rapierSourceText === 'function' ? _rapierSourceText() : '';
@@ -97,19 +105,22 @@ function _rapierOpenSignaturePart() {
 function _rapierSignatureInspectLoaded(markdown, filename, options = {}) {
 	const door = _rapierSignatureDoor;
 	if (!door || door.committing || door.initialHash || door.hasLinkHash() || globalThis.RapierBenchSession?.active === true) return;
-	if (options?.virtualDocumentKind === 'welcome' || options?.sourceProjectionCommit) return;
+	if (options?.virtualDocumentKind === 'welcome' || options?.sourceProjectionCommit || _rapierSignaturePart?.unfinished()) return;
 	const byName = door.startsWithSignature(filename);
 	const byBox = door.hasEmptySignatureBox(markdown);
 	const byDoor = door.born && /^\/signature\/?$/.test(String(location.pathname || '')) ||
 		document.getElementById('rapier-document')?.dataset.view === 'signature';
 	if (!byName && !byBox && !byDoor) return;
 	if (!byName && !byBox && (filename === 'welcome.md' || !String(markdown || '').trim())) return;
+	const over = options?.sameDocument === true;
+	if (over && door.atText()) return;
 	const key = String(filename || '') + ':' + String(markdown || '').length + ':' + (byBox ? '1' : '0');
 	if (door.dismissedKey === key) return;
 	door.pendingMarkdown = true;
 	const openNow = ready => {
 		try { document.documentElement.classList.remove('rapier-signature-start'); } catch (_) {}
-		if (ready && _rapierSignaturePart) void _rapierSignaturePart.openMarkdown({autoDetected: byName && !byBox});
+		if (over && door.atText()) return;
+		if (ready && _rapierSignaturePart) void _rapierSignaturePart.openLoaded({autoDetected: byName && !byBox, over});
 	};
 	if (_rapierSignaturePart) openNow(true);
 	else void _rapierPartReady('signature', 'Signature').then(openNow);

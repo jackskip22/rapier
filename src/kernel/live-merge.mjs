@@ -46,6 +46,42 @@ export function mergeThreeWay(base, local, remote) {
 	return {...merged, edits, clean: merged.conflicts.length === 0};
 }
 
+const PICTURE = /^(?:<!-- rapier-block:\S+ [\w-]+ -->|(?:!\[[^\]]*\]\[[^\]]+\](?: <!--md-layout[^>]*-->)?[ \t]*)+|\[[^\]]+\]: data:.*)$/;
+function onlyPictures(text) {
+	let some = false;
+	for (let at = 0, end; at < text.length; at = end + 1) {
+		end = text.indexOf('\n', at);
+		if (end < 0) end = text.length;
+		const line = text.slice(at, end).trim();
+		if (line && !PICTURE.test(line)) return false;
+		some ||= line !== '';
+	}
+	return some;
+}
+
+const PIECE = /\s*(?:!\[[^\]]*\]\[[^\]]+\](?: <!--md-layout[^>]*-->)?|<!-- rapier-block:\S+ [\w-]+ -->|\[[^\]]+\]: data:.*)/y;
+function picturePieces(text) {
+	const pieces = [];
+	for (let at = 0; at < text.length; at += pieces.at(-1).length) { PIECE.lastIndex = at; pieces.push(PIECE.exec(text)?.[0] ?? text.slice(at)); }
+	return pieces;
+}
+function changedPictures({pos, removed, inserted}) {
+	let head = 0, tail = 0;
+	const leave = pieces => {
+		const a = pieces(removed.slice(head, removed.length - tail)), b = pieces(inserted.slice(head, inserted.length - tail)), most = Math.min(a.length, b.length);
+		let from = 0, to = 0;
+		while (from < most && a[from] === b[from]) head += a[from++].length;
+		while (to < most - from && a.at(-1 - to) === b.at(-1 - to)) tail += a.at(-1 - to++).length;
+	};
+	leave(text => text.match(/[^\n]*\n|[^\n]+$/g) || []);
+	const one = text => /^[^\n]+\n?$/.test(text.slice(head, text.length - tail));
+	if (one(removed) && one(inserted)) {
+		const [from, to] = [head, tail]; leave(picturePieces);
+		if (head === from && !removed.slice(removed.length - tail, removed.length - to).trim()) tail = to;
+	}
+	return removed === inserted ? [] : [{at: pos + head, remove: removed.length - head - tail, insert: inserted.slice(head, inserted.length - tail)}];
+}
+
 export function parallelSplices(base, edits, {authoredRanges = false} = {}) {
 	if (!Array.isArray(edits)) throw new RangeError('source_edits_invalid');
 	let text = base;
@@ -55,7 +91,11 @@ export function parallelSplices(base, edits, {authoredRanges = false} = {}) {
 		if (after === null) throw new RangeError('source_edits_invalid');
 		const whole = [{at: row.pos, remove: row.removed.length, insert: row.inserted}];
 		let splices = whole;
-		if (!authoredRanges) {
+		if (!authoredRanges && onlyPictures(row.inserted)) {
+			const foot = row.removed && (/\n/.test(row.removed + row.inserted) || !/^\s*!/.test(row.inserted)) && !row.removed.endsWith('\n') && !row.inserted.endsWith('\n') && text[row.pos + row.removed.length] === '\n' ? '\n' : '';
+			splices = changedPictures({pos: row.pos, removed: row.removed + foot, inserted: row.inserted + foot});
+		}
+		else if (!authoredRanges) {
 			try { splices = sourceSplices(row.removed, row.inserted).map(splice => ({...splice, at: row.pos + splice.at})); }
 			catch (error) { if (error?.message !== 'source_diff_limit') throw error; }
 		}

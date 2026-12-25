@@ -378,12 +378,12 @@ export function createWindowsAccount({call, service, bootstrap} = {}) {
 	});
 }
 
-const PLAIN_METHODS = Object.freeze(['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PROPFIND', 'MKCOL', 'REPORT']);
+const PLAIN_METHODS = Object.freeze(['GET', 'HEAD', 'PUT', 'POST', 'PATCH', 'DELETE', 'PROPFIND', 'MKCOL', 'REPORT']);
 
 export function createWindowsPlainFetch({call, timeoutMs = 30000} = {}) {
 	if (typeof call !== 'function' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000)
 		refuse('config', WINDOWS_MESSAGES.fault);
-	return async function windowsPlainFetch(url, options = {}) {
+	return async function windowsPlainFetch(url, options = {}, storage = '') {
 		let address;
 		try { address = new URL(String(url)); } catch { throw fail('authority', 'the storage address must be a public https server, with no name or password in it.'); }
 		if (!publicStorageAddress(address) || address.hash)
@@ -407,7 +407,7 @@ export function createWindowsPlainFetch({call, timeoutMs = 30000} = {}) {
 		const ask = (operation, args) => Promise.race([Promise.resolve().then(() => { check(); return call(operation, args); }), stop]);
 		try {
 			const sha256 = await Promise.race([digest(body), stop]); check();
-			const begun = Promise.resolve().then(() => { check(); return call('sync.http.begin', {service: 'plain', purpose: 'plain', sourceReceipt: null, url: address.href, method, headers, size: body.length, sha256, maxBytes: MAX_BYTES, timeoutMs}); });
+			const begun = Promise.resolve().then(() => { check(); return call('sync.http.begin', {service: 'plain', purpose: 'plain', sourceReceipt: null, url: address.href, method, headers, size: body.length, sha256, maxBytes: MAX_BYTES, timeoutMs, ...(storage ? {storage} : {})}); });
 			begun.then(answer => { if (cancelled && ID.test(answer?.transfer || '')) void Promise.resolve().then(() => call('sync.http.cancel', {transfer: answer.transfer})).catch(() => {}); }, () => {});
 			transfer = exactId((await Promise.race([begun, stop]))?.transfer);
 			for (let offset = 0; offset < body.length; offset += CHUNK) {
@@ -420,8 +420,10 @@ export function createWindowsPlainFetch({call, timeoutMs = 30000} = {}) {
 				!Number.isSafeInteger(answer.size) || answer.size < 0 || answer.size > MAX_BYTES || !HEX.test(answer.sha256 || ''))
 				refuse('response', 'the native host did not return a complete response');
 			if (answer.status >= 300 && answer.status < 400) {
-				if (options.redirect === 'manual') return Object.freeze({status: 0, type: 'opaqueredirect', redirected: false, url: '', headers: new Headers(), body: null});
-				refuse('redirect', 'the storage server redirected; credentials were not forwarded');
+				if (options.redirect !== 'manual') refuse('redirect', 'the storage server redirected; credentials were not forwarded');
+				const moved = new Response(null, {status: answer.status, headers: responseHeaders(answer.headers)});
+				Object.defineProperty(moved, 'url', {value: answer.url});
+				return moved;
 			}
 			const receivedHeaders = responseHeaders(answer.headers);
 			if (([204, 205, 304].includes(answer.status) || method === 'HEAD') && answer.size)
@@ -440,6 +442,7 @@ export function createWindowsPlainFetch({call, timeoutMs = 30000} = {}) {
 		} catch (error) {
 			if (timedOut) throw fail('timeout', 'the native request timed out');
 			if (error?.name === 'AbortError' || error?.code) throw error;
+			if (/^sync:authority$/.test(error?.message)) throw fail('authority', 'your storage pointed to an untrusted site. nothing was sent there');
 			throw new TypeError('Failed to fetch');
 		} finally {
 			clearTimeout(timer); signal?.removeEventListener('abort', cancel);
@@ -510,7 +513,7 @@ export function createWindowsFolderPicker(originalFolder) {
 							const chunk = await call('readChunk', {read: readToken, offset, length});
 							out.set(from64(chunk.data, length), offset);
 						}
-						const lastModified = versionModifiedMs(started.version);
+						const lastModified = started.modified ?? versionModifiedMs(started.version);
 						return Object.freeze({size, lastModified, arrayBuffer: async () => out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)});
 					} finally {
 						if (readToken) await call('readClose', {read: readToken}).catch(() => {});

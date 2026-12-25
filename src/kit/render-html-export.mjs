@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {finish, finishAsync} from './render-work.mjs';
+import {sourceForOthers} from '../spec/source-for-others.mjs';
 import {freezePublishedInk} from './render-ink.mjs';
 import {_rapierArtifactFactoryModules} from './artifact-modules.mjs';
 
@@ -123,7 +124,8 @@ function* _rapierSharedSourceFormsSteps(source, root, preparedDestinations = nul
 }
 
 async function _rapierSharedSourceCarrier(context, root) {
-	const source = (context.metadata.bom ? '\uFEFF' : '') + context.canonical;
+	const history = !!context.ledger && ['history', 'authorship'].includes(context.carried), bare = !history && (context.metadata.docKind || 'markdown') === 'markdown';
+	const source = (context.metadata.bom ? '\uFEFF' : '') + (bare ? sourceForOthers(context.canonical) : context.canonical);
 	const forms = context.work ? await _rapierSharedSourceFormsAsync(source, root, context.work)
 		: _rapierSharedSourceForms(source, root);
 	const esc = escapeRapierHtmlText;
@@ -133,7 +135,7 @@ async function _rapierSharedSourceCarrier(context, root) {
 		(forms.definitions.length ? ' data-image-definitions="' + forms.definitions.map(encodeURIComponent).join(' ') + '"' : '') + '>\n' +
 		forms.carried + '\n</script>\n' +
 		(RapierLedgerCarried ? RapierLedgerCarried.writeParts(forms.resolved, _rapierLedgerParts(forms.resolved, context.ledger, context.carried)) +
-			RapierLedgerCarried.writeBase(forms.resolved, context.comparisonBase) : '');
+			(history ? RapierLedgerCarried.writeBase(forms.resolved, context.comparisonBase) : '') : '');
 }
 
 function _rapierShareCapLongCodeBlocks(root) { return finish(_rapierShareCapLongCodeBlocksSteps(root)); }

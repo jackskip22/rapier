@@ -601,7 +601,7 @@ function withoutLocation(tiff) {
 		for (const tag of [...node.tags]) {
 			const copy = tag.bytes?.slice();
 			if (MAP_TAGS.includes(tag.code)) { node.drop(tag.code); removed = true; }
-			else if (copy && cleanTag(tag.code, copy)) { node.set({...tag, bytes: copy}); removed = true; }
+			else if (copy && cleanTag(tag.code, copy, copy, tag.from, tiff.le)) { node.set({...tag, bytes: copy}); removed = true; }
 		}
 		const jpegs = node.chunks?.length === 1 && node.chunks[0][0] === 0xFF && node.chunks[0][1] === 0xD8 ? node.chunks : [];
 		for (const [k, jpeg] of jpegs.entries()) { const clean = jpegWithoutPlace(jpeg); if (clean.removed) { jpegs[k] = clean.bytes; removed = true; } }

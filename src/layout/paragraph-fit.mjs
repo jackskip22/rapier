@@ -47,7 +47,7 @@ export function createParagraphFitter() {
       const closing = Math.min(Math.max(0, right), words.at(-1).closing);
       const target = measure(base) - (segmentIndex === 0 ? indent : 0) + opening + closing;
       const count = words.length - 1;
-      const delta = !count ? 0 : Math.max(-smallest * shrink, Math.min(0, (target - natural) / count));
+      const delta = 0;
       const overflow = natural + delta * count - target;
       const cost = 1 + 100 * Math.max(0, overflow / target) ** 2;
       if (Number.isFinite(natural) && target > 0 && cost < 2 && minimum[words.length - 1] - minimum[Math.min(words.length - 1, 1)] <= ceiling + .02 &&
@@ -118,7 +118,7 @@ export function createParagraphFitter() {
             const characters = end.end - start.next;
             const letters = !final && count && letter > 0 && characters > 0 ? Math.max(-letter, Math.min(letter, (target - natural) / characters)) : 0;
             const remaining = target - natural - letters * characters;
-            const delta = !count ? 0 : Math.max(-smallest * shrink, Math.min(final ? 0 : smallest * stretch, remaining / count));
+            const delta = !count || final && !startIndex ? 0 : Math.max(-smallest * shrink, Math.min(final ? 0 : smallest * stretch, remaining / count));
             const overflow = natural + letters * characters + delta * count - target;
             if (overflow > .02 && (count || start.cut || end.cut || breakable(lastWord))) continue;
             const residual = Math.max(0, remaining - delta * count);

@@ -58,6 +58,13 @@ a[hidden] { display: none; }
     } catch (_) {}
   }
   if (!/^\/sync\/(github|dropbox|onedrive|icloud|cloudflare)$/.test(path) || !query) { said.textContent = 'Start the sign-in again in Rapier Sync.'; return; }
+  let website = false;
+  try { website = Object.keys(sessionStorage).some(key => key.startsWith('rapier:provider:pending')); } catch (_) {}
+  if (!website && new URLSearchParams(query).get('state') && (/\bLinux\b/.test(navigator.userAgent) && !/\bAndroid\b/.test(navigator.userAgent) && /^\/sync\/(github|onedrive)$/.test(path) ||
+    /\bWindows\b/.test(navigator.userAgent) && path === '/sync/onedrive')) {
+    location.replace('http://127.0.0.1:53682' + path + query);
+    return;
+  }
   if (!/\bAndroid\b/.test(navigator.userAgent)) {
     said.textContent = path === '/sync/github' ? 'Start the sign-in again in Rapier Notes.' : 'Open this sign-in on the phone that has Rapier Sync.';
     return;

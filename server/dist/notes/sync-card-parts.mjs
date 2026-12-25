@@ -14,6 +14,9 @@ export function cardHome(note) {
 	}
 	return home;
 }
+export const markOf = text => { const h = sha256State(); h.update(te.encode(text)); return h.finish().slice(0, 16); };
+export const cleanMarks = marks => Array.isArray(marks) ? [...new Set(marks)].filter(mark => typeof mark === 'string' && /^[0-9a-f]{16}$/.test(mark)).sort() : [];
+export const cardMarks = (name, card) => { const marks = cleanMarks(card?.marks); return marks.length ? marks : [markOf(typeof card?.was?.file === 'string' ? card.was.file : name)]; };
 export function cardPartDocument(name, value) {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
 	if (name === CARDS_ABOUT) return {...value, notes: {}};

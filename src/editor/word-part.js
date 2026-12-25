@@ -274,7 +274,7 @@ async function _rapierConvertPortableHtmlToDocx(prepared) {
 	const docx = globalThis.RapierDocxImport;
 	const marked = prepared.willMarkers && prepared.willMarkers.length;
 	let houseFonts = [];
-	if (/851 gothic cut|m plus u/i.test(prepared.canonical || '')) {
+	if (/gothic web|851 gothic cut|m plus u/i.test(prepared.canonical || '')) {
 		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
 		houseFonts = await globalThis.RapierExportFonts.houseWordFonts(prepared.canonical, {subset: (bytes, characters) => globalThis.RapierFontSubsetPlugin.subset(bytes, characters)});
 	}

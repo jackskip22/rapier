@@ -23,6 +23,7 @@ export {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recomme
 
 export const CARRY_BYTES = 256 * 1024 * 1024;
 export const bytesWords = bytes => bytes >= 1e6 ? Number((bytes / 1e6).toFixed(2)) + ' MB' : Number((bytes / 1e3).toFixed(1)) + ' KB';
+export const sizeWords = bytes => bytes < 1e3 ? bytes + ' B' : bytes < 1e6 ? (bytes / 1e3).toFixed(bytes < 1e4 ? 1 : 0) + ' KB' : bytes < 1e9 ? (bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1) + ' MB' : (bytes / 1e9).toFixed(2) + ' GB';
 export const ZIP_BYTES = 1024 * 1024 * 1024, ZIP_ENTRIES = 60000;
 
 export const LINKS = Object.freeze([['rapier-jxl on GitHub', 'https://github.com/jackskip22/rapier-jxl'], ['jpegxl on npm', 'https://www.npmjs.com/package/jpegxl'], ['SnapDOM JPEG XL plugin', 'https://snapdom.dev/plugins/jxl/'], ['EmDash JPEG XL Image Optimizer plugin', 'https://plugins.emdashcms.com/plugins/@rapier.website/jxl']]);

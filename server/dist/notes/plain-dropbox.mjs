@@ -238,7 +238,7 @@ function dropboxPlainStore(options, shared = null) {
 				if (!answer.changes) return;
 				}
 			}
-			let next = notificationReset ? null : cursor, staged = notificationReset ? new Map() : new Map(rows), reset = notificationReset;
+			let next = notificationReset ? null : cursor, staged = notificationReset ? new Map() : new Map(rows), reset = notificationReset, gone = false;
 			const seen = new Set();
 			for (let pages = 0; pages <= 1000; pages++) {
 				const response = next
@@ -251,15 +251,14 @@ function dropboxPlainStore(options, shared = null) {
 				const page = jsonBody(response);
 				if (!Array.isArray(page.entries) || typeof page.has_more !== 'boolean' || typeof page.cursor !== 'string' || !page.cursor) refuse('listing', 'Dropbox returned no complete listing');
 				for (const row of page.entries) {
+					if (typeof row?.path_lower === 'string' && fold(row.path_lower) === fold(lower) && ['folder', 'deleted'].includes(row['.tag'])) { if (gone = row['.tag'] === 'deleted') staged.clear(); continue; }
 					const path = listingRow(row);
 					if (row['.tag'] === 'deleted') {
 						for (const key of staged.keys()) if (key === path || key.startsWith(path + '/')) staged.delete(key);
-					} else {
-						if (!cursor || reset) { if (seen.has(path)) refuse('listing', 'Dropbox listed one file twice'); seen.add(path); }
-						staged.set(path, row);
-					}
+					} else { gone = false; staged.set(path, row); }
 				}
 				if (!page.has_more) {
+					if (gone) refuse('missing_root', 'the connected Dropbox folder is missing');
 					if (admitted) {
 						await destination.check(markerRow(staged));
 						await destination.save(snapshot(staged, page.cursor));

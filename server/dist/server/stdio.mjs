@@ -2,6 +2,7 @@
 import {readFile, writeFile, rename, rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {JsonDepthGuard} from '../mcp/incremental-json.mjs';
+import {ownerLives} from './store.mjs';
 import {MAX_RPC_BODY_BYTES, MAX_RPC_DEPTH, RPC_BODY_TIMEOUT_MS} from '../mcp/limits.mjs';
 
 export const DOOR_FILE = 'door.json';
@@ -9,10 +10,10 @@ const LEGACY_VERSION = '2025-11-25';
 
 export async function runningDoor(root) {
   try {
-    const door = JSON.parse(await readFile(join(root, '.rapier-server', DOOR_FILE), 'utf8'));
-    const credentials = JSON.parse(await readFile(join(root, '.rapier-server', 'credentials.json'), 'utf8'));
+    const directory = join(root, '.rapier-server');
+    const [door, lock, credentials] = await Promise.all([DOOR_FILE, 'lock.json', 'credentials.json'].map(async name => JSON.parse(await readFile(join(directory, name), 'utf8'))));
     if (!Number.isSafeInteger(door.pid) || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(door.origin || '') || typeof credentials.token !== 'string') return null;
-    try { process.kill(door.pid, 0); } catch (error) { if (error.code === 'ESRCH') return null; }
+    if (lock.pid !== door.pid || !await ownerLives(directory, lock)) return null;
     return {origin: door.origin, token: credentials.token};
   } catch { return null; }
 }

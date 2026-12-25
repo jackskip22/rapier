@@ -128,7 +128,7 @@ async function _rapierPortableChoices(source, options = {}) {
       throw error;
     });
   };
-  const neededBase = new Set(['fonts', 'sheets', 'find', 'diff', 'compare', 'review', 'share', 'partshared', 'sourceview', 'zoom', 'keystrips', 'speech', 'print']);
+  const neededBase = new Set(['fonts', 'sheets', 'find', 'diff', 'compare', 'review', 'share', 'partshared', 'sourceview', 'zoom', 'keystrips', 'speech', 'listen', 'print']);
   if (options.docKind !== 'code' && options.docKind !== 'text') for (const id of ['tables', 'paste', 'imagetools', 'pen', 'archive']) neededBase.add(id);
   if (options.docKind === 'code' || /^`{3,}|^~{3,}/m.test(source)) { neededBase.add('acorn'); neededBase.add('structure'); }
   if (/!\[|<(?:img|image|source)\b/i.test(source)) neededBase.add('trace');
@@ -142,7 +142,7 @@ async function _rapierPortableChoices(source, options = {}) {
       historyPart = await readPart('agent') || '';
       if (!historyPart) agentMissing = true;
     }
-    for (const id of ['acorn', 'structure', 'sheets', 'find', 'tables', 'paste', 'imagetools', 'zoom', 'keystrips', 'speech', 'diff', 'compare', 'archive', 'partshared', 'share', 'pen', 'review', 'ocr', 'convert', 'print', 'word', 'pdf', 'sourceview', 'trace', 'embed', 'navigator', 'signature']) {
+    for (const id of ['acorn', 'structure', 'sheets', 'find', 'tables', 'paste', 'imagetools', 'zoom', 'keystrips', 'speech', 'listen', 'diff', 'compare', 'archive', 'partshared', 'share', 'pen', 'review', 'ocr', 'convert', 'print', 'word', 'pdf', 'sourceview', 'trace', 'embed', 'navigator', 'signature']) {
       if (!RapierParts.has(id)) continue;
       const element = await readPart(id);
       if (element) payloads.push(element);
@@ -220,7 +220,7 @@ async function _rapierPortableChoices(source, options = {}) {
     if (all.length === 2) return 'This copy leaves out ' + all[0] + ' and ' + all[1] + '.';
     if (all.length === 3) return 'This copy leaves out ' + all[0] + ', ' + all[1] + ', and ' + all[2] + '.';
     if (content.length && content.length <= 2 && baseLabels.length) {
-      return 'This copy leaves out ' + content.join(' and ') + ' and ' + baseLabels.length + ' editor parts.';
+      return 'This copy leaves out ' + content.join(globalThis.RapierWords?.say(' and ') ?? ' and ') + ' and ' + baseLabels.length + ' editor parts.';
     }
     return 'This copy leaves out ' + all.length + ' editor parts.';
   };
@@ -310,7 +310,7 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 	const portable = await _rapierPortableChoices(captured.canonical,
 		{docKind: captured.metadata.docKind, base: captured.comparisonBase?.text, also: options.also,
 			agentHistory: captured.ledger?.records?.some(row => row.transaction?.actor?.kind === 'agent')});
-	const text = (captured.metadata.bom ? '\uFEFF' : '') + captured.canonical;
+	const mark = captured.metadata.bom ? '\uFEFF' : '', text = mark + _rapierFileSource(captured.canonical, captured.metadata);
 	const {filename, codeLang, codeName} = captured.metadata, ext = codeLang && Object.keys(EXT_TO_LANG).find(e => EXT_TO_LANG[e] === codeLang);
 	const own = codeName || document.getElementById('rapier-document')?.dataset.name;
 	const ownMatches = own && !/\.rapier\.html$/i.test(own) && (captured.metadata.docKind === 'code'
@@ -321,9 +321,10 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 	const carriedParts = new Map();
 	const readable = await _rapierReadableWithoutScripts(captured, readableRoot, options.work || captured.work || null);
 	const write = (ids, carried = captured.carried) => {
-		if (!carriedParts.has(carried)) carriedParts.set(carried, _rapierLedgerParts(text, captured.ledger, carried));
+		const held = captured.ledger && ['history', 'authorship'].includes(carried) ? mark + captured.canonical : text;
+		if (!carriedParts.has(carried)) carriedParts.set(carried, _rapierLedgerParts(held, captured.ledger, carried));
 		const parts = carriedParts.get(carried);
-		const html = globalThis.RapierPortablePage.wrap(portable.assemble(ids, carried), text, carrierName, {
+		const html = globalThis.RapierPortablePage.wrap(portable.assemble(ids, carried), held, carrierName, {
 			kind: captured.metadata.docKind, theme, base: captured.comparisonBase || undefined, readable, ...parts,
 		});
 		const blob = new Blob([html], {type: 'text/html; charset=utf-8'});

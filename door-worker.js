@@ -312,6 +312,11 @@ export const STANDALONE = Object.freeze({
 			Object.freeze(['Which image formats convert to SVG?', 'PNG, JPG, WebP, GIF, AVIF, BMP, ICO and JPEG XL, plus any picture format your browser opens, with transparency and gradients kept.']),
 			Object.freeze(['Which style should I pick?', 'Auto reads the picture and picks for you. Photo fits photographs and shaded art, Logo fits logos, icons and flat art, and Text fits screenshots, line art and sketches.']),
 		])}),
+	'/gothic-web': Object.freeze({name: 'Gothic Web', file: 'gothic-web.html', title: 'Gothic Web: a free mono and six display fonts | Rapier',
+		description: 'Gothic Web Mono for code, and six display fonts in English and Japanese. Free and open. Install it from npm or download it.',
+		image: 'og-gothic-web.png', imageSize: [1200, 630], imageAlt: 'A zero in Gothic Web Mono with six white paper wings and a diamond of colored light inside',
+		h1: 'Gothic Web', lead: 'Gothic Web Mono is a geometric font for code. Six display fonts in English and Japanese come with it. All of them are free for everything, from npm, GitHub or a download.',
+		sections: Object.freeze([['Get Gothic Web', 'Install it with `npm i gothic-web`, or download it.', [['Download', 'https://github.com/jackskip22/gothic-web/releases/latest'], ['GitHub', 'https://github.com/jackskip22/gothic-web'], ['npm', 'https://www.npmjs.com/package/gothic-web']]]])}),
 });
 export const SITE_PAGES = Object.freeze({...PAGES, ...STANDALONE});
 
@@ -673,7 +678,7 @@ export function llmsTxt() {
 	const toolOrder = [
 		'/notes', '/draw', '/watercolor', '/paint', '/jxl', '/diff',
 		'/convert', '/markdown-to-pdf', '/markdown-to-word', '/word-to-markdown', '/pdf-to-markdown',
-		'/math', '/diagrams', '/signature', '/gallery', '/svg',
+		'/math', '/diagrams', '/signature', '/gallery', '/svg', '/gothic-web',
 	];
 	const infoOrder = ['/privacy', '/commercial'];
 	const encoders = [];
@@ -710,7 +715,7 @@ export function llmsTxt() {
 		'- [3. Hand someone one offline HTML file](https://www.npmjs.com/package/rapier-html): `npx rapier-html notes.md` writes `notes.rapier.html`, the editor with the document inside. From code: `await writePage(text, \'notes.md\')`. `--compare original.md` opens it on the comparison. `--return <url> --return-expires-at <time>`, from `show {target:"return"}`, adds a one-use Send back. When you hand a person a draft, give them this file with Send back so their copy comes back to you once (`read {return_id}`).',
 		'- [4. Put the editor or reader in your app](https://www.npmjs.com/package/rapier-embed): install `rapier-embed` and call `Rapier.mount`. Your app owns storage and revisions. `agent: true` gives your own agent the same tools over WebMCP. The reader has no agent tools.',
 		'- [5. Keep pictures, drawings and layout in one Markdown file](https://www.npmjs.com/package/rapier-markdown-kit): `rapier-markdown-kit` reads, writes and renders Self-contained Markdown. Anything beyond CommonMark and GFM is an HTML comment or a reference definition that other apps ignore. In markdown-it, `md.use(rapierMarkdown)` from `rapier-markdown-kit/markdown-it` renders it. `openLedger`, `replaceLedgerText` and `merge` from `rapier-markdown-kit/rapier-ledger` keep its history with authorship.',
-		'- [6. Respect Will/1](' + GITHUB_REPO + '/blob/main/docs/will.md): `<!-- will/1 keep -->` … `<!-- /will -->` marks text an agent must leave alone. `append` allows additions at its end. `edit` allows changes within the task. Rapier enforces it on every agent edit. Will can narrow your task, never widen it.',
+		'- [6. Respect Will/1](' + GITHUB_REPO + '/blob/main/docs/will.md): `<!-- will/1 keep -->` … `<!-- /will -->` marks text an agent must leave alone. `append` allows additions at its end. Rapier enforces it on every agent edit.',
 		'- [7. Export a file](' + ORIGIN + '/convert): `export` writes `markdown` (exact source), `html` (the offline editor), `txt`, `page` (a web page), `docx` or `pdf` (with the source attached). `page`, `docx` and `pdf` need the person\'s open editor. A self-hosted `rapier-server` renders them with its own Chromium. Hosted exports are at most 16 MiB. Give the person the `resource_link.uri` download URL.',
 		'- [8. Encode JPEG XL](' + DOORS['/jxl'].encoder.repository + '): `rapier-jxl` (`jpegxl` on npm) encodes pixels, photos and existing JPEGs, offline, anywhere JavaScript runs.',
 		'- [9. Run the door on your own storage](' + GITHUB_REPO + '/tree/main/server): `rapier-server` serves the same tools over your own folder or S3-compatible bucket.',

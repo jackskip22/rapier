@@ -154,7 +154,7 @@ function traceKernel(rgba, width, height, rawOptions = {}, onProgress = null) {
 	const modeKnob = rawOptions.mode === 'auto' || (rawOptions.mode && TRACE_KINDS[rawOptions.mode]) ? rawOptions.mode : null;
 	const modeKind = modeKnob === 'auto' ? classifyPicture(rgba, origW, origH) : modeKnob;
 	const modeSize = rawOptions.size === 'small' ? 'small' : 'full';
-	const subpixelMdl = ['color', 'line-art', 'bw', 'coloring', 'poster', 'silhouette'].includes(rawOptions.mode) || typeof rawOptions.detail === 'number';
+	const subpixelMdl = !modeKnob;
 	const modeTune = modeKind ? TRACE_KINDS[modeKind][modeSize] : null;
 	const baseCfg = subpixelMdl
 		? (detailName === 'low' && rawOptions.detail === 'low'

@@ -148,7 +148,7 @@ async function _rapierAttachmentsShelf() {
 		const all = (await _rapierNotesStore.fileNames()).sort(byName), names = all.filter(path => !isRecording(path)), recordings = all.filter(isRecording);
 		if (!d.open) return;
 		const counted = [[names.length, 'file'], [recordings.length, 'recording']].filter(([n]) => n).map(([n, word]) => n.toLocaleString('en') + ' ' + word + (n === 1 ? '' : 's'));
-		status.textContent = counted.length ? counted.join(' and ') : 'No saved files';
+		status.textContent = counted.length ? counted.join(globalThis.RapierWords?.say(' and ') ?? ' and ') : 'No saved files';
 		if (names.length && recordings.length) d.appendChild(_rapierNotesEl('h3', 'rapier-attachment-heading', 'Files'));
 		let cursor = 0;
 		const more = _rapierAttachmentsButton('Show more files', () => { show(); });
@@ -186,7 +186,7 @@ async function _rapierAttachmentsDeleteRecording(path, row) {
 	const sheet = row.closest?.('dialog'); sheet?.close();
 	try {
 		const past = review.history.length, notes = [...new Set(review.history.map(h => h.file.replace(/\.md$/i, '')))].join(', ');
-		const plays = past ? ' ' + (past === 1 ? 'An earlier version of ' + notes + ' plays it; it' : past + ' earlier versions of ' + notes + ' play it; they') + ' will open without it.' : '';
+		const plays = past ? ' ' + (past === 1 ? 'An earlier version of ' + notes + ' plays it; it will open without it.' : past + ' earlier versions of ' + notes + ' play it; they will open without it.') : '';
 		if (!await rapierConfirm({title: 'Delete this recording forever?', message: name + ', ' + _rapierAttachmentsModel().attachmentSizeWords(review.size) + '.' + plays + ' No undo.', confirmLabel: 'Delete forever', destructive: true})) return;
 		await _rapierNotesFlush();
 		await _rapierNotesStore.deleteRecording(review, {confirmed: true});

@@ -220,7 +220,8 @@ export function createPaintRemote(client, {onFailure = null, frame = schedule} =
 			remote.flush().catch(() => {});
 			if (initial) {
 				surface.importOffset = initial.offset.slice(); surface.pending++; surface.structural++;
-				const work = client.request('create', {surfaceId: id, width, height, options, waterMaterial:initial}).then(reply => {
+				surface.making = new AbortController();
+				const work = client.request('create', {surfaceId: id, width, height, options, waterMaterial:initial}, [], null, {signal: surface.making.signal}).then(reply => {
 					surface.pending--; surface.structural--;
 					if (surface.gone || surfaces.get(id) !== surface) { reply.display?.bitmap?.close(); return false; }
 					if (reply.meta?.width !== width || reply.meta?.height !== height) { reply.display?.bitmap?.close(); throw remote._fail(new Error('The restored Water material does not fit its sheet')); }
@@ -397,7 +398,7 @@ export function createPaintRemote(client, {onFailure = null, frame = schedule} =
 		},
 		dropSurface(surface) {
 			if (surface.gone) return;
-			surface.gone = true; surface.display = null; surfaces.delete(surface.id);
+			surface.gone = true; surface.display = null; surfaces.delete(surface.id); surface.making?.abort();
 			if (failure) return;
 			remote.flush().catch(() => {});
 			client.request('drop', {surfaceIds: [surface.id]}).catch(remote._fail);

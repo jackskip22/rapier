@@ -21,7 +21,7 @@
   away.append(words, nextButton);
   const edge = button('', 'Go to the agent');
   edge.className = 'rapier-changes-presence'; edge.hidden = true;
-  layer.append(away, edge); document.body.append(layer);
+  layer.append(away, edge); document.body.append(layer); if (typeof _rapierIsolationJoin === 'function') _rapierIsolationJoin([layer]);
 
   function button(text, label) {
     const node = document.createElement('button'); node.type = 'button'; node.textContent = text;

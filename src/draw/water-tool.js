@@ -221,7 +221,7 @@ function _rapierWaterUpdate() {
 		const demo = _rapierWatercolorDemo();
 		surface.querySelector('.rapier-draw-water-tools').innerHTML = engine.WATER_TOOLS.filter(tool => tool.id !== 'brush' && tool.id !== 'dry' && (tool.id !== 'trace' || _rapierWaterProOffered())).map(tool => chip('tool',tool.id || tool.tool || tool.kind,tool.name,_rapierWaterIcon(tool.id || tool.tool || tool.kind),settings.tool === (tool.id || tool.tool || tool.kind),demo)).join('') + _rapierWaterProToolsHTML(chip);
 	} else if (panel === 'waterPaper') {
-		surface.querySelector('.rapier-draw-water-paper').innerHTML = [...engine.WATER_PAPERS, ...((_rapierWaterProAvailable() || _rapierWaterWebSite()) ? engine.WATER_PRO_PAPERS : [])].map(paper => chip('paper',paper.id,paper.name,RAPIER_DRAW_ICONS.canvas,settings.paper === paper.id,!_rapierWaterProFree('paper',paper.id))).join('');
+		surface.querySelector('.rapier-draw-water-paper').innerHTML = [...engine.WATER_PAPERS, ...((_rapierWaterProAvailable() || _rapierWaterWebSite()) ? engine.WATER_PRO_PAPERS : [])].filter(paper => _rapierWaterCarried('paper', paper.id)).map(paper => chip('paper',paper.id,paper.name,RAPIER_DRAW_ICONS.canvas,settings.paper === paper.id,!_rapierWaterProFree('paper',paper.id))).join('');
 	} else if (panel === 'waterPigments') {
 		const selected = engine.waterPigmentById(settings.pigment), row = surface.querySelector('.rapier-draw-water-pigments');
 		if (state.waterPalettePanel && _rapierWaterProAvailable()) _rapierWaterProPalettesRender(row);

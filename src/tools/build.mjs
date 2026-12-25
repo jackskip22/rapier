@@ -46,13 +46,14 @@ import {pluginPackFiles, readPluginFile} from './stage-plugin-pack.mjs';
 import {fillMathLicense} from './build-math.mjs';
 import {buildExportAssets} from './build-export-assets.mjs';
 import {satelliteSlots} from './engine-slots.mjs';
+import {scriptUnits} from './reader-slice.mjs';
 import {editorOnlyMarkup} from './reader-profile.mjs';
 import {APP_DESCRIPTION, HOME_TITLE, HOME_DESCRIPTION, DISCOVERY_LINKS, PLAY_URL, doorDiscoveryAssets, DOOR_DISCOVERY_HEADERS, DOOR_DISCOVERY_REDIRECTS} from './discovery.mjs';
 import {lexicalBindings, ENGINE_MODULE_SLOTS} from './engine-census.mjs';
 import {exportedNames, unboundNames} from './page-names.mjs';
 import {bundleModules, readNames, moduleDependency, checkModuleSyntax, moduleExportField, moduleExportNames, moduleImportText} from './reader-modules.mjs';
 import {PARTS, PART_IDS, PAGE_ABSENT, pageAbsentStub, PART_DIRECTORY, partition, partMark, partElement, inlineParts, splitProgram, realmNames, topLevelNames, WINDOW_SHORT_NAMES} from './parts.mjs';
-import {filledSymbols, prefixSymbols, sliceSymbols} from './runtime-symbols.mjs';
+import {filledSymbols, joinSymbols, prefixSymbols, sliceSymbols} from './runtime-symbols.mjs';
 import {wordFiles, wordsMeta} from './words-page.mjs';
 import {pageProductsSource, watercolorAppBadges} from '../family/products.mjs';
 import {proStateSource} from '../family/pro-state.mjs';
@@ -432,8 +433,7 @@ await bundle('kit/render-styles.mjs');
 await bundle('kit/render-markdown.mjs');
 await bundle('kit/render-sanitize.mjs');
 await bundle('images/crc32.mjs');
-await bundle('images/same-color.mjs');
-const globals = {'RapierPortablePage': 'skills/rapier-html/wrap.mjs', 'RapierLedgerCarried': 'kit/ledger/carried.mjs', 'RapierRenderStyles': 'kit/render-styles.mjs', 'RapierRenderMarkdown': 'kit/render-markdown.mjs', 'RapierRenderSanitizer': 'kit/render-sanitize.mjs', 'RapierVisualCapture': 'agent/visual-browser.mjs', 'RapierPageReturnAddress': 'skills/rapier-html/return-address.mjs', 'RapierMarkdownSpec': 'agent/markdown-spec.mjs', 'RapierInk': 'spec/ink.mjs', 'RapierInkDraw': 'layout/ink-draw.mjs', 'RapierMarkdownLayout': 'layout/markdown.mjs', 'RapierImageAssets': 'images/assets.mjs', 'RapierSameColor': 'images/same-color.mjs', 'RapierJournalRecords': 'kit/ledger/journal-records.mjs', 'RapierVisibleSource': 'editor/visible-source.mjs', 'RapierColourMath': 'editor/colour-math.mjs', 'RapierAgentWill': 'agent/will.mjs', 'RapierStructureRequest': 'agent/structure-request.mjs', 'RapierImageLayout': 'layout/model.mjs', 'RapierOcclusion': 'layout/occlusion.mjs', 'RapierOcclusionViewport': 'layout/occlusion-viewport.mjs', 'RapierTransientLifecycle': 'layout/transient-lifecycle.mjs', 'RapierBottomSurfaces': 'layout/bottom-surfaces.mjs', 'RapierDrawCore': 'draw/core.mjs', 'RapierFlowchart': 'draw/flowchart-core.mjs', 'RapierDrawFonts': 'draw/font.mjs', 'RapierDrawLetters': 'draw/letters.mjs', 'RapierDrawHouse': 'draw/house.mjs', 'RapierNativeTransport': 'shell/native-transport.mjs'};
+const globals = {'RapierPortablePage': 'skills/rapier-html/wrap.mjs', 'RapierLedgerCarried': 'kit/ledger/carried.mjs', 'RapierRenderStyles': 'kit/render-styles.mjs', 'RapierRenderMarkdown': 'kit/render-markdown.mjs', 'RapierRenderSanitizer': 'kit/render-sanitize.mjs', 'RapierVisualCapture': 'agent/visual-browser.mjs', 'RapierPageReturnAddress': 'skills/rapier-html/return-address.mjs', 'RapierMarkdownSpec': 'agent/markdown-spec.mjs', 'RapierInk': 'spec/ink.mjs', 'RapierInkDraw': 'layout/ink-draw.mjs', 'RapierMarkdownLayout': 'layout/markdown.mjs', 'RapierImageAssets': 'images/assets.mjs', 'RapierJournalRecords': 'kit/ledger/journal-records.mjs', 'RapierVisibleSource': 'editor/visible-source.mjs', 'RapierColourMath': 'editor/colour-math.mjs', 'RapierAgentWill': 'agent/will.mjs', 'RapierStructureRequest': 'agent/structure-request.mjs', 'RapierImageLayout': 'layout/model.mjs', 'RapierOcclusion': 'layout/occlusion.mjs', 'RapierOcclusionViewport': 'layout/occlusion-viewport.mjs', 'RapierTransientLifecycle': 'layout/transient-lifecycle.mjs', 'RapierBottomSurfaces': 'layout/bottom-surfaces.mjs', 'RapierDrawCore': 'draw/core.mjs', 'RapierFlowchart': 'draw/flowchart-core.mjs', 'RapierDrawFonts': 'draw/font.mjs', 'RapierDrawLetters': 'draw/letters.mjs', 'RapierDrawHouse': 'draw/house.mjs', 'RapierNativeTransport': 'shell/native-transport.mjs', 'RapierWordRecord': 'spec/word-record.mjs'};
 globals.RapierRenderedEdits = 'editor/rendered-edits.mjs';
 globals.RapierCodeTokens = 'editor/code-tokens.mjs';
 globals.RapierPersonal = 'notes/personal.mjs';
@@ -445,7 +445,6 @@ globals.RapierSourceWorker = 'editor/source-worker.mjs';
 globals.RapierWorkerExecution = 'shell/worker-execution.mjs';
 globals.RapierPlainPaste = 'editor/plain-paste.mjs';
 globals.RapierImageInspection = 'images/inspection.mjs';
-globals.RapierDamagedPicture = 'images/damaged.mjs';
 globals.RapierRecoveryWorker = 'editor/recovery-worker.mjs';
 globals.RapierRecoveryPolicy = 'editor/recovery-policy.mjs';
 const coreGlobalSlices = {RapierRender: 'kit/render-core.mjs', RapierKernel: 'agent/kernel-core.mjs', RapierAgentCatalog: 'agent/human-message.mjs', RapierAgentMarkdown: 'agent/markdown-headings.mjs', RapierDrawEdit: 'draw/edit-core.mjs', RapierLedger: 'kit/rapier-ledger-core.mjs'};
@@ -641,9 +640,14 @@ const startupPartGlobals = new Map(PARTS.flatMap(part => Object.entries(part.glo
 const sharedText = (part, head) => '(() => {\n' + head + [...MODULES].filter(([path]) => !codecPaths.has(path) && partOf.get(path) === part).map(([, source]) => source).join('\n') +
   workerEntries.filter(([entry]) => partOf.get(entry) === part).map(([entry]) => workerSourceOf.get(entry)).join('') + '\n' +
   Object.entries(part === undefined ? {...globals, ...coreGlobalSlices} : globals).filter(([name, path]) => MODULES.has(path) && (startupPartGlobals.get(name) ?? partOf.get(path)) === part).map(([name, path]) => `globalThis.${name} = Object.freeze(modules[${JSON.stringify(path)}]);`).join('\n');
-let bundleText = await lean(sharedText(undefined, 'const modules = {...globalThis.RapierCodecs.modules}, artifactFactories = {}' + (workerPaths.size ? ', workerFactories = {...globalThis.RapierCodecs.factories}' : '') + ';\n') +
-  '\nglobalThis.RapierModuleRegistry = Object.freeze({modules, workerFactories});' +
-  '\nglobalThis.RapierArtifactLayoutDependencies = Object.freeze({factories:Object.freeze(artifactFactories),groups:' + JSON.stringify(retainedGroups) + ',license:' + JSON.stringify(pretextLicense) + ',inkLicense:' + JSON.stringify(freehandNotice) + '});\n})();', 'rapier-shared.js');
+const sharedCoreRaw = '(() => {\nconst reg = globalThis.RapierModuleRegistry, modules = reg ? reg.modules : {...globalThis.RapierCodecs.modules}, artifactFactories = {}' +
+  (workerPaths.size ? ', workerFactories = reg ? reg.workerFactories : {...globalThis.RapierCodecs.factories}' : '') + ';\n' +
+  [...MODULES].filter(([path]) => !codecPaths.has(path) && partOf.get(path) === undefined).map(([path, src]) => 'if (!modules[' + JSON.stringify(path) + ']) ' + src).join('\n') +
+  workerEntries.filter(([entry]) => partOf.get(entry) === undefined).map(([entry]) => 'if (!Object.hasOwn(modules[' + JSON.stringify(entry) + '], "workerSource")) {' + workerSourceOf.get(entry) + '}').join('') + '\n' +
+  Object.entries({...globals, ...coreGlobalSlices}).filter(([name, path]) => MODULES.has(path) && (startupPartGlobals.get(name) ?? partOf.get(path)) === undefined).map(([name, path]) => 'if (!globalThis.' + name + ') globalThis.' + name + ' = Object.freeze(modules[' + JSON.stringify(path) + ']);').join('\n') +
+  '\nif (!reg) globalThis.RapierModuleRegistry = Object.freeze({modules, workerFactories});' +
+  '\nglobalThis.RapierArtifactLayoutDependencies = Object.freeze({factories:Object.freeze(artifactFactories),groups:' + JSON.stringify(retainedGroups) + ',license:' + JSON.stringify(pretextLicense) + ',inkLicense:' + JSON.stringify(freehandNotice) + '});\n})();';
+let bundleText = await lean(sharedCoreRaw, 'rapier-shared.js');
 const partShared = new Map();
 for (const part of PART_IDS)
   partShared.set(part, await lean(sharedText(part, 'const {modules, workerFactories} = globalThis.RapierModuleRegistry, artifactFactories = {};\n') + '\n})();', 'rapier-part-' + part + '-shared.js'));
@@ -1081,12 +1085,112 @@ if (WATERCOLOR) {
   bundleText = await lean(wcSharedSource, 'rapier-shared.js');
   new vm.Script(bundleText, {filename: 'rapier-watercolor-shared.js'});
 }
+let canvasCoreMark = false;
+ if (PROFILE === 'full' && !IOS_RAPIER) {/* RAPIER_IOS_END */
+  let canvasSharedRaw = '';
+  {
+    const {EDITOR_ONLY_SCRIPTS, stripNotes: stripWcNotes} = await import('./watercolor-profile.mjs');
+    const canvasScriptsText = (await Promise.all(['drawing', 'partshared', 'watercolorpage'].flatMap(id => PARTS.find(p => p.id === id)?.scripts || [])
+      .filter(p => !EDITOR_ONLY_SCRIPTS.includes(p))
+      .map(async p => stripWcNotes(await read(p))))).join('\n');
+    const pool = scriptUnits(source, {iife: false, file: 'core'});
+    const heads = [...source.matchAll(/^\/\* ([a-z]+\/[a-z0-9-]+\.js) \*\/$/gm)].map(m => [m.index, m[1]]);
+    const fileOf = at => { let f = 'editor/engine.js'; for (const [st, p] of heads) { if (st > at) break; f = p; } return f; };
+    for (const u of pool.units) u.file = fileOf(u.start);
+    const lazyCut = new Set(['_rapierUiOpenConfirm', '_rapierUi', '_rapierUpdateToastLift', '_rapierUiHandleBack',
+      '_rapierImageRuntime', '_rapierUiSurfaces', '_rapierSeenSweep', '_rapierCaptureEngineDialogTarget',
+      '_rapierRestoreEditorViewport', '_rapierMutationStamp', '_rapierMutationStampIsCurrent',
+      '_rapierRestoreEngineDialogTarget', '_rapierDocumentFonts', 'rapier',
+      '_rapierUiPro', '_rapierFullEditorOnly', '_rapierMutationBarrierActive', '_rapierMutationStampFollowed',
+      '_rapierDirtyMarkOwner']);
+    const canvasAst = acorn.parse(canvasScriptsText, {ecmaVersion: 'latest', sourceType: 'script', locations: true});
+    const canvasLex = lexicalBindings(canvasAst);
+    const roots = new Set();
+    for (const node of canvasLex.nodes) {
+      if (canvasLex.isReference(node) && !canvasLex.bindingAt(node.name, node) && pool.byName.has(node.name) && !lazyCut.has(node.name))
+        roots.add(pool.byName.get(node.name));
+    }
+    for (const name of ['applyTheme', '_rapierIsolationFence', '_rapierIsolationJoin', '_rapierPageBehind', '_rapierHoldBehind', '_rapierDrawShown', '_rapierDrawPart', '_rapierSheetsPart', '_rapierNotesPart', '_rapierPartReady', '_rapierPartWait', '_rapierPartRetry', '_rapierPartAvailable']) {
+      if (pool.byName.has(name)) roots.add(pool.byName.get(name));
+    }
+    for (const u of pool.units) {
+      if (!u.names.length && (u.file === 'editor/pop.js' || (u.file === 'draw/door.js' && !u.text.includes('!RAPIER_DRAW_DOOR_AT_BIRTH'))))
+        roots.add(u);
+    }
+    const kept = new Set();
+    const visit = u => {
+      if (!u || kept.has(u) || u.names.some(n => lazyCut.has(n))) return;
+      kept.add(u);
+      for (const next of u.edges) if (next) visit(next);
+    };
+    roots.forEach(visit);
+    const emitFlag = flag => {
+      const byStmt = new Map();
+      for (const u of pool.units) if (kept.has(u) === flag && u.statement.type === 'VariableDeclaration') {
+        let arr = byStmt.get(u.statement); if (!arr) { arr = []; byStmt.set(u.statement, arr); } arr.push(u.text);
+      }
+      const out = [], done = new Set();
+      for (const u of pool.units) {
+        if (kept.has(u) !== flag) continue;
+        if (u.statement.type !== 'VariableDeclaration') { out.push(u.text); continue; }
+        if (done.has(u.statement)) continue;
+        done.add(u.statement);
+        out.push(u.statement.kind + ' ' + byStmt.get(u.statement).join(', ') + ';');
+      }
+      return out.join('\n');
+    };
+    const portBootstrap = `(() => {
+      try { if (typeof applyTheme === 'function' && typeof RapierPreferences?.read === 'function') applyTheme(RapierPreferences.read('theme')); } catch (_) {}
+      if (!globalThis.RapierDocumentPort) {
+        const stamp = Object.freeze({documentEpoch: 0, documentAuthority: '', documentRevision: 0, docGeneration: 0, loadToken: 0});
+        globalThis.RapierDocumentPort = Object.freeze({
+          offerAndroidApp() {}, leave() {}, undo() {}, redo() {}, openDocument() {}, newDocument() {}, save() {}, flush() {},
+          metadata: () => ({filename: '', docKind: 'markdown'}), commitSplices() {},
+          backHold: () => { if (typeof _rapierBackEntriesHold === 'function' && window.RapierPlatform?.environment?.id === 'web' && window.self === window.top) _rapierBackEntriesHold(_rapierDrawPart?.overEditor?.() ? 2 : 1); },
+          mutationBlocked: () => false, stamp: () => stamp, stampIsCurrent: () => true, stampSharesDocument: () => true,
+          sourceText: () => '', notesOwnTheDocument: () => false, imageInsertionTarget: () => null, blockSpans: () => new Map(),
+          insertBlockAfter() {}, enterBlockEdit() {}, setMode() {}, imageRecord: () => null, closeImageTools() {},
+          plainLayout() {}, commitSourceProjection() {}, scheduleRenderWindow() {},
+          authority: () => '', loadToken: () => 0, epoch: () => 0, rootId: () => '', blocks: () => [], filename: () => '',
+          docKind: () => 'markdown', viewMode: () => 'read', lastActiveBlockId: () => null, readOnly: () => false,
+          history: () => ({undo: [], redo: []}), boundBlock: () => null,
+        });
+      }
+      if (!window.Rapier?.shell) window.Rapier = {shell: {handleBack: () => _rapierDrawPart?.back?.() || false}};
+    })();`;
+    partExtensions[PARTS.findIndex(p => p.id === 'canvas')] = portBootstrap;
+    const canvasCoreText = emitFlag(true);
+    const editorRestText = emitFlag(false);
+    source = canvasCoreText + partMark('canvasrest') + editorRestText;
+    canvasCoreMark = true;
+    const canvasCoreGlobals = Object.entries({...globals, ...coreGlobalSlices}).filter(([name, path]) => MODULES.has(path) && (startupPartGlobals.get(name) ?? partOf.get(path)) === undefined);
+    const canvasAllText = [canvasCoreText, canvasScriptsText, partExtensions[PARTS.findIndex(p => p.id === 'drawing')], partExtensions[PARTS.findIndex(p => p.id === 'partshared')], partExtensions[PARTS.findIndex(p => p.id === 'watercolorpage')], partShared.get('drawing'), partShared.get('partshared'), partShared.get('watercolorpage')].join('\n');
+    const canvasKeep = new Set();
+    for (const [name, path] of canvasCoreGlobals) if (canvasAllText.includes(name)) canvasKeep.add(path);
+    for (const [mod, owner] of partOf) if (owner === 'drawing' || owner === 'partshared') for (const dep of DEPS.get(mod) || []) if (partOf.get(dep) === undefined && !codecPaths.has(dep)) canvasKeep.add(dep);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const path of [...canvasKeep]) {
+        for (const dep of DEPS.get(path) || []) if (partOf.get(dep) === undefined && !codecPaths.has(dep) && !canvasKeep.has(dep)) { canvasKeep.add(dep); grew = true; }
+        const modText = MODULES.get(path) || '';
+        for (const [name, gpath] of canvasCoreGlobals) if (!canvasKeep.has(gpath) && modText.includes(name)) { canvasKeep.add(gpath); grew = true; }
+      }
+    }
+    canvasSharedRaw = '(() => {\nconst reg = globalThis.RapierModuleRegistry, modules = reg ? reg.modules : {...globalThis.RapierCodecs.modules}, artifactFactories = {}' +
+      (workerPaths.size ? ', workerFactories = reg ? reg.workerFactories : {...globalThis.RapierCodecs.factories}' : '') + ';\n' +
+      [...MODULES].filter(([path]) => !codecPaths.has(path) && canvasKeep.has(path)).map(([path, text]) => 'if (!modules[' + JSON.stringify(path) + ']) ' + text).join('\n') +
+      workerEntries.filter(([entry]) => canvasKeep.has(entry)).map(([entry]) => 'if (!Object.hasOwn(modules[' + JSON.stringify(entry) + '], "workerSource")) {' + workerSourceOf.get(entry) + '}').join('') + '\n' +
+      canvasCoreGlobals.filter(([, path]) => canvasKeep.has(path)).map(([name, path]) => 'if (!globalThis.' + name + ') globalThis.' + name + ' = Object.freeze(modules[' + JSON.stringify(path) + ']);').join('\n') +
+      '\nif (!reg) globalThis.RapierModuleRegistry = Object.freeze({modules, workerFactories});\n})();';
+  }
+  partShared.set('canvas', await lean(canvasSharedRaw, 'rapier-part-canvas-shared.js'));
+}
+ const splitIds = PROFILE === 'full' && !IOS_RAPIER ?/* RAPIER_IOS_END */ [...(canvasCoreMark ? ['canvasrest'] : []), ...PART_IDS, 'benchmark'] : PART_IDS;
 const compiledEditor = await lean("'use strict';\ndocument.currentScript._rapierMountInterface();\n" + source +
   PARTS.filter((_, index) => partExtensions[index] !== undefined).map((part, index) => partMark(part.id) + partExtensions[index]).join('') +
    (PROFILE === 'full' && !IOS_RAPIER ? partMark('benchmark') + benchExtensions : ''),
   'rapier-editor.js', {toplevel: true, reserved: [...realm.read, ...realm.declared, ...PAGE_GLOBALS_OF_OTHERS]});
-const editorSlices = splitProgram(compiledEditor, PROFILE === 'full' && !IOS_RAPIER ? [...PART_IDS, 'benchmark'] : PART_IDS);/* RAPIER_IOS_END */
-const cutParts = new Map(editorSlices.parts);
+const editorSlices = splitProgram(compiledEditor, splitIds);/* RAPIER_IOS_END */
 source = editorSlices.core;
 {
   const strict = '"use strict";', whole = lean.symbols['rapier-editor.js'];
@@ -1094,8 +1198,19 @@ source = editorSlices.core;
     const body = text.slice(strict.length), at = compiledEditor.indexOf(body);
     lean.symbols['rapier-part-' + id + '.js'] = compiledEditor.startsWith(strict, at - strict.length) ? sliceSymbols(compiledEditor, whole, at - strict.length, text, 0) : sliceSymbols(compiledEditor, whole, at, text, strict.length);
   }
+  const core = source === compiledEditor ? whole : prefixSymbols(compiledEditor, whole, source);
+  if (canvasCoreMark) {
+    const slice = text => { const body = text.replace(/^"use strict";/, ''), at = compiledEditor.indexOf(body); if (at < 0) throw new Error('Editor canvas slices do not align with the editor'); return [body, sliceSymbols(compiledEditor, whole, at, body, 0)]; };
+    const [rest, restMap] = slice(editorSlices.parts.get('canvasrest')), [port, portMap] = slice(editorSlices.parts.get('canvas'));
+    const canvasOnly = source.replace('document.currentScript._rapierMountInterface()', '0'), mark = '\n/* RAPIER_CANVAS_CORE_END */\n';
+    editorSlices.parts.delete('canvasrest'); delete lean.symbols['rapier-part-canvasrest.js'];
+    editorSlices.parts.set('canvas', canvasOnly + ';' + port);
+    lean.symbols['rapier-part-canvas.js'] = joinSymbols([[canvasOnly, filledSymbols(core, source, canvasOnly)], [';'], [port, portMap]]);
+    lean.symbols['rapier-editor.js'] = joinSymbols([[source, core], [mark], [rest, restMap]]);
+    source += mark + rest;
+  } else lean.symbols['rapier-editor.js'] = core;
 }
-if (source !== compiledEditor) lean.symbols['rapier-editor.js'] = prefixSymbols(compiledEditor, lean.symbols['rapier-editor.js'], source);
+const cutParts = new Map(editorSlices.parts);
 prepack('rapier-editor-runtime', 'application/rapier-runtime', [{name: 'rapier-ui.html', source: ui}, {name: 'rapier-shared.js', source: bundleText}, {name: 'rapier-editor.js', source}]);
 {
   const taken = topLevelNames([source, ...editorSlices.parts.values()]).filter(name => realm.declared.has(name));
@@ -1439,12 +1554,21 @@ if (IOS_RAPIER) {
 if (PROFILE === 'full') {
   const doorFiles = await writeDoorAssets(root, Buffer.from(siteHtml), await readGuides(resolve(root, '../docs')), firstScreenRecord);
   if (doorFiles.length !== Object.keys(PAGES).length) throw new Error('The site page did not produce a dedicated file for every door and document');
+  const canvasPreloadIds = new Set(['door-draw.html', 'door-paint.html', 'door-watercolor.html']);
+  const partPinTag = id => {
+    const pf = partFiles.find(p => p.id === id);
+    return pf ? '<link rel="preload" href="parts/' + pf.file + '" as="fetch" crossorigin integrity="sha384-' + pf.sri + '" data-rapier-runtime-preload>\n' : '';
+  };
   for (const rel of ['index.html', ...Object.keys(PAGES).map(p => doorAssetPath(p).slice(1))]) {
     const filePath = resolve(root, rel);
     const pageText = await readFile(filePath, 'utf8');
     const m = /<meta name="rapier-runtime-file" content="([^" ]+) (sha384-[^" ]+) /.exec(pageText);
     if (m && !pageText.includes('data-rapier-runtime-preload')) {
-      const preloadTag = '<link rel="preload" href="' + m[1] + '" as="fetch" crossorigin integrity="' + m[2] + '" data-rapier-runtime-preload>\n';
+      const preloadTag = rel === 'door-watercolor.html'
+        ? partPinTag('canvas') + partPinTag('watercolorpage')
+        : canvasPreloadIds.has(rel)
+        ? partPinTag('canvas') + partPinTag('drawing') + partPinTag('partshared')
+        : '<link rel="preload" href="' + m[1] + '" as="fetch" crossorigin integrity="' + m[2] + '" data-rapier-runtime-preload>\n';
       await writeFile(filePath, pageText.replace(m[0], () => preloadTag + m[0]));
     }
   }
@@ -1537,6 +1661,12 @@ if (PROFILE === 'full') {
     appAssets.push({id: asset.id, path: 'editor-assets/' + asset.file, bytes: Buffer.byteLength(asset.body), sha256: checksum(asset.body), sri: asset.sri});
   }
   await writeFile(resolve(destination, '_headers'), '/editor-assets/*\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n  Cross-Origin-Resource-Policy: cross-origin\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=31536000, immutable\n' + PAIRED_SHELL_HEADERS + DOOR_DISCOVERY_HEADERS);
+  const viewWords = wordFiles(appHtml, [], lean.symbols, null, {more: true}).map(file => ({...file, name: 'rapier-words-' + file.name.slice(6).replace('.json', '.txt')}));
+  for (const file of viewWords) {
+    await writeFile(resolve(assetDirectory, file.name), file.bytes);
+    appAssets.push({id: 'words-' + file.language, path: 'editor-assets/' + file.name, bytes: file.bytes.length, sha256: checksum(file.bytes), sri: file.integrity});
+  }
+  appHtml = appHtml.replace(/<meta name="rapier-words" content="[^"]*">\n/, () => wordsMeta(viewWords));
   await writeFile(resolve(destination, 'rapier-app.html'), appHtml);
   await writeFile(resolve(destination, PAIRED_SHELL_FILE), pairedShell(appHtml));
   await writeFile(resolve(destination, '_redirects'), PAIRED_SHELL_REDIRECTS + DOOR_DISCOVERY_REDIRECTS);

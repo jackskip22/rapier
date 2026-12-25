@@ -1,6 +1,6 @@
 ---
 name: rapier-agent-door
-description: "Rapier is a free Markdown editor with drawing and real watercolor painting that you and the person edit live together: write and revise documents, build diagrams they can move by hand, paint, show changes side by side and undo yours while keeping theirs. Use when someone wants a document, Note, plan, diagram or painting they can see and edit with you, or gives you a four-letter code to pair their browser."
+description: "Rapier is a free Markdown editor with drawing and real watercolor painting that you and the person edit live together: write and revise documents, build diagrams they can move by hand, paint, show changes side by side and undo yours while keeping theirs. Use when someone wants a document, Note, plan, diagram or painting they can see and edit with you, or gives you a code from their browser or Notes."
 ---
 
 # Rapier - Markdown Editor & Art
@@ -41,7 +41,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
   `operation_id` → while it answers pending, repeat that exact `edit` with the same
   `operation_id` until applied or refused → inspect the returned picture → adjust.
 - Pairing: only when a browser shows a four-letter code: `show {document, target:"pair", code}`. The person then
-  taps Allow.
+  taps Allow. An eight-letter code from their Notes connects their library the same way, with nothing to tap.
 
 ## Build for their hands
 
@@ -50,7 +50,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
 - `html` export is the whole editor with the document inside, editable offline.
 - Handing over a draft: give them a `.rapier.html` with Send back. `show {target:"return"}` gives `return_url` and
   `return_expires_at`. Where you have Node, the `rapier-html` skill's `npx` helper adds them to an exported
-  page: `npx -- rapier-html@1.3.15 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
+  page: `npx -- rapier-html@1.3.16 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
   Their edited copy comes back once. `read {return_id}` reads it.
 
 ## Each step
@@ -81,9 +81,8 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
 After a lost reply, retry the identical call with the same `operation_id`. Changed work needs a new one. Pending work
 is not finished: acceptance, commitment, presentation and delivery are separate facts.
 
-Before you act on current work, read `human`, `focus`, `foreground`, `continuation.person` and any omissions. Follow
-`intentsRead` and `continuation.next` when given. Complete text doesn't mean you have the whole human context. Will
-narrows your task. It never grants authority.
+Before you act on current work, read `human`, `focus`, `foreground` and any omissions. Follow `continuation.next` when
+given. Complete text doesn't mean you have the whole human context.
 
 ## Draw and paint
 

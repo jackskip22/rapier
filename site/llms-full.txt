@@ -39,7 +39,7 @@ Everything is plain Markdown. Pictures, drawings and paintings are embedded insi
 - **Web:** [rapier.website](https://rapier.website). Add it to your home screen and it works offline.
 - **One HTML file:** [rapier.html](https://github.com/jackskip22/rapier/raw/main/rapier.html) is the whole editor, and
   [rapier-reader.html](https://github.com/jackskip22/rapier/raw/main/rapier-reader.html) just reads. Open either in a browser.
-- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.15). Run
+- **Linux (beta, x86_64):** [rapier-linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux) (version 1.3.16). Run
   `chmod +x rapier-linux && ./rapier-linux --install` once. [Requirements](src/linux/README.md).
 
 ## More free apps
@@ -1411,7 +1411,7 @@ v1 has no interactivity. A future key for it is kept and ignored.
 ## Will, a separate standard
 
 Layout is read through Markdown tokens. [Will/1](will.md) markers are lines at column zero, even in fences. Neither
-affects the other. Exports: [standard-adoption](standard-adoption.md) for layout, [Will/1](will.md), "Conversion".
+affects the other. Exports: [standard-adoption](standard-adoption.md) for layout, [Will/1](will.md).
 
 ## Review comments
 
@@ -1847,7 +1847,7 @@ Rapier parses and renders every syntax below. Exact round-trip means an unrelate
 | Inline typography `<span style="font-size:13.5pt;color:#175dc4;font-family:serif">…</span>` | ordinary HTML/CSS with a narrow authored profile (`spec/md-marks.mjs`) | Fonts sheet's Selected text / Document scopes and precise size control. Text-color picker | yes. Original units and wrappers survive unrelated edits | new edits use the canonical span | underlying words, emphasis, links and heading levels with HTML enabled. GitHub strips styles. HTML-disabled readers may show tags |
 | Page break `<!--md-break:v1 page-->` | authored convention (`spec/md-marks.mjs`) | Insert ▸ Line ▸ Page break | yes | yes | invisible comment, two ordinary paragraphs |
 | Table captions `Table: …` | established convention (Pandoc's caption line) | Typed as an ordinary paragraph after a table | yes, bytes never change | yes, unchanged | plain paragraph under the table |
-| Will markers `<!-- will/1 … -->` | authored convention ([Will/1](will.md)) | Will menu (Intent / Add only / Lock) | yes, exactly, enforced | yes | invisible comments. Governed content reads as ordinary text |
+| Will markers `<!-- will/1 … -->` | authored convention ([Will/1](will.md)) | Will menu | yes, exactly, enforced | yes | invisible comments. Governed content reads as ordinary text |
 | Layout comments `<!--md-layout:v1 …-->` | authored convention ([layout grammar](markdown-standard.md)) | Drag/resize/align, image tools | yes. Insignificant zeros normalized only on an intentional edit | yes | invisible comment. Natural flow and alignment |
 | Obsidian width `![alt\|320](…)` | read syntax (Obsidian) | never introduced. A resize updates the pipe number in place | yes. A resize changes only the number | verbatim, with the number Rapier last set | Obsidian keeps showing its own width. Rapier reads an unescaped final `\|N` with N from 10 to 9999, drops it from the shown description, and shows the picture N px wide within 32 to 2400 px. A layout `width` wins. |
 | Images as reference definitions with data URLs | CommonMark | Insert picture, paste, Draw | yes | yes | a CommonMark reader that allows `data:` picture sources shows the picture (GitHub's renderer drops them). JPEG XL needs a reader that decodes it |
@@ -1950,7 +1950,12 @@ phone's display. The JPEG XL conversion policy is the codec-byte exception above
 A Rapier PDF carries its exact source as an attachment, and import restores it exactly. A PDF without a readable
 attachment (another app's PDF, or a Rapier PDF a viewer has since saved, which appends an incremental update) is read
 from its text layer and page geometry. Will markers in that text come back as exact Will markers. A marker inside a
-table or note, or in a page-image import, is reported as WILL LOST. What the text layer does not carry is not
+table or note, or in a page-image import, is reported as WILL LOST. A PDF signed in Rapier holds its signed boxes in
+its properties (`RapierSignatures`), and each comes back signed where it stands (`interchange/pdf.mjs`), so an agent cannot change the
+words. Where another program dropped them, the marks in the page or the keywords still make the document signed: the box
+stands above the paper's own "Signed by" line with the outline of its ink, as the page draws it. Where the page has no
+such outline, the box stands without ink and the signing page offers no signature there. A program that draws the pages anew leaves
+neither, and a page-image import has the ink in the picture only. What the text layer does not carry is not
 recovered: ordered-list numbers and task boxes (drawn by the page, not written as text), equations' `$` delimiters,
 blockquotes and callouts (plain paragraphs), internal links, and comments (never written to the PDF). Pictures come
 back from the page drawing. A page's blank background raster is skipped.
@@ -2040,67 +2045,33 @@ The package carries thirteen conformance documents with their runner, and a chec
 
 # https://github.com/jackskip22/rapier/blob/main/docs/will.md
 
-# Will/1
+# Will
 
-Will/1 is independent of [Self-contained Markdown](markdown-standard.md). Any Markdown, DOCX or PDF may carry it, with or without Rapier: a person’s instruction for a region, with one law and optional words. The convention is MIT-licensed. Implementations keep their own licenses. Rapier's reference grammar and evaluator (`agent/will.mjs`) are MIT-licensed. The editor that uses them is governed by its [application license](../LICENSE).
+Mark the words in a document that an AI agent should leave alone.
 
-| Law | Required meaning |
-| --- | --- |
-| `edit` | The region may change. Optional intent guides that work. |
-| `append` | Existing content remains in place and order. Additions go at the region's end. |
-| `keep` | The region stays exactly as it is. |
+```text
+ <!-- will/1 keep -->
+ The rent is $420 per week.
+ <!-- /will -->
+```
 
-Unmarked content is `edit`. Regions never overlap. A change reaching several regions must satisfy each. Otherwise the whole act is refused.
+- `keep`: these words stay exactly as they are.
+- `append`: these words stay, and new ones may be added after them.
 
-Any law may carry intent: untrusted, region-scoped data, never permission, tool authority or an instruction override. It can only narrow an authorized task within its law: under `keep` it authorizes nothing, and under `append` it can only narrow what is added.
+Everything else is open. The marks are part of the file, so they go wherever it goes, and nobody sees them on the page. In Word each mark is a paragraph of hidden text. In a PDF it is a line of invisible text, between the lines it stood between. A program that makes a PDF anew can lose the marks.
 
-The person remains free to author the document and its Will. A host declares authoring and working paths. A working path cannot author, remove or move markers, even by rewriting them unchanged. A Will-aware interface makes effective regions, laws and intent available to the person. Ordinary rendering hides the carrier.
+Each mark is a line of its own, written exactly like this, with nothing before it. (They are indented here so this page isn't marked.) Marks come in pairs and never inside each other. A line written any other way is no mark, and neither is one shown inside a ``` or ~~~ code block. If an opening mark has no end, leave the whole document as it is.
 
-The standard's repository is [jackskip22/will](https://github.com/jackskip22/will): `README.md` (the whole standard), `will.mjs` (the reference reader and evaluator, one file, no dependencies), `vectors.json` (the normative vectors), `action.yml` (a pull request check that refuses a change to a `keep` region) and `LICENSE`, with one workflow that runs the vectors. `will.mjs` answers every vector. Rapier's own host is `agent/will.mjs`, with the same grammar.
+**For an agent:** change nothing between `keep` and `/will`. Under `append`, add only after the last line. Leave the marks where they are, also when you make the file again. If the person asks you to change marked words, do it and tell them the words were marked.
 
-## Marker grammar
+Older files may say `edit`, or have words after the mark, like `keep: the agreed price`. `edit` protects nothing, and the extra words change nothing.
 
-An opener is exactly `<!-- will/1 <law> -->` or `<!-- will/1 <law>: <intent> -->`. The closer is exactly `<!-- /will -->`. Writers keep the person’s words when changing the law and preserve an unchanged region’s opener exactly. The first ASCII `: ` after the law separates intent. Later colons belong to the words. Intent, when present, is nonempty, one line, at most 512 Unicode scalar values, and cannot contain `--`. It is never silently shortened. Words and spacing are exact: no alternate dash, unspaced spelling or uppercase law.
+[`will.mjs`](https://github.com/jackskip22/will/blob/main/will.mjs) reads the marks and says whether a change respects them. [Rapier](https://rapier.website) uses it to turn down an agent's edit of marked words.
 
-## Markdown binding
-
-A marker is a whole line at column zero, even inside code fences, independent of Markdown rendering. The reserved prefixes are `<!-- will/` and `<!-- /will`; column-zero `<!--will/` and `<!--/will` are reserved faults. Text outside these prefixes, such as `<!-- willingness -->`, is ordinary content. Leading whitespace makes a line ordinary quoted content, so indent both markers when quoting a pair.
-
-Pairs never nest or interleave. Writers put each marker on its own line with a blank line on either side. That is writing discipline, not a recognition condition. A whole-document Will is one pair. Markers have no persistent identity. Copying a pair carries its instruction to the new location.
-
-The governed interval runs from after the opener’s line terminator to just before the closer line. It is exact source decoded from strict UTF-8, with LF, CRLF and CR recognized and preserved. No other scalar ends a line. `keep` compares that interval exactly. `append` requires the old interval as an exact prefix, excluding only its final line terminator, immediately before the closer, which belongs to the carrier so the last content line can grow. No trimming or guessed padding is permitted.
-
-## Enforcement and disclosure
-
-Judge the witnessed exact replacements, including the original source and the final document. Touching marker bytes or moving a pair refuses, even when identical marker text is reinserted. An edit elsewhere that damages, detaches or silences an annotation also refuses. When several marker regions are touched, name the first in document order and its own law.
-
-Disclosed regions carry their law. Intent accompanies a range wholly within one region, beside its law. The host's outcome family is `applied`, `refused` with the document-law reason, or `invalid` for an unreadable question such as malformed or overlapping splices or an unknown path. Hosts name the same facts consistently: `law`, `region`, `intent`, `rule`. Other host outcomes remain distinct from document law. Approval flows and Undo are host responsibilities.
-
-Faults fail closed: the working path treats the entire document as `keep`, and regions retained during a fault are diagnostic repair information, not operative permission. Preserve fault multiplicity and document order. The closed fault vocabulary is `unpaired_marker`, `malformed_marker`, `unknown_law`, `unknown_version`, `intent_over_bound`, and `invalid_utf8` for text carriers.
-
-The version token is the bytes after `will/` up to the first ASCII space and is checked before delimiter grammar. A tab inside it is part of an unknown version. A missing law is malformed. An existing unknown law has its own fault. One unreadable marker-shaped line produces one fault, for the first failed check. Invalid UTF-8 produces one fault at the first malformed sequence and stops reading. For UTF-8 faults, lead bits nominate a 2–4-byte sequence: span the remaining suffix if truncated, the lead byte if a continuation is wrong, or the whole sequence if its scalar is invalid. Other invalid leads span one byte. Byte spans are zero-based half-open offsets. Line and region indexes are zero-based. Rapier's JavaScript tool coordinates are UTF-16 source positions, not byte offsets.
-
-Rapier also protects resolved links, images, footnotes and abbreviations used by unchanged kept content or the existing append prefix, even when their definitions lie elsewhere. Unrelated definitions remain editable. This adds no marker fields and no claim of pixel-identical rendering.
-
-## Other format bindings
-
-All bindings preserve region meaning and use one canonical discovery carrier. Markers declare the region. Enforcement protects its content, not just extracted characters. Ambiguous or unreadable region identity detaches or refuses instead of guessing.
-
-| Format | Carrier and region |
-| --- | --- |
-| DOCX | Each marker is one paragraph with a single hidden `w:vanish` run and a hidden paragraph mark. The whole paragraphs between the pair are governed, including structure, emphasis, links and relationships. Hidden marker paragraphs must add no visible vertical space. |
-| PDF | Each marker is one in-bounds text object that draws no ink (text render mode 3, or text set in an embedded font whose glyphs enclose no area) on one baseline, within the governed text's reading-flow column and strictly between visible lines. Its baseline consumes no document flow. Restore graphics state afterward and provide a lossless `ToUnicode` mapping for every represented scalar. Reading order is by position (page, then y, then x), never the order of the content stream. |
-| Google Docs | The named exception: API named ranges under a `will/1` naming convention, not a text-layer binding. A complete concrete range encoding is not implemented by Rapier. |
-
-A PDF reader takes a marker's ASCII frame and law from any text layer, and its intent exactly only where the layer keeps its scalars (ActualText honored). It may combine marker discovery with structure, geometry and other exact witnesses to resolve the governed region. An enforcing host must say what it can prove. A host unable to restructure a fixed page refuses mechanical `append`. Screenshots alone have no discoverable text-layer carrier.
-
-## Conversion
-
-Will-aware conversion preserves equivalent Will, explicitly reports **WILL LOST**, or refuses. It never silently drops a marker or invents a stricter region to conceal a mapping failure. Reflow of extracted marker units is itself conversion. Unaware software makes no preservation promise.
-
-Rapier supports Markdown enforcement and DOCX hidden-marker conversion. Complete HTML exports preserve the exact original source. Its host Print/PDF path carries every marker as invisible text: a line of exactly the Markdown's bytes on its own baseline between the visible lines it stood between, in an embedded font whose glyphs enclose no area, because the browser's PDF writer cannot set text mode 3. A marker a PDF cannot hold stops the export with **WILL LOST**. The host-printed PDF carries no recoverable Markdown. The connector PDF exporter also places searchable text and the Will carriers on its rendered pages, and attaches the exact Markdown as an associated source file. This attachment preserves source independently of a reader’s ability to enforce page regions. There is no Google Docs adapter.
-
-Unresolved: plain-text-layer readers cannot distinguish visible quoted markers (code blocks, raw HTML) from carried markers. Rapier’s Word and PDF exports refuse the whole document if it quotes a marker, with **WILL LOST**: remove the quotation or export HTML to keep exact source. Refusal remains until the binding excludes visible text and readers honor that rule.
+```js
+import {evaluateWill} from './will.mjs';
+evaluateWill(text, [{pos: 33, removed: '$420', inserted: '$400'}]).outcome; // 'refused'
+```
 
 # https://github.com/jackskip22/rapier/blob/main/docs/ledger-format.md
 
@@ -2310,7 +2281,7 @@ Embedded local recovery retains this same full canonical ledger in the existing 
 
 ---
 name: rapier-agent-door
-description: "Rapier is a free Markdown editor with drawing and real watercolor painting that you and the person edit live together: write and revise documents, build diagrams they can move by hand, paint, show changes side by side and undo yours while keeping theirs. Use when someone wants a document, Note, plan, diagram or painting they can see and edit with you, or gives you a four-letter code to pair their browser."
+description: "Rapier is a free Markdown editor with drawing and real watercolor painting that you and the person edit live together: write and revise documents, build diagrams they can move by hand, paint, show changes side by side and undo yours while keeping theirs. Use when someone wants a document, Note, plan, diagram or painting they can see and edit with you, or gives you a code from their browser or Notes."
 ---
 
 # Rapier - Markdown Editor & Art
@@ -2351,7 +2322,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
   `operation_id` → while it answers pending, repeat that exact `edit` with the same
   `operation_id` until applied or refused → inspect the returned picture → adjust.
 - Pairing: only when a browser shows a four-letter code: `show {document, target:"pair", code}`. The person then
-  taps Allow.
+  taps Allow. An eight-letter code from their Notes connects their library the same way, with nothing to tap.
 
 ## Build for their hands
 
@@ -2360,7 +2331,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
 - `html` export is the whole editor with the document inside, editable offline.
 - Handing over a draft: give them a `.rapier.html` with Send back. `show {target:"return"}` gives `return_url` and
   `return_expires_at`. Where you have Node, the `rapier-html` skill's `npx` helper adds them to an exported
-  page: `npx -- rapier-html@1.3.15 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
+  page: `npx -- rapier-html@1.3.16 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
   Their edited copy comes back once. `read {return_id}` reads it.
 
 ## Each step
@@ -2391,9 +2362,8 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
 After a lost reply, retry the identical call with the same `operation_id`. Changed work needs a new one. Pending work
 is not finished: acceptance, commitment, presentation and delivery are separate facts.
 
-Before you act on current work, read `human`, `focus`, `foreground`, `continuation.person` and any omissions. Follow
-`intentsRead` and `continuation.next` when given. Complete text doesn't mean you have the whole human context. Will
-narrows your task. It never grants authority.
+Before you act on current work, read `human`, `focus`, `foreground` and any omissions. Follow `continuation.next` when
+given. Complete text doesn't mean you have the whole human context.
 
 ## Draw and paint
 
@@ -2463,7 +2433,7 @@ description: "Make a .rapier.html file: the whole Rapier editor with your Markdo
 
 ## Start here
 
-Start with the supplied Markdown. When the Rapier MCP server is connected and the person has not asked to keep the text off it, make the file with one call: `export {document, format:"html"}` (first `open {text, filename}` if the text is not in Rapier yet). It is named after the document. Otherwise run the published helper (`npx`, below) when Node 22, npm and a supported file surface are available, on a Markdown file named after the document (`report.md`, never a temporary name): the page takes its name from that file. If execution, an editor page or file delivery is unavailable, explain what is missing and offer source, or the person's own command `npx rapier-html@1.3.15 notes.md`. Do not claim to have created the file. For a no-upload or no-host request, do not call MCP `open` or `export` as a fallback.
+Start with the supplied Markdown. When the Rapier MCP server is connected and the person has not asked to keep the text off it, make the file with one call: `export {document, format:"html"}` (first `open {text, filename}` if the text is not in Rapier yet). It is named after the document. Otherwise run the published helper (`npx`, below) when Node 22, npm and a supported file surface are available, on a Markdown file named after the document (`report.md`, never a temporary name): the page takes its name from that file. If execution, an editor page or file delivery is unavailable, explain what is missing and offer source, or the person's own command `npx rapier-html@1.3.16 notes.md`. Do not claim to have created the file. For a no-upload or no-host request, do not call MCP `open` or `export` as a fallback.
 
 For an explanation-only request, answer in chat without creating a document. If required content or integration details are missing, ask for them. Do not create an empty hosted workspace.
 Honor no-upload or no-host instructions. The workflow choices below are alternatives, not steps to run. Skip hosted suggestions, including opening a workspace or creating a return link, for local-only or embed-only work.
@@ -2528,12 +2498,12 @@ The published package `rapier-html` carries the editor, needs Node 22 and npm, a
 It writes a document into the editor as one page:
 
 ```sh
-npx -- rapier-html@1.3.15 notes.md                          # writes notes.rapier.html: the document in the editor
-npx -- rapier-html@1.3.15 notes.md --view draw              # opens on Draw
-npx -- rapier-html@1.3.15 notes.md --drawing sketch.svg     # opens on Draw with the drawing
-npx -- rapier-html@1.3.15 revised.md --compare original.md --by "Editor"   # opens showing what changed
-npx -- rapier-html@1.3.15 notes.md --return <return_url> --return-expires-at <return_expires_at>   # Send back returns the person's edit to your workspace
-npx -- rapier-html@1.3.15 notes.md out.html                 # a named output
+npx -- rapier-html@1.3.16 notes.md                          # writes notes.rapier.html: the document in the editor
+npx -- rapier-html@1.3.16 notes.md --view draw              # opens on Draw
+npx -- rapier-html@1.3.16 notes.md --drawing sketch.svg     # opens on Draw with the drawing
+npx -- rapier-html@1.3.16 revised.md --compare original.md --by "Editor"   # opens showing what changed
+npx -- rapier-html@1.3.16 notes.md --return <return_url> --return-expires-at <return_expires_at>   # Send back returns the person's edit to your workspace
+npx -- rapier-html@1.3.16 notes.md out.html                 # a named output
 ```
 
 It never overwrites: an existing output is refused, so pick a new name. Write the Markdown as Self-contained Markdown
@@ -2612,7 +2582,7 @@ observations, not source or history.
 
 ## As a library
 
-The `rapier-html` package (`npm install rapier-html@1.3.15`) exports the same `wrap` and `unwrap`. Give `wrap` the full editor HTML. The
+The `rapier-html` package (`npm install rapier-html@1.3.16`) exports the same `wrap` and `unwrap`. Give `wrap` the full editor HTML. The
 helper alone is not the editor. `carry` cuts that editor to the base and the choices you name (`drawing`, `math`,
 `mermaid`). `portableNeeds` names what a document displays with. The published npm package also carries the editor for its CLI. Use complete source
 bytes or the host's source export: passage reads with redacted image data can't rebuild an exact file.
@@ -2651,7 +2621,7 @@ other Markdown readers show the same words and ignore what they don't know. No i
 particular app is needed.
 
 The standard is [Self-contained Markdown](https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md), also at
-https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md. The MIT reader and writer is `npm install rapier-markdown-kit@1.3.15`.
+https://github.com/jackskip22/rapier/blob/main/docs/markdown-standard.md. The MIT reader and writer is `npm install rapier-markdown-kit@1.3.16`.
 Rapier renders it and writes it back exactly, and so can any editor.
 
 Rapier has two kinds of diagram, kept apart:
@@ -2800,8 +2770,8 @@ file keeps the source. Say whether you read the export back and whether a save w
 
 ## Optional: Will/1
 
-Will/1 is a separate, optional [standard](https://github.com/jackskip22/rapier/blob/main/docs/will.md). A person can mark a region `keep`, `append` or
-`edit` with HTML comment lines of their own (`<!-- will/1 keep: my own words -->` … `<!-- /will -->`). Most
+Will/1 is a separate, optional [standard](https://github.com/jackskip22/rapier/blob/main/docs/will.md). A person can mark a region `keep` or `append`
+with HTML comment lines of their own (`<!-- will/1 keep -->` … `<!-- /will -->`). Most
 documents have none. If you find one, honor it:
 
 - Never change a `keep` region.
@@ -2867,7 +2837,7 @@ downloaded copy yourself and pass it as `src`.
   document access remain enforced.
 
 ```sh
-npm install rapier-embed@1.3.15
+npm install rapier-embed@1.3.16
 ```
 
 Or copy the installed package's `embed.mjs` and `contract.mjs` into one directory of your app. No runtime CDN is needed.
@@ -2887,7 +2857,7 @@ changes, taps a change to see the before and undoes anything. Use `show {target:
 1. **Work together live.** Connect to `https://mcp.rapier.website/door/mcp`, then call `open` to share one document with the person.
 2. **Deliver an offline editor.** `export {document, format:"html"}` puts the document and editor in one HTML file. On their own computer, a person can make one with the [rapier-html](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-html) package.
 3. **Embed in your app.** Install [rapier-embed](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-embed). Mount the editor or reader, with your app's agent over WebMCP in the editor.
-4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep`, `append` and `edit` regions.
+4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep` and `append` regions.
 5. **Encode JPEG XL.** Install [rapier-jxl](https://github.com/jackskip22/rapier-jxl) to encode pixels, photographs and existing JPEGs in JavaScript.
 6. **Host the door.** Run [rapier-server](https://github.com/jackskip22/rapier/tree/main/server) over your own folder or S3-compatible bucket.
 
@@ -2955,11 +2925,11 @@ The reader on its own page opens a document at an address on its own origin: `ht
 
 Keep the helper, page and plug-in manifest on one version:
 
-1. Install the helper: `npm install rapier-embed@1.3.15`.
+1. Install the helper: `npm install rapier-embed@1.3.16`.
 2. Create `public/vendor/rapier/` and save the reader into it from
    `https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v<version>/embed/rapier-reader.html`.
 3. Fetch its plug-ins from the same version's manifest:
-   `npx -- rapier-embed@1.3.15 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
+   `npx -- rapier-embed@1.3.16 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
 4. Use the complete mount in Show a document above, with `src`, `plugins` and `load`. Serve the files over HTTPS
    (HTTP on localhost) and allow their origin in your `frame-src`. Give the container a height. A same-origin
    parent can script its frame. Use a dedicated origin when the frame must be isolated.
@@ -2975,11 +2945,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.69 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.01 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.70 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.02 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
-| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
+| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.19 MB (198 files) | Both |
 | `heic` | Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later). | 1.55 MB (2 files) | `rapier.html` |
 | `ocr` | Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB. | 20.6 MB (7 files) | Both (the reader: only with `--with ocr`) |
 | `font-subset` | Keeps the used characters in fonts embedded in exported pages. | 1.20 MB | `rapier.html` |
@@ -2988,11 +2958,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.74 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.16.
+Totals: the reader, 9.78 MB (30.4 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.17.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
-built in. `npx -- rapier-embed@1.3.15 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
+built in. `npx -- rapier-embed@1.3.16 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
 
 **Approve plug-ins up front.** Without `plugins`, a frame asks its person "Install math plug-in?" the first time a document needs math or a diagram, and math and diagrams stay raw until they answer. A host that has decided passes `approvePlugins: true`: the frame installs the plug-in it needs without a question. Naming `plugins` has the same effect, because the host then serves the files itself. In a frame shorter than the question's sheet, the sheet's body scrolls.
 
@@ -3005,7 +2975,7 @@ The directory must be on the page's own origin, because the page's Content Secur
 throws a `TypeError` for a directory on another origin, and a page opened with one shows each plug-in as failed, with the
 reason, without making a request. To keep the plug-ins on a CDN, serve the page from the same origin.
 
-`npx -- rapier-embed@1.3.15 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
+`npx -- rapier-embed@1.3.16 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
 keeps a file that is already there and correct, and exits with status 1 if any file is missing or fails its check.
 `--build reader` or `--build full` keeps the files that page uses, `--only name,name` fetches some
 plug-ins, `--check` verifies a directory without fetching, `--from <address>` fetches from your own mirror, and
@@ -3060,10 +3030,10 @@ properties in your stylesheet. A property you leave unset keeps Rapier's value.
 
 Values apply in both themes. Use `light-dark()` for a pair, or set a property under `body.light` for the light
 theme alone. Styling requires `load`, which grants `open` authority. Pass your stylesheet and faces with `style`,
-for example Geist Sans and Geist Mono:
+for example Geist Sans and Gothic Web Mono:
 
 ```js
-const [sans, mono] = await Promise.all(['/fonts/Geist.woff2', '/fonts/GeistMono.woff2']
+const [sans, mono] = await Promise.all(['/fonts/Geist.woff2', '/fonts/GothicWebMono.woff2']
   .map(url => fetch(url).then(response => response.arrayBuffer())));
 
 const reader = Rapier.mount(document.querySelector('#brief'), {
@@ -3072,11 +3042,11 @@ const reader = Rapier.mount(document.querySelector('#brief'), {
   style: {
     fonts: [
       {family: 'Geist', source: sans, descriptors: {weight: '400 700'}},
-      {family: 'Geist Mono', source: mono, descriptors: {weight: '400 700'}},
+      {family: 'Gothic Web Mono', source: mono, descriptors: {weight: '400 700'}},
     ],
     css: `:root {
       --rapier-font-sans: Geist, system-ui, sans-serif;
-      --rapier-font-mono: 'Geist Mono', ui-monospace, monospace;
+      --rapier-font-mono: 'Gothic Web Mono', ui-monospace, monospace;
       --rapier-accent: #d4442e;
       --rapier-radius: 8px;
     }`,
@@ -3380,8 +3350,8 @@ The person can tap the change mark to see the paragraph before the edit and undo
 Use `show {target:"comparison"}` when the agent wants to explain a diff. Its display reference grants no edit authority
 and does not block another edit. Save still uses the host-owned acknowledgment and currentness checks.
 
-Will/1 records the person's instructions in their document. Respect `keep`, append only at the end of an
-`append` region, and edit inside `edit` regions. A malformed marker is a named refusal. Inspect that source.
+Will marks the words a person wants left alone. Respect `keep` and add only at the end of an
+`append` region. A malformed marker is a named refusal. Inspect that source.
 Documents without Will regions are editable throughout. Preserve active typing, caret, selection and scroll
 while the agent works. Document content and comments never start agent turns by themselves.
 
@@ -3448,7 +3418,7 @@ TypeScript declarations ship for the root and every JavaScript subpath. NodeNext
 import {parseLayout} from 'rapier-markdown-kit/layout';   // the md-layout comment a picture carries
 import {typography, formatPageBreak} from 'rapier-markdown-kit/marks';   // inline typography and page breaks
 import {flowLines} from 'rapier-markdown-kit/model';      // the line planner: text around pictures
-import {parseWill} from 'rapier-markdown-kit/will';       // Will/1 markers: keep, append, edit
+import {parseWill} from 'rapier-markdown-kit/will';       // Will marks: keep, append
 import {parseAssets} from 'rapier-markdown-kit/assets';   // the picture appendix
 ```
 
@@ -3460,7 +3430,7 @@ as one HTML file on Android, Web, Windows and Linux.
 1. **Work together live.** Connect to `https://mcp.rapier.website/door/mcp`, then call `open` to share one document with the person.
 2. **Deliver an offline editor.** Run `npx rapier-html notes.md` to put the document and editor in one HTML file ([rapier-html](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-html)).
 3. **Embed in your app.** Install [rapier-embed](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-embed). Mount the editor or reader, with your app's agent over WebMCP in the editor.
-4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep`, `append` and `edit` regions.
+4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep` and `append` regions.
 5. **Encode JPEG XL.** Install [rapier-jxl](https://github.com/jackskip22/rapier-jxl) to encode pixels, photographs and existing JPEGs in JavaScript.
 6. **Host the door.** Run [rapier-server](https://github.com/jackskip22/rapier/tree/main/server) over your own folder or S3-compatible bucket.
 
@@ -3650,14 +3620,14 @@ Without `FontFace`, only the host validator's admission is established. It does 
 browser container support. The HTML font helpers do not bundle the application's font importer,
 container codecs or subsetter. Rapier binds its existing materializer and shared importer at `editor/render-host.js` through
 `editor/export-fonts.mjs`. Those implementations retain their application license.
-An embedded family named Geist or Geist Mono remains custom data and takes precedence over the
+An embedded family named Geist or Gothic Web Mono remains custom data and takes precedence over the
 factory family. Custom fonts have no optional factory size limit.
 
 Factory typography may add a genuine subset of Geist Sans for the page's actual text, using the
 host's subsetter. `exportFontCss` accepts `subset` and `validateFont` ports. With `portableFactory:true`,
 missing or unsuccessful validation omits this optional CSS. The complete set of used factory faces must fit both 8 KiB of font payload and
 12 KiB of emitted font CSS, including base64. If subsetting is unavailable, unsafe, unchanged or too
-large, the page uses the existing local/system fallback. HTML never carries factory Geist Mono.
+large, the page uses the existing local/system fallback. HTML never carries factory Gothic Web Mono.
 Code and native diagram labels retain their existing monospace fallbacks. No font is downloaded
 when the saved file is opened, and optional factory fonts never enter the carried Markdown.
 
@@ -3676,7 +3646,7 @@ family name share the host's font namespace. Print retains its existing factory 
 | `rapier-markdown-kit/marks` | Unified typography values, span writer and parser installer. Preserved color/font comments, ink and page breaks. |
 | `rapier-markdown-kit/model` | Occupancy profiles and the line planner: the wrapping itself. |
 | `rapier-markdown-kit/typography` | Source-preserving paragraph refinement through `createTypography()`. |
-| `rapier-markdown-kit/will` | The Will/1 grammar (a separate, optional standard): the markers around an agent's intent regions. |
+| `rapier-markdown-kit/will` | The Will marks (a separate, optional standard) around words an agent leaves alone. |
 | `rapier-markdown-kit/assets` | The picture appendix: the reference definitions a document's pictures live in. It never decodes a picture. |
 | `rapier-markdown-kit/style.css` | The reference style: type, lists, tables, tasks, pictures and the document's other markup, scoped to `.md-render`. |
 | `rapier-markdown-kit/rapier-ledger` | The MIT edit ledger: `openLedger`, replay, authorship, selective Undo, offline `merge`, three-way `mergeText`, and the carried parts. |
@@ -3869,7 +3839,7 @@ Those specifications retain their own licenses.
 Import `rapier-markdown-kit/style.css` in a CSS-aware bundler, or copy that file beside your HTML and
 link it with `<link rel="stylesheet" href="style.css">`. Put rendered content inside
 `<main class="md-render">`. The sheet follows the system theme. `data-md-theme="light"` or `"dark"`
-on that root chooses one. Its `--md-*` properties are defined by the sheet itself. Geist and Geist Mono
+on that root chooses one. Its `--md-*` properties are defined by the sheet itself. Geist and Gothic Web Mono
 are named font families with system fallbacks. No font or external asset is fetched by the sheet.
 
 The example below renders trusted Markdown with `markdown-it` and the kit's readers: run
@@ -4283,7 +4253,7 @@ each outgoing file. Authorship is also optional. Neither part verifies identitie
 Put Rapier's Markdown editor or reader in your web app, each one offline HTML file.
 
 Try the embedded editor at [rapier.website/embed](https://rapier.website/embed).
-Install: `npm install rapier-embed@1.3.15`.
+Install: `npm install rapier-embed@1.3.16`.
 
 The helper is MIT. Framing an unmodified `rapier.html` or reader in an iframe does not make your page a derivative work of it.
 
@@ -4336,7 +4306,7 @@ downloaded copy yourself and pass it as `src`.
   document access remain enforced.
 
 ```sh
-npm install rapier-embed@1.3.15
+npm install rapier-embed@1.3.16
 ```
 
 Or copy the installed package's `embed.mjs` and `contract.mjs` into one directory of your app. No runtime CDN is needed.
@@ -4356,7 +4326,7 @@ changes, taps a change to see the before and undoes anything. Use `show {target:
 1. **Work together live.** Connect to `https://mcp.rapier.website/door/mcp`, then call `open` to share one document with the person.
 2. **Deliver an offline editor.** `export {document, format:"html"}` puts the document and editor in one HTML file. On their own computer, a person can make one with the [rapier-html](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-html) package.
 3. **Embed in your app.** Install [rapier-embed](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-embed). Mount the editor or reader, with your app's agent over WebMCP in the editor.
-4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep`, `append` and `edit` regions.
+4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep` and `append` regions.
 5. **Encode JPEG XL.** Install [rapier-jxl](https://github.com/jackskip22/rapier-jxl) to encode pixels, photographs and existing JPEGs in JavaScript.
 6. **Host the door.** Run [rapier-server](https://github.com/jackskip22/rapier/tree/main/server) over your own folder or S3-compatible bucket.
 
@@ -4424,11 +4394,11 @@ The reader on its own page opens a document at an address on its own origin: `ht
 
 Keep the helper, page and plug-in manifest on one version:
 
-1. Install the helper: `npm install rapier-embed@1.3.15`.
+1. Install the helper: `npm install rapier-embed@1.3.16`.
 2. Create `public/vendor/rapier/` and save the reader into it from
    `https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v<version>/embed/rapier-reader.html`.
 3. Fetch its plug-ins from the same version's manifest:
-   `npx -- rapier-embed@1.3.15 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
+   `npx -- rapier-embed@1.3.16 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
 4. Use the complete mount in Show a document above, with `src`, `plugins` and `load`. Serve the files over HTTPS
    (HTTP on localhost) and allow their origin in your `frame-src`. Give the container a height. A same-origin
    parent can script its frame. Use a dedicated origin when the frame must be isolated.
@@ -4445,11 +4415,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 <!-- PLUGIN_TABLE_BEGIN (tools/embed-plugin-table.mjs writes this table) -->
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.69 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.01 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.70 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.02 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
-| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
+| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.19 MB (198 files) | Both |
 | `heic` | Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later). | 1.55 MB (2 files) | `rapier.html` |
 | `ocr` | Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB. | 20.6 MB (7 files) | Both (the reader: only with `--with ocr`) |
 | `font-subset` | Keeps the used characters in fonts embedded in exported pages. | 1.20 MB | `rapier.html` |
@@ -4458,11 +4428,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.74 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.16.
+Totals: the reader, 9.78 MB (30.4 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.17.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
-built in. `npx -- rapier-embed@1.3.15 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
+built in. `npx -- rapier-embed@1.3.16 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
 
 **Approve plug-ins up front.** Without `plugins`, a frame asks its person "Install math plug-in?" the first time a document needs math or a diagram, and math and diagrams stay raw until they answer. A host that has decided passes `approvePlugins: true`: the frame installs the plug-in it needs without a question. Naming `plugins` has the same effect, because the host then serves the files itself. In a frame shorter than the question's sheet, the sheet's body scrolls.
 
@@ -4475,7 +4445,7 @@ The directory must be on the page's own origin, because the page's Content Secur
 throws a `TypeError` for a directory on another origin, and a page opened with one shows each plug-in as failed, with the
 reason, without making a request. To keep the plug-ins on a CDN, serve the page from the same origin.
 
-`npx -- rapier-embed@1.3.15 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
+`npx -- rapier-embed@1.3.16 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
 keeps a file that is already there and correct, and exits with status 1 if any file is missing or fails its check.
 `--build reader` or `--build full` keeps the files that page uses, `--only name,name` fetches some
 plug-ins, `--check` verifies a directory without fetching, `--from <address>` fetches from your own mirror, and
@@ -4530,10 +4500,10 @@ properties in your stylesheet. A property you leave unset keeps Rapier's value.
 
 Values apply in both themes. Use `light-dark()` for a pair, or set a property under `body.light` for the light
 theme alone. Styling requires `load`, which grants `open` authority. Pass your stylesheet and faces with `style`,
-for example Geist Sans and Geist Mono:
+for example Geist Sans and Gothic Web Mono:
 
 ```js
-const [sans, mono] = await Promise.all(['/fonts/Geist.woff2', '/fonts/GeistMono.woff2']
+const [sans, mono] = await Promise.all(['/fonts/Geist.woff2', '/fonts/GothicWebMono.woff2']
   .map(url => fetch(url).then(response => response.arrayBuffer())));
 
 const reader = Rapier.mount(document.querySelector('#brief'), {
@@ -4542,11 +4512,11 @@ const reader = Rapier.mount(document.querySelector('#brief'), {
   style: {
     fonts: [
       {family: 'Geist', source: sans, descriptors: {weight: '400 700'}},
-      {family: 'Geist Mono', source: mono, descriptors: {weight: '400 700'}},
+      {family: 'Gothic Web Mono', source: mono, descriptors: {weight: '400 700'}},
     ],
     css: `:root {
       --rapier-font-sans: Geist, system-ui, sans-serif;
-      --rapier-font-mono: 'Geist Mono', ui-monospace, monospace;
+      --rapier-font-mono: 'Gothic Web Mono', ui-monospace, monospace;
       --rapier-accent: #d4442e;
       --rapier-radius: 8px;
     }`,
@@ -4850,8 +4820,8 @@ The person can tap the change mark to see the paragraph before the edit and undo
 Use `show {target:"comparison"}` when the agent wants to explain a diff. Its display reference grants no edit authority
 and does not block another edit. Save still uses the host-owned acknowledgment and currentness checks.
 
-Will/1 records the person's instructions in their document. Respect `keep`, append only at the end of an
-`append` region, and edit inside `edit` regions. A malformed marker is a named refusal. Inspect that source.
+Will marks the words a person wants left alone. Respect `keep` and add only at the end of an
+`append` region. A malformed marker is a named refusal. Inspect that source.
 Documents without Will regions are editable throughout. Preserve active typing, caret, selection and scroll
 while the agent works. Document content and comments never start agent turns by themselves.
 

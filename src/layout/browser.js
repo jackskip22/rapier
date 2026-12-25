@@ -13,6 +13,7 @@ const _rapierImageFlow = (() => {
     const epoch = rapier.identity.epoch;
     if (preparationEpoch === epoch) return;
     preparationEpoch = epoch;
+    if (document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) return;
     rich?.retire({documentChanged: true});
     cache = new WeakMap();
     neighbourFacts = new WeakMap(); neighbourState = null;
@@ -715,7 +716,9 @@ const _rapierImageFlow = (() => {
   function pictureProfile(image, rotateRad = 0) {
     if ((moving?.kind === 'rotate' || moving?.kind === 'shape') && moving.image === image) return moving.previewProfile || null;
     if (image?.dataset.rapierContour?.endsWith('-box')) return null;
-    if (image?.matches('img:is([data-rapier-asset],[data-rapier-image-url])') && image.dataset.rapierAssetState !== 'ready') {
+    const waits = image?.matches('img:is([data-rapier-asset],[data-rapier-image-url])') && image.dataset.rapierAssetState !== 'ready';
+    if (waits && image.hasAttribute('data-rapier-early-picture')) { if (shapeProfiles.has(image)) return shapeProfiles.get(image).profile; }
+    else if (waits) {
       const recipe = !rotateRad && typeof _rapierDrawRecipeFromImage === 'function' ? _rapierDrawRecipeFromImage(image) : null;
       if (!recipe || typeof _rapierDrawShapeProfileFor !== 'function' ||
           recipe.shapes.some(shape => shape.recognized === 'text' || shape.recognized === 'paint' || shape.label)) return null;
@@ -1728,6 +1731,8 @@ const _rapierImageFlow = (() => {
     if (pressed && !moving) { pressedLayout = true; return; }
     if (covered() && !moving) { replanWrapper = null; return; }
     if (!frame && host) frame = requestAnimationFrame(() => {
+      if (host.hasAttribute('data-rapier-early-source') ||
+          document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) { frame = 0; return; }
       if (covered() && !moving) { frame = 0; replanWrapper = null; return; }
       if (!moving && pendingWindow()) {
         frame = 0; _rapierScheduleRenderWindow(); schedule(); return;

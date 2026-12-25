@@ -98,7 +98,10 @@ export function keptColors(picture, shown, quality) {
 	const {width, height, bitDepth = 8, transferFunction = 'srgb'} = picture, samples = width * height * 4;
 	if (transferFunction !== 'srgb' || /linear/.test(picture.colorSpace) || picture.data.length !== samples || shown.data.length !== shown.width * shown.height * 4) return null;
 	let data = picture.data;
-	if (data instanceof Uint16Array && bitDepth === 16) data = Uint8Array.from(data, v => (v * 255 + 32767) / 65535);
+	if (data instanceof Uint16Array && bitDepth === 16) {
+		const wide = data; data = new Uint8Array(samples);
+		for (let i = 0; i < samples; i++) data[i] = (wide[i] * 255 + 32767) / 65535;
+	}
 	else if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) return null;
 	if (shown.width !== width || shown.height !== height) data = shrunk({data, width, height}, shown.width, shown.height);
 	const {field, loss} = colorsMoved(data, shown.data, shown.width, shown.height), most = limits(quality);

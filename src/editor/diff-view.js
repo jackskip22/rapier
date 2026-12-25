@@ -111,9 +111,9 @@
 	}
 	function aside(on) {
 		const self = view;
-		self.root.hidden = on;
+		self.root.hidden = on || self.aside === true;
 		document.documentElement.classList.toggle('rapier-diff-compare', on);
-		for (const node of self.inert) node.inert = !on;
+		_rapierHoldBehind(self.inert, !self.root.hidden);
 		if (on) {
 			self.watch = new MutationObserver(() => { if (!document.documentElement.dataset.compare && view === self && self.comparing) back(); });
 			self.watch.observe(document.documentElement, {attributes: true, attributeFilter: ['data-compare']});
@@ -134,11 +134,11 @@
 	}
 
 	function open() {
-		if (view) return;
+		if (view) { if (view.aside) _rapierViewAside(view, 'diff', false); return; }
 		view = build();
 		const {root} = view;
 		view.wasFocus = document.activeElement;
-		for (const node of document.body.children) if (!node.inert && node.id !== 'toast-root' && node.id !== 'sr-live') { node.inert = true; view.inert.push(node); }
+		view.inert = _rapierPageBehind();
 		document.body.append(root);
 		const notices = document.getElementById('toast-root');
 		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
@@ -185,13 +185,13 @@
 		if (done.comparing) rapierCompareClose({skipRestore: true});
 		if (done.notices?.root.parentElement === done.root) done.notices.home.append(done.notices.root);
 		done.root.remove();
-		for (const node of done.inert) node.inert = false;
+		_rapierHoldBehind(done.inert, false);
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('diff', false);
 		if (typeof _rapierBackHold === 'function') _rapierBackHold();
 		if (typeof renderRestore === 'function') renderRestore();
 		if (done.wasFocus?.isConnected && !done.wasFocus.closest?.('[inert]')) try { done.wasFocus.focus({preventScroll: true}); } catch (_) {}
 	}
-	const face = Object.freeze({open, close, get state() { return Object.freeze({open: !!view}); }});
+	const face = Object.freeze({open, close, aside: on => { if (view) _rapierViewAside(view, 'diff', on); }, get state() { return Object.freeze({open: !!view && !view.aside}); }});
 	_rapierDiffPart = face;
 	if (_rapierDiffDoor?.born) _rapierBootFactsPublished.then(open, open);
 })();

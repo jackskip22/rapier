@@ -229,7 +229,7 @@ async function deletion(request) {
     if (request.identity !== null) throw new TypeError('This notes store has no native file identity.');
     if (await deletionRead(directory, request.held) !== null) throw fail('collision', 'The held deletion body already exists.');
     let handle;
-    try { handle = await directory.getFileHandle(name); } catch (error) { if (missing(error)) return 'missing'; throw error; }
+    try { const at = await locate(directory, name); handle = await at.dir.getFileHandle(at.name); } catch (error) { if (missing(error)) return 'missing'; throw error; }
     if (await deletionHash(await handle.getFile()) !== request.digest) return 'changed';
     if (typeof handle.move !== 'function') throw atomic();
     if (await deletionRead(directory, request.held) !== null) throw fail('collision', 'The held deletion body already exists.');

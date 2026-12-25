@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {sha256, exactBytes} from './integrity.mjs';
-import {inspectTextConflicts, resolveTextConflict, canonicalJSON} from './merge.mjs';
+import {inspectTextConflicts, resolveTextConflict, writtenTextConflicts, canonicalJSON} from './merge.mjs';
 import {manifestName, parseCanonical} from './history.mjs';
 import {_rapierHistoryEffects} from '../kit/ledger/journal-records.mjs';
 const td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -22,13 +22,20 @@ async function choiceReceipts(folder, entry, text, rows) {
 	return {active: effects.active, choices: new Set(proof.ledger.records.filter(row => row.transaction.operation === 'notes.sync.resolve').map(row => row.transaction.id))};
 }
 async function proved(text, id, rows, nested = false, receipts = null) {
-	const found = [];
-	for (const conflict of inspectTextConflicts(text, {nested})) {
+	const found = [], exact = inspectTextConflicts(text, {nested}), open = row => belongs(row, id) &&
+		(!row.resolvedBy || receipts?.choices.has(row.resolvedBy) && !receipts.active.has(row.resolvedBy));
+	for (const conflict of exact) {
 		if (text.indexOf(conflict.block) !== text.lastIndexOf(conflict.block)) continue;
 		const compact = await descriptor(conflict, id);
-		const kept = rows.find(row => belongs(row, id) && row.blockHash === compact.blockHash && same(row.variants, compact.variants) &&
-			(!row.resolvedBy || receipts?.choices.has(row.resolvedBy) && !receipts.active.has(row.resolvedBy)));
+		const kept = rows.find(row => open(row) && row.blockHash === compact.blockHash && same(row.variants, compact.variants));
 		if (kept) found.push({conflict, kept});
+	}
+	for (const conflict of writtenTextConflicts(text)) {
+		if (exact.some(row => row.start === conflict.start && row.block === conflict.block)) continue;
+		const now = (await descriptor(conflict, id)).variants, asked = rows.filter(row => open(row) && !found.some(other => other.kept === row) &&
+			same(row.variants.map(v => v.device), now.map(v => v.device))), whole = asked.filter(row => row.variants.some((v, i) => v.content === now[i].content));
+		const [kept, another] = whole.length ? whole : asked;
+		if (kept && !another) found.push({conflict, kept});
 	}
 	return found;
 }

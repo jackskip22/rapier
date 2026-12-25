@@ -38,16 +38,17 @@ export function createMediabunnyReader(M) {
 				const first = info.origin + from, last = first + plan.seconds, step = 1 / plan.fps;
 				const sink = new M.CanvasSink(track, {width: plan.width, height: plan.height, fit: 'fill', poolSize: 1});
 				const frames = [];
-				let previous = first, cut = plan.cut;
+				let previous = first, next = first + step, cut = plan.cut;
 				for await (const {canvas, timestamp} of sink.canvases(first, last)) {
 					signal?.throwIfAborted();
 					const time = Math.max(first, timestamp);
-					if (time >= last || (frames.length && time < previous + step - 0.000001)) continue;
+					if (time >= last || (frames.length && (time <= previous || time < next - step / 4))) continue;
 					if (frames.length >= maxFrames) { cut = true; break; }
 					if (frames.length) frames.at(-1).duration = Math.max(1, (time - previous) * 1000);
 					const image = canvas.getContext('2d').getImageData(0, 0, plan.width, plan.height);
 					frames.push({data: new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength), duration: Math.max(1, step * 1000)});
-					previous = frames.length === 1 ? first : time;
+					if (frames.length === 1) { previous = first; next = first + step; }
+					else { previous = time; next = time >= next + step / 4 ? time + step : next + step; }
 					say('Frame ' + frames.length);
 					progress(Math.min(1, (time - first) / plan.seconds));
 				}

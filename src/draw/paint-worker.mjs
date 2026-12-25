@@ -2,7 +2,7 @@
 import {PaintSurface, PaintBrush, paintStroke, paintStrokeGpu} from './paint.mjs';
 import {oilTimedArgs} from './oil-material.mjs';
 import {PaintStrokeHistory, copyPaintState, snapshotPaintState} from './paint-checkpoint.mjs';
-import {AgentPaintRun, admitAgentStrokes, prepareAgentPainting, prepareAgentLayerPainting, encodeAgentPainting, agentPaintReplayRun, replayAgentPainting, setPaintReplayGpu, agentStrokesUseOil, paintReplayUsesOil, requireOilGpu, agentStrokesUseFlat, paintReplayUsesFlat, requireFlatGpu} from './agent-paint.mjs';
+import {AgentPaintRun, admitAgentStrokes, prepareAgentPainting, prepareAgentLayerPainting, encodeAgentPainting, agentPaintReplayRun, paintReplayHolds, replayAgentPainting, setPaintReplayGpu, agentStrokesUseOil, paintReplayUsesOil, requireOilGpu, agentStrokesUseFlat, paintReplayUsesFlat, requireFlatGpu} from './agent-paint.mjs';
 import {sha256Yielding} from '../notes/integrity.mjs';
 import {createPaintRowPool, PAINT_SPLIT_PIXELS} from './paint-parallel.mjs';
 import {createWorkerClient} from './worker-client.mjs';
@@ -387,9 +387,15 @@ export function createPaintWorker({postMessage, spawnRows, isolated = false} = {
    if(!strokes||!frame||!Number.isSafeInteger(frame.w)||!Number.isSafeInteger(frame.h)||frame.w<1||frame.h<1||frame.w*frame.h>12000000||!Number.isFinite(frame.x)||!Number.isFinite(frame.y)||surfaces.has(id)) throw new Error('Invalid paint replay');
    if(paintReplayUsesFlat(request.replay)||!request.replay&&agentStrokesUseFlat(strokes))await flatReady(frame.w,frame.h);
    if(agentStrokesUseOil(strokes)||paintReplayUsesOil(request.replay))await oilReady(frame.w,frame.h);
+   if(request.replay&&typeof request.raster==='string'&&!await paintReplayHolds({raster:request.raster,paint:{replay:request.replay}}))return {unmatched:true};
    const run=request.replay ? await agentPaintReplayRun({strokes,px:[frame.w,frame.h],seed:request.seed,scale:request.scale,replay:request.replay}) : new AgentPaintRun(strokes,frame,request.seed);
    if(!run)throw new Error('Invalid paint replay material');
    surfaces.set(id,run.surface); pool?.attach(run.surface); runs.set(id,run); return state(id);
+  }
+  if(operation==='replayHolds') {
+   if(paintReplayUsesFlat(request.shape?.paint?.replay))await flatReady();
+   if(paintReplayUsesOil(request.shape?.paint?.replay))await oilReady();
+   return paintReplayHolds(request.shape);
   }
   if(operation==='replay') { const run=need(runs,request.surfaceId);let count=0;for(;;){count+=run.run((s,p)=>s>request.stroke||s===request.stroke&&p>=request.point);const boundary=run.needsGpuSettle;await run.settleGpu();if(!boundary)break;}return {count,done:run.done,surface:await state(request.surfaceId)}; }
   if(operation==='replayAgent') {

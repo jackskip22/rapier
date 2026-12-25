@@ -83,11 +83,14 @@ export function admitPaintReplay(raw, validRaster = value => typeof value === 's
         ...(entry.removed == null ? {} : {removed:entry.removed})}); continue;
     }
     if (entry.mode != null || entry.resume != null || waterSeen) return null;
+    const from = entry.standsOn;
+    if (from != null && (!object(from) || !validRaster(from.raster) || !dimensions(from.px) || !scale(from.scale))) return null;
+    const standsOn = from ? {standsOn: {raster: from.raster, px: from.px.slice(), scale: from.scale}} : {};
     if (entry.actor === 'agent') {
       const strokes = admitPaintStrokeRecords(entry.strokes);
       if (!strokes || !integer(entry.seed) || entry.seed > 0x7fffffff || !dimensions(entry.px) || !scale(entry.scale) ||
           !Array.isArray(entry.grow) || entry.grow.length !== 4 || !entry.grow.every(n => integer(n) && n <= PICTURE_EDGE)) return null;
-      const kept = {id: entry.id, actor: 'agent', strokes, seed: entry.seed, px: entry.px.slice(), scale: entry.scale, grow: entry.grow.slice()};
+      const kept = {id: entry.id, actor: 'agent', strokes, seed: entry.seed, px: entry.px.slice(), scale: entry.scale, grow: entry.grow.slice(), ...standsOn};
       if (entry.gpu !== undefined) {if (typeof entry.gpu !== 'boolean') return null; kept.gpu = entry.gpu;}
       if (entry.removed != null) {if (typeof entry.removed !== 'boolean') return null; kept.removed = entry.removed;}
       entries.push(kept);
@@ -119,7 +122,7 @@ export function admitPaintReplay(raw, validRaster = value => typeof value === 's
       } else return null;
     }
     if (!Array.isArray(entry.crop) || entry.crop.length !== 4 || !entry.crop.every(integer) || entry.crop[2] < entry.crop[0] || entry.crop[3] < entry.crop[1] || !dimensions([entry.crop[2] - entry.crop[0] + 1, entry.crop[3] - entry.crop[1] + 1])) return null;
-    entries.push(copy(entry));
+    entries.push({...copy(entry), ...standsOn});
   }
   return {baseRaster: raw.baseRaster, px: raw.px.slice(), scale: raw.scale, entries, ...(raw.mode === 'water' ? {mode: 'water', paper: raw.paper, session: raw.session} : {}), ...(views.length ? {views} : {})};
 }

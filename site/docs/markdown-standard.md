@@ -327,7 +327,7 @@ v1 has no interactivity. A future key for it is kept and ignored.
 ## Will, a separate standard
 
 Layout is read through Markdown tokens. [Will/1](will.md) markers are lines at column zero, even in fences. Neither
-affects the other. Exports: [standard-adoption](standard-adoption.md) for layout, [Will/1](will.md), "Conversion".
+affects the other. Exports: [standard-adoption](standard-adoption.md) for layout, [Will/1](will.md).
 
 ## Review comments
 

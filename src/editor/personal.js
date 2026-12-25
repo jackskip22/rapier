@@ -87,6 +87,13 @@ const _rapierPersonal = globalThis.__rapierServerRenderHost === true ? null : ((
 		ready.then(async () => { const profile = await owner.snapshot(); await apply(profile); await recordDrawing(profile.records); }).catch(report);
 	});
 	ready.catch(report);
+	if (!transient) Promise.all([ready, _rapierBootFactsPublished]).then(() => (globalThis.requestIdleCallback || setTimeout)(async () => {
+		const host = globalThis.RapierPlatform?.environment;
+		try {
+			await owner.firstDay(new Date().toISOString().slice(0, 10));
+			if (host?.native) { await host.ready(); if (host.firstDay) await owner.firstDay(host.firstDay); }
+		} catch (_) {}
+	}), () => {});
 	return Object.freeze({...owner, ready,
 		declinePlugin: plugins.decline,
 		pluginWished: plugins.activeWish,

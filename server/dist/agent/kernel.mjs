@@ -10,7 +10,7 @@ import {agentActorId} from '../kit/ledger/format.mjs';
 import {transportInterval, transportTouchedInterval} from '../kit/ledger/merge.mjs';
 import {transposeRecord} from '../kit/ledger/transport-core.mjs';
 import {authoredSourceReader} from '../kit/ledger/transport.mjs';
-import {parseWill, willOffsetBefore as markerOffsetBefore, willMarkerOf, willGovern, willIntentOf} from './will.mjs';
+import {parseWill, willOffsetBefore as markerOffsetBefore, willMarkerOf, willGovern} from './will.mjs';
 import { diff } from '../packages/rapier-diff/index.mjs';
 import { summary as summarize } from '../packages/rapier-diff/summary.mjs';
 import { outlineMarkdown, structureMarkdown } from './markdown.mjs';
@@ -20,7 +20,7 @@ import { applyOperations } from '../draw/edit.mjs';
 import {hasRefraction} from '../draw/refraction-rendition.mjs';
 import {requiredRefractionScopes} from '../draw/core.mjs';
 import { parseLayout } from '../layout/markdown.mjs';
-import { buildSignatureSVG, readSignatureSVG, normalizeSignatureFence, markdownHasEmptySignatureBox, carriesSignature} from '../signature/box.mjs';
+import { buildSignatureSVG, readSignatureSVG, normalizeSignatureFence, claimsSignature, markdownHasEmptySignatureBox, carriesSignature} from '../signature/box.mjs';
 import { getTool as getSurfaceTool, getOwnedOperation as getOperation, PAGE_TOOLS, validateInput, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, CONVERT_BYTES, CONVERT_DEFAULT_QUALITY, CONVERT_DEFAULT_EFFORT } from './catalog.mjs';
 import {guideResult} from './guide.mjs';
 import {textHead, textBytes, textTargets, textScope, exactMatches, textContext, excerptRow, planTextChanges, looseMatches, dropsMarks, fencedBlocks, blockText, projectSegments, sourcePosition, expandedChanges, keptRangesAfterSplice} from './text-surface.mjs';
@@ -31,6 +31,7 @@ import {parseComments, commentThreads, commentAnchor, commentSourceRange, commen
 import {visualRequest, visualResult} from './visual.mjs';
 import {paintUndoPlan, paintUndoChanges} from './paint-undo.mjs';
 import {readPainting} from './paint-summary.mjs';
+import {layerMap} from '../draw/paint-limits.mjs';
 import {historyProjection, sourceBefore, selectiveUndo} from '../kit/ledger/history.mjs';
 import {EDITOR_TOOL_ACTIONS, editorRequest, editorResult, editorContext as projectEditorContext} from './editor.mjs';
 import {TOOL_RESULT_BYTES, PAGE_RESULT_BYTES, resultBytes, boundedResult, modelReply} from './page-result.mjs';
@@ -40,7 +41,7 @@ import {waterActionsFault, waterPaperById, waterProFeature} from '../draw/water-
 import {journalOperations} from '../kit/ledger/journal-records.mjs';
 import {enforceWill, lawReason} from './signed.mjs';
 import {imageDeletionSplices, minimalSplice, markerDeletionSplices, safeBoundary, safeInt, semanticMarkers, markerTextOffsets} from './kernel-core.mjs';
-export {enforceWill, signedRefusal, signedStands, lawReason} from './signed.mjs';
+export {enforceWill, signedRefusal, signedStands, paperOf, unsign, lawReason} from './signed.mjs';
 export {imageDeletionSplices, inkDeletionSplices, enforceWillReferences, minimalSplice} from './kernel-core.mjs';
 import {clipText as clip, clipCodePoints, graphemeStart, graphemeEnd, wholeGraphemeSpan, findWholeMatches, compareNames} from './kernel-text.mjs';
 export {paintUndoChanges};
@@ -213,7 +214,7 @@ export const HINTS = {
   filename_invalid: 'Use a plain filename without path separators or control characters.',
   filename_extension_change_requires_conversion: 'Rename keeps the current file extension. Export to save in another format.',
   target_over_edit_budget: 'Read the block, then edit it with shapes or operations instead of a whole recipe.',
-  document_law: 'The Will protects the source range named by start and end. Keep it and edit another passage.',
+  document_law: 'The person marked this part to be kept as it is. Change another part, or ask them.',
   document_signed: 'This document is signed. Make a copy to change it, with its signature box empty.',
   signature_person_only: 'Only the person signs. Place an empty box, without signed, date, strokes or paths.',
   signature_copy: 'This file is signed, so the person opens it themselves in Rapier, at rapier.website. For a new document, place an empty signature box.',
@@ -676,9 +677,15 @@ export function measurementsRequired(op, args = {}) {
 }
 const seated = points => Array.isArray(points) && Array.isArray(points[0]) && Array.isArray(points[1]) && points.length > 1 &&
   points[0].length === points[1].length && points[0].every((value, index) => value === points[1][index]);
-function inspectPaintRecord(paint) {
+function inspectPaintRecord(shape) {
+  const {paint} = shape, map = Array.isArray(paint?.strokes) ? layerMap(shape, Infinity) : null;
+  const shown = ([x, y, ...rest]) => [...map.at(x * map.scale, y * map.scale).map(value => Math.round(value * 1000) / 1000), ...rest];
   return paint ? {...paint,
-    ...(Array.isArray(paint.strokes) ? {strokes: paint.strokes.map(stroke => seated(stroke?.points) ? {...stroke, points: stroke.points.slice(1)} : stroke)} : {}),
+    ...(Array.isArray(paint.strokes) ? {strokes: paint.strokes.map(stroke => {
+      if (!Array.isArray(stroke?.points)) return stroke;
+      const points = seated(stroke.points) ? stroke.points.slice(1) : stroke.points;
+      return {...stroke, points: map ? points.map(shown) : points};
+    })} : {}),
     ...(paint.actions ? {actions: {kept: true, count: paint.actions.length}} : {}),
     ...(paint.replay ? {replay: {kept: true, entries: paint.replay.entries.length}} : {})} : paint;
 }
@@ -694,7 +701,7 @@ export function disclosedRecipe(recipe) {
   const {renditions, ...source} = recipe;
   return {...source, shapes: recipe.shapes.map(shape => shape.recognized !== 'paint' ? shape : {...shape,
     raster: { kept: true, bytes: shape.raster.length, type: shape.raster.startsWith('data:image/png;') ? 'png' : 'jxl' },
-    ...(shape.paint ? {paint: inspectPaintRecord(shape.paint)} : {})})};
+    ...(shape.paint ? {paint: inspectPaintRecord(shape)} : {})})};
 }
 const recipeTextDigests = new Map();
 export async function primeRecipeDigest(recipe, digestText) {
@@ -947,14 +954,6 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.reason) row.reason = clip(input.reason, 160);
     publishPresence();
     return stamp({outcome: row.status, status: row.status, pointerId: row.id, expires_at: row.expiresAt});
-  }
-
-  function continuationContext(will) {
-    const intents = will?.faults.length ? [] : (will?.regions || []).filter(row => row.intent);
-    return {person: {source: 'document', authority: false,
-      intents: intents.map(row => ({region: row.index, law: row.law, start: row.start, end: row.end, text: row.intent, source: 'document', authority: false})),
-      intentsComplete: !will?.faults.length, omittedIntents: 0,
-      intentsRead: {tool: 'document.read', arguments: {target: {kind: 'source'}}}}};
   }
 
   function normalizeDrawingReceipts(rows) {
@@ -1635,7 +1634,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (state.docKind !== 'markdown') return {};
     will ||= sourceWill();
     if (!will.present) return {};
-    return { law: willGovern(will, start, end), ...(willIntentOf(will, start, end) ? { intent: willIntentOf(will, start, end) } : {}) };
+    return { law: willGovern(will, start, end) };
   }
 
   function reference(start, end, who, info = {}) {
@@ -2045,8 +2044,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       query = held.query;
     }
     cancelled(context);
-    const rows = await host.notesFind({query, ...who, signal: context.signal });
+    const found = await host.notesFind({query, ...(held?.from ? {from: held.from} : {}), ...who, signal: context.signal});
     cancelled(context);
+    const part = !Array.isArray(found) && Array.isArray(found?.rows) ? found : null, rows = part ? part.rows : found;
     if (rows === undefined) return noNotes();
     const unavailable = unavailableNotes(rows);
     if (unavailable) return Array.isArray(rows?.notes) ? {...unavailable, notes: [], complete: true, remaining: 0, next_cursor: null} : unavailable;
@@ -2067,7 +2067,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const version = digest(JSON.stringify(sorted));
     let offset = 0;
     if (held) {
-      if (held.version !== version) return failure('notes_changed', 'conflict');
+      if (held.version !== null && held.version !== version) return failure('notes_changed', 'conflict');
       offset = held.offset || 0;
     }
     const limit = bounded(input.limit, 32, 1, 64);
@@ -2080,10 +2080,12 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (page.length >= limit) break;
     }
     const end = offset + page.length;
-    const next = end < sorted.length ? mint('cursors', 'notes_list_', { kind: 'notes-list', offset: end, version, query }, who) : null;
+    const next = end < sorted.length ? mint('cursors', 'notes_list_', {kind: 'notes-list', offset: end, version, query, from: held?.from}, who)
+      : part?.next ? mint('cursors', 'notes_list_', {kind: 'notes-list', offset: 0, version: null, query, from: part.next}, who) : null;
     if (input.cursor) delete state.cursors[input.cursor];
-    return accepted({ availability: 'available', notes: page, ...(typeof host.notesForeground === 'function' ? {foreground: host.notesForeground()} : {}), complete: end >= sorted.length, remaining: Math.max(0, sorted.length - end), next_cursor: next?.id || null,
-      ...(!sorted.length ? {message: 'Notes has nothing yet.'} : {}) });
+    return accepted({ availability: 'available', notes: page, ...(typeof host.notesForeground === 'function' ? {foreground: host.notesForeground()} : {}), complete: !next, remaining: Math.max(0, sorted.length - end), next_cursor: next?.id || null,
+      ...(part ? {searched: part.searched, total: part.total, ...(next ? {message: 'Searched ' + part.searched + ' of ' + part.total + ' notes. Go on with next_cursor.'} : {})}
+        : !sorted.length ? {message: 'Notes has nothing yet.'} : {}) });
   }
 
   const noteReads = host.notesReadReceipts instanceof Map ? host.notesReadReceipts : new Map();
@@ -2414,7 +2416,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         for (;;) {
           const start = text.lastIndexOf('\n', end - 1) + 1;
           const marker = willMarkerOf(text.slice(start, end));
-          if (start <= row.start || !marker || marker.kind === 'near') break;
+          if (start <= row.start || !marker) break;
           end = start;
           while (end > row.start && /\s/.test(text[end - 1])) end--;
         }
@@ -2763,7 +2765,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         touchesCommentRecord(beforeText, authoredSplices, options.metadata?.docKind || state.docKind)) return failure('comments_record');
     const law = enforceWill(beforeText, text, authoredSplices, { docKind: state.docKind, actor: who.actor,
       restores: options.restores === true ? options.journal : null, referenceCheck: host.referenceCheck, markerSplices: splices });
-    if (law) return failure(lawReason(law), 'refused', law);
+    if (law) return failure(lawReason(law), 'refused', {...law,
+      ...(law.faults ? {hint: 'An opening mark in this document has no end, so all of it is kept as it is. Ask the person to mend the mark.'}
+        : law.law === 'append' && law.rule === 'law_violated' ? {hint: 'The person marked this part to be added to, not changed. Add after it, or ask them.'} : {})});
     const fenced = commitFenceRefusal({...options.fence, splices});
     if (fenced) return fenced;
     if (!law && state.docKind === 'markdown' && who.actor === 'agent' && operation !== 'document.replace' &&
@@ -4067,7 +4071,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
           if (shape?.raster?.kept !== true) { shapes.push(shape); continue; }
           const original = base.shapes.find(original => original.id === shape.id && original.recognized === 'paint');
           if (!original || shape.recognized !== 'paint') return failure('recipe_invalid', 'invalid');
-          if (canonicalJson(shape.paint ?? null) !== canonicalJson(inspectPaintRecord(original.paint) ?? null)) return failure('paint_kept_recipe_changed', 'invalid');
+          if (canonicalJson(shape.paint ?? null) !== canonicalJson(inspectPaintRecord(original) ?? null)) return failure('paint_kept_recipe_changed', 'invalid');
           shapes.push({ ...shape, raster: original.raster, paint: original.paint });
         }
         base = _rapierDrawNormalizeAgentRecipe({ ...input.recipe, shapes });
@@ -4085,7 +4089,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
           if (shape.recognized !== 'paint' || shape.raster?.kept !== true) continue;
           const original = base.shapes.find(original => original.id === shape.id && original.recognized === 'paint');
           if (!original) return failure('recipe_invalid', 'invalid');
-          if (canonicalJson(shape.paint ?? null) !== canonicalJson(inspectPaintRecord(original.paint) ?? null)) return failure('paint_kept_recipe_changed', 'invalid');
+          if (canonicalJson(shape.paint ?? null) !== canonicalJson(inspectPaintRecord(original) ?? null)) return failure('paint_kept_recipe_changed', 'invalid');
           shapes.replace[i] = { ...shape, raster: original.raster, paint: original.paint };
         }
         const patched = _rapierDrawApplyShapesPatch(base, shapes, input.direction);
@@ -4280,7 +4284,6 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       [result, 'returns', () => omitted('returned_pages')],
       [result.editor, 'receipts', () => omitted('editor_receipts')],
       [result.drawing, 'receipts', () => {result.drawing.receiptsComplete = false;}],
-      [result.continuation?.person, 'intents', () => {result.continuation.person.intentsComplete = false; result.continuation.person.omittedIntents++;}],
       [result.sourceChanges, 'changes', row => {
         result.sourceChanges.complete = false; result.sourceChanges.omitted++;
         for (const target of row.targets) if (target.ref) delete state.refs[target.ref];
@@ -4297,8 +4300,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   }
 
   function publicCommentAnchor(anchor, parsed) {
-    const {exact, start, end, ...rest} = anchor;
-    return {...rest, ...(anchor.quote ? {quote: display(anchor.quote, 256)} : {}),
+    const {exact, start, end, reason, ...rest} = anchor;
+    const why = reason?.replace(/(?:^| )near:\S+$/, '');
+    return {...rest, ...(why ? {reason: why} : {}), ...(anchor.quote ? {quote: display(anchor.quote, 256)} : {}),
       ...(anchor.status === 'attached' ? commentSourceRange(anchor, parsed) : {})};
   }
 
@@ -4603,7 +4607,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       ...(will?.present ? {law: {default: will.faults.length ? 'keep' : 'edit', regions: will.regions.length,
         laws: [...new Set(will.regions.map(row => row.law))], ...(will.faults.length ? {faultCount: will.faults.length} : {})}} : {}),
       ...(facets.has('changes') ? {sourceChanges: sourceChanges(who, observed, seenChanges, Math.min(2048, Math.floor(budget / 4)))} : {}),
-      continuation: continuationContext(will),
+      continuation: {},
       ...(facets.has('receipts') ? {editor: {receipts: editor.receipts}, drawingIntent: drawingTurnSummary()} : {}),
       ...(facets.has('capabilities') ? {capabilities: {source: true, nativeDrawing: state.docKind === 'markdown',
         svg: state.docKind === 'markdown', editor: pointing?.active ? 'attached' : 'unavailable',
@@ -4854,6 +4858,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         }
         const sigBox = normalizeSignatureFence(block, prior?.signature);
         if (!sigBox) return failure('signature_invalid', 'invalid', {block: block.id});
+        if (!sigBox.signed && claimsSignature(block)) return failure('signature_person_only', 'refused', {block: block.id});
         const caption = sigBox.label || block.attrs.alt || prior && DRAW_OCCURRENCE.exec(prior.raw)?.[1] || 'Signature';
         if (prior?.signature && canonicalJson(sigBox) === canonicalJson(prior.signature)) {
           const occurrence = DRAW_OCCURRENCE.exec(prior.raw);
@@ -5452,7 +5457,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const rangeText = range => range ? {...located(range), text: clip(disclose(state.text, range.start, range.end).text, 1200)} : null;
     const info = !observed ? {revision: surfaceRevision(projection), filename: state.filename} : (() => {
       const sourceChanges = observed.sourceChanges && {...observed.sourceChanges, changes: observed.sourceChanges.changes.map(row => ({...row, targets: row.targets.map(located)}))};
-      const continuation = {...observed.continuation, person: {...observed.continuation.person, intents: observed.continuation.person.intents.map(located), intentsRead: {tool: 'read', arguments: {}}}};
+      const continuation = {...observed.continuation};
       if (continuation.next) continuation.next = {tool: 'read', arguments: {since: observed.observation_cursor}};
       return {revision: surfaceRevision(projection), filename: state.filename, selection: rangeText(observed.selection),
         human: observed.human?.active === true ? observed.human : {active: false},

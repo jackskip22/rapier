@@ -1,9 +1,11 @@
 [
 	{"path":"shell/fonts/carlito/Regular.woff2","bytes":190148},
 	{"path":"shell/fonts/carlito/Bold.woff2","bytes":197836},
-	{"path":"fonts/house/kimm-light-4ad29686.woff2","bytes":142100},
-	{"path":"fonts/house/kimm-bold-c9ba881d.woff2","bytes":167576},
+	{"path":"fonts/letters/noto-kr-everyday-0-6b11688b.woff2","bytes":52716},
+	{"path":"fonts/letters/noto-kr-everyday-1-2a55d3ed.woff2","bytes":59340},
+	{"path":"fonts/letters/noto-kr-everyday-2-a298e257.woff2","bytes":51772},
 	{"path":"fonts/house/mplus-u-regular-af3f39a1.woff2","bytes":685868},
+	{"path":"fonts/house/mplus-u-bold-eaafff11.woff2","bytes":692336},
 	{"path":"fonts/letters/noto-jp-0-a38bf108.woff2","bytes":72044},
 	{"path":"fonts/letters/noto-jp-1-3d05efe9.woff2","bytes":117188},
 	{"path":"fonts/letters/noto-jp-2-189dd5e1.woff2","bytes":122056},
@@ -20,5 +22,16 @@
 	{"path":"fonts/letters/noto-kr-2-aaa38a4f.woff2","bytes":69956},
 	{"path":"fonts/letters/noto-kr-3-8e77b95c.woff2","bytes":79836},
 	{"path":"fonts/letters/noto-kr-4-fb98f963.woff2","bytes":82992},
-	{"path":"fonts/letters/noto-kr-5-cbce5b23.woff2","bytes":71548}
+	{"path":"fonts/letters/noto-kr-5-cbce5b23.woff2","bytes":71548},
+	{"path":"fonts/letters/noto-sc-0-ab2ae035.woff2","bytes":124452},
+	{"path":"fonts/letters/noto-sc-1-bc9b03c9.woff2","bytes":139020},
+	{"path":"fonts/letters/noto-sc-2-ccaa6f18.woff2","bytes":104620},
+	{"path":"fonts/letters/noto-sc-rare-0-722b883d.woff2","bytes":120572},
+	{"path":"fonts/letters/noto-sc-rare-1-dd5d849e.woff2","bytes":137636},
+	{"path":"fonts/letters/noto-sc-rare-2-5b8effe6.woff2","bytes":139872},
+	{"path":"fonts/letters/noto-sc-rare-3-2d336669.woff2","bytes":139192},
+	{"path":"fonts/letters/noto-sc-rare-4-6a709831.woff2","bytes":149204},
+	{"path":"fonts/letters/noto-sc-rare-5-fc388bc2.woff2","bytes":145776},
+	{"path":"fonts/letters/noto-sc-rare-6-d818f50d.woff2","bytes":144680},
+	{"path":"fonts/letters/noto-sc-rare-7-4f0500b9.woff2","bytes":97552}
 ]

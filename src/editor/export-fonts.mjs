@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests, fontSource} from '../kit/export-fonts.mjs';
 import {documentFontUsage, readFontAssets} from '../spec/document-fonts.mjs';
-import {HOUSE_FONTS} from '../draw/house.mjs';
+import {HOUSE_FONTS, faceHolds} from '../draw/house.mjs';
 import {materializeDocumentFonts, materializeComparisonFonts} from './document-fonts.mjs';
 import {importFonts, printFont, fontSession, fontFaceFamily, fontDataURL} from '../draw/font.mjs';
 import {unpackFonts} from '../draw/font-format.mjs';
-import {fontCids, maskFontGlyphs, subsetSfnt} from '../draw/font-subset.mjs';
+import {fontCids, maskFontGlyphs, subsetSfnt, mergeSfnt} from '../draw/font-subset.mjs';
 import {collectPdfGlyphs} from '../kit/pdf-glyphs.mjs';
 
 export {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests, materializeDocumentFonts, materializeComparisonFonts};
@@ -20,10 +20,11 @@ async function readFontFile(path) {
 
 export async function houseFontCss(source, {parser, subset, read = readFontFile, print = false} = {}) {
   const usage = documentFontUsage(source, parser, undefined, {house: true}), own = carriedFamilies(source, parser), rules = [];
-  for (const font of HOUSE_FONTS) {
+  for (const font of HOUSE_FONTS.filter(font => !font.declared)) {
     const text = [...usage].filter(([family]) => family.toLowerCase() === font.name.toLowerCase()).map(row => row[1]).join('');
     if (!text || own.has(font.name.toLowerCase())) continue;
     for (const face of font.faces) {
+      if (!faceHolds(face, text)) continue;
       let bytes;
       try { bytes = await read(face.path); }
       catch (_) { continue; }
@@ -33,7 +34,7 @@ export async function houseFontCss(source, {parser, subset, read = readFontFile,
       if (!used || used === bytes && !print) continue;
       const data = fontSource(used);
       for (const style of font.slants ? ['normal'] : ['normal', 'italic'])
-        rules.push("@font-face{font-family:'" + font.name + "';font-style:" + style + ';font-weight:' + face.weight + ';src:' + data + '}');
+        rules.push("@font-face{font-family:'" + font.name + "';font-style:" + style + ';font-weight:' + face.weight + ';src:' + data + (face.range ? ';unicode-range:' + face.range : '') + '}');
     }
   }
   return rules.join('');
@@ -42,18 +43,24 @@ export {maskFontGlyphs as maskPdfFont, subsetSfnt, collectPdfGlyphs};
 
 export async function houseWordFonts(source, {parser, subset, read = readFontFile} = {}) {
   const usage = documentFontUsage(source, parser, undefined, {house: true}), own = carriedFamilies(source, parser), faces = [];
-  for (const font of HOUSE_FONTS) {
+  for (const font of HOUSE_FONTS.filter(font => !font.declared)) {
     const text = [...usage].filter(([family]) => family.toLowerCase() === font.name.toLowerCase()).map(row => row[1]).join('');
     if (!font.word || !text || own.has(font.name.toLowerCase())) continue;
+    const words = text + text.toUpperCase(), ranged = !!font.faces[0].range, parts = [];
     for (const [index, face] of font.faces.entries()) {
+      if (!faceHolds(face, words)) continue;
       let bytes;
       try { bytes = await read(face.path); }
       catch (_) { continue; }
       let used = null;
-      try { used = await subset(bytes, text + text.toUpperCase()); }
+      try { used = await subset(bytes, words); }
       catch (_) {}
-      if (used) faces.push({family: font.name, weight: index ? 700 : 400, bytes: (await unpackFonts(used))[0]});
+      if (!used) continue;
+      const sfnt = (await unpackFonts(used))[0];
+      if (ranged) parts.push(sfnt);
+      else faces.push({family: font.name, weight: index ? 700 : 400, bytes: sfnt});
     }
+    if (parts.length) faces.push({family: font.name, weight: 400, bytes: parts.reduce((one, other) => mergeSfnt(one, other, words))});
   }
   return faces;
 }

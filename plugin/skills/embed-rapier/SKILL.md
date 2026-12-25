@@ -54,7 +54,7 @@ downloaded copy yourself and pass it as `src`.
   document access remain enforced.
 
 ```sh
-npm install rapier-embed@1.3.15
+npm install rapier-embed@1.3.16
 ```
 
 Or copy the installed package's `embed.mjs` and `contract.mjs` into one directory of your app. No runtime CDN is needed.
@@ -74,7 +74,7 @@ changes, taps a change to see the before and undoes anything. Use `show {target:
 1. **Work together live.** Connect to `https://mcp.rapier.website/door/mcp`, then call `open` to share one document with the person.
 2. **Deliver an offline editor.** `export {document, format:"html"}` puts the document and editor in one HTML file. On their own computer, a person can make one with the [rapier-html](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-html) package.
 3. **Embed in your app.** Install [rapier-embed](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-embed). Mount the editor or reader, with your app's agent over WebMCP in the editor.
-4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep`, `append` and `edit` regions.
+4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep` and `append` regions.
 5. **Encode JPEG XL.** Install [rapier-jxl](https://github.com/jackskip22/rapier-jxl) to encode pixels, photographs and existing JPEGs in JavaScript.
 6. **Host the door.** Run [rapier-server](https://github.com/jackskip22/rapier/tree/main/server) over your own folder or S3-compatible bucket.
 
@@ -142,11 +142,11 @@ The reader on its own page opens a document at an address on its own origin: `ht
 
 Keep the helper, page and plug-in manifest on one version:
 
-1. Install the helper: `npm install rapier-embed@1.3.15`.
+1. Install the helper: `npm install rapier-embed@1.3.16`.
 2. Create `public/vendor/rapier/` and save the reader into it from
    `https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v<version>/embed/rapier-reader.html`.
 3. Fetch its plug-ins from the same version's manifest:
-   `npx -- rapier-embed@1.3.15 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
+   `npx -- rapier-embed@1.3.16 plugins public/vendor/rapier/plugins --build reader`. It does not fetch the page.
 4. Use the complete mount in Show a document above, with `src`, `plugins` and `load`. Serve the files over HTTPS
    (HTTP on localhost) and allow their origin in your `frame-src`. Give the container a height. A same-origin
    parent can script its frame. Use a dedicated origin when the frame must be isolated.
@@ -162,11 +162,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
-| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.69 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.01 MB | The reader |
+| `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.70 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.02 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
-| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.17 MB (198 files) | Both |
+| `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.19 MB (198 files) | Both |
 | `heic` | Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later). | 1.55 MB (2 files) | `rapier.html` |
 | `ocr` | Reads the words in pictures on the device (PP-OCRv6 tiny on ONNX Runtime Web), so search finds them. About 21 MB. | 20.6 MB (7 files) | Both (the reader: only with `--with ocr`) |
 | `font-subset` | Keeps the used characters in fonts embedded in exported pages. | 1.20 MB | `rapier.html` |
@@ -175,11 +175,11 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.74 MB (30.3 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.16.
+Totals: the reader, 9.78 MB (30.4 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.17.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
-built in. `npx -- rapier-embed@1.3.15 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
+built in. `npx -- rapier-embed@1.3.16 plugins <directory> --build reader` leaves out `ocr` (text in pictures) unless you add `--with ocr`.
 
 **Approve plug-ins up front.** Without `plugins`, a frame asks its person "Install math plug-in?" the first time a document needs math or a diagram, and math and diagrams stay raw until they answer. A host that has decided passes `approvePlugins: true`: the frame installs the plug-in it needs without a question. Naming `plugins` has the same effect, because the host then serves the files itself. In a frame shorter than the question's sheet, the sheet's body scrolls.
 
@@ -192,7 +192,7 @@ The directory must be on the page's own origin, because the page's Content Secur
 throws a `TypeError` for a directory on another origin, and a page opened with one shows each plug-in as failed, with the
 reason, without making a request. To keep the plug-ins on a CDN, serve the page from the same origin.
 
-`npx -- rapier-embed@1.3.15 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
+`npx -- rapier-embed@1.3.16 plugins <directory>` fetches every file the manifest lists, checks it, and writes it. It
 keeps a file that is already there and correct, and exits with status 1 if any file is missing or fails its check.
 `--build reader` or `--build full` keeps the files that page uses, `--only name,name` fetches some
 plug-ins, `--check` verifies a directory without fetching, `--from <address>` fetches from your own mirror, and
@@ -247,10 +247,10 @@ properties in your stylesheet. A property you leave unset keeps Rapier's value.
 
 Values apply in both themes. Use `light-dark()` for a pair, or set a property under `body.light` for the light
 theme alone. Styling requires `load`, which grants `open` authority. Pass your stylesheet and faces with `style`,
-for example Geist Sans and Geist Mono:
+for example Geist Sans and Gothic Web Mono:
 
 ```js
-const [sans, mono] = await Promise.all(['/fonts/Geist.woff2', '/fonts/GeistMono.woff2']
+const [sans, mono] = await Promise.all(['/fonts/Geist.woff2', '/fonts/GothicWebMono.woff2']
   .map(url => fetch(url).then(response => response.arrayBuffer())));
 
 const reader = Rapier.mount(document.querySelector('#brief'), {
@@ -259,11 +259,11 @@ const reader = Rapier.mount(document.querySelector('#brief'), {
   style: {
     fonts: [
       {family: 'Geist', source: sans, descriptors: {weight: '400 700'}},
-      {family: 'Geist Mono', source: mono, descriptors: {weight: '400 700'}},
+      {family: 'Gothic Web Mono', source: mono, descriptors: {weight: '400 700'}},
     ],
     css: `:root {
       --rapier-font-sans: Geist, system-ui, sans-serif;
-      --rapier-font-mono: 'Geist Mono', ui-monospace, monospace;
+      --rapier-font-mono: 'Gothic Web Mono', ui-monospace, monospace;
       --rapier-accent: #d4442e;
       --rapier-radius: 8px;
     }`,
@@ -567,8 +567,8 @@ The person can tap the change mark to see the paragraph before the edit and undo
 Use `show {target:"comparison"}` when the agent wants to explain a diff. Its display reference grants no edit authority
 and does not block another edit. Save still uses the host-owned acknowledgment and currentness checks.
 
-Will/1 records the person's instructions in their document. Respect `keep`, append only at the end of an
-`append` region, and edit inside `edit` regions. A malformed marker is a named refusal. Inspect that source.
+Will marks the words a person wants left alone. Respect `keep` and add only at the end of an
+`append` region. A malformed marker is a named refusal. Inspect that source.
 Documents without Will regions are editable throughout. Preserve active typing, caret, selection and scroll
 while the agent works. Document content and comments never start agent turns by themselves.
 

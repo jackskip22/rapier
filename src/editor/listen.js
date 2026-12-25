@@ -291,7 +291,7 @@ async function rapierListenTapped() {
 	if (offer === 'none') return;
 	if (_rapierListen.downloading) { showToast('Downloading', 'info'); return; }
 	if (offer === 'downloading') { void _rapierListenDownload(); return; }
-	const language = new Intl.DisplayNames(['en'], {type: 'language'}).of(_rapierListenLang().split('-')[0]);
+	const language = new Intl.DisplayNames([globalThis.RapierWords?.language || 'en'], {type: 'language'}).of(_rapierListenLang().split('-')[0]);
 	showToast('Download ' + language + ' speech?', 'info', {label: 'download', fn: () => void _rapierListenDownload()});
 }
 

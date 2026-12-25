@@ -20,7 +20,7 @@ const digest = async bytes => bytes instanceof Uint8Array && bytes.byteLength < 
 const randomId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 const reserved = name => name === MARKER || name.startsWith('.rapier-plain-check-');
 const personName = (name, area) => { plainName(name, {area}); if (reserved(name)) refuse('authority', 'sync metadata is not a person\'s file'); return name; };
-const FIELDS = 'id,name,mimeType,parents,size,trashed,headRevisionId,version,appProperties';
+const FIELDS = 'id,name,mimeType,parents,size,trashed,headRevisionId,version,appProperties,createdTime';
 const CONDITIONAL_FIELDS = 'id,title,mimeType,parents(id),fileSize,labels(trashed),headRevisionId,version,etag';
 const ETAG = /^"[^"\x00-\x20\x7f]{1,512}"$/;
 const REVISION = /^(?=.{1,256}$)[A-Za-z0-9_-]{1,256}:(?:0|[1-9][0-9]{0,19})$/;
@@ -111,11 +111,14 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 		if (typeof row.headRevisionId !== 'string' || !row.headRevisionId) return null;
 		return {id: providerId(row.id), name, rev: revision(row), size: byteCount(row.size), appProperties: row.appProperties};
 	}
+	const ours = rows => new Set(rows.map(value => value.appProperties?.rapierOp)).size === rows.length && rows.every(value => value.mimeType !== FOLDER && OPERATION.test(value.appProperties?.rapierOp || '') && value.appProperties.rapierMarker === shared.marker);
+	const first = (a, b) => (a.createdTime || '') === (b.createdTime || '') ? a.id < b.id ? -1 : 1 : (a.createdTime || '') < (b.createdTime || '') ? -1 : 1;
 	async function named(file, create = false) {
 		const parent = await folder(create);
 		if (!parent) return null;
-		const found = await search(`${quote(parent)} in parents and trashed = false and name = ${quote(plainName(file, {area: areaName}))}`), rows = found.map(row => fileRow(row, parent)).filter(Boolean).filter(row => row.name === file);
-		if (found.filter(row => row.name === file).length > 1) refuse('listing', 'google drive has two files named ' + file + '. rename one to sync it');
+		const found = await search(`${quote(parent)} in parents and trashed = false and name = ${quote(plainName(file, {area: areaName}))}`), rows = found.sort(first).map(row => fileRow(row, parent)).filter(Boolean).filter(row => row.name === file);
+		const same = found.filter(row => row.name === file);
+		if (same.length > 1 && !ours(same)) refuse('listing', 'google drive has two files named ' + file + '. rename one to sync it');
 		if (found.length && !rows.length) refuse('listing', 'google drive has a google doc or unsupported file named ' + file + '. rename it to sync this note');
 		return rows[0] || null;
 	}
@@ -156,16 +159,38 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 		shared.etags.set(made.rev, made);
 		return made;
 	}
-	async function trash(row, parent, trashed = true, write, probe) {
+	async function trash(row, parent, trashed = true, write, probe, title = row.name) {
 		await shared.beforeWrite(write);
 		const response = await request(CONDITIONAL_FILES + '/' + encodeURIComponent(row.id) + '?fields=' + encodeURIComponent(CONDITIONAL_FIELDS),
-			{method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': row.etag}, body: JSON.stringify({labels: {trashed}})}, false);
+			{method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': row.etag}, body: JSON.stringify({...(title === row.name ? {} : {title}), labels: {trashed}})}, false);
 		if ([404, 409, 412].includes(response.status)) throw plainConflict();
 		if (response.status !== 200) throw providerError('Google Drive', response, 'upload_unconfirmed');
 		const removed = conditionalRow(jsonBody(response), parent, trashed, probe);
-		if (removed.id !== row.id || removed.name !== row.name || removed.size !== row.size || removed.rev === row.rev || removed.etag === row.etag)
+		if (removed.id !== row.id || removed.name !== title || removed.size !== row.size || removed.rev === row.rev || removed.etag === row.etag)
 			refuse('response', 'google drive changed a different file than expected. try syncing again');
 		shared.etags.set(removed.rev, removed); return removed;
+	}
+	async function apart(listed, parent, write) {
+		if (areaName.startsWith('.rapier')) return;
+		for (const name of new Set(listed.map(value => value.name))) {
+			const same = listed.filter(value => value.name === name).sort(first);
+			if (same.length < 2 || !ours(same)) continue;
+			for (const value of same.slice(1)) {
+				const dot = name.lastIndexOf('.'), at = dot > 0 ? dot : name.length, taken = new Set(listed.map(row => row.name.normalize('NFC').toLowerCase()));
+				const beside = n => { const end = ' ' + n + name.slice(at), stem = [...name.slice(0, at)]; while (te.encode(stem.join('') + end).length > 255) stem.pop(); return stem.join('').trimEnd() + end; };
+				let n = 2; while (taken.has(beside(n).normalize('NFC').toLowerCase())) n++;
+				const title = plainName(beside(n), {area: areaName}), row = await conditioned(fileRow(value, parent), parent);
+				await shared.admit(write); await shared.beforeWrite(write);
+				const response = await request(CONDITIONAL_FILES + '/' + encodeURIComponent(row.id) + '?fields=' + encodeURIComponent(CONDITIONAL_FIELDS),
+					{method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': row.etag}, body: JSON.stringify({title})}, false);
+				if ([404, 409, 412].includes(response.status)) throw plainConflict();
+				if (response.status !== 200) throw providerError('Google Drive', response, 'upload_unconfirmed');
+				const moved = conditionalRow(jsonBody(response), parent);
+				if (moved.id !== row.id || moved.name !== title || moved.size !== row.size || moved.rev === row.rev) refuse('response', 'google drive changed a different file than expected. try syncing again');
+				shared.etags.set(moved.rev, moved);
+				value.name = title; value.version = moved.rev.slice(moved.rev.lastIndexOf(':') + 1);
+			}
+		}
 	}
 	function sessionURL(value) {
 		const url = pinnedURL(value, DRIVE_API_ORIGIN);
@@ -296,8 +321,19 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			refuse('upload_unconfirmed', 'the allocated Drive file no longer has the exact saved bytes');
 		return {...after, bytes};
 	}
+	const answer = row => { shared.answered.add(row.id); return {rev: row.rev}; };
+	async function yieldName(record, parent, write) {
+		const row = await exact(record.id, parent);
+		if (!row || row.appProperties?.rapierOp !== record.operationId || row.appProperties?.rapierMarker !== record.marker) return;
+		const bytes = await content(row);
+		if (!bytes || bytes.length !== row.size || await digest(bytes) !== record.sha256) return;
+		await shared.admit(write);
+		try { await trash(await conditioned(row, parent, true), parent, true, write, undefined, record.name); }
+		catch (error) { if (error.code !== 'conflict') throw error; return; }
+		if (shared.answered.delete(record.id)) throw plainConflict();
+	}
 	if (!shared) {
-		shared = {http, etags: new Map(), marker: options.binding?.marker || null, markerRows: new Map(), firstPass: true, pollDepth: 0, writePass: null};
+		shared = {http, etags: new Map(), answered: new Set(), marker: options.binding?.marker || null, markerRows: new Map(), firstPass: true, pollDepth: 0, writePass: null};
 		const checkMarker = async (rows, parent, force = false) => {
 			try {
 				const candidates = [...rows.values()].filter(row => row.name === MARKER && row.trashed !== true), next = new Map();
@@ -389,6 +425,7 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			if (row.mimeType !== FOLDER) fileRow(row, parent, undefined, true);
 			const out = {id: row.id, name: row.name, mimeType: row.mimeType, parents: [...row.parents], trashed: false, version: row.version};
 			if (row.size !== undefined) out.size = String(byteCount(row.size));
+			if (row.createdTime !== undefined) { if (typeof row.createdTime !== 'string') refuse('cursor', 'the saved Drive listing has an invalid time'); out.createdTime = row.createdTime; }
 			if (row.headRevisionId !== undefined) { if (typeof row.headRevisionId !== 'string') refuse('cursor', 'the saved Drive listing has an invalid revision'); out.headRevisionId = row.headRevisionId; }
 			const properties = {};
 			for (const key of ['rapierPlain', 'rapierOp', 'rapierMarker']) if (row.appProperties?.[key] !== undefined) {
@@ -555,10 +592,15 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 				parent = folderId;
 			} else parent = await folder();
 			const listed = [...(shared.scopes().get(parent)?.values() || [])].filter(row => row.name !== MARKER && !plainIgnoredName(row.name));
+			if (shared.writePass && parent) await apart(listed, parent, shared.writePass).catch(error => { if (error.code !== 'conflict') throw error; });
+			if (areaName.startsWith('.rapier')) for (const name of new Set(listed.map(value => value.name))) {
+				const same = listed.filter(value => value.name === name).sort(first);
+				if (same.length > 1 && ours(same)) for (const value of same.slice(1)) listed.splice(listed.indexOf(value), 1);
+			}
 			const rows = [];
 			for (const value of listed) {
 				const row = value.mimeType === FOLDER ? null : fileRow(value, parent, undefined, true);
-				if (row) { rows.push({name: row.name, rev: row.rev, size: row.size}); continue; }
+				if (row) { rows.push({name: row.name, rev: row.rev, size: row.size, ...(value.appProperties?.rapierOp ? {made: value.appProperties.rapierOp} : {})}); continue; }
 				try { plainName(value.name, {area: areaName}); }
 				catch (error) {
 					if (error.code !== 'authority') throw error;
@@ -582,6 +624,8 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			if (!record) return null;
 			const row = await exact(record.id, parent);
 			if (!row) return null;
+			const holder = await named(file);
+			if (holder && holder.id !== row.id) return null;
 			if (row.name !== record.name) throw plainConflict();
 			const owned = value => value.appProperties?.rapierOp === record.operationId && value.appProperties?.rapierMarker === record.marker;
 			if (!owned(row)) refuse('authority', 'the allocated Drive file no longer matches its saved operation');
@@ -603,9 +647,12 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 				const record = await operation(condition, parent, file);
 				if (record) {
 					const row = await named(file);
-					const found = await recover(record, parent);
+					if (row && row.id !== record.id) await yieldName(record, parent, shared.writeContext());
+					let found = null, on = row && row.id !== record.id;
+					if (!on) try { found = await recover(record, parent); }
+					catch (error) { if (!row || error.code !== 'upload_unconfirmed' || !condition.renamed && !areaName && /\.md$/i.test(file)) throw error; on = true; }
 					if (found && row?.id !== found.id) throw plainConflict();
-					if (found || !row || row.id === record.id) return found ? {bytes: found.bytes, rev: found.rev} : null;
+					if (!on) return found ? {bytes: found.bytes, rev: found.rev} : null;
 				}
 			}
 			for (let attempt = 0; attempt < 3; attempt++) {
@@ -625,7 +672,8 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 				if (typeof condition.ifRev !== 'string' || !REVISION.test(condition.ifRev)) refuse('conditional', 'a file is written only as new or over the revision last read');
 				await shared.guard(); const write = shared.writeContext(), parent = await folder(false);
 				if (!parent) throw plainConflict();
-				if (shared.pollDepth && [...(shared.scopes().get(parent)?.values() || [])].filter(row => row.name === file && !row.trashed).length > 1) refuse('listing', 'google drive has two files named ' + file + '. rename one to sync it');
+				const same = shared.pollDepth ? [...(shared.scopes().get(parent)?.values() || [])].filter(row => row.name === file && !row.trashed) : [];
+				if (same.length > 1 && !ours(same)) refuse('listing', 'google drive has two files named ' + file + '. rename one to sync it');
 				let row = shared.etags.get(condition.ifRev);
 				if (!shared.pollDepth || !row || row.trashed || row.name !== file || row.parent !== parent) {
 					row = await named(file, false);
@@ -640,7 +688,7 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 			const parent = await folder(!!parentFolder, write), record = await operation(condition, parent, file, bytes, true), row = await named(file);
 			if (row) {
 				if (row.id !== record.id) throw plainConflict();
-				const found = await recover(record, parent); if (!found) throw plainConflict(); return {rev: found.rev};
+				const found = await recover(record, parent); if (!found) throw plainConflict(); return answer(found);
 			}
 			if (condition.after !== undefined) {
 				const original = await recover(record, parent, true);
@@ -650,7 +698,7 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 					await trash(current, parent, false, write);
 					const restored = await recover(record, parent), unique = await named(file);
 					if (!restored || !unique || restored.id !== unique.id || restored.rev !== unique.rev) throw plainConflict();
-					return {rev: restored.rev};
+					return answer(restored);
 				}
 			}
 			let made, same = false;
@@ -661,13 +709,13 @@ function drivePlainStore(options, parentFolder = null, shared = null) {
 				http.check(); const found = await recover(record, parent), unique = await named(file);
 				if (!found) throw error;
 				if (!unique || unique.id !== found.id || unique.rev !== found.rev) throw plainConflict();
-				return {rev: found.rev};
+				return answer(found);
 			}
 			const mine = fileRow(made, parent); let unique;
 			try { unique = await named(file); } catch (error) { if (error.code === 'listing') throw plainConflict(); throw error; }
 			if (!mine || mine.id !== record.id || mine.name !== file || mine.size !== bytes.length || mine.appProperties?.rapierOp !== record.operationId || mine.appProperties?.rapierMarker !== record.marker) refuse('response', 'google drive saved a different file or size than expected. try syncing again');
 			if (!unique || unique.id !== mine.id || unique.rev !== mine.rev) throw plainConflict();
-			return {rev: mine.rev, ...(same ? {same: true} : {})};
+			return {...answer(mine), ...(same ? {same: true} : {})};
 		},
 		async remove(file, {ifRev} = {}) {
 			personName(file, areaName); http.check();

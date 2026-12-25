@@ -13,6 +13,8 @@ const encoder = new TextEncoder();
 const LABEL_KEYWORD_RE = /\b(?:signatures?|sign\s+here|signed(?:\s+by)?|authorized\s+sign(?:er|atory))\b/i;
 const SHORT_LABEL_LINE_RE = /^(?:[-*+]\s+|\d+[.)]\s+|>\s*)?\*{0,2}\s*([^|\r\n]{0,56}?\b(?:signatures?|sign\s+here|signed(?:\s+by)?|authorized\s+sign(?:er|atory))\b[^|\r\n]{0,28}?)\s*\*{0,2}\s*:?\s*$/i;
 const INLINE_UNDERSCORE_RE = /^(?:[-*+]\s+|\d+[.)]\s+|>\s*)?\*{0,2}\s*([^|\r\n]{0,56}?\b(?:signatures?|sign\s+here|signed(?:\s+by)?|authorized\s+sign(?:er|atory))\b[^|\r\n:]{0,20}?)\s*\*{0,2}\s*:?[ \t]+(?:X[ \t]*)?(_{3,})[ \t]*$/i;
+const SAYS_WHO_RE = /^\s*signed\s+by\s+(?!(?:the\s+|an?\s+)?(?:client|buyer|seller|tenant|landlord|lessee|lessor|witness|authori[sz]ed|customer|employee|employer|party|parties|advisor|provider|contractor|borrower|lender|owner|agent|guarantor|x)\b)[^:_]*[^:_\s][^_]*$/i;
+export const saysWhoSigned = text => SAYS_WHO_RE.test(text) && !/:\s*$/.test(text);
 const BARE_X_LINE_RE = /^[ \t]*(?:X[ \t]+|_{5,})[ \t]*$/;
 const UNDERSCORE_ONLY_RE = /^[ \t]*(?:X[ \t]*)?_{3,}[ \t]*$/;
 
@@ -199,7 +201,7 @@ export function detectMarkdownSignatures(source) {
 		}
 
 		const labelMatch = SHORT_LABEL_LINE_RE.exec(row.text);
-		if (labelMatch) {
+		if (labelMatch && !saysWhoSigned(row.text)) {
 			const rawLabel = labelMatch[1].trim();
 			const hasColon = /:\s*\*?\*?\s*$/.test(row.text);
 			const exactCue = /^(?:(?:client|buyer|seller|tenant|landlord|witness|authori[sz]ed|customer|employee|employer|party\s+[ab12]|advisor|provider|contractor)\s+)?(?:signature|sign\s+here|signed(?:\s+by)?)$/i.test(rawLabel.replace(/[*_`~]/g, '').trim());
@@ -299,6 +301,7 @@ export async function applyDetectedMarkdownBoxes(source, items) {
 			height: item.height || DEFAULT_SIGNATURE_HEIGHT,
 			signed: Boolean(item.signed),
 			date: item.date || '',
+			signer: item.signer || '',
 			strokes: item.strokes || [],
 		});
 		const asset = await createAsset(encoder.encode(svg), null, {
@@ -653,6 +656,7 @@ export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startInde
 	for (const tl of textLines) {
 		const txt = tl.text;
 		if (!txt) continue;
+		if (saysWhoSigned(txt)) continue;
 		const hasKeyword = LABEL_KEYWORD_RE.test(txt);
 		const underMatch = /_{4,}/.exec(txt);
 		if (!hasKeyword && !(underMatch && /^X\s*_{4,}$/i.test(txt.trim()))) continue;

@@ -5,7 +5,7 @@ import {createOAuthClient as createGitHubOAuthClient, beginSignIn as beginGitHub
 import {createOAuthClient as createICloudOAuthClient, beginSignIn as beginICloudSignIn, assertICloudRegistration, REVOCATION as ICLOUD_REVOCATION} from './icloud-auth.mjs';
 import {createVerifier, challengeFor, readRedirect} from './provider-oauth.mjs';
 import {fail} from './provider-http.mjs';
-import {OTHER_SYNC, clientRegistered} from './sync-config.mjs';
+import {OTHER_SYNC, LINUX_SYNC, clientRegistered} from './sync-config.mjs';
 
 export const PROVIDERS = Object.freeze({
 	github: Object.freeze({id: 'github', label: 'GitHub', oauth: true, soon: 'Sign in with GitHub is coming soon.'}),
@@ -122,6 +122,7 @@ export function providerConnectOrigins({registrations = OTHER_SYNC, listed = []}
 
 export function providerAvailability(provider, {environment = {}, registration = OTHER_SYNC[provider], listed = []} = {}) {
 	if (!isOtherProvider(provider)) return {ready: false, soon: false, reason: 'Choose a storage service.'};
+	if (environment.linux) return Object.hasOwn(LINUX_SYNC, provider) ? {ready: true, soon: false, reason: ''} : {ready: false, soon: true, reason: PROVIDERS[provider].soon};
 	const row = listed.find(entry => entry.id === provider), signs = PROVIDERS[provider].oauth;
 	if (registration?.on === false || !row || row.ready !== true || !registered(provider, registration)) return {ready: false, soon: true, reason: PROVIDERS[provider].soon};
 	if (registration.verified === false && !environment.verification && globalThis._rapierDropboxShown?.() !== true) return {ready: false, soon: true, reason: PROVIDERS[provider].soon};

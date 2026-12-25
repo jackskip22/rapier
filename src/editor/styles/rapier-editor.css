@@ -301,7 +301,7 @@ body.rapier-notes-open .rapier-metadata-end { display: none; }
 	--md-unit: calc(1rem * var(--rapier-step, 1));
 	--md-text-body: calc(var(--rapier-doc-size, 1.1) * var(--md-unit));
 	--md-font-sans: var(--rapier-doc-face, 'Geist', system-ui, sans-serif);
-	--md-font-mono: var(--rapier-doc-mono-face, 'Geist Mono', monospace);
+	--md-font-mono: var(--rapier-doc-mono-face, 'Gothic Web Mono', monospace);
 }
 & .md-render :is(h1,h2,h3,h4,h5,h6){font-family:var(--rapier-doc-heading-face,var(--md-font-sans))}
 
@@ -483,54 +483,41 @@ html[data-section-dragging], html[data-section-dragging] * { cursor: grabbing !i
 	color: var(--color-text-muted);
 }
 
-.will-plate[data-will-plate="open"] {
-	display: inline-flex;
+.will-plate[data-will-plate="open"]:not(.will-plate--fault) { width: fit-content; }
+:is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper:has(> .block-read .will-plate[data-will-plate="open"]:not(.will-plate--fault)) {
+	--lock-line: 1;
+	height: 0;
+	padding: 0;
+	z-index: 5;
+	contain: none;
+& > .block-read { min-height: 0; height: 0; background: none; }
+& .will-plate {
+	position: absolute;
+	inset-block-start: calc((var(--md-line) * var(--lock-line) - 44px) / 2);
+	inset-inline-end: calc(0px - var(--editor-h-pad));
+	width: 44px;
+	height: 44px;
+	margin: 0;
+	padding: 0 2px;
 	align-items: center;
-	gap: var(--space-1);
-	width: auto;
-	min-width: 48px;
-	min-height: 48px;
-	justify-content: center;
-	margin-block: calc(var(--space-2) - 10px);
-	border: none;
-	background: var(--color-surface);
-	padding: 13px var(--space-2);
-	position: relative;
+	justify-content: flex-end;
+	background: none;
 	cursor: pointer;
+	touch-action: manipulation;
 	-webkit-tap-highlight-color: transparent;
 }
+&:has(+ :is([data-heading-level="2"], [data-heading-level="3"])) { --lock-line: 1.5; }
+&:has(+ [data-heading-level="1"]) { --lock-line: 1.75; }
+&:has(+ .block-wrapper--heading) .will-plate { inset-inline-end: calc(44px - var(--editor-h-pad)); }
+& + .block-wrapper--heading > .block-read { padding-inline-end: 56px; }
+& .will-plate:focus { outline: none; }
+& .will-plate:focus-visible .will-plate__law { color: var(--color-text);
+& svg { stroke-width: 3; }
+}
+}
 @media (hover: hover) and (pointer: fine) {
-	.will-plate[data-will-plate="open"]:hover { background: var(--color-surface-2); }
+	.will-plate[data-will-plate="open"]:hover .will-plate__law { color: var(--color-text); }
 }
-.will-plate[data-will-plate="open"] {
-&:focus-visible {
-	background: var(--color-surface-2);
-	outline: none;
-}
-
-&.will-plate--fault {
-	display: flex;
-	width: 100%;
-	flex-wrap: wrap;
-	border: 0;
-	background: var(--color-error-muted);
-}
-}
-.will-controls__choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-1); }
-.will-controls__choice {
-	position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-	gap: var(--space-1); min-height: 64px; padding: var(--space-2);
-	background: var(--color-surface-2); color: var(--color-text-muted); cursor: pointer;
-	font: var(--fw-regular) var(--text-sm) var(--font-mono); white-space: nowrap;
-& input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
-&:has(input:checked) { background: var(--color-text); color: var(--color-bg); }
-&:has(input:focus-visible) { outline: none; }
-& svg { width: 16px; height: 16px; }
-}
-.will-controls__words { display: flex; flex-direction: column; gap: var(--space-2);
-&[hidden] { display: none; }
-}
-.will-controls[aria-busy="true"] { cursor: progress; }
 .will-plate__law {
 	flex: 0 0 auto;
 	display: inline-flex;
@@ -1536,8 +1523,7 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 @media print { .rapier-list-item-handle { display: none !important; } }
 .color-picker .fmt-btn:focus-visible,
 .highlight-picker .fmt-btn:focus-visible,
-.color-picker__custom-host:has(.color-picker__custom:focus-visible),
-.will-controls__choice:has(input:focus-visible) {
+.color-picker__custom-host:has(.color-picker__custom:focus-visible) {
 	background: var(--color-surface-hover);
 }
 .color-picker .fmt-btn:focus-visible .color-swatch,

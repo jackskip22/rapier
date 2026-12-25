@@ -43,6 +43,14 @@ export async function replicaMediaCopies(checkpoint, names) {
 	}
 	return copies;
 }
+export async function withoutProofs(checkpoint) {
+	if (!checkpoint) return null;
+	const next = await readReplicaCheckpoint(checkpoint);
+	if (!next.publication?.receipts && !next.refusal?.operations) return null;
+	delete next.publication?.receipts; delete next.refusal?.operations; next.seq++;
+	const text = JSON.stringify(next);
+	return {key: ROOT + 'journal/' + String(next.seq).padStart(16, '0') + '-' + await hash(te.encode(text)), text};
+}
 export async function lockReplicaCheckpoint(checkpoint, names) {
 	const noteNames = [...names].filter(name => name !== SETTINGS && !settingsAsset(name));
 	if (!checkpoint) return {checkpoint: null, hashes: [], names: noteNames};
@@ -64,6 +72,8 @@ export async function lockReplicaCheckpoint(checkpoint, names) {
 		if (next.twins) { delete next.twins[name]; if (!Object.keys(next.twins).length) delete next.twins; }
 	}
 	for (const [id, row] of Object.entries(next.outcomes)) if (selected.has(row.name)) { operationHashes(row.operation).forEach(keep); delete next.outcomes[id]; }
+	for (const [id, row] of Object.entries(next.outcomes)) if (row.acknowledged && operationHashes(row.operation).some(hash => hashes.has(hash))) delete next.outcomes[id];
+	for (const [proof, rows] of [[next.publication, 'receipts'], [next.refusal, 'operations']]) if (proof?.[rows]?.some(row => hashes.has(row.sha256))) delete proof[rows];
 	for (const [key, destination] of Object.entries(next.copies)) {
 		const split = key.length - 65;
 		if (selected.has(key.slice(0, split)) || selected.has(destination)) { keep(key.slice(split + 1)); delete next.copies[key]; }

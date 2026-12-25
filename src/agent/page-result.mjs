@@ -60,7 +60,6 @@ const editorKeys = new Set(['created', 'resumed', 'currentVersion']);
 const idleFacts = {
   human: value => value.status === 'unobserved',
   surface: value => value.kind === 'headless',
-  'continuation.person': value => !value.intents?.length && value.intentsComplete === true && !value.omittedIntents,
 };
 export function modelReply(name, result, {notesVersions = false} = {}) {
   const noteRead = notesVersions === true && name === 'read' && result?.availability === 'available' && typeof result.note_ref === 'string';

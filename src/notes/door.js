@@ -1,17 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-const RAPIER_NOTES_URL_AT_BIRTH = (() => { try { return String(location.hash || ''); } catch (_) { return ''; } })();
+const RAPIER_NOTES_URL_AT_BIRTH = (() => { try {
+	const hash = String(location.hash || '');
+	try {
+		const kept = sessionStorage.getItem('rapier:live-way'); sessionStorage.removeItem('rapier:live-way');
+		if (window.top === window) {
+			if (kept && !history.state && performance.getEntriesByType('navigation')[0]?.type === 'reload') history.replaceState({rapierLiveResume: JSON.parse(kept)}, '');
+			addEventListener('pagehide', () => { try { const way = history.state?.rapierLiveResume; if (way) sessionStorage.setItem('rapier:live-way', JSON.stringify(way)); } catch (_) {} });
+		}
+	} catch (_) {}
+	const way = history.state?.rapierLiveResume;
+	if (typeof way?.link === 'string' && /^#live=/.test(way.link) && !/^#(?:live=|n\/)/.test(hash)) return way.link;
+	if (/^#live=/.test(hash) && window.top === window)
+		history.replaceState({...history.state, rapierLiveResume: {link: hash}}, '');
+	return hash;
+} catch (_) { return ''; } })();
+const RAPIER_LIVE_AT_BIRTH = (() => { try {
+	return /^#live=/.test(RAPIER_NOTES_URL_AT_BIRTH) || /^(?:#d\/|$)/.test(RAPIER_NOTES_URL_AT_BIRTH) && !/^\/notes\/?$/.test(location.pathname) && !!history.state?.rapierLiveResume;
+} catch (_) { return false; } })();
 const RAPIER_NOTES_DOOR_AT_BIRTH = (() => { try {
 	if (document.getElementById('rapier-document')?.dataset.view === 'notes') return true;
 	if (/^#v\/notes\/?$/.test(RAPIER_NOTES_URL_AT_BIRTH)) { history.replaceState(history.state, '', location.pathname + location.search); return true; }
-	return /^\/notes\/?$/.test(String(location.pathname || ''));
+	const notes = /^\/notes\/?$/.test(String(location.pathname || ''));
+	if (notes && RAPIER_LIVE_AT_BIRTH) { history.replaceState(history.state, '', '/' + location.search + location.hash); return false; }
+	return notes;
 } catch (_) { return false; } })();
 function _rapierNotesStartClass(on) {
 	try { document.documentElement.classList.toggle('rapier-notes-start', on === true); } catch (_) {}
 }
+function _rapierNotesSyncOnLinux() { return globalThis.RapierPlatform?.environment?.id === 'linux' && typeof globalThis.RapierPlatform.host?.syncTransport === 'function'; }
+globalThis._rapierNotesSyncOnLinux = _rapierNotesSyncOnLinux;
 function _rapierNotesSyncReachable() {
 	const environment = globalThis.RapierPlatform?.environment;
-	return environment?.android === true || environment?.network !== false;
+	return environment?.android === true || environment?.network !== false || globalThis._rapierNotesSyncOnLinux?.() === true;
 }
 const RAPIER_DROPBOX_BUTTON = '__RAPIER_DROPBOX_BUTTON__';
 let _rapierDropboxVerifying = false;
@@ -74,16 +95,16 @@ function _rapierNotesShowDoors() {
 	}
 	if (_rapierNotesDoorsShown && _rapierNotesPart && globalThis.RapierPlatform?.environment?.id === 'web') return;
 	_rapierNotesDoorsShown = true;
-	const android = globalThis.RapierPlatform?.environment?.android === true, reachable = _rapierNotesSyncReachable();
-	const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = !reachable;
+	const android = globalThis.RapierPlatform?.environment?.android === true, reachable = _rapierNotesSyncReachable(), linux = globalThis._rapierNotesSyncOnLinux?.() === true;
+	const sync = document.getElementById('notes-sync-btn'); if (sync) sync.hidden = !reachable || linux;
 	const beta = document.getElementById('notes-sync-beta'); if (beta && android) beta.textContent = 'sync coming soon';
-	if (beta) beta.hidden = false;
+	if (beta) beta.hidden = !reachable;
 	if (sync && (globalThis.RapierPlatform?.environment?.native !== true || globalThis.RapierPlatform?.environment?.network === true)) _rapierSyncBoxFade(sync, !globalThis._rapierCloudflareOn?.());
-	const extra = (!android && globalThis.RapierPlatform?.environment?.native === true && globalThis.RapierPlatform?.environment?.network !== true) || !reachable;
-	const apple = document.getElementById('notes-sync-apple-btn'); if (apple) { apple.hidden = extra; globalThis._rapierAppleSyncWear?.(apple); }
+	const extra = (!android && globalThis.RapierPlatform?.environment?.native === true && globalThis.RapierPlatform?.environment?.network !== true && !linux) || !reachable;
+	const apple = document.getElementById('notes-sync-apple-btn'); if (apple) { apple.hidden = extra || linux; globalThis._rapierAppleSyncWear?.(apple); }
 	const microsoft = document.getElementById('notes-sync-microsoft-btn'); if (microsoft) microsoft.hidden = extra;
 	const other = document.getElementById('notes-sync-other-btn'); if (other) other.hidden = extra;
-	const soon = ['chatgpt', 'dropbox', 'google'].map(id => { const button = document.getElementById('notes-sync-' + id + '-btn'); if (button) { button.hidden = extra || !_rapierSignInRow(button); _rapierSignInFade(button, id); } return button; });
+	const soon = ['chatgpt', 'dropbox', 'google'].map(id => { const button = document.getElementById('notes-sync-' + id + '-btn'); if (button) { button.hidden = extra || linux || !_rapierSignInRow(button); _rapierSignInFade(button, id); } return button; });
 	for (const button of [sync, apple, microsoft, other, ...soon]) _rapierSyncGrey(button);
 	if (globalThis.RapierPlatform?.environment?.id !== 'web' || !reachable) return;
 	if (_rapierNotesPart) { if (typeof _rapierNotesSyncBoxWear === 'function') _rapierNotesSyncBoxWear(); return; }
@@ -102,7 +123,7 @@ if (typeof window !== 'undefined') window.addEventListener('rapier:platform-stat
 const _rapierNotesDoor = (() => {
 	if (!_rapierPartAvailable('notes') || globalThis.RapierBenchSession?.active === true) return;
 	let born = false;
-	try { born = RAPIER_NOTES_URL_AT_BIRTH.startsWith('#n/') || RAPIER_NOTES_DOOR_AT_BIRTH || (_rapierBareLaunch() && RapierPreferences.read('lastMode') === 'notes'); } catch (_) {}
+	try { born = RAPIER_NOTES_URL_AT_BIRTH.startsWith('#n/') || RAPIER_NOTES_DOOR_AT_BIRTH || (!RAPIER_LIVE_AT_BIRTH && _rapierBareLaunch() && RapierPreferences.read('lastMode') === 'notes'); } catch (_) {}
 	if (born) {
 		_rapierNotesStartClass(true);
 		_rapierPartWait('notes').catch(error => {
@@ -190,7 +211,7 @@ var _rapierLive = (() => {
 			if (!bootDone) return;
 			try {
 				const current = history.state;
-				if (current?.rapierLiveResume && current.rapierLiveResume.documentId !== authority) {
+				if (current?.rapierLiveResume && !current.rapierLiveResume.link && current.rapierLiveResume.documentId !== authority) {
 					const next = {...current}; delete next.rapierLiveResume; history.replaceState(next, '');
 				}
 			} catch (_) {}

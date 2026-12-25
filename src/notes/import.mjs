@@ -33,7 +33,7 @@ export async function openBackupFiles(files) {
 const backupSetImports = new WeakSet();
 export async function openBackupSetForImport(files) {
 	const parts = await openBackupFiles(files), groups = new Map();
-	let hasSet = false, hasOther = false, single = false;
+	let hasSet = false, hasOther = false, whole = true;
 	for (let i = 0; i < parts.length; i++) {
 		const marker = parts[i].entries.find(entry => entry.name === BACKUP_MANIFEST_FILE);
 		let manifest = null;
@@ -42,19 +42,21 @@ export async function openBackupSetForImport(files) {
 			manifest = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(await marker.read()));
 		}
 		if (manifest?.set) hasSet = true; else hasOther = true;
-		if (manifest && !manifest.set && parts.length === 1 && files[0].size > IMPORT_MAX_BYTES) single = true;
+		if (!manifest) whole = false;
 		const key = manifest?.set ? 'set:' + manifest.set.id : 'pick:' + i;
 		if (!groups.has(key)) groups.set(key, []);
 		groups.get(key).push(parts[i]);
 	}
-	if (!hasSet && !single) return null;
+	if (!hasSet && !whole) return null;
 	if (hasSet && hasOther) throw new Error('Choose backup parts without other archives. Add ordinary archives separately. Nothing was imported.');
-	for (const selected of groups.values()) await verifyBackupStream({parts:selected}, {partial:true});
+	if (hasSet) for (const selected of groups.values()) await verifyBackupStream({parts:selected}, {partial:true, salvage:true});
 	const out = [];
 	for (let i = 0; i < parts.length; i++) for (let j = 0; j < parts[i].entries.length; j++) {
-		const entry = parts[i].entries[j], bytes = await entry.read(), characterWarnings = [];
-		const row = {name:entry.name, bytes, size:bytes.length, rootId:'pick:' + i, rootName:files[i].name, inputId:'pick:' + i + ':entry:' + j, expanded:true, characterWarnings};
-		if (TEXT_EXT.test(row.name)) row.text = readImportText({bytes}, characterWarnings, row.name);
+		const entry = parts[i].entries[j], characterWarnings = [];
+		let bytes = new Uint8Array(), unreadable;
+		try { bytes = await entry.read(); } catch (error) { unreadable = String(error?.message || error); }
+		const row = {name:entry.name, bytes, size:bytes.length, ...(unreadable ? {unreadable} : {}), rootId:'pick:' + i, rootName:files[i].name, inputId:'pick:' + i + ':entry:' + j, expanded:true, characterWarnings};
+		if (!unreadable && TEXT_EXT.test(row.name)) try { row.text = readImportText({bytes}, characterWarnings, row.name); } catch (_) { row.unreadable = 'no readable text'; }
 		Object.freeze(characterWarnings); out.push(Object.freeze(row));
 	}
 	out.picked = Object.freeze(files.map((file, i) => Object.freeze({rootId:'pick:' + i, name:file.name, byteLength:file.size, kind:'container'})));
@@ -427,11 +429,13 @@ export function sniff(entries, options = {}) {
 		if (!roots.has(rootId)) roots.set(rootId, []);
 		roots.get(rootId).push(entry);
 	}
-	for (const [rootId, root] of roots) {
+	for (let [rootId, root] of roots) {
 		if (root.some(e => e.name === BACKUP_MANIFEST_FILE)) {
-			const refused = root.find(e => e.unreadable);
+			const refused = root.find(e => e.unreadable && (e.name === 'notes.json' || e.name === BACKUP_MANIFEST_FILE));
 			if (refused) for (const e of root) unread.push({...e, why: refused.unreadable});
 			else {
+				for (const e of root) if (e.unreadable) unread.push({...e, why: e.unreadable});
+				root = root.filter(e => !e.unreadable);
 				const setId = backupSetId(root), held = setId && batches.find(batch => batch.source === 'rapier' && batch.setId === setId);
 				if (held) { held.entries.push(...root); held.primary.push(...root); }
 				else batches.push({source: 'rapier', rootId, setId, entries: root.slice(), primary: root.slice()});

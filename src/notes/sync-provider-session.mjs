@@ -21,13 +21,13 @@ import {MICROSOFT_IDENTITY_SCOPES, plainScope} from './provider-oauth.mjs';
 import {readSyncState, readSyncStateBytes, updateSyncState} from './sync-state.mjs';
 import {sha256} from './integrity.mjs';
 export {readSyncState, PROVIDERS, OTHER_PROVIDERS, providerAvailability, providerSoon, isOtherProvider, providerUsesSignIn};
-import {createDeviceStorage, createRememberedDevice, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords} from './sync-device.mjs';
+import {createDeviceStorage, createRememberedDevice, sealingKey, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords} from './sync-device.mjs';
 import {createDoorGrantClient} from './door-grant-client.mjs';
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 import {openDrivePicker, pickerRegistered} from './drive-picker.mjs';
 import {PLAIN_DETAIL} from './sync-plain.mjs';
 import {createWindowsAccount, windowsProviderGate} from './sync-windows.mjs';
-export {createDeviceStorage, createRememberedDevice, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords, openDrivePicker, pickerRegistered, PLAIN_DETAIL, windowsProviderGate};
+export {createDeviceStorage, createRememberedDevice, sealingKey, deviceLabel, conflictWhenWords, formatConflictSource, pendingSyncWords, uploadProgressWords, openDrivePicker, pickerRegistered, PLAIN_DETAIL, windowsProviderGate};
 export const DRIVE_PICKER = OTHER_SYNC.drive;
 export function providerGate(provider, environment = {}, windows = null) {
  if (windows) return windowsProviderGate(provider, windows.bootstrap);

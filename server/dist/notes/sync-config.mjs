@@ -12,6 +12,7 @@ export const OTHER_SYNC = Object.freeze({
 	onedrive: Object.freeze({clientId: 'b0277fb9-9b88-40af-ae4a-ce1a8891f6d2', redirectUri: 'https://rapier.website/notes'}),
 	dropbox: Object.freeze({clientId: '4tc2e05elmwfkz3', redirectUri: 'https://rapier.website/notes', verified: false}),
 });
+export const LINUX_SYNC = Object.freeze({github: OTHER_SYNC.github, onedrive: Object.freeze({...OTHER_SYNC.onedrive, redirectUri: 'https://rapier.website/sync/onedrive'})});
 export const clientRegistered = registration => typeof registration?.clientId === 'string' && /^[A-Za-z0-9._-]{1,512}$/.test(registration.clientId) && !/^PENDING/i.test(registration.clientId);
 export const SYNC_UNAVAILABLE = 'sign in with cloudflare will be available soon.';
 export const SIGN_IN_ON = Object.freeze({chatgpt: false, dropbox: 'soon', google: false});

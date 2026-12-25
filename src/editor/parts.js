@@ -19,6 +19,10 @@ async function _rapierOpenBlockSpacing(wrapper) {
 }
 function _rapierConverterAlone() { return typeof RapierParts !== 'undefined' && !RapierParts.has('notes') && !RapierParts.has('signature'); }
 function _rapierPartAvailable(id) { return typeof RapierParts !== 'undefined' && RapierParts.has(id); }
+async function _rapierPictureChecks() {
+	if (!globalThis.RapierDamagedPicture) await RapierParts.need('archive');
+	return globalThis.RapierDamagedPicture;
+}
 function _rapierClipboardReady() {
 	if (_rapierPastePart?.readRange) return true;
 	if (_rapierPartAvailable('paste')) RapierParts.need('paste').catch(() => {});
@@ -42,7 +46,7 @@ for (const name of ['copy', 'cut']) window.addEventListener(name, event => {
 		showToast('Cut is ready. Press it again.', 'info');
 	}, () => showToast('Cut could not load. Try again.', 'error'));
 }, true);
-setTimeout(() => { if (_rapierPartAvailable('paste')) _rapierClipboardReady(); }, 0);
+setTimeout(() => { if (_rapierPartAvailable('paste') && !document.documentElement.classList.contains('rapier-draw-start')) { if (globalThis._rapierEditorRestReady) void globalThis._rapierEditorRestReady.then(() => setTimeout(_rapierClipboardReady, 1500), () => {}); else _rapierClipboardReady(); } }, 0);
 document.addEventListener('selectionchange', () => {
 	if (_rapierPartAvailable('paste') && !_rapierPastePart?.readRange && _rapierClipboardHeld(window.getSelection())) _rapierClipboardReady();
 });
@@ -81,7 +85,8 @@ async function _rapierTakeNewRelease() {
 }
 async function _rapierPartRetry(id, error, said = '') {
 	const noun = said || (id === 'drawing' ? 'Draw' : RapierParts.pin(id)?.label || id);
-	if (!_rapierUi?.refs && typeof _rapierBootFactsPublished !== 'undefined') await _rapierBootFactsPublished.catch(() => {});
+	if (globalThis._rapierNeedEditorRest) await globalThis._rapierNeedEditorRest().catch(() => {});
+	if ((typeof _rapierUi === 'undefined' || !_rapierUi?.refs) && typeof _rapierBootFactsPublished !== 'undefined') await _rapierBootFactsPublished.catch(() => {});
 	if (error?.cause?.code === 'part_not_carried') { void _rapierFullEditorOnly(noun); return false; }
 	if (error?.code === 'part_unavailable' && !error.started) {
 		const line = (/^Google Play /.test(String(error?.message)) ? error.message : 'Couldn’t download ' + noun + '.').replace(/;+/g, '.');
@@ -550,6 +555,27 @@ function _rapierComposerCommands() {
 			keywords: ['ornament', 'border', 'frame', 'divider', 'flourish', 'corner', 'fleuron', 'decoration', 'svg'], mutates: true, run: () => _rapierComposerAct('elements') },
 	];
 }
+function _rapierViewsUp() {
+	return [_rapierSignaturePart, _rapierJxlPart, _rapierDiffPart, _rapierMathPart].filter(part => part?.state?.open);
+}
+function _rapierViewAside(view, door, on) {
+	if (on) view.within = view.root.contains(document.activeElement) ? document.activeElement : null;
+	view.aside = view.root.hidden = on;
+	_rapierHoldBehind(view.inert, !on);
+	if (view.notices) (on ? view.notices.home : view.root).append(view.notices.root);
+	_rapierDoorPathMark(door, !on); _rapierBackHold(); _rapierRenderModeSelector(); _rapierRenderDocumentHead(); renderRestore();
+	if (!on) (view.within || view.root.querySelector('button')).focus({preventScroll: true});
+}
+async function _rapierOpenArrived(payload, opts) {
+	while (_rapierViewsUp().length && document.querySelector('dialog[open], .rapier-jxl-crop, #confirm-overlay.open')) await new Promise(done => setTimeout(done, 100));
+	const signing = payload?.blob && _rapierImportKind(payload.name, payload.blob.type) === 'pdf' && _rapierSignatureShouldTakePdf(payload.name);
+	const views = _rapierViewsUp().filter(part => part !== _rapierSignaturePart || !signing);
+	for (const part of views) part.aside(true);
+	const epoch = rapier.identity.userLoadEpoch;
+	let opened = false;
+	try { return opened = await rapierOpenPlatformPayload(payload, opts); }
+	finally { if (opened === false && rapier.identity.userLoadEpoch <= epoch + 1) for (const part of views) part.aside(false); }
+}
 function _rapierOpenJxlPart() { if (_rapierPartAvailable('jxl')) void _rapierPartReady('jxl').then(ready => { if (ready) _rapierJxlPart.open(); }); }
 function _rapierJxlShareId(id) { return /^jxl-[^:]+:/.test(String(id || '')); }
 const _rapierJxlHanded = new Map(), _rapierJxlRefused = new Set();
@@ -805,20 +831,7 @@ async function _rapierEnsureSourceView(quiet = false) {
 	return quiet ? RapierParts.need('sourceview').then(() => true, () => false) : _rapierPartReady('sourceview');
 }
 
-function _rapierOpenSectionWillDoor(blockId) {
-	if (_rapierUserMutationBlocked() || rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source') return false;
-	if (typeof _rapierOpenSectionWill === 'function') return _rapierOpenSectionWill(blockId);
-	void _rapierPartReady('agent', 'Will').then(ready => { if (ready && typeof _rapierOpenSectionWill === 'function') _rapierOpenSectionWill(blockId); });
-	return true;
-}
-function _rapierWillPopoverOpenDoor(target) {
-	if (typeof _rapierWillPopoverOpen === 'function') return _rapierWillPopoverOpen(target);
-	void _rapierPartReady('agent', 'Will').then(ready => { if (ready && typeof _rapierWillPopoverOpen === 'function') _rapierWillPopoverOpen(target); });
-	return true;
-}
-function _rapierWillMenuForCaretDoor() {
-	if (_rapierUserMutationBlocked()) return false;
-	if (typeof _rapierWillMenuForCaret === 'function') return _rapierWillMenuForCaret();
-	void _rapierPartReady('agent', 'Will').then(ready => { if (ready && typeof _rapierWillMenuForCaret === 'function') _rapierWillMenuForCaret(); });
-	return true;
+function _rapierLockDoor(plate = null, pointed = false) {
+	const run = () => pointed ? _rapierWillShow(plate) : plate ? _rapierWillStep(plate) : _rapierLock();
+	return typeof _rapierLock === 'function' ? run() : _rapierPartReady('agent', 'Lock').then(ready => ready && run());
 }

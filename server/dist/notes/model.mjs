@@ -206,6 +206,12 @@ export function isCodeFile(name) {
 	const m = typeof name === 'string' && !ignoredSystemFile(name) && /^([^/\\.][^/\\]*)\.([A-Za-z0-9]+)$/.exec(name);
 	return !!m && CODE_EXTENSIONS.has(m[2].toLowerCase()) && name !== NOTES_INDEX_FILE && name !== 'rapier-backup.json';
 }
+const SIGNED = /signed(?:"|%22|&quot;|%26quot;|&#34;|&#x22;)(?:\s|%20)*(?::|%3a)(?:\s|%20)*true|(?:strokes|paths)(?:"|%22|&quot;|%26quot;|&#34;|&#x22;)(?:\s|%20)*(?::|%3a)(?:\s|%20)*(?:\[|%5b)(?!(?:\s|%20)*(?:\]|%5d))|rapier-signature\b[^\n]*\bsigned=["']?\d|data-signature-ink/i;
+export function isSigned(text) {
+	if (SIGNED.test(text)) return true;
+	for (const [, data] of text.matchAll(/data:image\/svg\+xml;base64,([\w+/=]+)/gi)) try { if (SIGNED.test(atob(data))) return true; } catch { return true; }
+	return false;
+}
 export function isNoteFile(name) { return isMarkdownNote(name) || isCodeFile(name); }
 export function sameButSpacing(a, b) {
 	const spacing = text => {

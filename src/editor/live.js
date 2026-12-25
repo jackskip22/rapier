@@ -14,6 +14,7 @@
   const explicitInvitation = ['live', 'key', 'private'].some(key => fragment.has(key));
   const birthNote = (() => { try { return decodeURIComponent(/^#n\/([^/]+)/.exec(birthHash)?.[1] || ''); } catch (_) { return ''; } })();
   let resumeCandidate = (() => { try { return !explicitInvitation && addressOwned() ? resumeDescriptor(history.state?.rapierLiveResume) : null; } catch (_) { return null; } })();
+  let waitingLink = explicitInvitation && /^#live=/.test(birthHash) && addressOwned() ? birthHash : '';
   let resumeReady = false, resumeOpening = false, resumeGeneration = 0;
   const AGENT_WORKING_MS = 4000;
   let agentCallSeen = null, agentSettle = 0;
@@ -46,16 +47,18 @@
     if (!addressOwned()) return value;
     const result = {...value}; delete result.rapierLiveResume;
     const candidate = boundResume() || (!birthNote ? resumeCandidate : null);
-    if (addressOwned() && candidate?.documentId === String(rapier.identity.authority)) result.rapierLiveResume = candidate;
+    if (candidate?.documentId === String(rapier.identity.authority)) result.rapierLiveResume = candidate;
+    else if (waitingLink) result.rapierLiveResume = {link: waitingLink};
     return result;
   }
-  function navigationProvider(on) {
-    if (typeof _rapierBackEntries === 'undefined') return;
-    if (on && addressOwned()) _rapierBackEntries.liveNavigationState = navigationState;
-    else if (_rapierBackEntries.liveNavigationState === navigationState) delete _rapierBackEntries.liveNavigationState;
-  }
+  if (typeof _rapierBackEntries !== 'undefined' && addressOwned()) _rapierBackEntries.liveNavigationState = navigationState;
   function keepResume() {
     if (!addressOwned() || !own() || !boundResume()) return;
+    try { history.replaceState(navigationState(history.state), ''); } catch (_) {}
+  }
+  function dropLink() {
+    if (!waitingLink) return;
+    waitingLink = '';
     try { history.replaceState(navigationState(history.state), ''); } catch (_) {}
   }
   function clearResume(candidate) {
@@ -69,7 +72,6 @@
   function cancelResume() {
     const prior = resumeCandidate; resumeCandidate = null; resumeGeneration++;
     clearResume(prior);
-    if (!binding) navigationProvider(false);
   }
   function noteResumeCurrent(candidate) {
     if (!birthNote) return true;
@@ -88,11 +90,21 @@
       const read = await _rapierWithSettledExternalDocument(() => ({documentId: String(rapier.identity.authority),
         epoch: Number(rapier.identity.epoch || 0)}), {quiet: true, passive: true});
       if (generation !== resumeGeneration || candidate !== resumeCandidate) return;
+      if (read.settled && !birthNote && read.value.documentId !== candidate.documentId && !_rapierIsDirty() &&
+          (rapier.identity.virtualKind === 'welcome' || !_rapierSourceText().trim())) {
+        resumeCandidate = null;
+        await join({url: candidate.url, key: candidate.key, private: candidate.private, name: personName(), handsBack: true});
+        return;
+      }
       if (!read.settled || read.value.documentId !== candidate.documentId ||
-          read.value.epoch !== Number(rapier.identity.epoch || 0) || !noteResumeCurrent(candidate)) { cancelResume(); return; }
+          read.value.epoch !== Number(rapier.identity.epoch || 0) || !noteResumeCurrent(candidate)) {
+        cancelResume();
+        if (!birthNote && read.settled && read.value.documentId !== candidate.documentId) showToast('That document isn’t on this device.', 'info');
+        return;
+      }
       resumeCandidate = null;
       await join({...candidate, name: personName()}, candidate.documentId);
-    } catch (error) { clearResume(candidate); cancelResume(); showToast(_rapierErrorWords(error, 'Couldn’t rejoin the live document.'), 'error'); }
+    } catch (error) { clearResume(candidate); cancelResume(); showToast(joinWords(error, 'Couldn’t rejoin the live document.'), 'error'); }
     finally { resumeOpening = false; }
   }
   function restored(id, opened) {
@@ -101,7 +113,6 @@
     void agentReady().then(() => { resumeReady = true; return resumeCurrent(); }).catch(() => cancelResume());
   }
   if (resumeCandidate) {
-    navigationProvider(true);
     void agentReady().then(() => {
       resumeReady = true;
       if (!birthNote) return resumeCurrent();
@@ -257,6 +268,16 @@
       send({type: 'projected', id: value.id, ok: false}); return;
     }
     const currentEpoch = epoch;
+    if (value.aside) {
+      const guard = _rapierMutationStamp();
+      preparing = true;
+      const kept = await _rapierSetAsideOutgoing(guard).catch(() => null).finally(() => { preparing = false; });
+      if (epoch !== currentEpoch || !own()) return;
+      if (!kept && _rapierMutationStampIsCurrent(guard)) {
+        send({type: 'projected', id: value.id, ok: false, reason: 'Couldn’t back up the document.'}); return;
+      }
+      if (value.atLocal !== serial || _rapierSourceText() !== value.before) { send({type: 'projected', id: value.id, ok: false}); return; }
+    }
     const rows = value.splices.slice().reverse().map(row => ({pos: row.at,
       removed: value.before.slice(row.at, row.at + row.remove), inserted: row.insert}));
     const entry = value.acts?.at(-1), author = entry?.author || {kind: 'system', id: 'live'};
@@ -273,6 +294,7 @@
       }
       movePresence(rows);
       act(value.acts);
+      globalThis.RapierAgentBrowser.keepWoven();
       send({type: 'projected', id: value.id, ok: true, revision: rapier.revision.settled, root: rapier.document.source.rootId,
         transactionId: result.transaction?.id,
         ...(value.ledger ? {ledger: _rapierLedgerCapture()} : {
@@ -297,7 +319,7 @@
     if (value.type === 'status') {
       state = {...state, ...value}; delete state.type;
       if (state.state === 'stopped') {
-        if (state.error === 'sharing_stopped') clearResume(boundResume());
+        if (state.error === 'sharing_stopped') { clearResume(boundResume()); dropLink(); }
         if (loading) {
           loading = false; rejectJoin?.(new Error(state.error)); resolveJoin = rejectJoin = null; joining = null;
         }
@@ -390,7 +412,7 @@
         if (!result) throw new Error('Document changed. Join again.');
       }
       if (epoch !== currentEpoch) return;
-      binding.authority = authority; keepResume();
+      binding.authority = authority; waitingLink = ''; keepResume();
       state = {...state, client: value.client, author: value.author, gen: value.gen};
       act(value.acts);
       _rapierSettlePendingDocumentChange();
@@ -407,6 +429,7 @@
       showToast(_rapierErrorWords(error, 'Couldn’t join the live document.'), 'error');
     }
   }
+  const joinWords = (error, fallback) => error?.message === 'sharing_stopped' ? 'Sharing stopped.' : _rapierErrorWords(error, fallback);
   async function join(options, resumeAuthority = null) {
     if (globalThis.RapierWorkerExecution.workerStartupRefused('rapier-live'))
       throw Object.assign(new Error('Live worker unavailable'), {code: 'worker_startup_refused'});
@@ -421,7 +444,7 @@
       keepResume();
       return joining || snapshot();
     }
-    await leave();
+    await leave(true);
     await agentReady();
     if (resumeAuthority && (!addressOwned() || String(rapier.identity.authority) !== resumeAuthority))
       throw new Error('Document changed. Join again.');
@@ -435,7 +458,6 @@
       ...(!options.private && typeof options.custodyKey === 'string' && options.custodyKey ? {custodyKey: options.custodyKey} : {})};
     loading = true; serial = 0; peers = []; state = {state: 'connecting', ready: false, pending: 0, gen: 0};
     joining = new Promise((resolve, reject) => { resolveJoin = resolve; rejectJoin = reject; });
-    navigationProvider(true);
     let slot;
     const scope = globalThis.RapierStorage?.scope || location.pathname;
     const slotKey = 'rapier:live:' + JSON.stringify([scope, url.href, binding.requestedId || null, binding.private?.id || null]);
@@ -493,8 +515,8 @@
     publish();
     return joining;
   }
-  async function leave() {
-    clearResume(boundResume()); cancelResume(); navigationProvider(false);
+  async function leave(joins = false) {
+    clearResume(boundResume()); cancelResume(); if (!joins) dropLink();
     ++epoch;
     const oldBridge = custodyBridge; custodyBridge = null;
     if (worker) { const old = worker; worker = null; old.postMessage({type: 'close'}); setTimeout(() => { old.terminate(); oldBridge?.close(); }, 1000); }
@@ -513,7 +535,9 @@
     sheet?.close(); sheet = null; publish();
     return true;
   }
+  const typed = new Set();
   function observe(record) {
+    if (!applying && record.transaction.actor?.kind === 'human') typed.add(record.transaction.id);
     if (loading || !own() || applying || !worker || state.state === 'stopped') return;
     if (_rapierDirtyMarkOwner.visiting()) { visit = record; return; }
     const held = visit; visit = null;
@@ -830,6 +854,11 @@
     shareFlight = (async () => {
       await agentReady();
       if (!_rapierSettlePendingDocumentChange()) throw new Error('Finish composing, then share the document.');
+      const before = _rapierSourceText(), after = _rapierFileSource(before, rapier.document);
+      if (after !== before) {
+        const applied = await _rapierApplyCanonicalSplices([_rapierPrefixSuffixDiff(before, after)], {keepSourceMode: rapier.view.mode === 'source', navigation: false, derive: false});
+        if (!applied || _rapierSourceText() !== after) throw new Error('Document changed. Share again.');
+      }
       const captured = {documentId: String(rapier.identity.authority), filename: rapier.document.filename,
         docKind: rapier.document.docKind, source: _rapierSourceText(), ledger: _rapierLedgerCapture()};
       const prepared = await invitation(captured), origin = endpoint();
@@ -856,6 +885,7 @@
       if (!send({type: 'stop', id})) {stopRequests.delete(id); resolve({stopped: false, reason: 'live_unavailable'});}
     });
     if (!result.stopped) { showToast('Couldn’t stop sharing. Try again.', 'error', null, result.reason); return false; }
+    globalThis.RapierMcpApp?.stoppedHere?.();
     await leave(); showToast('Sharing stopped', 'success'); return true;
   }
   function rename(value) {
@@ -927,7 +957,7 @@
       if (fragment.has('private') && !privateKey) throw new Error('Use a live document link.');
       return join({url, key: fragment.get('key'), name: personName(), handsBack: true,
         ...(privateKey ? {private: {id: /\/live\/([a-f0-9]{32})\/socket$/.exec(new URL(url).pathname)?.[1], key: privateKey}} : {})});
-    })().catch(error => showToast(_rapierErrorWords(error, 'Couldn’t join the live document.'), 'error'));
+    })().catch(error => { dropLink(); showToast(joinWords(error, 'Couldn’t join the live document.'), 'error'); });
   });
   function check() { if (own() && state.ready) send({type: 'check'}); }
   function ask(text, selection = null) { if (!own() || !state.ready || !binding?.handsBack || typeof text !== 'string' || !text.trim()) return null; const id = crypto.randomUUID(); send({type: 'ask', id, text, selection}); return id; }
@@ -951,7 +981,7 @@
     });
   }
   globalThis.RapierLiveCustody = Object.freeze({context, sync: custodySync, rules: custodyRules});
-  return Object.freeze({join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
+  return Object.freeze({typed: id => typed.has(id), join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
     check, ask, askPosted, doorContext, saved,
     redo: () => undo(undefined, true),
     active: () => !!own(),

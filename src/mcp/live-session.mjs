@@ -5,7 +5,9 @@ import {validateLiveAct, placedLiveAct} from '../kernel/live-act.mjs';
 import {_rapierHistoryEffects, _rapierTransformMetadata, _rapierMetadataState, _rapierMetadataDelta} from '../kit/ledger/journal-records.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {resolveCaller, base64url} from '../agent/door-identity.mjs';
-import {mintEditorKey, verifyEditorKey, unexpiredEditorKey, sealCustodyKey, EDITOR_KEY_LIFETIME_MS} from './editor-keys.mjs';
+import {mintEditorKey, verifyEditorKey, unexpiredEditorKey, sealCustodyKey, sealWay, openWay, editorSecretUsable, EDITOR_KEY_LIFETIME_MS} from './editor-keys.mjs';
+import {mint, goesOn} from './stamp.mjs';
+import {sourceHash} from './custody-wire.mjs';
 import {getTool} from '../agent/catalog.mjs';
 import {validateInput} from '../agent/validate-input.mjs';
 import {JsonDepthGuard} from '../kit/json-depth.mjs';
@@ -175,7 +177,8 @@ export class LiveSessions {
       }) : baseCustodyKey;
     return {key: await mintEditorKey(this.owner.env.EDITOR_KEY_SECRET, issuedAt, this.binding(head, connection)),
       stopKey: await mintEditorKey(this.owner.env.EDITOR_KEY_SECRET, issuedAt, this.stopBinding(head, connection)),
-      ...(custodyKey ? {custodyKey} : {})};
+      ...(custodyKey ? {custodyKey} : {}),
+      ...await this.wayFor(head, grant && {grant, grantRow: {connection: authority.connectionKey, at: issuedAt}}, issuedAt)};
   }
   async admit(head, key, bind, access) {
     if (this.owner.env.ACCESS_PROFILE === true) return access?.kind === 'browser' && key === access.principalId &&
@@ -365,6 +368,7 @@ export class LiveSessions {
   }
 
   closeUnavailable(socket, head = this.owner.ctx.storage.kv.get('head'), reason = 'session_unavailable') {
+    if (head && !head.liveStopped && this.attachment(socket)?.reclaiming) { this.close(socket, 1012, 'document_restored'); return; }
     const attached = this.owner.env.ACCESS_PROFILE === true && this.accessAttachment(socket, head);
     const refresh = attached && this.owner.env.accessRefreshNeeded?.(attached.access);
     this.close(socket, refresh ? 1011 : 1008, refresh ? 'access_refresh_required' : reason);
@@ -569,20 +573,28 @@ export class LiveSessions {
     return new Response(null, {status: 101, webSocket: client, headers: {'Sec-WebSocket-Protocol': LIVE_PROTOCOL}});
   }
 
+  ended() {
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept(); server.close(1008, 'sharing_stopped');
+    return new Response(null, {status: 101, webSocket: client, headers: {'Sec-WebSocket-Protocol': LIVE_PROTOCOL}});
+  }
+
   async upgrade(request) {
     this.owner.relay?.rehydrate?.();
     const head = this.owner.ctx.storage.kv.get('head');
     const key = request.headers.get('X-Rapier-Live-Key');
     const canReclaim = this.owner.ctx.keepsNothing === true && this.owner.env.ACCESS_PROFILE !== true && this.owner.relay?.enabled();
     if (!head || head.expiresAt <= Date.now()) {
-      if (!head && this.owner.agentsOff?.row()?.stopped) return new Response(null, {status: 410});
+      const off = !head && this.owner.agentsOff?.row();
+      if (off?.stopped) return off.ended ? this.ended() : new Response(null, {status: 410});
       if (!head && canReclaim) {
         const checked = unexpiredEditorKey(this.owner.env.EDITOR_KEY_SECRET, key);
         if (checked) return this.acceptReclaiming(request, key, checked.issuedAt);
       }
       return new Response(null, {status: 404});
     }
-    if (head.liveStopped || head.agentAccess === false) return new Response(null, {status: 410});
+    if (head.liveStopped) return this.ended();
+    if (head.agentAccess === false) return new Response(null, {status: 410});
     let access;
     if (this.owner.env.ACCESS_PROFILE === true) {
       try {access = this.owner.requestAuthority(request).access;} catch {return new Response(null, {status: 403});}
@@ -611,7 +623,7 @@ export class LiveSessions {
   }
 
   async hello(socket, message, state, head, attached) {
-    if (!known(message, ['type', 'client', 'token', 'gen', 'name', 'view']) || message.gen !== undefined && !integer(message.gen) ||
+    if (!known(message, ['type', 'client', 'token', 'gen', 'name', 'view', 'back', 'line']) || message.gen !== undefined && !integer(message.gen) ||
         message.name !== undefined && !label(message.name) || (message.client === undefined) !== (message.token === undefined)) throw refused('invalid_hello', true);
     if (attached.client) throw refused('already_joined', true);
     const sourceBytes = jsonBytes(state.text);
@@ -619,6 +631,10 @@ export class LiveSessions {
       this.send(socket, {type: 'error', reason: 'message_too_large', limitBytes: LIVE_LIMITS.frameBytes});
       this.close(socket, 1009, 'message_too_large');
       return;
+    }
+    if (message.back === true && !head.custody && typeof message.line === 'string' && message.line !== head.line && integer(message.gen) &&
+        Object.values(this.owner.copyOver(head, state, {documentId: state.documentId, revision: message.gen, line: message.line})).some(Boolean)) {
+      socket.serializeAttachment({...attached, back: true}); this.send(socket, {type: 'changed', forgotten: true, wanted: true}); return;
     }
     const doc = this.document(state);
     const from = message.gen ?? doc.gen;
@@ -644,7 +660,7 @@ export class LiveSessions {
       state = {...state, live: {...state.live, sessions: [...sessions, session], ...(retiring ? {joined: ordinal} : {})}};
       changed = true;
     }
-    const joined = {...attached, client: session.client, sentGen: doc.gen, ...(message.view === true ? {view: true} : {})};
+    const joined = {...attached, client: session.client, sentGen: doc.gen, ...(message.view === true ? {view: true} : {}), ...(typeof message.back === 'boolean' ? {back: true} : {})};
     const replayStart = message.gen === undefined ? doc.log.length : from - doc.base;
     const replaying = replayStart < doc.log.length;
     const fullHistory = message.gen === undefined;
@@ -652,7 +668,7 @@ export class LiveSessions {
     const firstHello = {type: 'hello', client: session.client, ...(token ? {token} : {}), author: session.author,
       documentId: state.documentId, filename: state.filename, docKind: state.docKind, source: state.text,
       gen: doc.gen, base: doc.base, nextSeq: (doc.seen[session.client]?.seq || 0) + 1,
-      records: [], ...(fullHistory ? {history: [], log: []} : includeLog ? {log: []} : {}),
+      ...await this.wayOut(state, head, attached), records: [], ...(fullHistory ? {history: [], log: []} : includeLog ? {log: []} : {}),
       replaying, peers: this.presences(state, head, doc, {socket, attached: joined})};
     let helloBytes = jsonBytes({...firstHello, source: ''}) + sourceBytes - 2;
     if (fullHistory && helloBytes <= LIVE_LIMITS.frameBytes) {
@@ -797,51 +813,92 @@ export class LiveSessions {
     let read = state.text;
     for (const row of others.toReversed()) read = read === null ? null : transformSplices(read, row.splices, true);
     const signed = read === null ? null : edit.splices.toReversed().reduce((text, row) => text.slice(0, row.at) + row.insert + text.slice(row.at + row.remove), read);
-    const stands = signed && signedStands(read, signed, result.state.text, others);
+    const stands = signed && signedStands({read, signed, text: result.state.text, rows: [...others, entry], others});
     if (!stands) return;
     const held = this.owner.ctx.storage.kv.get('head'), words = {...who, principal: 'signed', session: 'signed', requestId: act.id}, back = createKernel({state: this.owner.readState(held), clock: Date.now,
       mintId: prefix => prefix + crypto.randomUUID().replaceAll('-', ''), invocationJournal: this.owner.readJournal(), host: {retainHistory: true, liveSession: true}});
-    back.reconcile({documentId: state.documentId, text: signed, revision: result.gen + 1, ...metadata, journal: [{...words, id: 'change_' + crypto.randomUUID().replaceAll('-', ''),
-      author: {kind: 'human', id: 'local'}, actor: 'human', baseRevision: result.gen, revision: result.gen + 1, operation: 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands]}]}, words);
+    back.reconcile({documentId: state.documentId, text: stands.text, revision: result.gen + 1, ...metadata, journal: [{...words, id: 'change_' + crypto.randomUUID().replaceAll('-', ''),
+      author: {kind: 'human', id: 'local'}, actor: 'human', baseRevision: result.gen, revision: result.gen + 1, operation: stands.aside ? 'document.signed_aside' : 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands.splice]}]}, words);
     await this.owner.persist(this.owner.describe(back.snapshot(), held, held.version + 1, back.collaboration()), back.snapshot(), back.invocationJournal({readonly: true}), false, null, undefined,
       attached.access ? {ownerKey: held.ownerKey, access: attached.access} : null);
+  }
+
+  async wayOut(state, head, attached) {
+    const out = attached.access ? {} : await this.wayFor(head, attached.grant && attached.grantRow && attached, attached.expiresAt - EDITOR_KEY_LIFETIME_MS);
+    return out.way ? {...out, line: head.line, stamp: await mint(this.owner.env.EDITOR_KEY_SECRET, state.documentId, state.revision, sourceHash(state.text), true)} : {};
+  }
+  async wayFor(head, granted, issuedAt) {
+    const secret = this.owner.env.EDITOR_KEY_SECRET, objectAddress = head.objectAddress || this.owner.objectAddress;
+    if (this.owner.ctx.keepsNothing !== true || this.owner.env.LOCAL_PAGE === true || typeof head.prefix !== 'string' || !editorSecretUsable(secret)) return {};
+    return {way: await sealWay(secret, {documentId: head.documentId, capabilityHash: head.capabilityHash, ownerKey: head.ownerKey, prefix: head.prefix, line: head.line,
+      ...(head.bearer ? {bearer: true} : {}), ...(objectAddress ? {objectAddress} : {}),
+      ...(granted ? {grant: granted.grant, grantRow: granted.grantRow} : {})}, issuedAt)};
+  }
+
+  async comesBack(socket, raw) {
+    const attached = this.attachment(socket), secret = this.owner.env.EDITOR_KEY_SECRET, head = this.owner.ctx.storage.kv.get('head');
+    const refuse = reason => { this.send(socket, {type: 'error', reason}); this.close(socket, 1008, reason); };
+    let sent = null;
+    try { if (admittedUtf8Frame(raw, LIVE_LIMITS.frameBytes)) { new JsonDepthGuard(128, {failure: () => refused('message_too_deep')}).write(raw); sent = JSON.parse(raw); } } catch {}
+    if (sent?.type === 'hello' && sent.back === true) {
+      if (!head) { this.send(socket, {type: 'changed', forgotten: true, wanted: true}); return; }
+      const verdict = await this.admit(head, attached.liveKey, this.binding.bind(this));
+      return verdict.ok ? this.close(socket, 1012, 'document_restored') : this.close(socket);
+    }
+    if (sent?.type !== 'restore' || sent.way === undefined) return this.close(socket, 1008, head ? 'session_unavailable' : 'document_forgotten');
+    const way = await openWay(secret, sent.way);
+    if (!way || !known(sent, ['type', 'documentId', 'revision', 'filename', 'docKind', 'text', 'way', 'stamp']) || way.documentId !== sent.documentId ||
+        attached.liveAddress && way.objectAddress && attached.liveAddress !== way.objectAddress ||
+        !(attached.reclaiming ? (await verifyEditorKey(secret, attached.liveKey, Date.now(), this.binding(way, way.grantRow ? ':' + way.grantRow.connection : ''))).ok
+          : attached.capabilityHash === way.capabilityHash) ||
+        way.grant && !await this.owner.grantCurrent(way.grant)) return refuse('way_refused');
+    const copy = integer(sent.revision) && typeof sent.text === 'string' ? await goesOn(secret, sent.stamp, sent.documentId, sent.revision, sourceHash(sent.text)) : null;
+    if (!copy) return refuse('stamp_refused');
+    if (this.owner.agentsOff?.shuts(way.capabilityHash)) return refuse('sharing_stopped');
+    await this.restored(socket, way, {...sent, revision: copy.revision, line: way.line}) || this.close(socket, 1008, 'document_forgotten');
+  }
+
+  async restored(socket, kept, sent) {
+    const back = await this.owner.operate({operation: 'document.restore', editorAuthorized: true, capabilityHash: kept.capabilityHash, ownerKey: kept.ownerKey,
+      prefix: kept.prefix, ...(kept.bearer ? {bearer: true} : {}),
+      args: {documentId: sent.documentId, revision: sent.revision, filename: sent.filename, docKind: sent.docKind, text: sent.text, ...(sent.line ? {line: sent.line} : {})}}).catch(() => null);
+    if (!back || back.isError) return false;
+    const held = this.owner.ctx.storage.kv.get('head');
+    if (held && kept.grant && kept.grantRow) {
+      held.liveGrants = {[kept.grantRow.connection]: {grant: kept.grant, at: kept.grantRow.at}};
+      this.owner.ctx.storage.transactionSync(() => this.owner.ctx.storage.kv.put('head', held));
+    }
+    this.close(socket, 1012, 'document_restored');
+    return true;
   }
 
   async message(socket, raw) {
     let message, mayHaveTouchedWorkspace = false;
     try {
       if (this.owner.env.ACCESS_PROFILE === true && !await this.owner.env.accessCurrent(this.attachment(socket)?.access)) {this.close(socket); return;}
-      if (this.attachment(socket)?.reclaiming === true) {
-        this.close(socket, 1008, this.owner.ctx.storage.kv.get('head') ? 'session_unavailable' : 'document_forgotten');
-        return;
-      }
+      if (this.attachment(socket)?.reclaiming === true) { await this.comesBack(socket, raw); return; }
       const head = this.owner.ctx.storage.kv.get('head'), attached = this.valid(socket, head);
       if (!attached && !head && this.owner.ctx.keepsNothing === true && this.forgottenPage(socket)) {
         let sent = null;
         try { if (admittedUtf8Frame(raw, LIVE_LIMITS.frameBytes)) { new JsonDepthGuard(128, {failure: () => refused('message_too_deep')}).write(raw); sent = JSON.parse(raw); } } catch {}
         if (sent?.type === 'check') { try { socket.send(JSON.stringify({type: 'changed', forgotten: true})); } catch {} return; }
         const kept = this.attachment(socket);
-        const restored = sent?.type === 'restore' && known(sent, ['type', 'documentId', 'revision', 'filename', 'docKind', 'text']) &&
-          typeof kept.ownerKey === 'string' && typeof kept.prefix === 'string' && await this.owner.operate({operation: 'document.restore', editorAuthorized: true,
-            capabilityHash: kept.capabilityHash, ownerKey: kept.ownerKey, prefix: kept.prefix, ...(kept.bearer ? {bearer: true} : {}),
-            args: {documentId: sent.documentId, revision: sent.revision, filename: sent.filename, docKind: sent.docKind, text: sent.text}}).catch(() => null);
-        if (restored && !restored.isError) {
-          const held = this.owner.ctx.storage.kv.get('head');
-          if (held && kept.grant && kept.grantRow) {
-            held.liveGrants = {[kept.grantRow.connection]: {grant: kept.grant, at: kept.grantRow.at}};
-            this.owner.ctx.storage.transactionSync(() => this.owner.ctx.storage.kv.put('head', held));
-          }
-          this.close(socket, 1012, 'document_restored'); return;
-        }
+        const restored = sent?.type === 'restore' && known(sent, ['type', 'documentId', 'revision', 'filename', 'docKind', 'text', 'way', 'stamp']) &&
+          typeof kept.ownerKey === 'string' && typeof kept.prefix === 'string' && await this.restored(socket, kept, sent);
+        if (restored) return;
         this.close(socket, 1008, 'document_forgotten'); return;
       }
       if (!attached || attached.grant && !await this.owner.grantCurrent(attached.grant)) {this.close(socket); return;}
+      if (!attached.client && attached.root && /^\s*\{\s*"type"\s*:\s*"restore"/.test(typeof raw === 'string' ? raw.slice(0, 64) : '')) {
+        await this.comesBack(socket, raw); return;
+      }
       if (!admittedUtf8Frame(raw, LIVE_LIMITS.frameBytes)) throw refused('message_too_large');
       new JsonDepthGuard(128, {failure: () => refused('message_too_deep')}).write(raw);
       try { message = JSON.parse(raw); } catch { throw refused('invalid_message'); }
       if (!plain(message)) throw refused('invalid_message');
       mayHaveTouchedWorkspace = true;
       const state = this.owner.readState(head);
+      if (message.type === 'restore' && this.owner.ctx.keepsNothing === true) { this.close(socket, 1012, 'document_restored'); return; }
       if (message.type === 'hello') return await this.hello(socket, message, state, head, attached);
       if (!attached.client) throw refused('hello_required', true);
       if (!this.catchUp(socket, this.document(state))) return;
@@ -908,7 +965,11 @@ export class LiveSessions {
     return deadlines.length ? Math.min(...deadlines) : Infinity;
   }
 
-  expire(head) { for (const socket of this.sockets()) if (!this.valid(socket, head)) this.closeUnavailable(socket, head); }
+  expire(head, restored = false) {
+    for (const socket of this.sockets()) if (!this.valid(socket, head)) {
+      if (restored && this.attachment(socket)?.back === true) this.close(socket, 1012, 'document_restored'); else this.closeUnavailable(socket, head);
+    }
+  }
   async disconnected(socket) {
     this.close(socket, 1000, 'closed'); this.broadcastPresence();
     try { await this.release(socket); } catch { this.owner.cachedState = null; this.owner.cachedJournal = null; this.reset(); }

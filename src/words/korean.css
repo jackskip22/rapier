@@ -1,6 +1,6 @@
 @font-face{font-family:'Rapier Korean';font-weight:400 600;unicode-range:U+AC00-D7A3;src:url(korean.woff2)}
 :root[lang=ko]{--font-sans:'Geist','Rapier Korean',system-ui,sans-serif;--font-mono:'Geist','Rapier Korean',system-ui,sans-serif;--track-caps:0;--track-caps-ui:0}
-:root[lang=ko] .md-render{--md-font-sans:var(--rapier-doc-face,'Geist',system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Geist Mono',monospace)}
+:root[lang=ko] .md-render{--md-font-sans:var(--rapier-doc-face,'Geist',system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Gothic Web Mono',monospace)}
 :root[lang=ko] body{word-break:keep-all;overflow-wrap:break-word;line-break:strict}
 @font-face{font-family:'Rapier Korean Titles';font-weight:400;unicode-range:U+AC00-D7A3;src:url(korean-titles.woff2)}
 @font-face{font-family:'Rapier Korean Titles';font-weight:560;unicode-range:U+AC00-D7A3;src:url(korean-tiles.woff2)}
@@ -17,3 +17,13 @@
 @media (max-width:359px){:root[lang=ko] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.75rem}}
 :root[lang=ko] .md-render :is(strong,b,th){font-weight:600}
 :root[lang=ko] :is(button,button *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
+:root[lang=ko] .md-render .callout__label{gap:calc(var(--md-text-body)*.25);font-size:0}
+:root[lang=ko] .md-render .callout__label>svg{width:var(--md-text-body);height:var(--md-text-body)}
+:root[lang=ko] .md-render .callout__label::after{font-size:var(--md-text-body)}
+:root[lang=ko] .md-render .callout-note>p>.callout__label::after{content:'참고'}
+:root[lang=ko] .md-render .callout-info>p>.callout__label::after{content:'정보'}
+:root[lang=ko] .md-render .callout-tip>p>.callout__label::after{content:'팁'}
+:root[lang=ko] .md-render .callout-important>p>.callout__label::after{content:'중요'}
+:root[lang=ko] .md-render .callout-warning>p>.callout__label::after{content:'경고'}
+:root[lang=ko] .md-render .callout-caution>p>.callout__label::after{content:'주의'}
+:root[lang=ko] .md-render .callout-danger>p>.callout__label::after{content:'위험'}

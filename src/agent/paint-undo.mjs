@@ -13,6 +13,8 @@ function recipeAt(assets, label) {
   try {return _rapierDrawReadRecipeFromSVGText(new TextDecoder().decode(decodeDataImage(asset.url)));}
   catch {return null;}
 }
+const withoutPicture = ({standsOn, ...entry}) => entry;
+const samePrefix = (entries, prefix) => same(entries.slice(0, prefix.length).map(withoutPicture), prefix.map(withoutPicture));
 const replayBase = replay => ({baseRaster: replay.baseRaster, px: replay.px, scale: replay.scale, views: replay.views || [],
   ...(replay.mode != null ? {mode: replay.mode} : {}), ...(replay.paper != null ? {paper: replay.paper} : {}),
   ...(replay.session != null ? {session: replay.session} : {})});
@@ -74,7 +76,7 @@ function contributions(before, after) {
     if (prior ? !same(replayBase(prior), replayBase(next))
       : next.baseRaster !== was.raster || !same(next.px, was.paint?.px) || next.scale !== was.paint?.scale ||
         (next.mode ?? null) !== (was.paint?.mode ?? null) || !same(next.paper ?? null, was.paint?.paper ?? null)) return null;
-    if (!same(next.entries.slice(0, prefix.length), prefix)) return null;
+    if (!samePrefix(next.entries, prefix)) return null;
     const added = next.entries.slice(prefix.length);
     if (!added.length || added.some(row => !['agent', 'human'].includes(row.actor) || row.removed || typeof row.id !== 'string')) return null;
     if (added.every(row => row.actor === 'agent') && !growthHolds(was, now, added)) return null;
@@ -119,7 +121,7 @@ export function paintUndoChanges(live, before, after) {
     const previous = prior.paint?.replay, prefix = previous?.entries || [];
     if (!next?.entries?.length || (previous ? !same(replayBase(previous), replayBase(next))
       : next.baseRaster !== prior.raster || !same(next.px, prior.paint?.px) || next.scale !== prior.paint?.scale)) continue;
-    if (!same(next.entries.slice(0, prefix.length), prefix)) continue;
+    if (!samePrefix(next.entries, prefix)) continue;
     const added = next.entries.slice(prefix.length);
     if (!added.length || added.some(row => !['agent', 'human'].includes(row.actor) || row.removed || typeof row.id !== 'string')) continue;
     changes.push({id: shape.id, replay: next, omitIds: added.map(row => row.id)});

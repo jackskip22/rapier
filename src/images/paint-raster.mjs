@@ -179,7 +179,7 @@ async function readPaintRaster(raster, signal, bytes) {
 	try { got = await readNative(read, signal); }
 	catch (error) { if (!hostedDecoder || !(error?.refusal || error?.code === 'paint_raster_decoder_unavailable')) throw error; failed = error; }
 	if (!got?.whole && hostedDecoder) {
-		const pixels = await hostedDecoder(read.bytes, {signal});
+		const pixels = await hostedDecoder(read.bytes, {signal}).catch(error => { if (error?.code !== 'paint_raster_decoder_unavailable') throw error; return null; });
 		check(signal);
 		if (pixels) { got = {pixels, whole: true}; failed = null; }
 	}

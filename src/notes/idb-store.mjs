@@ -498,6 +498,15 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 		else entry.memory.delete(name);
 		await afterStep('remove', name);
 	};
+	const removeMatching = async (name, digest) => {
+		parts(name); await ready(); admitted();
+		return recordingTransaction(entry.db, table, 'readwrite', (os, take, done) => take(os.get(name), value => {
+			if (deleteRecordDigest(value) !== deleteDigest(digest)) { done(false); return; }
+			const record = chunkRecord(value);
+			if (record) for (let n = 0; n < record.count; n++) os.delete(chunkKey(record.id, n));
+			os.delete(name); done(true);
+		}));
+	};
 	const prepare = async () => { await ready(); admitted(); return true; };
 
 	const pressureDb = async () => {
@@ -655,7 +664,7 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 		},
 	};
 
-	return {read, readChunks, write, compareWrite, writeBlob, remove, list, stat, statMany, statAll, prepare, recoverIntakes, recording,
+	return {read, readChunks, write, compareWrite, writeBlob, remove, removeMatching, list, stat, statMany, statAll, prepare, recoverIntakes, recording,
 		get deletePressure() { return entry.durable === false ? null : pressure; },
 		get streamingAttachments() { return !!entry.db && !entry.fault; },
 		get writable() { return !entry.fault; },
@@ -666,4 +675,29 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 		get durable() { return entry.durable; },
 		get kind() { return entry.fault ? 'fault' : entry.db ? 'indexeddb' : entry.durable === false ? 'memory' : 'unasked'; },
 	};
+}
+
+export async function bringNotesHome(folder, files, {factory = globalThis.indexedDB, database = 'rapier-notes-preview'} = {}) {
+	if (!(await factory?.databases?.())?.some(row => row.name === database)) return;
+	const kept = createIndexedDbByteStore({database, factory});
+	const digestOf = bytes => { const hash = sha256State(); hash.update(bytes); return hash.finish(); };
+	const words = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+	const bring = async (name, make) => {
+		try {
+			const bytes = await kept.read(name);
+			if (!bytes) return;
+			let at = name;
+			if (!same(await files.read(at), bytes)) at = await make(bytes);
+			if (same(await files.read(at), bytes)) await kept.removeMatching(name, digestOf(bytes));
+		} catch (error) { console.warn('[rapier] notes: kept in the browser database', name, error); }
+	};
+	for (const path of await kept.list('files')) await bring(path, async bytes => { await folder.createFiles([{path, bytes}]); return path; });
+	const names = (await kept.list('')).filter(isNoteFile);
+	if (!names.length) return;
+	let index = {};
+	try { index = JSON.parse(words.decode(await kept.read('notes.json'))).notes || {}; } catch (_) {}
+	for (const name of names) await bring(name, async bytes => {
+		const {order, canonicalHistory, revision, createdByRequest, ...card} = index[name] || {};
+		return (await folder.create(words.decode(bytes), name, card, 'database:' + digestOf(new TextEncoder().encode(name + '\0' + digestOf(bytes))))).file;
+	});
 }

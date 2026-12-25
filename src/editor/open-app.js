@@ -22,7 +22,7 @@ function _rapierOfferApp(link, app = RapierOpenLink.RAPIER_APP) {
 	button.addEventListener('click', async () => {
 		const captured = await _rapierCaptureSettledExternalDocument({});
 		if (!captured || !here()) return;
-		const address = RapierOpenLink.androidLink(await RapierOpenLink.writePayload({text: captured.canonical, filename: captured.metadata.saveName,
+		const address = RapierOpenLink.androidLink(await RapierOpenLink.writePayload({text: _rapierFileSource(captured.canonical, captured.metadata), filename: captured.metadata.saveName,
 			returnId: link.returnId, key: link.key, base: link.base}), RapierProducts.NATIVE_PRODUCTS.android.rapier.identity, RapierProducts.WATERCOLOR_APPS.android);
 		if (address) location.href = address; else showToast('Too large for a link. Save the file instead.', 'error');
 	});

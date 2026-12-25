@@ -1,9 +1,10 @@
 const _rapierPersonalStore = globalThis.__rapierServerRenderHost === true ? null : (() => {
 	let dbPromise, transientProfile = null;
 	const transient = globalThis.RapierBenchSession?.active === true || globalThis.RapierPlatform?.host?.lockedNotes === true || RAPIER_STORAGE_FORBIDDEN === true;
+	const dbName = () => 'rapier:personal' + RapierStorage.scope;
 	function database() {
 		if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
-			const request = indexedDB.open('rapier:personal' + RapierStorage.scope, 1);
+			const request = indexedDB.open(dbName(), 1);
 			request.onupgradeneeded = () => request.result.createObjectStore('personal');
 			request.onsuccess = () => resolve(request.result);
 			request.onerror = () => reject(request.error);
@@ -23,6 +24,11 @@ const _rapierPersonalStore = globalThis.__rapierServerRenderHost === true ? null
 	const storage = {
 		async read() {
 			if (transient) return transientProfile;
+			if (!dbPromise && typeof indexedDB.databases === 'function') {
+				let list = null;
+				try { list = await indexedDB.databases(); } catch (_) {}
+				if (Array.isArray(list) && !list.some(entry => entry?.name === dbName())) return null;
+			}
 			const db = await database();
 			return new Promise((resolve, reject) => {
 				const tx = db.transaction('personal', 'readonly'), store = tx.objectStore('personal'), read = store.get('profile');

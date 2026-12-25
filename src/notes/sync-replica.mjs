@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {isNoteFile, isAttachmentName, cleanAgent, cleanRemind, noteNameKey} from './model.mjs';
+import {isNoteFile, isSigned, isAttachmentName, cleanAgent, cleanRemind, noteNameKey} from './model.mjs';
 import {isFilePath, linkedFile, filesOf, expectsFile, travels, inFixedFolder, relinkFiles, renamedForm, noteFolder, noteFilePath, fileHref} from './note-files.mjs';
 import {plainIgnoredName, plainName, plainOwnProbe} from './plain-store.mjs';
 import {scanLinks, resolveAssetPath} from './links.mjs';
@@ -11,7 +11,7 @@ import {canonicalNote, mergeText, inspectTextConflicts} from '../kit/ledger/text
 import {sha256State} from '../kit/ledger/hash.mjs';
 import {observeMoveSource, finishDirectMove} from './sync-replica-first-upload.mjs';
 import {reconcileCreated} from './sync-created-observation.mjs';
-import {CARDS_AREA, CARDS_ABOUT, cardPart, cardHome, cardPartDocument, cardPartText, splitCards} from './sync-card-parts.mjs';
+import {cardMarks, cleanMarks, markOf, CARDS_AREA, CARDS_ABOUT, cardPart, cardHome, cardPartDocument, cardPartText, splitCards} from './sync-card-parts.mjs';
 import {reconcileCaseNames} from './sync-case-rename.mjs';
 import {decodePersonalAssetBlob, decodePersonalSettings, encodePersonalSettingsWithAssets, mergePersonal, PERSONAL_SETTINGS_INLINE_CAP} from './personal.mjs';
 
@@ -79,6 +79,7 @@ const codeFile = name => name !== CARDS && !cardPart(name) && name !== SETTINGS 
 const revision = value => typeof value === 'string' && /^[\x20-\x7e]{1,256}$/.test(value);
 const headRevision = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const COHORT_OPERATIONS = 512, COHORT_BYTES = 8 * 1024 * 1024;
+const PASSING = new Set(['offline', 'network', 'timeout', 'rate', 'server', 'busy', 'transfer', 'readback', 'unconfirmed', 'conflict']);
 const TRANSFERS = 6, TRANSFER_BYTES = 8 * 1024 * 1024;
 const gitRevision = async bytes => {
 	const prefix = te.encode('blob ' + bytes.length + '\0'), value = new Uint8Array(prefix.length + bytes.length);
@@ -105,7 +106,7 @@ const REMIND_MAX_DATE = 8_640_000_000_000_000;
 const REMIND_KEYS = new Set(['at', 'every', 'repeat', 'snoozeMinutes', 'unit']);
 const PRIVATE_CARD_KEYS = new Set(['reminder', 'locked', '__proto__', 'constructor', 'prototype']);
 const DEVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const KNOWN_CARD_NOTE_KEYS = new Set(['at', 'pinned', 'colour', 'category', 'archived', 'order', 'skill', 'kind', 'files', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers', 'was']);
+const KNOWN_CARD_NOTE_KEYS = new Set(['at', 'pinned', 'colour', 'category', 'archived', 'order', 'skill', 'kind', 'files', 'agent', 'remind', 'remindDone', 'remindDoneFor', 'remindSnoozedUntil', 'by', 'writers', 'was', 'marks']);
 const folderName = value => typeof value === 'string' && isFilePath(value + '/x');
 const sameAgent = (a, b) => (!a && !b) || (!!a && !!b && a.by === b.by && a.at === b.at);
 const hasBadCardKeys = v => v && typeof v === 'object' && (Array.isArray(v) ? v.some(hasBadCardKeys) : Object.keys(v).some(k => PRIVATE_CARD_KEYS.has(k) || hasBadCardKeys(v[k])));
@@ -244,6 +245,9 @@ function mergeCards(before, a, b, moves = []) {
 		if (chosenBy) out.by = chosenBy;
 		const was = !r.was || l.was?.at >= r.was.at ? l.was : r.was;
 		if (was) out.was = was;
+		const lMarks = cleanMarks(l.marks), rMarks = cleanMarks(r.marks), oMarks = cleanMarks(old?.marks);
+		const marks = !lMarks.length || !rMarks.length ? cleanMarks([...lMarks, ...rMarks, ...(!old && lMarks.length + rMarks.length ? cardMarks(name, lMarks.length ? r : l) : [])]) : cleanMarks([...lMarks, ...rMarks]).filter(mark => !oMarks.includes(mark) || lMarks.includes(mark) && rMarks.includes(mark));
+		if (marks.length) out.marks = marks;
 		for (const field of [...new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(old || {})])].filter(k => !KNOWN_CARD_NOTE_KEYS.has(k)).sort()) {
 			const val = resolveOpaque(old?.[field], l[field], r[field]);
 			if (val !== undefined) out[field] = val;
@@ -554,15 +558,21 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 	const mark = (next, name) => { if (!store || !ignoredPath(name)) next.last = store ? 'waiting' : 'saved'; delete next.holds[name]; inspected.delete(name); };
 	async function moveCards(next, from, to, said, over = false) {
 		if (!next.files[CARDS]) return;
-		let value;
+		let value, own;
 		try { value = cards(await readBlob(next.files[CARDS])); }
 		catch (error) { if (['newer', 'unreadable'].includes(error?.code)) return; throw error; }
 		if (!Object.hasOwn(value.notes, from)) return;
 		const theirs = said && value.notes[to]?.was?.file === from;
 		if (!over && !theirs && Object.hasOwn(value.notes, to) && !equal(value.notes[to], value.notes[from])) throw fail('taken', CARDS);
-		if (!theirs) value.notes[to] = {...value.notes[from], ...(said ? {was: said} : {})};
+		if (!theirs) {
+			let marks = cardMarks(from, value.notes[from]);
+			if (said && !cleanMarks(value.notes[from].marks).length && Object.entries(value.notes).some(([name, row]) => name !== from && name !== to && cardMarks(name, row).some(mark => marks.includes(mark)))) marks = [markOf(JSON.stringify(said))];
+			const {was, marks: _had, ...card} = value.notes[from];
+			value.notes[to] = {...card, ...(said || was ? {was: said || was} : {}), marks}; own = marks;
+		}
 		delete value.notes[from];
 		next.files[CARDS] = await blob(te.encode(JSON.stringify(value)));
+		return own;
 	}
 	async function save(name, bytes) {
 		path(name); bytes = bytes.slice();
@@ -590,13 +600,14 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (!next.files[from]) throw fail('missing', from);
 			if (unseen && next.files[to] && next.files[to] === next.base[to]?.hash && !next.pending[to]) { delete next.files[to]; delete next.base[to]; delete next.merges[to]; }
 			if (next.files[to]) throw fail('taken', to);
-			const at = now(); await moveCards(next, from, to, next.base[from] && {file: from, hash: next.base[from].hash, at}, unseen);
+			const at = now(), had = await moveCards(next, from, to, next.base[from] && {file: from, hash: next.base[from].hash, at}, unseen);
+			const marks = fold(from) === fold(to) ? null : had;
 			next.files[to] = next.files[from]; delete next.files[from];
 			if (next.merges[from]) { next.merges[to] = next.merges[from]; delete next.merges[from]; }
 			const move = next.moves.find(row => row.to === from);
 			if (move && move.from === to && !move.native) next.moves.splice(next.moves.indexOf(move), 1);
-			else if (move) Object.assign(move, {to, at});
-			else if (next.base[from] || next.pending[from]) next.moves.push({from, to, at});
+			else if (move) Object.assign(move, {to, at, ...(marks ? {marks} : {})});
+			else if (next.base[from] || next.pending[from]) next.moves.push({from, to, at, ...(marks ? {marks} : {})});
 			mark(next, from); mark(next, to);
 		});
 	}
@@ -658,8 +669,10 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		if ((state.base[name] === row || equal(state.base[name], row)) ) return;
 		return change(next => { next.base[name] = {...row}; });
 	};
+	const signed = async id => Boolean(id) && isSigned(td.decode(await readBlob(id))), signedAny = async (...ids) => { for (const id of ids) if (await signed(id)) return true; return false; };
 	async function mergeNote(name, base, local, peer, device = label || state.device, peerDevice = '') {
 		const theirsId = typeof peerDevice === 'string' && DEVICE_ID_RE.test(peerDevice) && peerDevice !== device && peerDevice !== 'files' ? peerDevice : 'files';
+		if (await signedAny(base, local, peer)) throw fail('conflict', name);
 		const result = mergeText(base ? td.decode(await readBlob(base)) : null, td.decode(await readBlob(local)),
 			td.decode(await readBlob(peer)), {oursId: device, theirsId});
 		return {hash: await blob(te.encode(result.text), name), conflicts: result.conflicts, ...(theirsId !== 'files' ? {peerDevice: theirsId} : {})};
@@ -733,6 +746,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		});
 		return acknowledge();
 	}
+	const sameProof = (kept, proof, rows) => { if (kept[rows]) return equal(kept, proof); const {[rows]: _rows, ...rest} = proof; return equal(kept, rest); };
 	async function settleBatch(envelope) {
 		let proof;
 		try { proof = structuredClone(envelope); } catch { throw fail('batch_receipt'); }
@@ -741,7 +755,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		await confirm(proof.receipts.map(row => row?.id), async next => {
 			await admission();
 			if (!store || store.place !== next.place || proof.place !== next.place) throw fail('batch_receipt');
-			if (next.publication?.id === proof.id) { if (!equal(next.publication, proof)) throw fail('batch_receipt'); return; }
+			if (next.publication?.id === proof.id) { if (!sameProof(next.publication, proof, 'receipts')) throw fail('batch_receipt'); return; }
 			const batch = next.batch;
 			if (!batch || proof.id !== batch.id || proof.place !== batch.place || proof.expectedHead !== batch.expectedHead || proof.receipts.length !== batch.operations.length) throw fail('batch_receipt');
 			const verified = [];
@@ -780,7 +794,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		await change(async next => {
 			await admission();
 			if (!store || store.place !== next.place || proof.place !== next.place) throw fail('batch_receipt');
-			if (next.refusal?.id === proof.id) { if (!equal(next.refusal, proof)) throw fail('batch_receipt'); return; }
+			if (next.refusal?.id === proof.id) { if (!sameProof(next.refusal, proof, 'operations')) throw fail('batch_receipt'); return; }
 			const batch = next.batch;
 			if (!batch || proof.id !== batch.id || proof.place !== batch.place || proof.expectedHead !== batch.expectedHead ||
 				!batch.operations.length || proof.operations.length !== batch.operations.length ||
@@ -1169,6 +1183,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			if (state.batch.operations.some(({operation: row}) => !state.outcomes[row.id]?.acknowledged)) return status();
 			await change(next => { const refused = next.refusal?.id === next.batch.id; delete next.batch; if (!refused) next.moves = next.moves.filter(move => next.base[move.from] || next.base[move.to]?.hash !== next.files[move.to]); });
 		}
+		const cardsHeld = () => Object.entries(state.holds).filter(([name]) => name === CARDS || cardPart(name)).map(([, reason]) => reason), heldBefore = cardsHeld();
 		await change(next => {
 			discardTrashedMoves(next);
 			next.holds = {};
@@ -1188,8 +1203,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			await guard();
 			const [target, leaf] = at(name);
 			if (!target) throw fail('area', name);
-			const pending = state.pending[name];
-			const got = await target.get(leaf, pending ? {operationId: pending.id, after: pending.after} : undefined);
+			const pending = state.pending[name], renamed = state.moves.some(move => move.from === name || move.to === name);
+			const got = await target.get(leaf, pending ? {operationId: pending.id, after: pending.after, ...(renamed ? {renamed} : {})} : undefined);
 			await guard();
 			if (got === null) { remote.delete(name); return null; }
 			if (!(got?.bytes instanceof Uint8Array) || typeof got.rev !== 'string' || !got.rev) throw fail('transfer', name);
@@ -1344,6 +1359,10 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 							return false;
 						}
 						const image = state;
+						if (seen.rev !== op.ifRev && isNoteFile(name) && image.files[name] && !op.courier && image.base[name]?.rev === op.ifRev && image.base[name].hash === op.hash && !image.moves.some(move => move.from === name)) {
+							await change(next => { if (state !== image) throw fail('changed', name); delete next.pending[name]; next.last = 'waiting'; });
+							return false;
+						}
 						if (seen.rev === op.ifRev || !isNoteFile(name) || image.files[name] ||
 							image.base[name]?.rev !== op.ifRev || image.base[name].hash !== op.hash || image.moves.some(move => move.from === name || move.to === name) ||
 							typeof store.receipts === 'function' || typeof store.acknowledgeOutbox === 'function') throw fail('conflict', name);
@@ -1457,22 +1476,23 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			});
 			return true;
 		}
+		const written = new Set(Object.entries(state.copies).filter(([key, made]) => { const id = key.slice(-64), here = state.files[made]; return here && here !== id && (state.base[made]?.hash || id) === id; }).map(([key]) => key));
 		function copyTarget(name, id) {
 			const key = name + ':' + id;
-			let target = state.copies[key];
-			if (!target) {
+			let target = state.copies[key]; const free = path => !(state.files[path] && state.files[path] !== id || remote.has(path) && remote.get(path).hash !== id);
+			if (!target || !free(target)) {
 				const slash = name.lastIndexOf('/'), prefix = slash < 0 ? '' : name.slice(0, slash + 1);
 				const dot = name.lastIndexOf('.'), split = dot > slash ? dot : name.length;
 				const stem = name.slice(slash + 1, split), ext = name.slice(split), day = conflictDay(now());
 				target = fitConflictPath(prefix, stem, ' (conflict ' + day + ')', ext);
-				const collision = state.files[target] && state.files[target] !== id || remote.has(target) && remote.get(target).hash !== id;
-				if (collision) target = fitConflictPath(prefix, stem, ' (conflict ' + day + ' ' + id.slice(0, 12) + ')', ext);
-				if (state.files[target] && state.files[target] !== id || remote.has(target) && remote.get(target).hash !== id) throw fail('taken', target);
+				for (let n = 1; !free(target); n++) target = fitConflictPath(prefix, stem, ' (conflict ' + day + ' ' + id.slice(0, 12) + (n > 1 ? ' ' + n : '') + ')', ext);
 			}
 			return target;
 		}
 		async function copy(name, id, {publish: send = true, relocate = null} = {}) {
-			const key = name + ':' + id, target = copyTarget(name, id);
+			const key = name + ':' + id, made = state.copies[key];
+			if (written.has(key) && state.files[made]) { if (relocate) await change(next => relocate(next, made)); return made; }
+			const target = copyTarget(name, id);
 			await change(async next => {
 				if (next.files[target] && next.files[target] !== id) throw fail('taken', target);
 				next.copies[key] = target; next.files[target] = id; await relocate?.(next, target);
@@ -1557,6 +1577,10 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 			}
 			if (name === SETTINGS) return mergeSettingsLocal(await readBlob(local), await readBlob(there.hash));
 			if (!/\.md$/i.test(name)) { await copy(name, there.hash); return {hash: local}; }
+			if (await signedAny(before?.hash, local, there.hash)) {
+				if (await signed(local) && !await signed(there.hash)) { await copy(name, there.hash); return {hash: local}; }
+				await copy(name, local); return {hash: there.hash};
+			}
 			let peerDevice = '';
 			const home = remote.get(cardHome(name)), about = remote.get(CARDS_ABOUT);
 			if (home?.hash || about?.hash) {
@@ -1674,6 +1698,13 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				const claimed = document => { for (const {to} of state.moves) if (!state.base[to] && remote.has(to) && !state.pending[to]?.attempted && document?.notes[to]?.was) { document.notes[to] = {...document.notes[to]}; delete document.notes[to].was; } return document; };
 				claimed(here);
 				const part = async (name, id) => id ? partCards(name, await readBlob(id)) : null;
+				for (const name of names()) {
+					const there = remote.get(name), mine = state.files[name], agreed = state.base[name];
+					if (!there || !mine || !agreed || there.hash === mine || !there.redacted && !Object.keys(state.excluded).some(file => cardHome(file) === name)) continue;
+					const theirs = (await part(name, there.hash)).notes, ours = (await part(name, mine)).notes, before = (await part(name, agreed.hash)).notes;
+					const missing = Object.entries(ours).filter(([file, row]) => state.files[file] && !Object.hasOwn(theirs, file) && equal(row, before[file]));
+					if (missing.length) remote.set(name, {...there, hash: await blob(te.encode(cardPartText(name, {notes: {...theirs, ...Object.fromEntries(missing)}})))});
+				}
 				const changed = names().filter(name => remote.has(name) && remote.get(name).hash !== state.files[name] && remote.get(name).hash !== state.base[name]?.hash);
 				let next = here;
 				const drop = document => { for (const file of [...pulledDeletes, ...erasedNotes]) if (!state.files[file] && Object.hasOwn(document.notes, file)) delete document.notes[file]; };
@@ -1711,7 +1742,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				if (id !== local) { await custody(CARDS, id); await adopt(CARDS, id, local, null); }
 				const bare = names().filter(name => remote.get(name)?.redacted && !state.files[name] && !state.pending[name]);
 				if (bare.length) await change(async next => { for (const name of bare) next.files[name] = await blob(te.encode(cardPartText(name, {notes: {}}))); });
-				const same = names().filter(name => remote.has(name) && remote.get(name).hash === state.files[name] && !remote.get(name).redacted);
+				const same = names().filter(name => remote.has(name) && remote.get(name).hash === state.files[name] && (!remote.get(name).redacted || state.base[name]));
 				if (state.cardsRemote || same.some(name => !equal(state.base[name], remote.get(name)))) await change(next => {
 					for (const name of same) if (next.files[name] === remote.get(name).hash) next.base[name] = {...remote.get(name)};
 					delete next.cardsRemote;
@@ -1856,7 +1887,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				if (extraPulls.length) await pullEntries(extraPulls);
 			}
 			if (atomic()) await change(next => {
-				if (!next.batch) for (const [name, row] of Object.entries(next.pending)) if (row.atomic && row.kind === 'put' && next.files[name] && next.files[name] !== (row.merge?.from || row.hash) && dependenciesCurrent(next, row)) delete next.pending[name];
+				if (!next.batch) for (const [name, row] of Object.entries(next.pending)) if (row.atomic && !pendingCurrent(next, {name, operation: row})) delete next.pending[name];
 				if (!Object.keys(next.pending).length) { const head = store.observedHead; if (!headRevision(head)) throw fail('head'); next.head = {place, observed: head, current: head}; }
 				else if (!next.head || next.head.place !== place) throw fail('head');
 			});
@@ -1905,15 +1936,18 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}
 				return caseIndex.byFold.get(f) || [];
 			};
-			const saidWas = async note => {
+			const cardThere = async note => {
 				const part = remote.get(cardHome(note));
 				if (!part?.hash) return null;
-				try { return partCards(cardHome(note), await readBlob(part.hash)).notes[note]?.was || null; }
+				try { return partCards(cardHome(note), await readBlob(part.hash)).notes[note] || null; }
 				catch (error) { if (['newer', 'unreadable'].includes(error?.code)) return null; throw error; }
 			};
+			const saidWas = async note => (await cardThere(note))?.was || null;
 			const knownBefore = new Set(Object.keys(state.base));
 			async function anotherNote({from, to}, source, old) {
 				if (!old || source.hash === old.hash) return false;
+				const theirMarks = cleanMarks((await cardThere(from))?.marks), ours = state.files[CARDS] ? cleanMarks(cards(await readBlob(state.files[CARDS])).notes[to]?.marks) : [];
+				if (theirMarks.length && ours.length && !theirMarks.some(mark => ours.includes(mark))) return true;
 				for (const [other, row] of remote) if (other !== from && other !== to && isNoteFile(other)) {
 					if (!knownBefore.has(other) && sameWords(row, old)) return true;
 					const line = await saidWas(other);
@@ -1943,7 +1977,11 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					next.files[free] = local; delete next.files[move.to]; delete next.holds[move.to];
 					if (next.merges[move.to]) { next.merges[free] = next.merges[move.to]; delete next.merges[move.to]; }
 					await moveCards(next, move.to, free, next.base[move.from] && {file: move.from, hash: next.base[move.from].hash, at: row.at}, true);
-					if (theirs && next.files[CARDS]) { const value = cards(await readBlob(next.files[CARDS])); value.notes[move.to] = theirs; next.files[CARDS] = await blob(te.encode(JSON.stringify(value))); }
+					if (theirs && next.files[CARDS]) {
+						const value = cards(await readBlob(next.files[CARDS])), card = value.notes[free], own = cleanMarks(row.marks), rest = cleanMarks(theirs.marks).filter(mark => !own.includes(mark));
+						if (card && own.length) card.marks = own;
+						value.notes[move.to] = own.length && rest.length ? {...theirs, marks: rest} : theirs; next.files[CARDS] = await blob(te.encode(JSON.stringify(value)));
+					}
 					row.to = free; mark(next, move.to); mark(next, free); next.last = 'waiting';
 				});
 				return state.moves.find(row => row.from === move.from);
@@ -1952,8 +1990,17 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				if (incomplete.has('') || subArea(name) || ignoredPath(name) || state.holds[name] || moved.has(name) || remote.has(name)) continue;
 				const back = await get(name);
 				if (back) { if (back.hash !== old.hash) reborn.add(name); continue; }
-				if (state.files[name] !== old.hash || state.pending[name]) continue;
+				if (state.pending[name]) continue;
 				const unclaimed = [...remote].filter(([other]) => !subArea(other) && other !== CARDS && !cardPart(other) && other !== SETTINGS && !foreignCopy(other) && !state.base[other] && !state.files[other] && !moved.has(other));
+				if (state.files[name] !== old.hash) {
+					const capitals = state.files[name] && isNoteFile(name) ? unclaimed.filter(([other]) => isNoteFile(other) && fold(other) === fold(name)) : [];
+					if (capitals.length !== 1) continue;
+					const [[other, row]] = capitals, line = await saidWas(other), said = line?.file === name && line.hash === old.hash ? line : null;
+					if (!said && !sameWords(row, old)) continue;
+					const local = state.files[name];
+					await change(async next => { if (next.files[name] !== local || next.files[other] || next.pending[name]) throw fail('changed', name); await moveCards(next, name, other, said, true); next.files[other] = local; next.base[other] = {...old}; delete next.files[name]; delete next.base[name]; if (next.merges[name]) { next.merges[other] = next.merges[name]; delete next.merges[name]; } });
+					continue;
+				}
 				let matches = unclaimed.filter(([, row]) => sameWords(row, old)), said;
 				if (!matches.length && isNoteFile(name)) for (const [other, row] of unclaimed) {
 					const line = isNoteFile(other) && await saidWas(other);
@@ -2034,10 +2081,20 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				}
 				return true;
 			};
+			const places = new Set();
+			if (state.files[CARDS] && !state.excluded[CARDS] && Object.keys(state.files).some(name => cardPart(name) && state.files[name] !== state.base[name]?.hash)) for (const [name, row] of Object.entries(cards(await readBlob(state.files[CARDS])).notes)) {
+				const from = row?.was?.file;
+				if (from !== name && state.base[name] && state.files[name] && state.files[from] && state.base[from]?.hash === row.was.hash && state.files[from] !== row.was.hash && remote.get(from)?.hash === row.was.hash) places.add(name).add(from);
+			}
+			if (places.size) {
+				await settleCards();
+				const passing = cardsHeld().some(reason => reason === 'conflict' ? !heldBefore.includes(reason) : PASSING.has(reason) && !heldBefore.some(before => PASSING.has(before)));
+				if (!passing || atomic() || courier() || [...places].every(name => state.base[cardHome(name)]?.hash === state.files[cardHome(name)])) places.clear();
+			}
 			let cardsSettled = false;
 			for (let idx = 0; idx < activeNames.length; idx++) {
 				const name = activeNames[idx];
-				if (state.excluded[name] || state.holds[name]) continue;
+				if (state.excluded[name] || state.holds[name] || places.has(name)) continue;
 				if (cardPart(name)) { if (!cardsSettled) { cardsSettled = true; await settleCards(); } continue; }
 				if (name !== SETTINGS && state.files[name] && settledAgreedNote(name, state.files[name])) continue;
 				const directNoteUpdate = item => !atomic() && !courier() && !cardPart(item) && item !== SETTINGS && /\.md$/i.test(item) &&
@@ -2326,7 +2383,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					if (again) throw fail('rename', move.to);
 				}
 				if (!atomic() && !courier()) await change(next => finishDirectMove(next, move, origin.upload));
-				else if (courier()) await change(next => { if (!next.pending[move.from] && !next.pending[move.to] && next.base[move.to]?.hash === next.files[move.to]) finishDirectMove(next, move, null); });
+				else await change(next => { if (!next.pending[move.from] && !next.pending[move.to] && next.base[move.to]?.hash === next.files[move.to]) finishDirectMove(next, move, null); });
 			});
 			for (const [name, id] of Object.entries(state.files)) if (!ignoredPath(name) && /\.md$/i.test(name) && !settledAgreedNote(name, id)) await attempt(name, async () => {
 				const {note} = await noteFacts(name, id);
@@ -2378,6 +2435,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 					}
 				}
 			}
+			if (atomic()) await change(next => { if (!next.batch) for (const [name, operation] of Object.entries(next.pending)) if (operation.atomic && cardPart(name) && !pendingCurrent(next, {name, operation})) delete next.pending[name]; });
 			if (atomic()) for (;;) {
 				const entries = Object.entries(state.pending).filter(([, row]) => row.atomic).map(([name, operation]) => ({name, operation}));
 				if (!entries.length) break;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {importFonts, fontBytes, fontAsset, fontSession} from '../draw/font.mjs';
 import {readFontAssets, documentFontUsage} from '../spec/document-fonts.mjs';
-import {normalizeFontFamily} from '../spec/md-marks.mjs';
+import {normalizeFontFamily, MONO_FAMILY} from '../spec/md-marks.mjs';
 
 export const DOCX_FONT_TYPE = 'application/vnd.openxmlformats-officedocument.obfuscatedFont';
 const refuse = (name, reason) => { throw Object.assign(new Error('Font ' + name + ': ' + reason), {code: 'docx_font_invalid'}); };
@@ -66,7 +66,7 @@ export async function writeDocxFonts(canonical, {check = () => {}, house = []} =
     groups.get(face.family).push({font, family: face.family, style: 'normal', weight: face.weight, stretch: 100, subsetted: true});
   }
   const resources = new Map(), result = [];
-  const taken = new Set([...groups.keys(), 'Geist', 'Geist Mono'].map(name => name.toLowerCase()));
+  const taken = new Set([...groups.keys(), 'Geist', MONO_FAMILY].map(name => name.toLowerCase()));
   const shownName = (family, font) => {
     const name = /^rapier-f[0-9a-f]{24}$/.test(family) && normalizeFontFamily(font.family);
     if (!name) return null;

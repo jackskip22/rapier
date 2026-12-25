@@ -14,7 +14,7 @@ export const PREFERENCE_DEFINITIONS = Object.freeze({
 	theme:          Object.freeze({ key: 'rapier:preference:theme', fallback: 'system', values: Object.freeze(['dark', 'light', 'system']) }),
 	language:       Object.freeze({ key: 'rapier:preference:language', fallback: '', values: Object.freeze(['', 'en', 'ko', 'ja']), agent: false }),
 	fontSize:       Object.freeze({ key: 'rapier:preference:font-size', fallback: 'md', values: Object.freeze(['sm', 'md', 'lg', 'xl']) }),
-	defaultDocumentFont: Object.freeze({ key: 'rapier:preference:default-document-font', fallback: '', pattern: '^(?:|serif|mono|hand|KIMM|851 Gothic Cut|M PLUS U|f[a-f0-9]{24})$' }),
+	defaultDocumentFont: Object.freeze({ key: 'rapier:preference:default-document-font', fallback: '', pattern: '^(?:|serif|mono|hand|Gothic Web|Gothic Web Edge|Gothic Web Blade|Gothic Web Shadow|Gothic Web Neon|Gothic Web Retro|Gothic Web Mono|KIMM|851 Gothic Cut|M PLUS U|f[a-f0-9]{24})$' }),
 	checker:        Object.freeze({ key: 'rapier:preference:checker', fallback: true }),
 	assets:         Object.freeze({ key: 'rapier:preference:assets', fallback: false, agent: false }),
 	lineNums:       Object.freeze({ key: 'rapier:preference:line-numbers', fallback: 'auto', values: Object.freeze(['auto', 'off', 'selected', 'all']) }),

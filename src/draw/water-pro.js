@@ -85,23 +85,24 @@ function _rapierWaterProFree(key, value) {
 }
 function _rapierWaterCarriedHost() {
 	const environment = globalThis.RapierPlatform?.environment;
-	return environment?.id === 'ios' && environment?.app === 'watercolor' ? 'ios' : '';
+	return environment?.id === 'linux' ? 'linux' : environment?.id === 'ios' && environment?.app === 'watercolor' ? 'ios' : '';
 }
+const _rapierWaterListed = (rows, carried) => _rapierWaterCarriedHost() === 'linux' ? rows.filter(row => globalThis.RapierWatercolorOrder[carried](rows, 'linux').has(row.id)) : rows;
 function _rapierWaterAllPigments() {
 	const engine = _rapierWaterEngine(), base = globalThis.RapierWatercolorControls?.WATER_PIGMENT_SOURCE;
-	if (!Array.isArray(base) || !base.length) return engine.WATER_PIGMENTS;
+	if (!Array.isArray(base) || !base.length) return _rapierWaterListed(engine.WATER_PIGMENTS, 'watercolorCarriedColors');
 	const seen = new Set(), out = [];
 	for (const list of [base, engine.WATER_PIGMENTS]) for (const row of Array.isArray(list) ? list : [])
 		if (row && typeof row.id === 'string' && !seen.has(row.id)) { seen.add(row.id); out.push(row); }
-	return out;
+	return _rapierWaterListed(out, 'watercolorCarriedColors');
 }
 function _rapierWaterAllBrushes() {
 	const engine = _rapierWaterEngine(), base = globalThis.RapierWatercolorControls?.WATER_BRUSH_SOURCE;
-	if (!Array.isArray(base) || !base.length) return engine.WATER_BRUSHES;
+	if (!Array.isArray(base) || !base.length) return _rapierWaterListed(engine.WATER_BRUSHES, 'watercolorCarriedBrushes');
 	const seen = new Set(), out = [];
 	for (const list of [base, engine.WATER_BRUSHES]) for (const row of Array.isArray(list) ? list : [])
 		if (row && typeof row.id === 'string' && !seen.has(row.id)) { seen.add(row.id); out.push(row); }
-	return out;
+	return _rapierWaterListed(out, 'watercolorCarriedBrushes');
 }
 function _rapierWaterCarried(key, value) {
 	const host = _rapierWaterCarriedHost();
@@ -112,6 +113,7 @@ function _rapierWaterCarried(key, value) {
 		const own = typeof value === 'string' && value.startsWith('water/own-');
 		return own || (typeof value === 'string' && order.watercolorCarriedBrushes(_rapierWaterAllBrushes(), host).has(value));
 	}
+	if (key === 'paper') return host !== 'linux' || value === 'cold-press';
 	return true;
 }
 const RAPIER_WATER_MORE_IN_RAPIER = 'Rapier exclusive';

@@ -2465,7 +2465,7 @@ async function readerOpenFile(file, opening = {generation: reader.generation}) {
 	if (/\.docx$/i.test(file.name) || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return readerOpenWord(file, opening);
 	try {
 		if (/^image\//i.test(file.type) || /\.(?:png|jpe?g|webp|gif|jxl|svg)$/i.test(file.name)) {
-			const limit = _rapierEmbed.settings?.limits.pictureBytes || 16 * 1024 * 1024;
+			const limit = _rapierEmbed.settings?.limits.pictureBytes || globalThis.RapierImageAssets.PICTURE_BYTES;
 			if (file.size > limit) throw new Error('That picture exceeds this reader’s picture limit');
 			const bytes = new Uint8Array(await file.arrayBuffer());
 			const assets = globalThis.RapierImageAssets;

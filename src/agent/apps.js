@@ -19,7 +19,7 @@
   const SOCKETLESS_SYNC_MS = 2000;
   const LIVE_CHECK_MS = 60000, LIVE_HTTP_MS = 21600000, LIVE_CATCH_UP_MS = 60000, QUIET_DELAYS = [1500, 5000, 15000, 30000, 60000, 120000, 300000];
   const TYPING_CONTEXT_MS = 15000, SETTLED_CONTEXT_MS = 4000;
-  let liveNotice = null, syncedNotice = null, syncWanted = Infinity, catchUpAt = Infinity, lastSyncAt = 0, quietSyncs = 0, strangerFor = '';
+  let liveNotice = null, syncedNotice = null, syncWanted = Infinity, catchUpAt = Infinity, lastSyncAt = 0, quietSyncs = 0, handedOver = null, otherLine = null, otherHeard = null;
   let timerAt = Infinity, checkTimer = 0, checkSentAt = 0, liveReady = '';
   let contextSentAt = 0, contextSentBusy = false, contextLeaseMs = 0, httpContextAt = Date.now();
   let unsubscribe, observer, locked = [], status = 'opening', openedLocally = null;
@@ -53,11 +53,11 @@
   let openingSwitch = false;
   let hostWork = null;
   let imageSupportNoticeStarted = false;
-  let withheld = false;
+  let withheld = false, agentsShut = false;
   const pairedId = window.parent === window && typeof globalThis.RAPIER_PAIRED_DOCUMENT === 'string' &&
     /^w[su]_[A-Za-z0-9_-]{43}$/.test(globalThis.RAPIER_PAIRED_DOCUMENT) ? globalThis.RAPIER_PAIRED_DOCUMENT : null;
   let shareable = '', pairDialog = null, pairEscape = null;
-  let agentsOut = null, agentsShut = false, disconnects = 0;
+  let agentsOut = null, disconnects = 0, heldBefore = false, heldAskedAt = 0;
   let agentAccess = null;
   let strandedDrafts = [];
   const viewed = new Set();
@@ -82,6 +82,11 @@
       splices: row.splices.map(splice => ({pos: splice.pos, removed: splice.removed, inserted: splice.inserted})),
       ...(row.metadata ? {metadata: structuredClone(row.metadata)} : {}),
       ...(Object.hasOwn(row, 'authored') ? {authored: structuredClone(row.authored)} : {})}));
+  }
+  function sameActs(one, other) {
+    const [left, right] = [one, other].map(value => globalThis.RapierKernel.canonicalJson(canonicalActs(value).map(({label, affectedBlockIds, ...row}) =>
+      ({...row, label: label ?? null, affectedBlockIds: affectedBlockIds || []}))));
+    return left === right;
   }
   function localSuffix(local, acknowledged) {
     const rows = canonicalActs(local), known = new Set((acknowledged.journal || []).map(actId));
@@ -120,13 +125,24 @@
   const visible = () => document.visibilityState !== 'hidden';
   const contextBusy = () => contextEditing && Date.now() - contextEditingAt < 3000;
   const editing = () => composing || contextBusy() || Date.now() - lastEdit < 1500;
+  let contextRested = -1;
+  function contextAgain(now) {
+    if (contextQueued) return 80;
+    if (!contextSentBusy || composing) return 5000;
+    if (editing()) return Math.min(5000, Math.max(100, lastEdit + 1550 - now, contextEditing ? contextEditingAt + 3050 - now : 0));
+    if (dirty || flight || contextRested === contextEpoch) return 5000;
+    contextRested = contextEpoch; return 1000;
+  }
   let handedBack = null;
   const unplaced = new Map();
   const wholeHistory = value => {
     if (!object(value) || !Array.isArray(value.journal) || !handedBack || value.documentId !== handedBack.documentId) return value;
     const rows = value.journal.map(row => !Object.hasOwn(row, 'authored') && unplaced.has(row.id) ? {...row, authored: unplaced.get(row.id)} : row);
-    return (rows.length ? rows[0].baseRevision : value.revision) !== handedBack.revision ? {...value, journal: rows}
-      : {...value, journal: [...handedBack.journal, ...rows], historyComplete: handedBack.historyComplete};
+    if ((rows.length ? rows[0].baseRevision : value.revision) !== handedBack.revision) return {...value, journal: rows};
+    const ends = handedBack.journal.reduce((ends, row) => row.authored ? [...ends.filter(id => !row.authored.basis.includes(id)), row.id] : [row.id], []).sort();
+    const placed = rows.map(row => unplaced.has(row.id) ? {...row, authored: unplaced.get(row.id)}
+      : ends.length && row.authored?.basis.length === 0 ? {...row, authored: {...row.authored, basis: ends}} : row);
+    return {...value, journal: [...handedBack.journal, ...placed], historyComplete: handedBack.historyComplete};
   };
   const metadata = result => {
     const meta = object(result?._meta?.rapier) ? result._meta.rapier : {};
@@ -197,7 +213,12 @@
   function rememberEditorKey(result, document = toolData(result)?.document) {
     const meta = metadata(result);
     if (!result?.isError && validToken(document) && (pairedId ? document === pairedId : meta.editorDocument === document) &&
-        typeof meta.live?.url === 'string' && typeof meta.live?.key === 'string') liveBindings.set(document, meta.live);
+        typeof meta.live?.url === 'string' && typeof meta.live?.key === 'string') {
+      const first = !liveBindings.has(document);
+      liveBindings.set(document, meta.live);
+      if (document === token) { agentsShut = false; if (movedFrom && first) void keepMoved(); }
+    }
+    else if (!result?.isError && validToken(document) && meta.live?.stopped === true) { liveBindings.delete(document); if (document === token) agentsShut = true; }
     if (!result?.isError && validToken(document) && meta.editorDocument === document && meta.modelText === true) modelTextFor.add(document);
     if (!result?.isError && validToken(document) && meta.editorDocument === document && meta.librarySave === true) librarySaveFor.add(document);
     if (result?.isError || !validToken(document) || meta.editorDocument !== document ||
@@ -206,6 +227,7 @@
       if (document === pairedId) globalThis.RAPIER_EDITOR_KEY = meta.editorKey;
     } else {
       editorKeys.set(document, meta.editorKey);
+      if (movedFrom && document === token && Date.now() - movedAt > 600000) void keepMoved();
       if (typeof meta.editorTransport?.url === 'string' && typeof meta.editorTransport?.ticket === 'string') {
         const url = new URL(meta.editorTransport.url);
         if (url.pathname === '/editor' && !url.username && !url.password && !url.search && !url.hash &&
@@ -223,7 +245,15 @@
 
   const LIVE_OFFLINE_MS = 8000, LIVE_RETRY_MS = 60000;
   let liveDownSince = 0, liveRetryAt = 0, freshLive = null, restoredNotice = null;
+  let liveStops = 0, liveSince = 0;
+  const liveStood = () => { if (liveSince && Date.now() - liveSince >= 10000) liveStops = 0; };
+  const restLive = () => { if (Date.now() >= liveRetryAt) liveRetryAt = Date.now() + Math.min(LIVE_RETRY_MS, 1000 * 2 ** ++liveStops); };
   let documentForgotten = null;
+  const blockedTries = new Set();
+  function triesAgain(way) {
+    const tried = way + ':' + base?.documentId + ':' + base?.revision;
+    return !!base && !blockedTries.has(tried) && !!blockedTries.add(tried);
+  }
 
   let heldLedger = null;
   function holdBaseLedger() {
@@ -312,9 +342,13 @@
         editorActivity = '';
       }
       const result = own && !pairedId ? await editorCall(params, timeout) : await request('tools/call', params, timeout);
+      if (asked !== disconnects && name !== 'document.rotate_capability') {
+        if (result?.isError) throw new Error('AGENTS_DISCONNECTED_MEANWHILE');
+        return result;
+      }
       rememberEditorKey(result, args?.document);
-      if (pairedId && !result?.isError && asked === disconnects && Object.hasOwn(metadata(result), 'agentsOut')) {
-        agentsOut = metadata(result).agentsOut; agentsShut = metadata(result).live?.stopped === true;
+      if (pairedId && !result?.isError && Object.hasOwn(metadata(result), 'agentsOut')) {
+        agentsOut = metadata(result).agentsOut;
         if (agentAccess === null) withheld = typeof agentsOut === 'string';
       }
       if (name !== 'document.pair_pending' && name !== 'document.pair_confirm') notePairing(result);
@@ -812,7 +846,7 @@
     }
     if (!release && editorContextBusy()) { contextQueued = true; return false; }
     if (closed || !initialized || !token || !base || (!release && (switching || Date.now() < quietUntil))) return false;
-    if (!release && documentForgotten && contextEpoch === documentForgotten.epoch) return false;
+    if (!release && (agentsShut || documentForgotten && contextEpoch === documentForgotten.epoch)) return false;
     if (!release && joinedLive() && visible()) {
       const wait = contextWait(Date.now(), editing(), contextSentBusy, contextSentAt, lastEdit);
       if (wait > 0) { contextQueued = true; contextTimer = setTimeout(() => void publishHumanContext(), wait); return false; }
@@ -836,7 +870,7 @@
       const exact = captured?.ok === true && same(captured, source) && (atLive || !dirty) && !flight && !composing;
       const busy = active && (!exact || editing() || captured?.context?.editing === true);
       const args = {document: documentToken, expectedRevision: source.revision, contextId: nonce,
-        sequence: ++contextSequence, visible: active, editing: busy};
+        sequence: ++contextSequence, visible: active, editing: busy, ...(status === 'blocked' ? {ahead: true} : {})};
       if (active && captured?.documentId === source.documentId && ['formatted', 'source', 'notes'].includes(captured?.context?.view)) args.view = captured.context.view;
       if (active && captured?.documentId === source.documentId && Number.isSafeInteger(captured?.context?.navigationSequence)) args.navigationSequence = captured.context.navigationSequence;
       if (active) args.water = waterState();
@@ -886,6 +920,11 @@
       if (result.isError) {
         contextIssue = result.structuredContent?.code === 'HUMAN_CONTEXT_STALE' ? 'stale' : 'unavailable';
         captureIncoming(result);
+        if (status === 'blocked' && result.structuredContent?.code === 'DOCUMENT_UNAVAILABLE' && triesAgain('gone')) {
+          flight = null; restoredFor = null; failures = 0;
+          ensureResult(result);
+          return false;
+        }
         if (contextIssue === 'stale' && live?.custody) { schedule(250); return false; }
         if (contextIssue === 'stale' && live) syncWanted = Date.now();
         else if (contextIssue === 'stale' && !busy) {
@@ -927,7 +966,7 @@
     })().catch(() => { contextIssue = 'unavailable'; contextFailures++; void publishModelContext(); return false; }).finally(() => {
       contextFlight = null;
       if (!closed && !closing && !switching && initialized && base && contextFailures < 3 && visible() && (contextQueued || contextLeaseMs <= 120000))
-        contextTimer = setTimeout(() => void publishHumanContext(), contextQueued ? 80 : 5000);
+        contextTimer = setTimeout(() => void publishHumanContext(), contextAgain(Date.now()));
     });
     return contextFlight;
   }
@@ -1524,7 +1563,8 @@
 
   function contextWait(now, typing, sentBusy, sentAt, editedAt) {
     if (!sentBusy) return 0;
-    return Math.max(0, typing ? sentAt + TYPING_CONTEXT_MS - now : Math.min(sentAt + TYPING_CONTEXT_MS, editedAt + SETTLED_CONTEXT_MS) - now);
+    const settled = editedAt + SETTLED_CONTEXT_MS;
+    return Math.max(0, Math.min(sentAt + TYPING_CONTEXT_MS, typing && settled <= now ? Infinity : settled) - now);
   }
 
   const WORDS_WAIT_MS = 12000;
@@ -1607,6 +1647,8 @@
     }, LIVE_CHECK_MS);
   }
 
+  const SAVE_WHILE_TYPING_MS = 5000;
+  let saveBy = 0;
   function humanEdit() {
     noteTyped();
     editEpoch++;
@@ -1619,7 +1661,9 @@
     cancelExport('document_changed');
     publishModelContext();
     contextChanged();
-    schedule(500);
+    const now = Date.now();
+    if (!saveBy) saveBy = now + SAVE_WHILE_TYPING_MS;
+    schedule(liveCarries() ? 500 : Math.max(0, Math.min(500, saveBy - now)));
   }
 
   function failed(error) {
@@ -1645,7 +1689,8 @@
   }
 
   let pairedIdentity = null;
-  function pairedCopies(mode, run) {
+  function pairedCopies(mode, run, last = false) {
+    if (forgotten && !last) return Promise.resolve(null);
     return new Promise(resolve => {
       let open;
       try { open = indexedDB.open('rapier-paired-copy', 1); } catch (_) { resolve(null); return; }
@@ -1663,10 +1708,10 @@
   }
   let lineSeen = null;
   const seenLine = copy => lineSeen?.documentId === copy.documentId ? lineSeen.line : undefined;
-  const keepPairedCopy = () => { void (pairedId ? keepCopy(base) : keepViewCopy()); };
+  const keepPairedCopy = () => { void keepCopy(base); };
   let liveKept = '', liveKeeping = 0;
   function keepLiveCopy() {
-    const live = pairedId ? joinedLive() : null;
+    const live = joinedLive();
     if (liveKeeping || !live || live.custody || !live.ready || live.gen < base.revision || liveKept === live.documentId + ':' + live.gen) return;
     liveKeeping = setTimeout(async () => {
       const value = await window.Rapier.live.saved?.().catch(() => null);
@@ -1681,7 +1726,7 @@
     const held = value?.state;
     return held?.documentId === base?.documentId && Number.isSafeInteger(held?.revision) && typeof held.text === 'string' ? keepCopy(held) : null;
   };
-  if (pairedId) (globalThis.RapierHeldListeners ||= new Set()).add(keepHeldCopy);
+  (globalThis.RapierHeldListeners ||= new Set()).add(keepHeldCopy);
   let identityAsk = null, identityAskedAt = 0;
   const identityKnown = () => object(pairedIdentity) && !pairedIdentity.empty;
   const taken = new Set();
@@ -1689,10 +1734,11 @@
   const noteTaken = ids => { for (const id of ids || []) if (typeof id === 'string') { taken.delete(id); taken.add(id); } while (taken.size > 200) taken.delete(taken.values().next().value); };
   let keptLater = null;
   async function keepCopy(value) {
-    if (!pairedId || !base || !value || !pairedIdentity) return null;
+    if (!base || !value || pairedId && !pairedIdentity) return null;
     const line = lineSeen?.documentId === base.documentId ? lineSeen.line : '';
     if (value !== base) keptLater = {documentId: value.documentId, revision: value.revision};
     else if (keptLater?.documentId === base.documentId && (keptLater.over ? keptLater.over === base : keptLater.revision > base.revision)) return null;
+    if (!pairedId) return keepViewCopy(value);
     const row = {documentId: value.documentId, revision: value.revision, filename: value.filename || base.filename, docKind: value.docKind || base.docKind,
       text: value.text, taken: (noteTaken(value.taken || (value.journal || []).map(actId)), [...taken]), ...(line ? {line} : {})};
     if (!identityKnown()) await learnIdentity();
@@ -1712,6 +1758,7 @@
     });
     if (beside || strandedDrafts.some(draft => draft.key)) void offerAside();
     if (kept !== null) for (const id of row.taken) onDevice.add(id);
+    if (typedHere) noteTyped();
     return kept;
   }
   let typedHere = false;
@@ -1741,7 +1788,7 @@
   const asideKey = text => asidePrefix() + RapierLedger.textRoot(text);
   const putAside = (store, {documentId, filename, docKind, text}) => {
     const key = asideKey(text), at = store.get(key);
-    at.onsuccess = () => { if (!at.result) store.put({documentId, filename, docKind, text, aside: true, keptAt: Date.now()}, key); };
+    at.onsuccess = () => store.put({documentId, filename, docKind, text, aside: true, ...at.result, keptAt: Date.now()}, key);
     return at;
   };
   async function keepAside(row) {
@@ -1755,9 +1802,9 @@
     if (closed || !base || !rows) return;
     const left = [];
     for (const row of rows) {
-      if (row.keptAt < Date.now() - ASIDE_MS || !row.taken && row.documentId === base.documentId && holdsAllWords(base.text, row.text))
-        await pairedCopies('readwrite', store => store.delete(asideKey(row.text)));
-      else if (!row.taken && row.documentId === base.documentId) left.push(row);
+      if (row.keptAt < Date.now() - ASIDE_MS || !row.taken && row.documentId === base.documentId && holdsAllWords(base.text, row.text)) {
+        if (row.keptAt < Date.now() - 10000) await pairedCopies('readwrite', store => store.delete(asideKey(row.text)));
+      } else if (!row.taken && row.documentId === base.documentId) left.push(row);
     }
     const before = strandedDrafts.filter(draft => draft.key);
     const gone = before.filter(draft => !rows.some(row => asideKey(row.text) === draft.key) && !holdsAllWords(base.text, draft.text));
@@ -1777,20 +1824,53 @@
       if (object(known) && !known.empty && !identityKnown()) pairedIdentity = known;
     })().finally(() => { identityAsk = null; });
   }
+  const lineStores = async () => ((await indexedDB.databases?.().catch(() => [])) || []).map(({name}) => name || '')
+    .filter(name => /:(?:live|custody)$/.test(name) && name.startsWith(pairedId ? '/d/' : globalThis.RapierStorage?.scope || location.pathname));
+  const inLineStore = (name, run) => new Promise(resolve => {
+    const at = indexedDB.open(name); at.onerror = () => resolve(null);
+    at.onsuccess = () => { const done = () => { at.result.close(); resolve(null); };
+      try { const kind = name.endsWith(':live') ? 'sessions' : 'custody', change = at.result.transaction(kind, 'readwrite'); run(change.objectStore(kind)); change.oncomplete = change.onabort = done; } catch (_) { done(); } };
+  });
   async function clearOld() {
-    const old = Date.now() - ASIDE_MS, open = ((await navigator.locks?.query())?.held || []).map(lock => lock.name + ':'), left = key => !open.some(name => name.startsWith('rapier-typed:' + key + ':'));
-    await pairedCopies('readwrite', store => {
-      const each = store.openCursor();
+    const old = Date.now() - ASIDE_MS, open = ((await navigator.locks?.query())?.held || []).map(lock => lock.name + ':'),
+      left = key => { const own = 'rapier-typed:' + String(key).replace(/:value$/, '') + ':'; return !open.some(name => name.startsWith(own)); };
+    const clear = (store, left) => {
+      const kept = new Set(), values = [], each = store.openCursor();
       each.onsuccess = () => {
-        const at = each.result, row = at?.value;
-        if (!at) return;
-        if (row?.keptAt < old && left(at.key)) at.delete();
-        else if (object(row) && (!Number.isFinite(row.keptAt) || row.keptAt < old)) at.update({...row, keptAt: Date.now()});
+        const at = each.result, row = at?.value, key = at?.key;
+        if (!at) { for (const key of values) if (!kept.has(key.slice(0, -6))) store.delete(key); return; }
+        const gone = row?.keptAt < old && left(key);
+        if (gone && String(key).endsWith(':value')) values.push(key);
+        else if (gone) at.delete();
+        else { kept.add(key); if (object(row) && (!Number.isFinite(row.keptAt) || row.keptAt < old)) at.update({...row, keptAt: Date.now()}); }
         at.continue();
       };
       return each;
-    });
-    try { for (const name of Object.keys(localStorage)) if (name.startsWith(LEFT) && left(name.slice(LEFT.length)) && JSON.parse(localStorage.getItem(name))?.at < old) localStorage.removeItem(name); } catch (_) {}
+    };
+    await pairedCopies('readwrite', store => clear(store, left));
+    const lines = async own => { for (const name of names) if (name.startsWith(scope + ':') === own) await inLineStore(name, store => clear(store, key => !open.includes('rapier:live-store:' + JSON.stringify([name.replace(/custody$/, 'live'), key]) + ':'))); };
+    const scope = globalThis.RapierStorage?.scope || location.pathname, names = await lineStores();
+    await lines(true); void lines(false).catch(() => {});
+    let rows = [];
+    try { rows = Object.keys(localStorage); } catch (_) {}
+    for (const name of rows) if (name.startsWith(LEFT) && left(name.slice(LEFT.length))) try { if (JSON.parse(localStorage.getItem(name))?.at < old) localStorage.removeItem(name); } catch (_) {}
+  }
+  let forgotten = false;
+  async function forgetHere() {
+    if (pairedId && base) await offerAside().catch(() => {});
+    if (!pairedId || !base || forgotten || switching || !await flush() || dirty || flight || strandedDrafts.length) return 'unsent';
+    if ((await navigator.locks?.query())?.held.some(lock => lock.name.startsWith('rapier-typed:' + pairedId + ':') && lock.name !== 'rapier-typed:' + typedKey)) return 'open';
+    forgotten = closed = true;
+    clearTimeout(timer); clearTimeout(typedTimer);
+    typedStore?.close(); typedStore = null;
+    await window.Rapier?.live?.leave?.();
+    await new Promise(done => setTimeout(done, 1500));
+    await pairedCopies('readwrite', store => { for (const [from, to] of [[pairedId, pairedId], [pairedId + ':', pairedId + ':\uffff'], [asidePrefix(), asidePrefix() + '\uffff']]) store.delete(IDBKeyRange.bound(from, to)); return store.count(); }, true);
+    const scope = globalThis.RapierStorage?.scope || location.pathname;
+    for (const name of await lineStores()) if (name === scope + ':live' || name === scope + ':custody') await inLineStore(name, store => { store.clear(); });
+    try { for (const name of Object.keys(localStorage)) if (name.startsWith(LEFT + pairedId + ':') || name.startsWith('rapier:live:' + JSON.stringify([scope]).slice(0, -1))) localStorage.removeItem(name); } catch (_) {}
+    const ended = await fetch(globalThis.RAPIER_DOOR + '/admit', {method: 'DELETE', credentials: 'same-origin', cache: 'no-store'}).then(answer => answer.ok, () => false);
+    return ended ? '' : 'paired';
   }
 
   let wordsOwner = pairedId || '', typedKey = pairedId ? pairedId + ':' + crypto.randomUUID() : '';
@@ -1839,14 +1919,14 @@
   })();
   function keepTyped(leaving = false) {
     clearTimeout(typedTimer); typedTimer = 0;
-    if (!typedKey || !base) return;
+    if (!typedKey || !base || forgotten) return;
     let again = true;
     try {
       const settled = _rapierSettlePendingDocumentChange();
       const known = pairedId ? onDevice : new Set([...taken, ...(base.journal || []).map(actId)]), rows = rapier.undo.ledger.filter(entry => entry.transaction);
       const acts = (!pairedId && liveCarries() ? [] : rows.slice(rows.findLastIndex(entry => known.has(actId(entry.transaction))) + 1))
         .map(entry => ({id: actId(entry.transaction), splices: (RapierLedger._rapierRecordSplices(entry, rapier.undo.ledger) || []).map(({pos, removed, inserted}) => ({pos, removed, inserted}))}));
-      const held = acts.length ? acts.at(-1).id + ':' + acts.length + ':' + rapier.revision.generation : '';
+      const held = acts.length ? acts.at(-1).id + ':' + acts.length + ':' + rapier.revision.generation : pairedId && typedHere && settled ? 'ground:' + rapier.revision.generation : '';
       again = !settled || acts.length > 0;
       const row = held && {documentId: base.documentId, filename: rapier.document.filename, docKind: rapier.document.docKind, text: _rapierSourceText(), acts, keptAt: Date.now()};
       if (leftRow) { leftRow = false; localStorage.removeItem(LEFT + typedKey); }
@@ -1878,6 +1958,7 @@
       await takeLeft(key);
       const row = await pairedCopies('readonly', store => store.get(key));
       if (!object(row) || typeof row.text !== 'string' || !Array.isArray(row.acts)) return true;
+      if (!row.acts.length) { await pairedCopies('readwrite', store => store.delete(key)); return true; }
       row.refused = 0;
       while (!closed && !await placeTyped(row, opening)) { if (opening) return false; await new Promise(resolve => setTimeout(resolve, 500)); }
       if (closed) return true;
@@ -1923,12 +2004,17 @@
     if (!acts.length) return holdsAllWords(local.text, row.text) || grewFrom(local, row.text) || await keepAside(row);
     let before = row.text;
     for (const act of acts.slice().reverse()) before = before === null ? null : RapierLedger._rapierTransformSplices(before, act.splices, true);
+    const {paperOf, unsign} = globalThis.RapierKernel, unsigned = before === null ? row.text : unsign(before, row.text, row.text);
+    const waits = unsigned !== row.text && (local.documentId !== row.documentId || paperOf(local.text) !== paperOf(before));
+    const kept = waits ? {...row, text: unsigned} : row;
+    const linesOf = value => value.split('\n').filter(line => line.trim()).sort().join('\n');
+    if (waits && linesOf(unsigned) === linesOf(before)) { if (!live) freshLive = base.documentId; host.signAgain(); return true; }
     let text = null;
     if (local.documentId === row.documentId && before !== null) {
-      if (local.text === before) text = row.text;
+      if (local.text === before) text = kept.text;
       else {
         const other = spliceBetween(before, local.text), stop = other.pos + other.removed.length;
-        const mine = spliceBetween(before, row.text), last = mine.pos + mine.removed.length;
+        const mine = spliceBetween(before, kept.text), last = mine.pos + mine.removed.length;
         if (last < other.pos) text = local.text.slice(0, mine.pos) + mine.inserted + local.text.slice(last);
         else if (mine.pos > stop) {
           const moved = local.text.length - before.length;
@@ -1936,25 +2022,25 @@
         }
       }
     }
-    if (text === null) return await keepAside(row);
+    if (text === null) return await keepAside(kept);
     if (!live) freshLive = base.documentId;
     const placed = await host.bringWords(local, text).catch(() => null);
-    if (placed?.ok) { humanEdit(); schedule(0); }
-    else if (++row.refused > 20) return await keepAside(row);
+    if (placed?.ok) { if (waits) host.signAgain(); humanEdit(); schedule(0); }
+    else if (++row.refused > 20) return await keepAside(kept);
     return placed?.ok === true;
   }
   const VIEW_COPY_MS = 30 * 86400000;
   const digestOf = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), byte => byte.toString(16).padStart(2, '0')).join('');
-  const viewCopyKey = async () => token ? 'v:' + await digestOf(token) : null;
-  async function keepViewCopy() {
+  const viewCopyKey = async (value = token) => value ? 'v:' + await digestOf(value) : null;
+  async function keepViewCopy(value = base) {
     if (pairedId || !base || !token) return;
     const key = await viewCopyKey();
-    if (key && base) await pairedCopies('readwrite', store => store.put({documentId: base.documentId, revision: base.revision, filename: base.filename,
-      docKind: base.docKind, text: base.text, line: seenLine(base), taken: [...taken, ...(base.journal || []).map(actId)].slice(-1000), keptAt: Date.now()}, key));
+    if (key && base) return pairedCopies('readwrite', store => store.put({documentId: value.documentId, revision: value.revision, filename: value.filename || base.filename,
+      docKind: value.docKind || base.docKind, text: value.text, line: seenLine(value), taken: [...taken, ...value.taken || (value.journal || []).map(actId)].slice(-1000), keptAt: Date.now()}, key));
   }
-  async function keptViewCopy() {
-    if (pairedId || !token) return null;
-    const key = await viewCopyKey(), copy = key ? await pairedCopies('readonly', store => store.get(key)) : null;
+  async function keptViewCopy(value = token) {
+    if (pairedId || !value) return null;
+    const key = await viewCopyKey(value), copy = key ? await pairedCopies('readonly', store => store.get(key)) : null;
     if (!object(copy) || typeof copy.text !== 'string') return null;
     if (!(copy.keptAt > Date.now() - VIEW_COPY_MS)) { void pairedCopies('readwrite', store => store.delete(key)); return null; }
     return copy;
@@ -1993,6 +2079,29 @@
       return {id, splices: splices.map(row => ({pos: row.at, removed: before.slice(row.at, row.at + row.remove), inserted: row.insert})).reverse()};
     });
     return at === row.text ? await pairedCopies('readwrite', store => store.put({...row, acts}, wordsOwner + ':' + crypto.randomUUID())) !== null : keepAside(row);
+  }
+  let movedFrom = null, movedAt = 0;
+  async function keepMoved() {
+    if (!movedFrom) return;
+    movedAt = Date.now();
+    await pairedCopies('readwrite', store => store.put({moved: token, editorKey: editorKeyFor(token), editorTransport: editorTransports.get(token), live: liveBindings.get(token), withheld, keptAt: movedAt}, movedFrom));
+  }
+  async function movedTo(value) {
+    let last = null;
+    for (let key = await viewCopyKey(value); key;) {
+      const row = await pairedCopies('readonly', store => store.get(key));
+      if (!object(row) || !validToken(row.moved) || !(row.keptAt > Date.now() - VIEW_COPY_MS)) break;
+      last = {...row, from: key};
+      key = await viewCopyKey(row.moved);
+    }
+    return last;
+  }
+  async function asKeptHere(result) {
+    const data = toolData(result), moved = await movedTo(data.document);
+    if (!moved || base || token && token !== data.document) return result;
+    token = moved.moved; movedFrom = moved.from; movedAt = moved.keptAt; withheld = moved.withheld === true;
+    return {...result, structuredContent: {...data, document: token},
+      _meta: {...result._meta, rapier: {editorKey: moved.editorKey, editorTransport: moved.editorTransport, live: moved.live, editorDocument: token, snapshot: metadata(result).snapshot}}};
   }
   async function keptPairedCopy() {
     const copy = pairedId ? await pairedCopies('readonly', store => store.get(pairedId)) : null;
@@ -2033,7 +2142,7 @@
       if (outcome === 'restored') {
         keptLater = keptLater?.documentId === held.documentId && keptLater.revision > held.revision ? {...keptLater, over: base} : null;
         await window.Rapier?.live?.leave?.();
-        freshLive = held.documentId; liveRetryAt = 0; liveDownSince = 0;
+        freshLive = held.documentId; if (!liveStops) liveRetryAt = 0; liveDownSince = 0;
       }
       if (outcome === 'restored') handedBack = held === base && Array.isArray(held.journal) && held.journal.length
         ? {documentId: held.documentId, revision: held.revision, journal: held.journal, historyComplete: held.historyComplete} : null;
@@ -2041,13 +2150,19 @@
       const restoredData = toolData(result);
       restoredNotice = Number.isSafeInteger(restoredData?.version) && Number.isSafeInteger(restoredData?.revision)
         ? {documentId: held.documentId, version: restoredData.version, revision: restoredData.revision} : null;
-      if (outcome === 'restored' && base && base.documentId === held.documentId && restoredNotice) version = viewVersion(restoredData.version) ?? version;
+      if (outcome === 'restored' && base && base.documentId === held.documentId && restoredNotice) {
+        version = viewVersion(restoredData.version) ?? version;
+        const line = metadata(result).snapshot?.line;
+        if (held === base && typeof line === 'string') base.line = line;
+      }
       if (!base) { captureIncoming(result); await loadIncoming(false, null, true); }
       restoredFor = null; restoredAt = Date.now();
       failures = 0;
       setStatus('ready');
       schedule(0);
-    } catch (error) { failed(error); }
+    } catch (error) {
+      restoredFor = handedOver = null; restoredAt = Date.now(); failed(error);
+    }
     finally { restoring = false; }
   }
 
@@ -2068,6 +2183,9 @@
       'DRAFT_BASE_UNAVAILABLE', 'COMMIT_RECEIPT_EXPIRED'].includes(code)) {
       failures = 5;
       setStatus('blocked');
+      flight = null;
+      contextChanged();
+      if (triesAgain('anew')) setTimeout(() => { if (status === 'blocked' && !closed) { failures = 0; schedule(0); } }, 5000);
       return false;
     }
     if (code === 'DOCUMENT_UNAVAILABLE' && base && token && editorKeyFor(token) && !restoring && restoredFor !== base.documentId + ':' + base.revision) {
@@ -2118,12 +2236,12 @@
   }
 
   const chatFileId = file => /^openai-file:([A-Za-z0-9_-]{1,200})$/.exec(file?.resourceUri || '')?.[1] || '';
-  async function readChatFile(file, maxBytes) {
+  async function readChatFile(file, maxBytes, picture = false) {
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 20000);
     try {
       const id = chatFileId(file), parts = await hostDownload(id, maxBytes, controller.signal, undefined, {fallback: chatLinks.get(id) || ''});
       const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
-      return {text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes), bytes, mimeType: ''};
+      return {...(picture ? {} : {text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)}), bytes, mimeType: ''};
     } finally { clearTimeout(timeout); }
   }
 
@@ -2136,14 +2254,14 @@
     if (!snapshot(initial) || !validToken(data.document) ||
         !hydration?.id || !['pending', 'complete', 'superseded'].includes(hydration.status)) throw new Error('FILE_HOST_UNAVAILABLE');
     const epoch = ++fileOpenEpoch;
-    if (/\.jxl$/i.test(file.name)) {
+    if (/\.(?:jxl|png|jpe?g|gif|webp|avif|heic|heif|tiff?|bmp)$/i.test(file.name)) {
       const limit = typeof CHAT_PICTURE_BYTES === 'number' ? CHAT_PICTURE_BYTES : 256 * 1024 * 1024;
-      const resource = chatFile ? await readChatFile(file, limit) : await globalThis.RapierHostFiles.readHostBytes(request, file, limit, hostAdapter);
+      const resource = chatFile ? await readChatFile(file, limit, true) : await globalThis.RapierHostFiles.readHostBytes(request, file, limit, hostAdapter);
       if (closed || closing || epoch !== fileOpenEpoch) return null;
       hydratedFiles.add(data.document);
       pendingFileResult = null;
       if (typeof base !== 'undefined' && !base && status === 'opening') setStatus('converter');
-      await openConverter({localFiles: [new File([resource.bytes], file.name, {type: resource.mimeType || 'image/jxl'})]});
+      await openConverter({localFiles: [new File([resource.bytes], file.name, {type: resource.mimeType || (/\.jxl$/i.test(file.name) ? 'image/jxl' : '')})]});
       return null;
     }
     pendingFileResult = result;
@@ -2160,8 +2278,12 @@
       }
       const {resource} = attempt;
       if (closed || closing || epoch !== fileOpenEpoch) return null;
-      const committed = hydration.status === 'pending' ? await call('document.commit', attempt.args) : result;
-      if ((committed.structuredContent?.reason || committed.structuredContent?.code) === 'signature_person_only') {
+      let committed = hydration.status === 'pending' ? await call('document.commit', attempt.args) : result;
+      const late = committed.structuredContent?.code === 'DOCUMENT_UNAVAILABLE', signed = late && globalThis.RapierKernel.signedRefusal('', resource.text);
+      if (late && !signed)
+        committed = await call('document.restore', {document: data.document, documentId: initial.documentId, revision: initial.revision + 1,
+          filename: attempt.args.filename, docKind: attempt.args.docKind, text: resource.text});
+      if (signed || (committed.structuredContent?.reason || committed.structuredContent?.code) === 'signature_person_only') {
         hydratedFiles.add(data.document);
         fileAttempts.delete(data.document);
         pendingFileResult = null;
@@ -2326,6 +2448,10 @@
       void openConverter(data).catch(failed);
       return;
     }
+    if (!pairedId && !base && validToken(data.document) && !result.isError) {
+      result = await asKeptHere(result);
+      data = toolData(result);
+    }
     rememberEditorKey(result);
     const page = metadata(result).live?.joinUrl;
     if (!result.isError && typeof page === 'string' && /^https?:\/\/[^/]+\/rapier\.html#live=/.test(page)) {
@@ -2382,7 +2508,7 @@
     const meta = metadata(result);
     const value = meta.currentSnapshot || meta.snapshot;
     const nextVersion = viewVersion(meta.currentSnapshot ? data.currentVersion : data.version);
-    if (nextVersion !== null && nextVersion >= version && snapshot(value) &&
+    if (nextVersion !== null && (nextVersion >= version || value?.line && value.line === otherLine) && snapshot(value) &&
         (!base || value.documentId === base.documentId) && (!incoming || nextVersion >= incomingVersion)) {
       incoming = value;
       incomingVersion = nextVersion;
@@ -2414,7 +2540,7 @@
       for (const id of held || []) onDevice.add(id);
     }
     const value = incoming, nextVersion = incomingVersion;
-    if (!value || (base && (value.revision < base.revision || nextVersion < version))) { incoming = null; return; }
+    if (!value || (base && value.line !== otherLine && (value.revision < base.revision || nextVersion < version))) { incoming = null; return; }
     if (!force && base && (dirty || flight || composing || contextBusy() || (!immediate && editing()))) return;
     const epoch = editEpoch;
     const local = expected || await host.snapshot();
@@ -2430,10 +2556,12 @@
     openedLocally = null;
     const ahead = !base && !pairedId && liveBindings.has(token) ? await savedAhead(value).catch(() => 0) : 0;
     const beforeFirstPaint = !base && typeof viewPlace !== 'undefined' ? viewPlace.prepareRestore(value) : null;
-    const result = await host.replaceDocument(value, {
-      expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local),
-      ...(beforeFirstPaint ? {beforeFirstPaint} : {})
-    });
+    const other = !!base && value.line === otherLine && value.line !== base.line;
+    if (other && !await wordsAside(value)) return;
+    const place = {expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local),
+      ...(beforeFirstPaint ? {beforeFirstPaint} : {})};
+    let result = await host.replaceDocument(value, place);
+    if (other && ['snapshot_history_unavailable', 'snapshot_history_invalid'].includes(result?.reason)) result = await host.replaceDocument(value, {...place, anew: true});
     if (result?.outcome !== 'applied') {
       if (live && (result?.reason === 'draw_session_open' || result?.reason === 'drawing_busy')) { heldIncoming = value; return; }
       if (result?.sourceApplied === true && acknowledged(await host.snapshot(), value)) {
@@ -2456,6 +2584,7 @@
     dirty = !acknowledged(await host.snapshot());
     if (!dirty) holdBaseLedger();
     if (!dirty && !(await host.acknowledge(base))?.ok) dirty = true;
+    if (other) void offerAside();
     presentationBlocked = result.comparison?.ok === false;
     if (ahead) await liveBrings(ahead);
     unlock();
@@ -2479,12 +2608,41 @@
     return true;
   }
 
+  async function handOver(value) {
+    if (!base || !token || !editorKeyFor(token) || restoring || !snapshot(value) || handedOver === value.line) return false;
+    if (value.documentId === base.documentId && (value.line === base.line || typeof base.line !== 'string' || !(base.revision > value.lineBase))) return false;
+    handedOver = value.line; await restoreCopy(); return true;
+  }
+
+  function heardOtherLine(value) {
+    if (!base || dirty || flight || joinedLive() || !snapshot(value) || typeof value.line !== 'string' || value.documentId !== base.documentId ||
+        value.line === base.line || typeof base.line !== 'string' && value.revision >= base.revision) return;
+    if (otherHeard?.line !== value.line) otherHeard = {line: value.line, at: Date.now()};
+    if (Date.now() - otherHeard.at < LIVE_OFFLINE_MS + (liveBindings.has(token) ? LIVE_RETRY_MS : 0)) return;
+    otherLine = value.line; incoming = null; incomingVersion = 0;
+  }
+  async function wordsAside(value) {
+    const begun = Array.isArray(value.journal) && value.journal[0]?.baseRevision === value.lineBase ? copyAt(value, value.lineBase).text : value.text;
+    if (!(base.revision > value.lineBase) || holdsAllWords(begun ?? value.text, base.text) || holdsAllWords(value.text, base.text)) return true;
+    const {documentId, filename, docKind, text} = base;
+    if (pairedId) return keepAside({documentId, filename, docKind, text});
+    strandedDrafts.push({text, filename, docKind, delivered: false});
+    return true;
+  }
+
   async function sync(force = false) {
-    const args = {document: token}, heard = liveNotice, started = Date.now();
+    const args = {document: token}, heard = liveNotice, started = Date.now(), held = base;
     if (base && !force) { args.afterRevision = base.revision; args.afterVersion = version; }
     const saved = base ? librarySaved.get(base.documentId) : null;
     const own = joinedLive()?.custody && await globalThis.RapierLiveCustody?.sync(args);
     if (own && pairedId && agentAccess === null && object(own.structuredContent?.agent)) { agentsOut = null; withheld = false; }
+    if (own && !heldBefore && pairedId && withheld && agentAccess === null && Date.now() - heldAskedAt >= 60000) {
+      heldAskedAt = Date.now();
+      const asked = disconnects, {out} = await fetch(globalThis.RAPIER_DOOR + '/admit', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: {'Content-Type': 'application/json'}, body: '{}', signal: AbortSignal.timeout(10000)}).then(response => response.json()).catch(() => ({}));
+      if (out === false && asked === disconnects) { agentsOut = null; withheld = false; }
+      heldBefore = typeof out === 'boolean';
+    } else if (!own) { heldBefore = false; heldAskedAt = 0; }
     const result = own || await call('document.sync',
       saved && Number.isSafeInteger(saved.revision) ? {...args, saved: {file_id: saved.fileId, revision: saved.revision}} : args);
     if (!ensureResult(result)) return false;
@@ -2493,17 +2651,44 @@
     if (liveNotice === heard) syncWanted = catchUpAt = Infinity;
     quietSyncs = result.structuredContent?.unchanged === true ? quietSyncs + 1 : 0;
     if (base) host.noteRemoteCall?.(result.structuredContent?.agent); else firstAgentReport = result.structuredContent?.agent;
-    const value = metadata(result).snapshot;
+    let value = metadata(result).snapshot;
     const nextVersion = viewVersion(result.structuredContent?.version);
+    if (base && base === held && typeof value?.line === 'string' && value.line !== base.line && !flight && !joinedLive() && snapshot(value)) {
+      const local = await host.snapshot();
+      if (base === held && !flight && snapshot(local) && local.documentId === base.documentId) {
+        try { baseAtLine(value, localSuffix(local, base)); } catch (_) {}
+        value = metadata(result).snapshot;
+      }
+    }
+    if (nextVersion === 0 && typeof value?.line === 'string' && value.line === base?.line) version = 0;
+    if (await handOver(value)) return false;
+    if (base === held) heardOtherLine(value);
     if (snapshot(value) && nextVersion !== null && (!base || value.documentId === base.documentId)) {
       captureIncoming(result);
-    }
-    else if (base && value?.documentId && value.documentId !== base.documentId && token && editorKeyFor(token) && !restoring && strangerFor !== value.documentId) {
-      strangerFor = value.documentId; await restoreCopy(); return false;
     }
     else if (result.structuredContent?.unchanged !== true) throw new Error('MISSING_SNAPSHOT');
     failures = 0;
     return true;
+  }
+
+  const copyAt = (value, revision) => {
+    let at = {text: value.text, ...documentMetadata(value)};
+    for (const row of value.journal.toReversed()) if (row.revision > revision && at.text !== null)
+      at = {text: RapierLedger._rapierTransformSplices(at.text, row.splices, true), ...RapierLedger._rapierTransformMetadata(documentMetadata(at), row.metadata, true)};
+    return at;
+  };
+  function baseAtLine(value, acts) {
+    if (!snapshot(value) || value.documentId !== base.documentId || !Array.isArray(value.journal)) return false;
+    const revision = value.journal[0]?.baseRevision ?? value.revision, count = revision - base.revision;
+    if (!(count >= 0) || count > acts.length) return false;
+    const begun = copyAt(value, revision);
+    const rows = acts.slice(0, count), own = replayLocalActs(base, rows);
+    if (own.text !== begun.text || own.filename !== begun.filename || own.docKind !== begun.docKind) return false;
+    const journal = [...(base.journal || []), ...rows.map((row, index) => ({...row, ...(unplaced.has(row.id) ? {authored: unplaced.get(row.id)} : {}), actor: row.author.kind, principal: row.author.id,
+      transport: 'platform', baseRevision: base.revision + index, revision: base.revision + index + 1}))];
+    handedBack = {documentId: base.documentId, revision, journal, historyComplete: base.historyComplete};
+    base = {...base, ...own, revision, journal, line: value.line, lineBase: value.lineBase};
+    return count > 0;
   }
 
   async function commit() {
@@ -2531,7 +2716,12 @@
       flight.args = {...sent, commitId: crypto.randomUUID(), acts: sent.acts.map(({authored, ...row}) => row)};
       return commit();
     }
+    if (result?.structuredContent?.code === 'DRAFT_BASE_UNAVAILABLE' && baseAtLine(metadata(result).snapshot, sent.acts)) { flight = null; return commit(); }
+    if (result?.isError && ['DRAFT_BASE_UNAVAILABLE', 'INVALID_CANONICAL_ACTS', 'CANONICAL_ACT_REBASE_CONFLICT'].includes(result.structuredContent?.code) &&
+        await handOver(metadata(result).snapshot)) return;
     if (!ensureResult(result)) return;
+    const taken = metadata(result).snapshot;
+    if (snapshot(taken) && base.journal?.length && (taken.journal?.[0]?.baseRevision ?? 0) > base.journal[0].baseRevision) baseAtLine(taken, sent.acts);
     const meta = metadata(result), value = meta.snapshot;
     const nextVersion = viewVersion(result.structuredContent?.version);
     if (!snapshot(value) || nextVersion === null || value.documentId !== base.documentId || value.revision < sent.expectedRevision) throw new Error('MISSING_SNAPSHOT');
@@ -2569,14 +2759,17 @@
         baseRevision: revision, revision: ++revision, splices: merged.splices, ...((row.authored || transported) ? {authored} : {}),
         ...(row.turnId ? {turnBaseRevision} : {})});
     }
-    const stands = later.length ? globalThis.RapierKernel.signedStands(sent.text, beforeText, text, value.journal.filter(row => row.revision > sent.expectedRevision)) : null;
+    const sentIds = new Set(sent.acts?.map(row => row.id)), since = value.journal.filter(row => row.revision > sent.expectedRevision);
+    const stands = later.length ? globalThis.RapierKernel.signedStands({read: sent.text, signed: beforeText, text,
+      start: since.reduceRight((source, row) => RapierLedger._rapierTransformSplices(source, row.splices, true), value.text),
+      rows: journal.filter(row => row.revision > sent.expectedRevision), others: since.filter(row => !sentIds.has(actId(row)))}) : null;
     if (stands) {
       journal.push({id: 'change_' + crypto.randomUUID().replaceAll('-', ''), author: {kind: 'human', id: 'local'}, actor: 'human', principal: 'local', transport: 'platform', baseRevision: revision, revision: ++revision,
-        operation: 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands]});
-      text = beforeText;
+        operation: stands.aside ? 'document.signed_aside' : 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands.splice]});
+      text = stands.text;
     }
     const adopted = {...value, text, ...nextMetadata, revision, journal};
-    const sameHistory = JSON.stringify(canonicalActs(local)) === JSON.stringify(canonicalActs(adopted));
+    const sameHistory = sameActs(local, adopted);
     if (!same(local, adopted) || !sameHistory) {
       const applied = await host.replaceDocument(adopted, {expectedDocumentId: local.documentId,
         expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local)});
@@ -2606,6 +2799,7 @@
   }
 
   function cycle(force = false) {
+    saveBy = 0;
     if (running) return running;
     if (closed || switching || !initialized || !token || !host || (!force && (!visible() || failures >= 5))) return Promise.resolve(false);
     if (!editorKeyFor(token)) return Promise.resolve(false);
@@ -2620,8 +2814,12 @@
         await loadIncoming(false, null, force);
         if (base && firstAgentReport) { host.noteRemoteCall?.(firstAgentReport); firstAgentReport = null; }
       } else if (liveBindings.has(token)) {
-        const joined = await joinLive().catch(() => false);
+        const before = window.Rapier?.live?.status?.();
+        liveStood();
+        if (before?.state === 'stopped' && !before.joining) { liveSince = 0; restLive(); await window.Rapier.live.leave?.(); }
+        const joined = await joinLive().catch(() => { restLive(); return false; });
         let live = joined ? joinedLive() : null;
+        if (live?.state === 'live') liveSince ||= Date.now(); else if (!live) liveSince = 0;
         if (live && live.state !== 'live' && live.state !== 'syncing') {
           liveDownSince ||= Date.now();
           if (Date.now() - liveDownSince >= LIVE_OFFLINE_MS) {
@@ -2653,8 +2851,10 @@
           ensureLiveCheck();
         } else {
           const stalled = window.Rapier?.live?.status?.();
-          if ((stalled?.state === 'stopped' || stalled?.error) && !stalled?.joining && stalled?.state !== 'connecting')
+          if ((stalled?.state === 'stopped' || stalled?.error) && !stalled?.joining && stalled?.state !== 'connecting') {
+            restLive();
             window.Rapier.live.leave?.();
+          }
           const local = await host.snapshot();
           if (local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return false; }
           dirty = !acknowledged(local) || blockDirty();
@@ -3266,8 +3466,8 @@
       return api.setWidgetState({...state, modelContent: value});
     });
   }
-  const megabytes = bytes => (bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0) + ' MB';
-  const traceBytes = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KB' : megabytes(bytes);
+  const megabytes = bytes => (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + ' MB';
+  const traceBytes = bytes => bytes < 1e3 ? bytes + ' B' : bytes < 1e6 ? (bytes / 1e3).toFixed(1) + ' KB' : megabytes(bytes);
   const converterFiles = (rows, svg = false) => rows.map(row => ({name: row.name,
       ...(svg && row.state === 'done' && typeof row.outputName === 'string' && row.outputName ? {output: row.outputName} : {}),
       status: row.state === 'done' ? Number.isSafeInteger(row.size) && row.size > 0 ? 'encoded' : 'unconfirmed' : row.state,
@@ -3444,16 +3644,15 @@
     }
   }
 
-  async function disconnectAgents(event, forShare = false) {
+  async function disconnectAgents(event) {
     if (event?.isTrusted !== true || !base || switching || closed) return false;
-    const target = {document: token, documentId: base.documentId};
-    const unseal = globalThis.RapierDoorIdentity?.unsealForEditor;
+    if (!await replaceValue()) return false;
+    host.notify('Agents disconnected. Share the document to let one back in.', 'success');
+    return true;
+  }
+  async function replaceValue() {
+    const target = {document: token, documentId: base.documentId}, unseal = globalThis.RapierDoorIdentity?.unsealForEditor;
     if (!editorKeyFor(target.document) || typeof unseal !== 'function') { host.notify('This editor cannot disconnect agents here.', 'info'); return false; }
-    cancelEditorRequests('editor_unavailable', {waitingOnly: true});
-    cancelMaterial('editor_unavailable');
-    cancelExport('editor_unavailable');
-    if (!await flush()) { host.notify('Finish the current edit, then try again.', 'info'); return false; }
-    if (token !== target.document || base?.documentId !== target.documentId || switching || closed || closing) return false;
     clearTimeout(timer);
     switching = true;
     cancelEditorRequests('editor_unavailable', {forget: true});
@@ -3461,37 +3660,53 @@
     cancelExport('editor_unavailable');
     lock();
     try {
-      const editorKey = editorKeyFor(target.document);
-      const result = await call('document.rotate_capability', {document: target.document});
-      if (result?.isError || result?.structuredContent?.rotated !== true) {
-        if (result?.structuredContent?.code === 'DOCUMENT_UNAVAILABLE' || result?.structuredContent?.code === 'HUMAN_AUTHORITY_REQUIRED') ensureResult(result);
+      if (running) await Promise.race([running, new Promise(done => setTimeout(done, 1000))]);
+      const ask = async () => {
+        const editorKey = editorKeyFor(target.document), result = await call('document.rotate_capability', {document: target.document});
+        return {editorKey, result, code: result?.isError ? result.structuredContent?.code : result?.structuredContent?.rotated === true ? '' : 'NOT_ROTATED'};
+      };
+      let answer = await ask();
+      if (['DOCUMENT_UNAVAILABLE', 'PAIRING_REQUIRED'].includes(answer.code) && !restoring) { await restoreCopy(); answer = await ask(); }
+      if (token !== target.document || base?.documentId !== target.documentId || closed || closing) return false;
+      if (answer.code) {
+        lastFailure = {code: String(answer.code).slice(0, 64), at: Date.now()};
+        if (answer.code === 'HUMAN_AUTHORITY_REQUIRED') ensureResult(answer.result);
         else host.notify('Agents could not be disconnected. Try again.', 'error');
         return false;
       }
-      const next = await unseal(editorKey, result.structuredContent.sealed);
+      const {result} = answer, next = await unseal(answer.editorKey, result.structuredContent.sealed);
       if (!validToken(next)) {
         failures = 5;
         setStatus('unavailable');
         host.notify('The new capability could not be read. Copy your draft.', 'error');
         return false;
       }
+      disconnects++;
       rememberEditorKey(result, pairedId || next);
-      disconnects++; agentsOut = null; agentsShut = false;
-      withheld = true;
+      withheld = true; agentsOut = null; agentsShut = false;
+      dirty ||= !!flight || joinedLive()?.pending > 0 || blockDirty() || _rapierSourceText() !== base.text;
+      liveBindings.delete(target.document);
+      await window.Rapier?.live?.leave?.();
+      liveRetryAt = liveStops = 0; liveDownSince = 0;
       if (Number.isSafeInteger(result.structuredContent.version)) version = result.structuredContent.version;
       if (agentAccess !== null) agentAccess = false;
+      modelSent = '';
       if (pairedId) {
         shareable = next;
-        modelSent = '';
         await pairedCopies('readwrite', store => store.put({value: next, keptAt: Date.now()}, pairedId + ':value'));
-        if (!forShare) host.notify('Agents disconnected. Share the document to let one back in.', 'success');
         return true;
       }
+      if (flight) flight.args = {...flight.args, document: next};
       if (boundFile?.document === target.document && boundFile.documentId === target.documentId) boundFile.document = next;
+      const left = await viewCopyKey(), kept = await keptViewCopy();
       token = next;
-      modelSent = '';
-      host.notify('Agents disconnected. Share the document to let one back in.', 'success');
+      await keepViewCopy(kept?.documentId === base.documentId && kept.revision > base.revision ? kept : base);
+      movedFrom = left;
+      await keepMoved();
       return true;
+    } catch (_) {
+      host.notify('Agents could not be disconnected. Try again.', 'error');
+      return false;
     } finally {
       switching = false;
       unlock();
@@ -3499,6 +3714,19 @@
       schedule(0);
       resumeOpen();
     }
+  }
+  async function valueToShare() {
+    if (!pairedId) return token;
+    if (running) await running;
+    await sync(true).catch(() => {});
+    if (!withheld || closed) { contextChanged(); schedule(0); return ''; }
+    const counts = async value => validToken(value) && (typeof agentsOut !== 'string' || await digestOf(value) === agentsOut);
+    if (agentsShut) return await replaceValue() ? shareable : '';
+    if (!await counts(shareable)) {
+      const kept = (await pairedCopies('readonly', store => store.get(pairedId + ':value')))?.value;
+      shareable = await counts(kept) ? kept : '';
+    }
+    return shareable || (await replaceValue() ? shareable : '');
   }
 
   async function reconnectAgents(target, event) {
@@ -3512,22 +3740,12 @@
     return agentAccess === true;
   }
 
-  async function valueToShare(event) {
-    if (!pairedId) return token;
-    if (running) await running;
-    await sync(true).catch(() => {});
-    if (!withheld || closed) { contextChanged(); schedule(0); return ''; }
-    const counts = async value => validToken(value) && !agentsShut && (typeof agentsOut !== 'string' || await digestOf(value) === agentsOut);
-    if (!await counts(shareable)) {
-      const kept = (await pairedCopies('readonly', store => store.get(pairedId + ':value')))?.value;
-      shareable = await counts(kept) ? kept : '';
-    }
-    return shareable || (await disconnectAgents(event, true) ? shareable : '');
-  }
+  const stoppedHere = () => { if (pairedId) void fetch(globalThis.RAPIER_DOOR + '/admit', {method: 'POST', credentials: 'same-origin', cache: 'no-store', keepalive: true,
+    headers: {'Content-Type': 'application/json'}, body: '{"stopped":true}'}).catch(() => {}); };
 
   async function shareDocument(event) {
     if (event?.isTrusted !== true || !base || !withheld || switching || closed) return false;
-    const value = await valueToShare(event);
+    const value = await valueToShare();
     if (!value) return false;
     return new Promise(resolve => {
       const pop = housePop('rapier-app-share-title', 'Share with an agent');
@@ -3550,6 +3768,7 @@
           if (!await reconnectAgents(target, event)) return;
           await request('ui/message', {role: 'user', content: [{type: 'text', text: 'Rapier document: ' + token + '\nUse it as the document argument of the Rapier tools.'}]});
           withheld = false;
+          await keepMoved();
           modelSent = '';
           contextChanged();
           host.notify('Sent to chat.', 'info');
@@ -4380,7 +4599,8 @@
   }
 
   window.RapierMcpApp = Object.freeze({
-    flush, retry, invoke, invokeComment, sendMessage, openDocument, saveCurrent, closeComparison, requestDisplayMode, exportFile, saveFile, importFile, uploadCurrent, showHome, askAboutSelection, openExternalLink, disconnectAgents, shareDocument,
+    flush, retry, invoke, invokeComment, sendMessage, openDocument, saveCurrent, closeComparison, requestDisplayMode, exportFile, saveFile, importFile, uploadCurrent, showHome, askAboutSelection, openExternalLink, disconnectAgents, forgetHere, shareDocument, stoppedHere,
+    keepAside: row => pairedId ? keepAside(row) : null,
     hostOrigin: () => closed ? null : origin,
     get closed() { return closed; },
     get documentId() { return base?.documentId || null; },

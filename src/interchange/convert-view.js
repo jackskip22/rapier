@@ -210,7 +210,7 @@
 		view = build();
 		const {root} = view;
 		view.wasFocus = document.activeElement;
-		for (const node of document.body.children) if (!node.inert && node.id !== 'toast-root' && node.id !== 'sr-live') { node.inert = true; view.inert.push(node); }
+		view.inert = _rapierPageBehind();
 		document.body.append(root);
 		_rapierSwitchSlide(view.group);
 		const notices = document.getElementById('toast-root');
@@ -249,7 +249,7 @@
 		for (const row of done.rows) { row.results.clear(); row.markdown = null; }
 		if (done.notices?.root.parentElement === done.root) done.notices.home.append(done.notices.root);
 		done.root.remove();
-		for (const node of done.inert) node.inert = false;
+		_rapierHoldBehind(done.inert, false);
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark(done.door, false);
 		try { done.wasFocus?.focus({preventScroll: true}); } catch (_) {}
 	}

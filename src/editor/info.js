@@ -3,6 +3,7 @@ function _rapierOpenInfoSheet(kind) {
     void _rapierPartReady('notes').then(ready => { if (ready) _rapierOpenInfoSheet(kind); });
     return;
   }
+  const linux = globalThis.RapierPlatform?.environment.id === 'linux';
   const content = {
     share: ['share',
       'SHARE DOCUMENT — Sends this document through your device’s share.',
@@ -37,8 +38,6 @@ function _rapierOpenInfoSheet(kind) {
       'HOME-SCREEN WIDGET — Touch and hold your home screen, tap Widgets, then Rapier.',
       'APP ICON COLOR — Settings, under Pro.',
       'RESTORE PURCHASE — Use the Google Play account you bought with.'],
-    will: ['will', _RAPIER_WILL_INFO.lead,
-      ..._RAPIER_WILL_INFO.laws.map(entry => _rapierProtectionWord(entry.law) + ' — ' + entry.line)],
     layout: ['layout',
       'PLAIN — Pictures sit upright on separate lines.',
       'DOCX — Word\'s page and type. Page breaks are estimates.',
@@ -58,10 +57,10 @@ function _rapierOpenInfoSheet(kind) {
       'Pinned stays first.'],
     'sync': ['sync', ...(globalThis.RapierPlatform?.environment.android ? [
       'RAPIER SYNC — Coming soon. Use BACKUP for now.'] : [
-      'APPLE — Your iCloud.',
+      ...(linux ? [] : ['APPLE — Your iCloud.']),
       'MICROSOFT — Your OneDrive.',
       'GITHUB — A repository you choose.',
-      'CLOUDFLARE — Your own Cloudflare account.',
+      ...(linux ? [] : ['CLOUDFLARE — Your own Cloudflare account.']),
       'A FOLDER — A folder on this device.',
       'OTHER OPTIONS — WebDAV and S3.',
       'AGENT ACCESS — Lets your agent read and edit your notes.',
@@ -75,7 +74,7 @@ function _rapierOpenInfoSheet(kind) {
       ...(globalThis.RapierPlatform?.environment.android ? ['LOCK-SCREEN NOTES — Add Rapier to a lock screen shortcut in your phone\'s lock screen settings. Tapping it there starts a new note without unlocking; your other notes stay locked. If your phone has a default notes app setting, choose Rapier there too.'] : []),
       'SKILLS — Shows instruction notes, hidden by default. Connected agents can read notes.',
       'SYNC — Keeps your notes as Markdown files in your own storage.',
-      (() => {
+      ...(linux ? [] : [(() => {
         const S = _rapierNotesPart?.syncSession, platform = globalThis.RapierPlatform?.environment.id;
         const where = {url: location.href, native: ['android', 'windows'].includes(platform), framed: window.top !== window};
         if (where.native) return platform === 'android' ? 'Rapier Sync for Android is coming soon; use BACKUP for now.' : 'Open rapier.website to sync.';
@@ -84,7 +83,7 @@ function _rapierOpenInfoSheet(kind) {
         return location.protocol === 'https:' && !where.framed ? 'Cloudflare sign-in: coming soon. Advanced setup accepts storage keys.'
           : 'Open rapier.website to sync.';
       })(),
-      'Cloudflare access covers your account’s storage.',
+      'Cloudflare access covers your account’s storage.']),
       'BACKUP — Keep every part elsewhere.',
       _rapierNotesPart?.storageSentence() ?? 'Storage is unconfirmed. Keep a backup elsewhere.'],
     /* RAPIER_NOTES_END */

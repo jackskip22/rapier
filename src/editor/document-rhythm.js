@@ -16,7 +16,7 @@ function _rapierSyncDocumentRhythm(host = document.getElementById('editor-blocks
 	const settings = layout === 'docx' ? spec.wordDocumentSettings(authored) : authored;
 	const visible = wrapper => wrapper?.classList.contains('block-wrapper') && !wrapper.hidden &&
 		!wrapper.classList.contains('block-wrapper--metadata') && wrapper.style.getPropertyValue('--md-rhythm-anchor') !== '1' &&
-		!!_rapierBoundBlock(wrapper) && !_rapierWysiwygRenderHidden(_rapierBoundBlock(wrapper));
+		!!_rapierBoundBlock(wrapper) && !_rapierWysiwygRenderHidden(_rapierBoundBlock(wrapper)) && !_rapierWillMarkerOf(_rapierBoundBlock(wrapper).raw);
 	const edges = wrapper => {
 		const block = _rapierBoundBlock(wrapper);
 		const type = wrapper._rapierRhythmType || (block?.type === 'heading' ? 'h' + (wrapper.dataset.headingLevel || 1) : 'paragraph');

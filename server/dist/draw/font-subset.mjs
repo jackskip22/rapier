@@ -233,3 +233,50 @@ export function subsetSfnt(bytes, text) {
 	const result = writeSfnt(flavor, tables);
 	return {bytes: result, stats: {...stats, subsetBytes: result.length, retainedGlyphs: keep.size, subset: true, ...(whole ? {reason: 'Color or alternate shaping glyphs are retained.'} : {})}};
 }
+
+export function mergeSfnt(first, second, text) {
+	const sides = [first, second].map(bytes => {
+		const {flavor, tables} = fontTables(bytes), count = access(tables.get('maxp')).u16(4);
+		if (!tables.has('glyf')) fontError('The font outline format cannot be joined.');
+		return {flavor, tables, count, offsets: glyphOffsets(tables, count), map: fontCharacterMap(tables.get('cmap'), count)};
+	});
+	const [a, b] = sides, total = a.count + b.count - 1, shift = a.count - 1, glyphs = [], metrics = [];
+	for (const [side, from] of [[a, 0], [b, 1]]) {
+		const glyf = side.tables.get('glyf'), hmtx = access(side.tables.get('hmtx')), long = access(side.tables.get('hhea')).u16(34);
+		for (let id = from; id < side.count; id++) {
+			const glyph = glyf.slice(side.offsets[id], side.offsets[id + 1]);
+			if (side === b && glyph.length && new DataView(glyph.buffer).getInt16(0) < 0) {
+				const view = new DataView(glyph.buffer);
+				for (let at = 10, flags = 32; flags & 32;) {
+					flags = view.getUint16(at);
+					view.setUint16(at + 2, view.getUint16(at + 2) + shift);
+					at += 4 + (flags & 1 ? 4 : 2) + (flags & 8 ? 2 : flags & 64 ? 4 : flags & 128 ? 8 : 0);
+				}
+			}
+			glyphs.push(glyph);
+			metrics.push([hmtx.u16(Math.min(id, long - 1) * 4), id < long ? hmtx.u16(id * 4 + 2) : hmtx.u16(long * 4 + (id - long) * 2)]);
+		}
+	}
+	const tables = new Map([...a.tables].filter(([tag]) => !['fvar', 'gvar', 'avar', 'cvar', 'HVAR', 'MVAR', 'STAT', 'vhea', 'vmtx', 'VVAR'].includes(tag)));
+	const glyf = new Uint8Array(glyphs.reduce((sum, glyph) => sum + (glyph.length + 3 & ~3), 0)), loca = new Uint8Array((total + 1) * 4), hmtx = new Uint8Array(total * 4);
+	let at = 0;
+	glyphs.forEach((glyph, id) => {
+		new DataView(loca.buffer).setUint32(id * 4, at);
+		glyf.set(glyph, at); at += glyph.length + 3 & ~3;
+		new DataView(hmtx.buffer).setUint16(id * 4, metrics[id][0]); new DataView(hmtx.buffer).setUint16(id * 4 + 2, metrics[id][1]);
+	});
+	new DataView(loca.buffer).setUint32(total * 4, at);
+	const head = a.tables.get('head').slice(), hhea = a.tables.get('hhea').slice(), maxp = a.tables.get('maxp').slice(), other = access(b.tables.get('maxp'));
+	new DataView(head.buffer).setInt16(50, 1);
+	new DataView(hhea.buffer).setUint16(34, total);
+	const profile = new DataView(maxp.buffer);
+	profile.setUint16(4, total);
+	for (let field = 6; field + 2 <= maxp.length; field += 2) profile.setUint16(field, Math.max(profile.getUint16(field), other.u16(field)));
+	const codes = new Set(Array.from(text, c => c.codePointAt(0)));
+	const mapping = {variations: [], glyph: code => a.map.glyph(code) || (b.map.glyph(code) ? b.map.glyph(code) + shift : 0)};
+	for (const [tag, bytes] of [['glyf', glyf], ['loca', loca], ['hmtx', hmtx], ['head', head], ['hhea', hhea], ['maxp', maxp], ['cmap', writeCmap(mapping, codes)]]) tables.set(tag, bytes);
+	const post = a.tables.get('post').slice(0, 32);
+	new DataView(post.buffer).setUint32(0, 0x00030000);
+	tables.set('post', post);
+	return writeSfnt(a.flavor, tables);
+}

@@ -577,15 +577,21 @@ function transposeTextRecord(base, splices, id, records) {
     if (next === null) throw new RangeError('canonical_transport_invalid');
     current = next;
   }
-  const sameRows = (left, right) => left.length === right.length && left.every((row, index) =>
-    row.pos === right[index].pos && row.removed === right[index].removed && row.inserted === right[index].inserted);
-  const matched = crossed.filter(record => sameRows(record.splices, splices));
+  const sameWords = record => record.splices.length === splices.length && record.splices.every((row, index) =>
+    row.removed === splices[index].removed && row.inserted === splices[index].inserted);
+  let here = splices.slice().reverse().map(row => ({at: row.pos, remove: row.removed.length, insert: row.inserted}));
+  const matched = !splices.some(row => row.removed.length) || !crossed.some(sameWords) ? [] : crossed.filter(record => {
+    const same = sameWords(record) && here.length === splices.length && record.splices.every((row, index) => row.pos === here.at(-1 - index).at);
+    for (const other of record.splices)
+      here = transformPair(here, [{at: other.pos, remove: other.removed.length, insert: other.inserted}], id < record.transaction.id).left;
+    return same;
+  });
   const targetsOf = record => record.transaction.sourceTransactionIds || (record.transaction.sourceTransactionId ? [record.transaction.sourceTransactionId] : []);
   const withdrawn = matched.some(record => crossed.some(other => targetsOf(other).includes(record.transaction.id) ||
     other.transaction.reverts === record.transaction.id || other.transaction.reapplies === record.transaction.id));
-  if (splices.some(row => row.removed.length) && matched.length && !withdrawn)
+  if (matched.length && !withdrawn)
     return {splices: [], sourceIndices: [], against: crossed, text: current};
-  const moved = [], sourceIndices = [];
+  const moved = [], sourceIndices = [], touched = [];
   for (const [sourceIndex, row] of splices.entries()) {
     const submitted = _rapierTransformSplices(source, [row]);
     if (submitted === null) throw new RangeError('canonical_transport_invalid');
@@ -594,6 +600,8 @@ function transposeTextRecord(base, splices, id, records) {
     for (const record of crossed) {
       const steps = [];
       for (const other of record.splices) {
+        if (left.some(part => (part.remove || other.removed.length) && part.at + part.remove >= other.pos && other.pos + other.removed.length >= part.at))
+          touched.push(record.transaction.id);
         const pair = transformPair(left, [{at: other.pos, remove: other.removed.length, insert: other.inserted}], id < record.transaction.id);
         left = pair.left; steps.push(pair.right);
       }
@@ -617,7 +625,7 @@ function transposeTextRecord(base, splices, id, records) {
     if (replay !== applied.text) throw new RangeError('canonical_transport_invalid');
     moved.push(...applied.splices); sourceIndices.push(...applied.splices.map(() => sourceIndex)); current = applied.text; source = submitted;
   }
-  return {splices: moved, sourceIndices, against: crossed, text: current};
+  return {splices: moved, sourceIndices, against: crossed, text: current, touched};
 }
 
 function authoredReplay(base, records, append = null) {
@@ -732,6 +740,24 @@ function authoredReplay(base, records, append = null) {
       if (typeof order[index] !== 'string') return canonicalJSON(order);
     return '[' + Array.from({length: order.length}, (_, index) => canonicalJSON(order[index])).join(',') + ']';
   };
+  const touching = new Set([...effects.references].filter(([id, refs]) => refs.length && (sharedInverses || sharesCover(id))).map(([id]) => id));
+  const keepBeside = (original, origin, basis, basisOrder, contextOrder, closure, crossed, moved, sourceIndices) => {
+    const id = original.transaction.id, ids = crossed.map(row => row.transaction.id), touched = moved.touched || ids;
+    if (touched.length) for (const other of [id, ...touched]) touching.add(other);
+    if (touching.has(id) || ids.some(other => touching.has(other)) || sourceIndices.size || basis.sourceIndices.size ||
+        original.derivedCommentIndex != null) return;
+    const keep = (order, records, text) => {
+      const key = canonicalJSON(order); if (!cache.has(key)) cache.set(key, {text, records, sourceIndices: new Map()});
+    };
+    keep([...basisOrder, id, ...ids], [...basis.records, {...original, splices: origin.splices}, ...moved.against], moved.text);
+    const context = cache.get(canonicalJSON(contextOrder));
+    if (!context) return;
+    const known = new Set(contextOrder), order = canonicalOrder.filter(prior => prior === id || known.has(prior));
+    const before = context.records.slice(0, order.indexOf(id)), rest = context.records.slice(before.length);
+    const own = transposeRecord(basis.text, origin.splices, id, crossed.slice(0, before.filter(row => !closure.has(row.transaction.id)).length));
+    const past = transposeRecord(before.reduce((text, row) => _rapierTransformSplices(text, row.splices), base), own.splices, id, rest);
+    if (own.touched?.length === 0 && past.touched?.length === 0) keep(order, [...before, {...original, splices: own.splices}, ...past.against], past.text);
+  };
   const materialize = (order, rawSubmitted = false) => materializeKey(order, canonicalJSON(order), rawSubmitted);
   const materializeLiteral = order => materializeKey(order, literalKey(order), false);
   const materializeKey = (order, key, rawSubmitted) => {
@@ -802,7 +828,10 @@ function authoredReplay(base, records, append = null) {
           throw new RangeError('canonical_origin_invalid');
         const accepted = projectInverse(text, aligned.records, id);
         moved = {text: accepted.after, splices: accepted.splices};
-      } else moved = transposeRecord(basis.text, origin.splices, id, crossed, original.derivedCommentIndex);
+      } else {
+        moved = transposeRecord(basis.text, origin.splices, id, crossed, original.derivedCommentIndex);
+        keepBeside(original, origin, basis, basisOrder, contextOrder, closure, crossed, moved, sourceIndices);
+      }
       if (_rapierTransformSplices(text, moved.splices) !== moved.text) throw new RangeError('canonical_origin_invalid');
       placed.push({...original, splices: moved.splices}); text = moved.text; ids.add(id);
       if (original.derivedCommentIndex != null) sourceIndices.set(id, moved.sourceIndices);

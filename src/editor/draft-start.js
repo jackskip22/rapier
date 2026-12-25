@@ -22,25 +22,43 @@ async function _rapierShowDraftStart(text, record) {
 	} catch (_) {}
 	const from = place ? _rapierEarlyCut(text, place.at) : 0;
 	if (from < 0) return;
-	let cut = text.indexOf('\n\n', (place ? place.at : from) + 12000);
+	const reach = folds.length ? 12000 : Math.min(12000, Math.ceil(host.clientHeight * host.clientWidth / 130));
+	let cut = text.indexOf('\n\n', (place ? place.at : from) + reach);
 	if (cut < 0 && place) cut = text.length;
 	if (cut < 0 || cut - from > 131072) return;
 	const head = text.slice(from, cut + 2);
-	if (/!\[|<img\b|<!--\s*md-layout|(?:```|~~~)[ \t]*(?:mermaid|html[ \t]*\{)/i.test(head)) return;
-	const named = head.toLowerCase();
-	for (const part of [text.slice(0, from), text.slice(cut + 2)])
-		for (const [, label] of part.matchAll(/^ {0,3}(\[[^\]\n]+\]):/gm)) if (named.includes(label.toLowerCase())) return;
 	const blocks = await splitMarkdownBlocksAsync(head);
-	const references = _rapierBuildReferenceIndex(blocks, head);
+	if (!host._rapierEarlyStands) return;
+	const parsed = globalThis.RapierImageAssets.parseAssets(text), parts = text.split(/\n(?:[ \t]*\n)+/).map(raw => ({raw}));
+	parts._rapierLinkReferences = parsed.references;
+	const references = _rapierBuildReferenceIndex(parts, text);
 	if (cut < text.length) blocks.pop();
 	if (!blocks.length) return;
-	const drawn = _rapierRenderBlocksBatched(blocks, references, null, true);
+	if (!folds.length) {
+		const enough = host.clientHeight * 1.5;
+		let at = from, height = 0, count = 0;
+		while (count < blocks.length && height < enough) {
+			const raw = blocks[count++].raw;
+			at = text.indexOf(raw, at) + raw.length;
+			if (!place || at >= place.at) height += _rapierWysiwygRememberedHeight(raw) || _rapierWysiwygEstimate(raw) || 24;
+		}
+		blocks.length = count;
+	}
+	const {drawn, state} = _rapierWithReadRenderPolicy({remote: false}, () => ({drawn: _rapierRenderBlocksBatched(blocks, references, null, true), state: _rapierReadRenderState(references)}));
+	const pictureOf = id => {
+		const url = /^data:/i.test(id) ? id : parsed.assets.get(globalThis.RapierImageAssets.normalizeLabel(id))?.url;
+		return url && (!/^data:image\/jxl/i.test(url) || _rapierEmbeddedImages.jxlDisplayable()) ? url : null;
+	};
+	const late = drawn.findIndex(({html}) => /\bdata-(?:diagram-src|rapier-html|rapier-remote-src)=/.test(html) ||
+		[...html.matchAll(/\bdata-rapier-(?:asset|image-url)="([^"]*)"/g)].some(([, id]) => !pictureOf(id)));
+	if (late >= 0) blocks.length = late;
+	if (!blocks.length) return;
 	let end = from, spot = null;
 	const folded = new Set(), shut = new Set(folds.map(fold => _rapierResolveContinuityPoint(text, fold?.point)));
 	for (const [index, block] of blocks.entries()) {
 		block.id = -1 - index;
-		block.rendered = drawn[index].html;
-		const wrapper = makeBlockEl(block, {deferLedger: true});
+		block.rendered = drawn[index].html; drawn[index].state = state;
+		const wrapper = makeBlockEl(block, {deferLedger: true, projection: drawn[index]});
 		wrapper.setAttribute('data-rapier-early', '');
 		host.appendChild(wrapper);
 		const start = text.indexOf(block.raw, end);
@@ -55,8 +73,35 @@ async function _rapierShowDraftStart(text, record) {
 			level: Number(wrapper.querySelector(':scope > .block-read > :is(h1, h2, h3, h4, h5, h6)')?.tagName.slice(1)) || 0})), folded);
 		wrappers.forEach((wrapper, index) => { wrapper.hidden = plan[index].hiddenBy.length > 0; });
 	}
-	_rapierSyncDocumentRhythm(host);
 	host.setAttribute('data-rapier-early-source', _rapierEarlySourceMark(blocks));
+	const pictures = [...host.querySelectorAll('.block-wrapper[data-rapier-early] img')];
+	if (!pictures.length) return _rapierStandDraftStart(host, spot, place);
+	const read = async image => {
+		const url = pictureOf(image.dataset.rapierAsset || image.dataset.rapierImageUrl);
+		image.src = /^data:image\/svg/i.test(url) ? _rapierEarlyDrawing(url) : url;
+		await image.decode();
+		image.setAttribute('data-rapier-early-picture', '');
+	};
+	host.style.visibility = 'hidden';
+	try {
+		await Promise.all(pictures.map(image => read(image).catch(() => {})));
+		_rapierStandDraftStart(host, spot, place, references);
+	} finally { host.style.visibility = ''; }
+}
+
+function _rapierEarlyDrawing(url) {
+	const assets = globalThis.RapierImageAssets;
+	return assets.svgDataURL(new TextEncoder().encode(_rapierEmbeddedImages.inkForPaper(new TextDecoder().decode(assets.decodeDataImage(url)))));
+}
+
+function _rapierStandDraftStart(host, spot, place, references = null) {
+	if (!host.hasAttribute('data-rapier-early-source')) return;
+	_rapierSyncDocumentRhythm(host);
+	if (references) {
+		const open = rapier.semantic.references;
+		rapier.semantic.references = references;
+		try { _rapierImageFlow.layoutNow(); } finally { rapier.semantic.references = open; }
+	}
 	document.documentElement.classList.add('rapier-draft-start');
 	if (spot) {
 		const surface = spot.wrapper.querySelector('.block-read');
@@ -66,7 +111,6 @@ async function _rapierShowDraftStart(text, record) {
 	performance.mark('rapier-draft-start');
 	document.querySelector('.rapier-progress')?.remove();
 	if (typeof _rapierHoldEarlyTap === 'function') _rapierHoldEarlyTap();
-	await new Promise(done => { setTimeout(done, 100); requestAnimationFrame(() => setTimeout(done, 0)); });
 }
 
 function _rapierEarlyCut(text, at) {
@@ -92,6 +136,20 @@ function _rapierTakeEarlyBlocks(container, blocks) {
 		if (marked === _rapierEarlySourceMark(blocks.slice(at, at + early.length))) return Array(at).concat(early);
 	}
 	return null;
+}
+
+function _rapierEarlyProjection(early, block, references) {
+	const read = early.querySelector(':scope > .block-read'), state = read?._rapierProjectionRenderState, raw = block.raw;
+	if (!state || early._rapierBlock?.raw !== raw || !_rapierReadRenderStateIsCurrent(state, state.navigation.references)) return null;
+	const drawn = state.navigation.references, fold = text => text.toLowerCase().toUpperCase().replace(/\s+/g, ' ');
+	if (drawn.abbreviationDefs !== String(references.abbreviationDefs || '')) return null;
+	if (raw.includes('[^') && [...references.footnoteDefs || []].some(([label, note]) => drawn.footnoteDefs.get(label) !== note)) return null;
+	if (raw.includes('[')) {
+		const words = fold(raw.replace(/\n[ \t>]*/g, '\n'));
+		for (const [label, link] of Object.entries(references.linkReferences || {}))
+			if ((drawn.linkReferences[label]?.href !== link?.href || drawn.linkReferences[label]?.title !== link?.title) && words.includes('[' + fold(label) + ']')) return null;
+	}
+	return {raw, html: read._rapierProjectionHtml, root: null, stands: true};
 }
 
 function _rapierEarlySourceMark(blocks) {

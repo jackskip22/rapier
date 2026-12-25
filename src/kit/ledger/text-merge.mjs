@@ -56,7 +56,7 @@ const textStart = line => textHeading(line) || textRule(line) || textFence(line)
 
 const BAD_ENVELOPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const hasBadEnvelopeKeys = v => v && typeof v === 'object' && (Array.isArray(v) ? v.some(hasBadEnvelopeKeys) : Object.keys(v).some(k => BAD_ENVELOPE_KEYS.has(k) || hasBadEnvelopeKeys(v[k])));
-function textEnvelopeAt(text, start = 0) {
+function textEnvelopeAt(text, start = 0, written = false) {
 	if (!text.startsWith(TEXT_CONFLICT, start)) return null;
 	const headerEnd = text.indexOf(' -->\n\n', start), variants = [];
 	if (headerEnd < 0) return null;
@@ -66,7 +66,7 @@ function textEnvelopeAt(text, start = 0) {
 	if (!header || Array.isArray(header) || typeof header !== 'object' || hasBadEnvelopeKeys(header) ||
 		typeof header.id !== 'string' || !Array.isArray(header.variants) || header.variants.length < 2 || JSON.stringify(header) !== rawHeader) return null;
 	let at = headerEnd + 6, usedFence = null;
-	for (const item of header.variants) {
+	for (const [index, item] of header.variants.entries()) {
 		if (!item || Array.isArray(item) || typeof item !== 'object' ||
 			typeof item.device !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.device) || !Number.isSafeInteger(item.length) || item.length < 0) return null;
 		const label = '**Version from ' + item.device + '**\n\n';
@@ -76,7 +76,14 @@ function textEnvelopeAt(text, start = 0) {
 		if (!fence || usedFence && fence[1] !== usedFence) return null;
 		usedFence = fence[1];
 		at += fence[0].length;
-		const value = text.slice(at, at + item.length); at += item.length;
+		let value = text.slice(at, at + item.length);
+		if (written) {
+			const next = header.variants[index + 1], close = text.indexOf('\n' + fence[1] + '\n\n' + (next ? '**Version from ' + next.device + '**\n\n' : '<!-- /note-conflict:v1 -->\n'), at - 1);
+			if (close < 0) return null;
+			const whole = text.slice(at, close + 1);
+			value = whole === value + '\n' ? value : whole;
+		}
+		at += value.length;
 		const tail = (value.endsWith('\n') ? '' : '\n') + fence[1] + '\n\n';
 		if (!text.startsWith(tail, at)) return null;
 		const extra = Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'device' && k !== 'length'));
@@ -89,8 +96,27 @@ function textEnvelopeAt(text, start = 0) {
 	const end = at + tail.length, block = text.slice(start, end);
 	const extra = Object.fromEntries(Object.entries(header).filter(([k]) => k !== 'id' && k !== 'variants'));
 	const keys = Object.keys(header), customOrder = keys[0] !== 'id' || keys[1] !== 'variants';
+	if (written) return {kind: 'text', id: header.id, start, end, block, variants, ...(Object.keys(extra).length ? {extra} : {}), ...(customOrder ? {keys} : {})};
 	if (textEnvelope(header.id, variants, Object.keys(extra).length ? extra : null, customOrder ? keys : null) !== block) return null;
 	return {kind: 'text', id: header.id, start, end, block, variants, ...(Object.keys(extra).length ? {extra} : {}), ...(customOrder ? {keys} : {})};
+}
+
+export function writtenTextConflicts(text) {
+	if (!text.includes(TEXT_CONFLICT)) return [];
+	const out = []; let at = 0, offset = 0;
+	for (const unit of textUnits(text)) {
+		const found = offset >= at && unit.startsWith(TEXT_CONFLICT) ? textEnvelopeAt(text, offset, true) : null;
+		if (found) { out.push(found); at = found.end; }
+		offset += unit.length;
+	}
+	return out;
+}
+function settleWritten(text) {
+	let out = '', at = 0;
+	for (const {id, start, end, variants, extra, keys} of writtenTextConflicts(text)) {
+		out += text.slice(at, start) + textEnvelope(id, variants.map(v => ({...v, text: settleWritten(v.text)})), extra || null, keys || null); at = end;
+	}
+	return out + text.slice(at);
 }
 
 export function inspectTextConflicts(text, {nested = false} = {}) {
@@ -423,6 +449,20 @@ function textMoves(groups) {
 	return groups;
 }
 
+function unfoldVersion(version) {
+	const blocks = inspectTextConflicts(version.text);
+	if (!blocks.length || version.extra || version.keys || blocks.some(b => b.extra || b.keys || b.variants.some(v => v.extra || v.keys))) return [version];
+	const seen = new Set(), out = [];
+	for (const {device} of blocks.flatMap(b => b.variants)) for (let nth = seen.has(device) ? Infinity : 0; blocks.some(b => b.variants.filter(v => v.device === device)[nth]); nth++) {
+		seen.add(device); let text = '', at = 0;
+		for (const b of blocks) {
+			const own = b.variants.filter(v => v.device === device);
+			text += version.text.slice(at, b.start) + (own[nth] || own.at(-1) || b.variants[0]).text; at = b.end;
+		}
+		out.push(...unfoldVersion({device, text: text + version.text.slice(at)}));
+	}
+	return out;
+}
 const textLines = text => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [];
 const hasEnvelope = text => text.includes(TEXT_CONFLICT) && inspectTextConflicts(text).length > 0;
 const envelopeLines = text => textUnits(text).flatMap(unit =>
@@ -939,6 +979,13 @@ export function mergeText(base, ours, theirs, options = {}) {
 		const commented = mergeDerivedComments(base, ours, theirs, options);
 		if (commented) return commented;
 	}
+	const settled = [base, ours, theirs].map(s => s === null ? null : settleWritten(s));
+	if (settled.some((s, i) => s !== [base, ours, theirs][i])) {
+		const res = mergeText(...settled, options), devices = c => c.variants.map(v => v.device).join(' ');
+		const before = new Set(settled[0] === null ? [] : inspectTextConflicts(settled[0]).map(devices)), shown = res.conflicts.filter(c => !c.advisory);
+		const again = inspectTextConflicts(res.text).filter(c => before.has(devices(c)) && !shown.some(s => s.block === c.block) && ![base, ours, theirs].some(s => s?.includes(c.block)));
+		return again.length ? {...res, conflicts: [...shown, ...again.map(c => ({...c, base: null}))].sort((x, y) => x.start - y.start)} : res;
+	}
 	const bom = s => s.startsWith('\ufeff'), unbom = s => bom(s) ? s.slice(1) : s;
 	const bBom = base !== null && bom(base), oBom = bom(ours), tBom = bom(theirs);
 	const wantBom = oBom === tBom ? oBom : base === null ? true : !bBom;
@@ -1009,7 +1056,13 @@ function mergeCore(base, ours, theirs, options = {}) {
 		const yaml = mergeYamlFrontMatter(base, ours, theirs, options);
 		if (yaml) return yaml;
 	}
-	const conflicts = []; let text = '', a, b;
+	const conflicts = []; let text = '', a, b, askedBefore;
+	const origin = block => {
+		const meta = v => JSON.stringify([v.device, v.extra || null, v.keys || null]);
+		const from = (askedBefore ??= base === null ? [] : inspectTextConflicts(base)).filter(old => old.variants.length === block.variants.length &&
+			old.variants.every((v, i) => meta(v) === meta(block.variants[i])) && old.variants.some((v, i) => v.text === block.variants[i].text));
+		return from.length === 1 ? from[0] : null;
+	};
 	const conflict = (before, a, b, kind) => {
 		const ab = inspectTextConflicts(a), bb = inspectTextConflicts(b);
 		const au = textUnits(a), bu = textUnits(b); let first = 0, last = 0;
@@ -1018,17 +1071,20 @@ function mergeCore(base, ours, theirs, options = {}) {
 		if ((ab.length || bb.length) && (first || last)) {
 			const prefix = au.slice(0, first).join(''), suffix = last ? au.slice(-last).join('') : '';
 			text += prefix;
-			conflict(null, au.slice(first, last ? -last : undefined).join(''), bu.slice(first, last ? -last : undefined).join(''), kind);
+			const inner = before && before.length >= prefix.length + suffix.length && before.startsWith(prefix) && before.endsWith(suffix) ? before.slice(prefix.length, before.length - suffix.length) : null;
+			conflict(inner, au.slice(first, last ? -last : undefined).join(''), bu.slice(first, last ? -last : undefined).join(''), kind);
 			text += suffix; return;
 		}
-		const overlaps = (x, y) => x.variants.some(v => y.variants.some(w => v.device === w.device && v.text === w.text));
+		const origins = new Map([...ab, ...bb].map(x => [x, origin(x)]));
+		const overlaps = (x, y) => origins.get(x) && origins.get(x) === origins.get(y) || x.variants.some(v => y.variants.some(w => v.device === w.device && v.text === w.text));
 		const anchor = ab.map(x => ({x, matches: bb.filter(y => overlaps(x, y))})).find(({x, matches}) =>
 			matches.length === 1 && ab.filter(y => overlaps(y, matches[0])).length === 1 &&
 			(x.start || matches[0].start || x.end < a.length || matches[0].end < b.length));
 		if (anchor) {
-			const {x, matches: [y]} = anchor;
-			for (const [av, bv] of [[a.slice(0, x.start), b.slice(0, y.start)], [x.block, y.block], [a.slice(x.end), b.slice(y.end)]]) {
-				if (av === bv) text += av; else conflict(null, av, bv, kind);
+			const {x, matches: [y]} = anchor, old = origins.get(x) === origins.get(y) && origins.get(x) || null;
+			const at = old && before ? before.indexOf(old.block) : -1, was = at < 0 ? [null, old?.block ?? null, null] : [before.slice(0, at), old.block, before.slice(at + old.block.length)];
+			for (const [i, [av, bv]] of [[a.slice(0, x.start), b.slice(0, y.start)], [x.block, y.block], [a.slice(x.end), b.slice(y.end)]].entries()) {
+				if (av === bv || bv === was[i]) text += av; else if (av === was[i]) text += bv; else conflict(was[i], av, bv, kind);
 			}
 			return;
 		}
@@ -1048,13 +1104,21 @@ function mergeCore(base, ours, theirs, options = {}) {
 			else if (!present[1].extra && !priorBlock?.extra) blockMeta = present[0];
 			else throw textFault('conflict', 'Competing unknown conflict metadata');
 		}
-		const held = envelopes.flatMap(block => block?.variants || []);
+		const same = present.length === 2 && origin(present[0]) === origin(present[1]) ? origin(present[0]) : null;
+		const held = same ? same.variants.flatMap((v, i) => {
+			const [o, t] = present.map(block => block.variants[i]);
+			if (o.text === t.text || t.text === v.text) return [o];
+			if (o.text === v.text) return [t];
+			const joined = mergeText(v.text, o.text, t.text, options);
+			return joined.clean ? [{...v, text: joined.text}] : [o, t];
+		}) : envelopes.flatMap(block => block?.variants || []);
 		for (const v of held) {
 			if (held.some(w => w !== v && w.text === v.text && !sameMeta(v, w))) {
 				throw textFault('conflict', 'Competing unknown conflict variant metadata');
 			}
 		}
-		const variants = [...[...held, ...candidates.filter((v, i) => !envelopes[i] && !held.some(w => w.text === v.text))].reduce((kept, v) => {
+		const flat = held.flatMap(unfoldVersion), raw = candidates.filter((v, i) => !envelopes[i]).flatMap(unfoldVersion);
+		const variants = [...[...flat, ...raw.filter(v => !flat.some(w => w.text === v.text))].reduce((kept, v) => {
 			if (!kept.has(v.text) || kept.get(v.text).device < v.device) kept.set(v.text, v);
 			return kept;
 		}, new Map()).values()].sort((x, y) => x.device < y.device ? -1 : x.device > y.device ? 1 : x.text < y.text ? -1 : x.text > y.text ? 1 : 0);
@@ -1187,6 +1251,18 @@ function mergeCore(base, ours, theirs, options = {}) {
 			text += units.slice(pos).join('');
 			if (!eofConflict && !wantEofEol && !text.endsWith('<!-- /note-conflict:v1 -->\n')) {
 				text = text.replace(/(?:\r\n|\r|\n)$/, '');
+			}
+			const hidden = () => { const shown = new Set(inspectTextConflicts(text).map(c => c.start)); return conflicts.some(c => !shown.has(c.start)); };
+			if (conflicts.length && hidden()) {
+				const all = [rawUnits, rawOursUnits, rawTheirsUnits], least = Math.min(...all.map(u => u.length)); let first = 0, last = 0;
+				while (first < least && all.every(u => u[first] === rawUnits[first])) first++;
+				while (last < least - first && all.every(u => u.at(-1 - last) === rawUnits.at(-1 - last))) last++;
+				for (const [from, to] of [[first, last], [0, 0]]) {
+					conflicts.length = 0; text = rawUnits.slice(0, from).join('');
+					conflict(...all.map(u => u.slice(from, u.length - to).join('')), 'text');
+					text += to ? rawUnits.slice(-to).join('') : '';
+					if (!hidden()) break;
+				}
 			}
 		}
 	}

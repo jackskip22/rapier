@@ -699,13 +699,6 @@
 				"reason": "holder.innerHTML parses only the fixed static #agent-note markup moved from editor/ui.html into an inert template; no user, document or network text enters this template."
 			}
 		},
-		"editor/will-popover.js": {
-			"_rapierWillPopoverOpen": {
-				"count": 1,
-				"kind": "static-template",
-				"reason": "Dialog markup is built from the internal _RAPIER_PROTECTION_CHOICES/_RAPIER_WILL_LAW_GLYPH constants; the user's free-text intent is set via input.value, never concatenated into HTML."
-			}
-		},
 		"editor/print-part.js": {
 			"_rapierCreatePrintHost": {
 				"count": 1,

@@ -4,7 +4,7 @@ import {recoverPressureTrash, admitPressureTrash, deletionFailure} from './trash
 import {isImportReceiptFile, readImportReceiptFile, assertImportReferences} from './import-storage.mjs';
 import {mapImportBatch} from './import-concurrency.mjs';
 import {NOTES_INDEX_FILE, emptyIndex, isNoteFile, isCodeFile, codeFileName, validNoteId, noteFileName, attachmentFileName, cleanEntry, parseIndex, reconcile, serializeIndex, stampNoteControls, NOTE_CONTROL_GROUPS, admitIdentities} from './model.mjs';
-import {isNestedFile} from './opfs-paths.mjs';
+import {isNestedFile, isNestedRootNote} from './opfs-paths.mjs';
 import {exactBytes, sha256, sha256State, sha256Yielding, storedFileDigest} from './integrity.mjs';
 import {manifestName, createHistoryPreparation, resolveHistoryPreparation} from './history.mjs';
 import {notesHostWords} from './host-words.mjs';
@@ -15,6 +15,7 @@ export const OWNER_JOURNAL_FILE = '.rapier-owner.json';
 export const isStagingFile = path => typeof path === 'string' && /^\..+\.tmp$/.test(path.slice(path.lastIndexOf('/') + 1));
 const indexSingleNoteSteps = new WeakMap();
 export function getIndexSingleNoteStep(index) { return indexSingleNoteSteps.get(index) || null; }
+const sideBySide = ({kind, writes = []}) => kind === 'import' || kind === 'canonical-create' && writes.every(row => !isNoteFile(row.file) || row.createOnly || row.before === null);
 const syncStateFile = file => file === '.rapier-sync.json';
 const own = (object, key) => Object.hasOwn(object, key);
 const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -69,7 +70,7 @@ function unpack(text) {
 function fileName(file, snapshot = false) {
 	const path = typeof file === 'string' ? file.split('/') : [];
 	const supported = snapshot && path.length && !/[\\\0]/.test(file) && path.every(part => part && part !== '.' && part !== '..') && file !== NOTES_INDEX_FILE && file !== OWNER_JOURNAL_FILE
-		&& (path.length === 1 || path.length === 2 && ['thumbs', 'imports'].includes(path[0]) || isNestedFile(file) || path.length === 3 && path[0] === 'history' && ['manifests', 'texts', 'blobs'].includes(path[1]));
+		&& (path.length === 1 || path.length === 2 && ['thumbs', 'imports'].includes(path[0]) || isNestedFile(file) || isNestedRootNote(file) || path.length === 3 && path[0] === 'history' && ['manifests', 'texts', 'blobs'].includes(path[1]));
 	const history = typeof file === 'string' && /^history\/(?:manifests\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}![1-9][0-9]*\.json|(?:texts|blobs)\/[a-f0-9]{64})$/.test(file);
 	if (snapshot ? !supported : !syncStateFile(file) && !isImportReceiptFile(file) && !history && !isNoteFile(file) && !(typeof file === 'string' && (isNestedFile(file) || /^thumbs\/[^/\\\0]+$/.test(file) && !['.', '..'].includes(file.split('/')[1])))) throw fail('name', 'A transaction cannot write this folder path: ' + file + '.');
 	return file;
@@ -496,7 +497,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 				if (proved.ledger.sha256 !== row.ledger) throw fail('changed', 'The canonical history changed during publication. Its pending save was kept.');
 			};
 			const rows = canonicalRows(journal);
-			if (journal.kind === 'import') await mapImportBatch(rows, verify);
+			if (sideBySide(journal)) await mapImportBatch(rows, verify);
 			else for (const row of rows) await verify(row);
 		};
 		const saveStages = journal => {
@@ -766,19 +767,18 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 		const rescueCanonical = async (index, journal, current, preparation) => {
 			const published = !!journal.publicationDigest && journal.publicationDigest === current;
 			if (journal.exactIndex || journal.staging === 'preparing' || !published && (!['save', 'canonical-save', 'create', 'canonical-create', 'keep-both', 'canonical-recovery'].includes(journal.kind) || journal.removes.length)) return null;
-			const conflicts = [];
-			for (const proof of canonicalRows(journal)) {
+			const conflicts = (await mapImportBatch(canonicalRows(journal), async proof => {
 				let row = journal.writes.find(row => row.file === proof.file);
 				if (!row) {
-					if (!published) continue;
+					if (!published) return;
 					const proved = preparation.parseCanonical(await readBytes(proof.history), {noteId: proof.id, now: clock()});
 					if (proved.ledger.sha256 !== proof.ledger) throw fail('changed', 'The published canonical history changed. Its files were kept.');
 					const intended = exactBytes(proved.text);
 					row = {file: proof.file, before: null, digest: await digestOf(intended), data: pack(intended)};
 				}
 				const bytes = await readBytes(row.file), digest = await digestOf(bytes);
-				if (digest !== row.digest && (published || digest !== row.before)) conflicts.push({proof, row, bytes, digest});
-			}
+				if (digest !== row.digest && (published || digest !== row.before)) return {proof, row, bytes, digest};
+			})).filter(Boolean);
 			if (!conflicts.length) return null;
 			if (!published && (journal.baseGeneration !== folderGeneration(index) || current !== journal.baseDigest)) throw fail('changed', 'The folder metadata changed during recovery. Its pending words were kept.');
 			if (published && folderGeneration(index) !== journal.generation) throw fail('corrupt', 'The published save names a different generation.');
@@ -1145,7 +1145,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 					drop(row.file, await digestOf(await readBytes(row.file)));
 					return false;
 				};
-				const importing = journal.kind === 'import' && writes.every(row => row.requires === undefined && row.caseSource === undefined && !syncStateFile(row.file));
+				const importing = sideBySide(journal) && writes.every(row => row.requires === undefined && row.caseSource === undefined && !syncStateFile(row.file));
 				const checked = importing ? await mapImportBatch(writes, async row => await digestOf(await readBytes(row.file))) : null;
 				for (let at = 0; at < writes.length; at++) {
 					const row = writes[at];
@@ -1353,18 +1353,18 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			if (!['sync-state', 'sync-core-bytes'].includes(plan.kind) || plan.removes?.length || plan.canonical || plan.controlTouches?.length || state.length > 1 ||
 				rows.some(row => row.requires !== undefined || row.caseSource !== undefined) || objects.some(row => row.createOnly !== true || !/^history\/blobs\/[0-9a-f]{64}$/.test(row.file))) return null;
 			const fresh = [];
-			for (const row of objects) {
+			await mapImportBatch(objects, async row => {
 				const held = await readBytes(row.file);
 				if (held != null && !equal(held, row.bytes)) throw fail('collision', 'history');
 				if (held == null) fresh.push({file: row.file, bytes: exactBytes(row.bytes)});
-			}
+			});
 			for (const row of state) {
 				const held = await readBytes(row.file);
 				if (row.previousBytes ? !equal(held, row.previousBytes) : await digestOf(held) !== (row.expectedDigest ?? null)) throw fail('changed', 'checkpoint');
 			}
 			await options?.admissionGuard?.();
 			active(); options?.admit?.(); admissionGuard?.();
-			for (const row of fresh) await writeVerified(row.file, row.bytes);
+			await mapImportBatch(fresh, row => writeVerified(row.file, row.bytes));
 			for (const row of state) await writeVerified(row.file, exactBytes(row.bytes));
 			if (state.length && isShared()) result.notice = notice(scope, index, [], plan.kind);
 			return result;
@@ -1520,7 +1520,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			const mediaRow = row => isNestedFile(row.file);
 			const stageSave = !restoring && ['save', 'canonical-save', 'sync-core-bytes', 'recording', 'attachment', 'pulled-media'].includes(plan.kind) && !plan.removes?.length && plannedWrites.every(row => isNoteFile(row.file) || historyRow(row) || mediaRow(row));
 			let importPrevious = null;
-			if (plan.kind === 'import') {
+			if (sideBySide(plan)) {
 				const named = new Set();
 				for (const row of plannedWrites) { fileName(row.file); if (named.has(row.file)) throw fail('plan', 'A transaction names one file twice.'); named.add(row.file); }
 				importPrevious = await mapImportBatch(plannedWrites, row => readBytes(row.file));

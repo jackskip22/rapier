@@ -54,8 +54,8 @@ const _rapierEmbeddedImages = (() => {
     return null;
   }
   const codecs = new Map();
-  const jpegSlots = [];
-  const jpegSlotLimit = () => Math.max(1, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
+  const pools = {'rapier-jxl/jpeg': [], 'rapier-jxl': []};
+  const slotLimit = () => Math.max(1, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
   let finalDisplays = Promise.resolve();
   async function pageFile(name) {
     pageFiles ||= _rapierWhenRuntime('rapier-jxl-worker').then(() => _rapierInflateVendor('rapier-jxl-worker'));
@@ -73,10 +73,10 @@ const _rapierEmbeddedImages = (() => {
     held.codec.close().catch(() => {}).finally(() => URL.revokeObjectURL(held.url));
   }
   function closeCodecs() { for (const name of [...codecs.keys()]) closeCodec(name); }
-  function idleCodec(name, held) {
+  function idleCodec(name, held, wait = 30000) {
     if (codecs.get(name) !== held || held.jobs) return;
     clearTimeout(held.idle);
-    held.idle = setTimeout(() => { if (codecs.get(name) === held && !held.jobs) closeCodec(name); }, 30000);
+    held.idle = setTimeout(() => { if (codecs.get(name) === held && !held.jobs) closeCodec(name); }, wait);
   }
   function displayWait(pending, signal, late) {
     if (!signal) return pending;
@@ -122,14 +122,16 @@ const _rapierEmbeddedImages = (() => {
     synchronizeScope();
     if (!optional) foregroundCodecs++;
     const stamp = epoch, identity = authority;
-    let codecKey = name, jpegSlot = null;
-    if (!display && name === 'rapier-jxl/jpeg') {
-      const limit = (input?.byteLength || 0) > assets.PICTURE_BYTES ? 1 : jpegSlotLimit();
-      while (jpegSlots.length < limit) jpegSlots.push({tail: Promise.resolve(), pending: 0, key: 'rapier-jxl/jpeg#' + jpegSlots.length});
-      jpegSlot = jpegSlots[0];
-      for (let i = 1; i < limit; i++) if (jpegSlots[i].pending < jpegSlot.pending) jpegSlot = jpegSlots[i];
-      codecKey = jpegSlot.key;
-      jpegSlot.pending++;
+    const pixels = name === 'rapier-jxl' && operation === 'encode' && !optional ? input?.width * input?.height : Infinity;
+    const warm = pixels <= 4e6, small = pixels <= 1.2e6;
+    let codecKey = name, slot = null;
+    if (!display && (name === 'rapier-jxl/jpeg' || small)) {
+      const slots = pools[name], limit = (input?.byteLength || 0) > assets.PICTURE_BYTES ? 1 : slotLimit();
+      while (slots.length < limit) slots.push({tail: Promise.resolve(), pending: 0, key: name + '#' + slots.length});
+      slot = slots[0];
+      for (let i = 1; i < limit; i++) if (slots[i].pending < slot.pending) slot = slots[i];
+      codecKey = slot.key;
+      slot.pending++;
     }
     const run = async () => {
       signal?.throwIfAborted();
@@ -161,17 +163,19 @@ const _rapierEmbeddedImages = (() => {
         throw error;
       } finally {
         held.jobs--;
+        input = null;
         clearTimeout(timer); signal?.removeEventListener('abort', abort);
         if (codecs.get(codecKey) === held && !held.jobs) {
-          if (operation === 'encode' && !optional) closeCodec(codecKey);
+          if (warm) idleCodec(codecKey, held, 3000);
+          else if (operation === 'encode' && !optional) closeCodec(codecKey);
           else idleCodec(codecKey, held);
         }
       }
     };
-    const job = display ? run() : jpegSlot ? jpegSlot.tail.then(run, run) : queue.then(run, run);
-    if (jpegSlot) jpegSlot.tail = job.catch(() => {});
+    const job = display ? run() : slot ? slot.tail.then(run, run) : queue.then(run, run);
+    if (slot) slot.tail = job.catch(() => {});
     else if (!display) queue = job.catch(() => {});
-    return job.finally(() => { if (jpegSlot) jpegSlot.pending--; if (!optional) foregroundCodecs--; });
+    return job.finally(() => { if (slot) slot.pending--; if (!optional) foregroundCodecs--; });
   }
   let hdrModule = null;
   async function readHdr(bytes, options, {signal} = {}) {
@@ -205,6 +209,7 @@ const _rapierEmbeddedImages = (() => {
     }
   }
   async function colorsKept(input, bytes, quality, {signal, optional}) {
+    if (!await _rapierPictureChecks().catch(() => null)) return false;
     try {
       const shown = await moduleJob('rapier-jxl/decode', 'decode', bytes, {format: 'uint8', maxPixels: 268435456}, {signal, optional}, true);
       return globalThis.RapierSameColor.keptColors(input, shown, quality) !== false;
@@ -352,7 +357,6 @@ const _rapierEmbeddedImages = (() => {
     return displayWait(copy, signal);
   }
   globalThis.RapierImageInspection.configurePaintRasterDecoder(async (bytes, {signal} = {}) => {
-    if (await whenJxlDisplayKnown()) return null;
     try { return await fallbackPixels(bytes, {signal, maxPixels: 12000000}); }
     catch (cause) {
       signal?.throwIfAborted();
@@ -552,7 +556,7 @@ const _rapierEmbeddedImages = (() => {
     const fits = w >= size * 15 && h >= size * 5;
     const text = fits ? lines.map((line, i) =>
       '<text x="' + (w / 2) + '" y="' + (h / 2 + (i - 1) * size * 1.5) + '" fill="#8a8a8a" font-size="' + size +
-      '" font-family="Geist Mono, ui-monospace, monospace" letter-spacing="' + (size * 0.04) +
+      '" font-family="Gothic Web Mono, ui-monospace, monospace" letter-spacing="' + (size * 0.04) +
       '" text-anchor="middle" dominant-baseline="middle">' + line + '</text>').join('') : '';
     const mark = fits ? '' : '<rect x="' + (w / 2 - pad) + '" y="' + (h / 2 - 1.5) + '" width="' + (pad * 2) + '" height="3" fill="#8a8a8a"/>';
     return 'data:image/svg+xml;base64,' + RapierBundleIO.toBase64(new TextEncoder().encode(
@@ -604,7 +608,7 @@ const _rapierEmbeddedImages = (() => {
     const nested = nestedJxl(row);
     if (nested) return portableSvg(row, nested, {jpeg: !png});
     if (row.type === 'image/png' || !png && row.type !== 'image/jxl') return row;
-    globalThis.RapierDamagedPicture.checkCanvas();
+    (await _rapierPictureChecks()).checkCanvas();
     const image = await _rapierDecodeAdded(new Blob([assets.decodeDataImage(row.url)]), () => nativeImage(row.displayUrl || row.url));
     try {
       return {...row, type: 'image/png', url: await canvasUrl(context => context.drawImage(image, 0, 0, row.width, row.height), row.width, row.height)};
@@ -837,6 +841,7 @@ const _rapierEmbeddedImages = (() => {
         if (recordFor(id, documentIndex().index)?.url !== row.signature) { image.removeAttribute('data-rapier-asset-state'); schedule(); return; }
         if (row.animated) image.setAttribute('data-rapier-animation', row.signature); else image.removeAttribute('data-rapier-animation');
         image.dataset.rapierAssetState = 'ready';
+        image.removeAttribute('data-rapier-early-picture');
         if (row.undisplayable && !row.damaged) noticeWhenSeen(image, row.signature);
         if (row.undisplayable) image.setAttribute('aria-description', row.damaged ? 'This JPEG XL picture appears damaged and cannot be shown. Its saved bytes are kept unchanged.' : 'This JPEG XL picture cannot be shown by ' + here().toLowerCase() + '. Its saved bytes are intact.');
         else image.removeAttribute('aria-description');
@@ -962,7 +967,8 @@ const _rapierEmbeddedImages = (() => {
         if (!image.getClientRects().length || bounds.bottom < area.top - 500 || bounds.top > area.bottom + 500) continue;
         if (imageKey(image) && !['ready', 'error', 'held'].includes(image.dataset.rapierAssetState)) {
           visibility.unobserve(image); watched.delete(image);
-          jobs.push(reveal(image));
+          if (image.hasAttribute('data-rapier-early-picture')) { void reveal(image); decoded.set(image, image.getAttribute('src')); }
+          else jobs.push(reveal(image));
           continue;
         }
         const src = image.getAttribute('src') || '';

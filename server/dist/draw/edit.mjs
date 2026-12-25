@@ -208,21 +208,23 @@ function _rapierDrawPruneUnusedStrokes(recipe) {
 		return _rapierDrawKeptShape(shape) ? stroke === shape.stroke ? shape : _rapierDrawRenumberShape(shape, stroke) : { ...shape, stroke };
 	}) };
 }
+const unitName = (shape, solo = false) => !solo && shape.group || shape.recognized === 'paint' && shape.paint?.group || null;
+const onePainting = shapes => shapes.length > 1 && shapes.every(shape => shape.recognized === 'paint' && shape.paint?.group && shape.paint.group === shapes[0].paint?.group);
 function selectionIds(recipe, ids, includeLocked = false, solo = false) {
-	const wanted = new Set(ids);
-	if (solo) return recipe.shapes.filter(shape => wanted.has(shape.id) && (includeLocked || !shape.locked)).map(shape => shape.id);
-	const groups = new Set(), locked = new Set();
+	const wanted = new Set(ids), units = new Set(), locked = new Set();
 	for (const shape of recipe.shapes) {
-		if (shape.group && wanted.has(shape.id)) groups.add(shape.group);
-		if (shape.group && shape.locked) locked.add(shape.group);
+		const unit = unitName(shape, solo);
+		if (unit && wanted.has(shape.id)) units.add(unit);
+		if (unit && shape.locked) locked.add(unit);
 	}
-	return recipe.shapes.filter(shape => (wanted.has(shape.id) || shape.group && groups.has(shape.group)) && (includeLocked || !shape.locked && !locked.has(shape.group))).map(shape => shape.id);
+	return recipe.shapes.filter(shape => { const unit = unitName(shape, solo); return (wanted.has(shape.id) || units.has(unit)) && (includeLocked || !shape.locked && !locked.has(unit)); }).map(shape => shape.id);
 }
 function unitsFor(recipe, ids, bounds = true, solo = false) {
 	const wanted = new Set(ids), groups = new Map(), units = [];
 	for (const shape of recipe.shapes) if (wanted.has(shape.id)) {
-		let unit = !solo && shape.group && groups.get(shape.group);
-		if (!unit) { unit = { shapes: [] }; units.push(unit); if (!solo && shape.group) groups.set(shape.group, unit); }
+		const name = unitName(shape, solo);
+		let unit = name && groups.get(name);
+		if (!unit) { unit = { shapes: [] }; units.push(unit); if (name) groups.set(name, unit); }
 		unit.shapes.push(shape);
 	}
 	if (bounds) for (const unit of units) unit.box = union(unit.shapes.map(shape => _rapierDrawShapeBBoxIn(shape, recipe)));
@@ -259,7 +261,7 @@ function stepLayer(recipe, ids, forward, solo = false) {
 		for (; at >= 0 && at < recipe.shapes.length; at += forward ? 1 : -1) if (!wanted.has(recipe.shapes[at].id)) { target = recipe.shapes[at]; break; }
 		if (!target) continue;
 		const chosen = recipe.shapes.filter(shape => members.has(shape.id)), rest = recipe.shapes.filter(shape => !members.has(shape.id));
-		const targets = rest.map((shape, i) => shape.id === target.id || !solo && target.group && shape.group === target.group ? i : -1).filter(i => i >= 0);
+		const targets = rest.map((shape, i) => shape.id === target.id || unitName(target, solo) && unitName(shape, solo) === unitName(target, solo) ? i : -1).filter(i => i >= 0);
 		rest.splice(forward ? Math.max(...targets) + 1 : Math.min(...targets), 0, ...chosen);
 		recipe.shapes = rest;
 	}
@@ -548,7 +550,7 @@ function applyOperations(input, operations) {
 			if (!w && operation.width != null) fail('drawing_geometry_limit', 'width');
 			if (!h && operation.height != null) fail('drawing_geometry_limit', 'height');
 			let width = operation.width ?? w, height = operation.height ?? h;
-			if (shapes.length > 1 || shapes.some(shape => ['circle', 'arc', 'text'].includes(shape.recognized))) {
+			if (shapes.length > 1 && !onePainting(shapes) || shapes.some(shape => ['circle', 'arc', 'text'].includes(shape.recognized))) {
 				const sx = w ? width / w : 1, sy = h ? height / h : 1;
 				const scale = operation.width == null ? sy : operation.height == null ? sx : Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy;
 				width = w * scale; height = h * scale;
@@ -597,5 +599,5 @@ function applyOperations(input, operations) {
 	return { recipe: admitted, ids, changed };
 }
 function editDrawing(recipe, ids, action) { return applyOperations(recipe, [{ ...action, ids }]); }
-export {_rapierDrawRefaceArrows, applyOperations, editDrawing, setProperties, _rapierDrawSetBinding, selectionIds, anchorResize, anchorResizeLocal, selectionFrame, rotateDrawing, contentTiltBox, _rapierDrawReleaseAuthorPaint, _rapierDrawTranslateGeom, _rapierDrawTranslateShape, _rapierDrawRotatePt, _rapierDrawBindAnchorFor, _rapierDrawResizeShape, _rapierDrawResizeShapeLocal, _rapierDrawRotateShape, _rapierDrawFitText, _rapierDrawScaleLabels, _rapierDrawLabelFloorBox, _rapierDrawReleaseBindings, _rapierDrawPruneUnusedStrokes};
+export {_rapierDrawRefaceArrows, applyOperations, editDrawing, setProperties, _rapierDrawSetBinding, selectionIds, onePainting, anchorResize, anchorResizeLocal, selectionFrame, rotateDrawing, contentTiltBox, _rapierDrawReleaseAuthorPaint, _rapierDrawTranslateGeom, _rapierDrawTranslateShape, _rapierDrawRotatePt, _rapierDrawBindAnchorFor, _rapierDrawResizeShape, _rapierDrawResizeShapeLocal, _rapierDrawRotateShape, _rapierDrawFitText, _rapierDrawScaleLabels, _rapierDrawLabelFloorBox, _rapierDrawReleaseBindings, _rapierDrawPruneUnusedStrokes};
 export {fail, unitsFor, union, AXES};

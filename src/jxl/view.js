@@ -10,7 +10,6 @@
 	const ANDROID_APP = 'https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Djxl-page';
 	let view = null, revision = 0;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
-	const size = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB' : bytes < 1073741824 ? (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB' : (bytes / 1073741824).toFixed(2) + ' GB';
 	const percent = r => { const change = Math.round((1 - r.size / r.before) * 100); return change > 0 ? change + '% smaller' : change < 0 ? -change + '% larger' : 'same size'; };
 
 	const anchor = (label, href) => { const link = make('a', '', label); link.href = href; link.target = '_blank'; link.rel = 'noopener'; return link; };
@@ -140,7 +139,7 @@
 		if (!liveRows.length && !id) { sessionWrite(SESSION_OPEN, null); return; }
 		if (!id) id = 's-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 		sessionWrite(SESSION_KEY, id);
-		sessionWrite(SESSION_OPEN, liveRows.length ? '1' : null);
+		sessionWrite(SESSION_OPEN, liveRows.length && !self.aside ? '1' : null);
 		if (self._savingSession) { self._saveSessionAgain = true; return; }
 		const tab = self.maker?.tab || 'still', to = self.to;
 		const snap = liveRows.map(r => {
@@ -391,7 +390,7 @@
 	}
 	function finishPicture(row, blob) {
 		if (row.removed || row.owner !== view) return;
-		if (row.file && undrawable(row.file) && row.thumb) void row.thumb.finish(blob);
+		if (row.file && (row.undrawn || undrawable(row.file)) && row.thumb) void row.thumb.finish(blob);
 		if (row.file?._rapierAutoSave && (hasWaitingRows(row.owner) || row.owner.batchPending)) return;
 		if (!row.owner.showing) showPicture(row.owner, row);
 		else { if (row.owner.showing === row) row.owner.before = false; void row.picture?.finish(blob); }
@@ -405,15 +404,15 @@
 		let text = '';
 		const r = row.result;
 		const fileBytes = row.file ? row.file.size : row.size;
-		if (row.state === 'waiting') text = size(fileBytes) + ' · waiting';
-		else if (row.state === 'working') text = size(fileBytes) + (row.say ? ' · ' + row.say : '') + (row.progress > 0 && row.progress < 1 ? ' · ' + Math.round(row.progress * 100) + '%' : '');
+		if (row.state === 'waiting') text = C.sizeWords(fileBytes) + ' · waiting';
+		else if (row.state === 'working') text = C.sizeWords(fileBytes) + (row.say ? ' · ' + row.say : '') + (row.progress > 0 && row.progress < 1 ? ' · ' + Math.round(row.progress * 100) + '%' : '');
 		else if (row.state === 'failed' || row.state === 'stopped') text = row.say;
-		else if (r.back) text = size(r.before) + ' → ' + size(r.size);
-		else if (r.svg) text = size(r.before) + ' → ' + size(r.size) + ' · SVG';
-		else if (r.frames) text = size(r.before) + ' → ' + size(r.size) + (r.video ? '' : ' · ' + percent(r)) + C.mediaNote(r);
-		else if (unsaved(row)) text = size(r.before) + ' → ' + size(r.size) + ' · no smaller, so not saved';
-		else if (r.jpegOut) text = size(r.before) + ' → ' + size(r.size) + ' · ' + percent(r) + ' · JPEG';
-		else text = size(r.before) + ' → ' + size(r.size) + ' · ' + percent(r) + (r.side ? ' · ' + r.side + ' px' : '') + (r.located ? ' · location removed' : '') + (r.exact ? ' · restores your JPEG exactly' + (r.exactKept ? ' · lossy is no smaller' : '') : r.fallback ? ' · made lossless: ' + (globalThis.RapierPlatform?.environment?.native ? 'this device' : 'this browser') + ' could not open the smaller file' : r.jpeg ? (r.before > C.CARRY_BYTES ? ' · over ' + C.CARRY_BYTES / 1048576 + ' MB, so made from its pixels' : ' · ' + (r.mode === 'lossless' ? 'made from its pixels, so the JPEG can\'t be restored' : 'lossy')) : r.note === 'bits8' ? ' · kept at 8 bits' : r.note === 'colors' ? ' · converted to sRGB' : r.mode === 'lossless' ? ' · lossless' : '') + (r.refused ? ' · ' + (globalThis.RapierPlatform?.environment?.native ? 'this device' : 'this browser') + ' cannot open this file' : '');
+		else if (r.back) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size);
+		else if (r.svg) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · SVG';
+		else if (r.frames) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + (r.video ? '' : ' · ' + percent(r)) + C.mediaNote(r);
+		else if (unsaved(row)) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · no smaller, so not saved';
+		else if (r.jpegOut) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · ' + percent(r) + ' · JPEG';
+		else text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · ' + percent(r) + (r.side ? ' · ' + r.side + ' px' : '') + (r.located ? ' · location removed' : '') + (r.exact ? ' · restores your JPEG exactly' + (r.exactKept ? ' · lossy is no smaller' : '') : r.fallback ? ' · made lossless: ' + (globalThis.RapierPlatform?.environment?.native ? 'this device' : 'this browser') + ' could not open the smaller file' : r.jpeg ? (r.before > C.CARRY_BYTES ? ' · over ' + C.CARRY_BYTES / 1048576 + ' MB, so made from its pixels' : ' · ' + (r.mode === 'lossless' ? 'made from its pixels, so the JPEG can\'t be restored' : 'lossy')) : r.note === 'bits8' ? ' · kept at 8 bits' : r.note === 'colors' ? ' · converted to sRGB' : r.mode === 'lossless' ? ' · lossless' : '') + (r.refused ? ' · ' + (globalThis.RapierPlatform?.environment?.native ? 'this device' : 'this browser') + ' cannot open this file' : '');
 		note.textContent = text;
 		if (row.node) row.node.dataset.state = row.state;
 		if (row.cropButton) row.cropButton.hidden = row.state === 'failed' || !isStillRow(row);
@@ -490,7 +489,7 @@
 		of.line.style.setProperty('--rapier-progress', String(Math.min(1, fraction)));
 		of.line.hidden = !(working || prep);
 		of.line.toggleAttribute('data-running', (working && fraction < 0.02) || (prep && !working));
-		of.count.textContent = !total ? (prep ? 'Reading the picture' : '') : (working ? settled + ' of ' + total : doneCount + ' of ' + total + ' converted') + (doneCount ? ' · ' + size(before) + ' → ' + size(after) : '') + (!working && liveFailed ? ' · ' + liveFailed + ' failed' : '');
+		of.count.textContent = !total ? (prep ? 'Reading the picture' : '') : (working ? settled + ' of ' + total : doneCount + ' of ' + total + ' converted') + (doneCount ? ' · ' + C.sizeWords(before) + ' → ' + C.sizeWords(after) : '') + (!working && liveFailed ? ' · ' + liveFailed + ' failed' : '');
 		of.cancel.hidden = !of.running;
 		if (working && !of.follow) {
 			const words = (of.to === 'svg' ? 'Tracing ' : 'Converting ') + (total > 1 ? Math.min(settled + 1, total) + ' of ' + total : 'picture');
@@ -512,7 +511,7 @@
 			if (self.declined) throw Object.assign(new Error('Not converted: needs JPEG XL complete'), {shown: true});
 			self.asking ||= (async () => {
 				const bytes = RapierParts.pin(PART)?.bytes || 0;
-				const yes = await rapierConfirm({title: 'Download JPEG XL complete?', message: '• ' + size(bytes) + ', once.\n• Converts videos and animations.\n• Works offline after.', confirmLabel: 'Download', plain: true}) === true;
+				const yes = await rapierConfirm({title: 'Download JPEG XL complete?', message: '• ' + C.sizeWords(bytes) + ', once.\n• Converts videos and animations.\n• Works offline after.', confirmLabel: 'Download', plain: true}) === true;
 				if (!yes) { self.declined = true; return false; }
 				const popup = _rapierProgressOpen({label: 'Downloading JPEG XL complete'});
 				const follow = ({detail: {id, status, progress}}) => {
@@ -684,6 +683,11 @@
 		return svg;
 	}
 
+	function handed(files) {
+		const [{name, type}] = files.length === 1 ? files : [{}];
+		if (window.RapierPlatform?.environment?.app !== 'converter' && (/^text\//.test(type) || /\.(?:md|markdown|txt)$/i.test(name) || name && _rapierImportKind(name, type))) void _rapierOpenArrived({blob: files[0], name});
+		else add(files);
+	}
 	function add(files) {
 		if (!view || !files.length) return;
 		const self = view, L = typeof _rapierLargePhotoPart === 'object' ? _rapierLargePhotoPart : null;
@@ -850,6 +854,7 @@
 			if (!shown) return;
 			const img = make('img', 'rapier-jxl-view__thumb-img');
 			img.alt = ''; img.decoding = 'async'; img.src = shown.url;
+			img.addEventListener('error', () => { if (row.thumbImg !== img) return; img.remove(); row.thumbImg = null; thumbUndrawn(row); }, {once: true});
 			row.thumbNode.append(img); row.thumbImg = img;
 		});
 		thumbPaint(row);
@@ -858,9 +863,10 @@
 	function thumbPaint(row) {
 		if (!row.thumb || !row.file) return;
 		if (row.cropPreview) void row.thumb.finish(row.cropPreview);
-		else if (!undrawable(row.file)) void row.thumb.source(row.file);
+		else if (!row.undrawn && !undrawable(row.file)) { const thumb = row.thumb; void thumb.source(row.file).then(() => { if (row.thumb === thumb && !row.thumbImg && !row.cropPreview) thumbUndrawn(row); }); }
 		else if (row.state === 'done' && row.result) void row.thumb.finish(row.result.blob);
 	}
+	function thumbUndrawn(row) { if (!row.undrawn) { row.undrawn = true; thumbPaint(row); } }
 	function thumbHide(self, row, leaving = false) {
 		row.thumb?.close(); row.thumb = null; row.thumbImg?.remove(); row.thumbImg = null;
 		if (leaving && row.thumbNode) self.thumbsNear?.unobserve?.(row.thumbNode);
@@ -987,7 +993,7 @@
 		const field = early.querySelector('input[type="file"]'), chosen = [...field?.files || []];
 		early.remove();
 		fresh.chosen = chosen;
-		field?.addEventListener('change', () => { if (field !== view?.input) add([...field.files]); });
+		field?.addEventListener('change', () => { if (field !== view?.input) handed([...field.files]); });
 		for (const sheet of document.querySelectorAll('style[data-rapier-early-sheet]')) sheet.remove();
 		const held = [early, ...early.querySelectorAll('[data-rapier-early-inert]')];
 		for (const node of held) { node.inert = false; delete node.dataset.rapierEarlyInert; }
@@ -1010,7 +1016,7 @@
 	}
 
 	function open() {
-		if (view) return;
+		if (view) { if (view.aside) _rapierViewAside(view, 'jxl', false); return; }
 		if (!_rapierJxlEncoderPresent()) {
 			document.querySelector('[data-rapier-early-part="jxl"]')?.remove();
 			showToast('This copy has no JPEG XL encoder.', 'error');
@@ -1020,7 +1026,7 @@
 		view.revision = ++revision;
 		const {root} = view;
 		view.wasFocus = document.activeElement;
-		for (const node of document.body.children) if (!node.inert && node.id !== 'toast-root' && node.id !== 'sr-live') { node.inert = true; view.inert.push(node); }
+		view.inert = _rapierPageBehind();
 		document.body.append(root);
 		view.maker = _rapierJxlMakerPart.bind(root, {save, complete: state => face.complete(state)});
 		_rapierSwitchSlide(view.group);
@@ -1030,7 +1036,7 @@
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('jxl', true);
 		if (typeof _rapierRenderDocumentHead === 'function') _rapierRenderDocumentHead();
 		document.documentElement.classList.remove('rapier-jxl-start');
-		view.input.addEventListener('change', () => { add([...view.input.files]); view.input.value = ''; });
+		view.input.addEventListener('change', () => { handed([...view.input.files]); view.input.value = ''; });
 		view.shut.addEventListener('click', close);
 		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
 		view.info.addEventListener('click', about);
@@ -1079,7 +1085,11 @@
 		root.addEventListener('keydown', event => { if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog.link-dialog__overlay[open], #rapier-jxl-large-photo.open, .rapier-video-trim-backdrop, #rapier-converter-pro.open, #rapier-converter-feedback.open, #rapier-converter-copies.open, #rapier-converter-smaller-jpeg.open, .rapier-jxl-view__tip[data-open]')) return; event.preventDefault(); if (!dropQuick(view) && !view.alone) close(); });
 		root.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); view.pick.toggleAttribute('data-over', true); } });
 		root.addEventListener('dragleave', event => { if (!root.contains(event.relatedTarget)) view.pick.removeAttribute('data-over'); });
-		root.addEventListener('drop', event => { if (!event.dataTransfer?.files.length) return; event.preventDefault(); view.pick.removeAttribute('data-over'); add([...event.dataTransfer.files]); });
+		root.addEventListener('drop', event => {
+			const files = [...event.dataTransfer?.files || []];
+			if (!files.length) return;
+			event.preventDefault(); view.pick.removeAttribute('data-over'); handed(files);
+		});
 		root.addEventListener('paste', event => { const files = C.pastedFiles(event.clipboardData); if (files.length) { event.preventDefault(); add(files); } });
 		sceneWhenNear(view);
 		for (const block of view.clips) clipWhenNear(view, block);
@@ -1088,7 +1098,7 @@
 		view.pick.querySelector('input').focus({preventScroll: true});
 		if (typeof _rapierWhenRuntime === 'function' && typeof _rapierInflateVendor === 'function')
 			queueMicrotask(() => { if (view) _rapierWhenRuntime('rapier-jxl-worker').then(() => _rapierInflateVendor('rapier-jxl-worker')).catch(() => {}); });
-		if (view.chosen?.length) { const chosen = view.chosen; view.chosen = null; view.input.value = ''; add(chosen); }
+		if (view.chosen?.length) { const chosen = view.chosen; view.chosen = null; view.input.value = ''; handed(chosen); }
 		else void restoreSession(view);
 	}
 	function sceneWhenNear(self) {
@@ -1113,7 +1123,7 @@
 				const E = globalThis[spec.global], bytes = Uint8Array.from(atob(E.JXL), c => c.charCodeAt(0));
 				block.shown = C.showMade(new Blob([bytes], {type: 'image/jxl'}), 'rapier-jxl-view__media', spec.alt);
 				block.slot.replaceChildren(block.shown.node);
-				block.note.textContent = spec.caption ?? 'GIF ' + size(E.GIF_BYTES) + ' → JPEG XL ' + size(bytes.length) + ' · ' + percent({size: bytes.length, before: E.GIF_BYTES});
+				block.note.textContent = spec.caption ?? 'GIF ' + C.sizeWords(E.GIF_BYTES) + ' → JPEG XL ' + C.sizeWords(bytes.length) + ' · ' + percent({size: bytes.length, before: E.GIF_BYTES});
 			}, error => {
 				if (view !== self) return;
 				if (error?.cause?.code === 'part_not_carried') block.section.hidden = true;
@@ -1143,7 +1153,7 @@
 					let pass = shown;
 					while (pass + 1 < passes.length && got >= passes[pass + 1][0]) pass++;
 					if (pass > shown) { shown = pass; void showBig(self, passes[pass][1]); }
-					big.note.textContent = size(got) + ' of ' + size(total) + (shown >= 0 ? ' · ' + passes[shown][2] : '');
+					big.note.textContent = C.sizeWords(got) + ' of ' + C.sizeWords(total) + (shown >= 0 ? ' · ' + passes[shown][2] : '');
 					if (got < total) big.timer = setTimeout(tick, 100);
 					else { big.timer = 0; big.playing = false; }
 				};
@@ -1220,7 +1230,7 @@
 		if (done.notices?.root.parentElement === done.root) done.notices.home.append(done.notices.root);
 		done.maker?.unbind();
 		done.root.remove();
-		for (const node of done.inert) node.inert = false;
+		_rapierHoldBehind(done.inert, false);
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('jxl', false);
 		if (typeof _rapierBackHold === 'function') _rapierBackHold();
 		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
@@ -1346,10 +1356,10 @@
 	const batchPending = flag => { if (view) { view.batchPending = !!flag; overall(view); } };
 	const preparing = (delta = 0) => { if (view) { view.preparing = Math.max(0, (view.preparing || 0) + delta); overall(view); } };
 	const say = text => { if (view) view.help.textContent = text; };
-	const face = Object.freeze({open, close, save, configure, say, release, batchPending, preparing, settled: fn => { if (view) view.settled = fn; }, changed: fn => { if (view) view.changed = fn; }, add: files => add([...files]), has: file => !!view?.rows.some(row => row.file === file),
+	const face = Object.freeze({open, close, aside: on => { if (view) { _rapierViewAside(view, 'jxl', on); saveSession(view); } }, save, configure, say, release, batchPending, preparing, settled: fn => { if (view) view.settled = fn; }, changed: fn => { if (view) view.changed = fn; }, add: files => add([...files]), has: file => !!view?.rows.some(row => row.file === file),
 		complete: state => completeFor(state, null)(),
 		ownsInputTarget: node => !!view && node instanceof Element && view.root.isConnected && view.root.contains(node) && !node.closest('[inert]'),
-		get state() { return Object.freeze({open: !!view, settings: view ? settingsOf(view) : null, revision}); }});
+		get state() { return Object.freeze({open: !!view && !view.aside, settings: view ? settingsOf(view) : null, revision}); }});
 	_rapierJxlPart = face;
 	if (_rapierJxlDoor?.born) _rapierBootFactsPublished.then(open, open);
 })();

@@ -10,7 +10,7 @@
 #feedback-overlay .feedback-kinds span {
   display: flex; align-items: center; justify-content: center;
   min-height: 46px; padding: 8px 4px; background: var(--color-surface-2);
-  color: var(--color-text); font: 600 0.9rem 'Geist Mono', monospace;
+  color: var(--color-text); font: 600 0.9rem 'Gothic Web Mono', monospace;
   text-transform: uppercase; cursor: pointer;
 }
 #feedback-overlay .feedback-kinds label:has(> input:checked) > span {

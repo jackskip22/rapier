@@ -17,8 +17,15 @@ import {
 	updateMarkdownSignatureBox,
 	formatSignatureFence,
 } from './box.mjs';
-import {detectMarkdownSignatures, applyDetectedMarkdownBoxes} from './detect.mjs';
+import {detectMarkdownSignatures, applyDetectedMarkdownBoxes, saysWhoSigned} from './detect.mjs';
 import {writeSignedPdf} from './pdf-writer.mjs';
+import {decodeEntities, pictureName, withoutLook, writtenWords} from './pictures.mjs';
+import {parseLayout} from '../spec/md-layout.mjs';
+import {codeFence, definedAddress, isFileLine, pictureLine, signatureFence, signatureMark} from './lines.mjs';
+import {drawnMarkdown, numberNotes} from './drawn.mjs';
+import {decodeCarried} from '../kit/ledger/carried.mjs';
+import {signedBy} from './signed-by.mjs';
+import {asWritten, inlineRuns} from './inline.mjs';
 
 const encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -124,37 +131,6 @@ function escapeXml(value) {
 		.replace(/>/g, '&gt;')
 		.replace(/"/g, '&quot;')
 		.replace(/'/g, '&#39;');
-}
-
-function decodeHtmlEntities(value) {
-	return String(value ?? '').replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]+));/g, (whole, dec, hex, named) => {
-		if (dec) {
-			const cp = Number(dec);
-			return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
-		}
-		if (hex) {
-			const cp = parseInt(hex, 16);
-			return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
-		}
-		const map = {
-			amp: '&',
-			lt: '<',
-			gt: '>',
-			quot: '"',
-			apos: "'",
-			nbsp: '\u00a0',
-			mdash: '\u2014',
-			ndash: '\u2013',
-			hellip: '\u2026',
-			copy: '\u00a9',
-			reg: '\u00ae',
-			rsquo: '\u2019',
-			lsquo: '\u2018',
-			rdquo: '\u201d',
-			ldquo: '\u201c',
-		};
-		return Object.hasOwn(map, named) ? map[named] : whole;
-	});
 }
 
 function concatBytes(parts) {
@@ -575,7 +551,12 @@ const HTML_VOID_TAGS = new Set([
 	'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
 
-const HTML_RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title']);
+const HTML_NEVER_SIGNED = new Set(['script', 'noscript', 'template', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'canvas', 'noembed', 'noframes', 'audio', 'video', 'source', 'track', 'link', 'base', 'animate', 'animatemotion', 'animatetransform', 'set']);
+const HTML_ENDS = {};
+for (const [begin, open, within] of [['li', 'li', 'ul ol'], ['td th', 'td th', 'tr table'], ['tr', 'tr td th', 'tbody thead tfoot table'], ['tbody thead tfoot', 'tbody thead tfoot tr td th caption', 'table'], ['dt dd', 'dt dd', 'dl'], ['option', 'option', 'select'],
+	['p div ul ol dl table pre blockquote h1 h2 h3 h4 h5 h6 hr section article header footer main nav aside figure address details fieldset form', 'p', 'td th li dd div section article blockquote body button']])
+	for (const name of begin.split(' ')) HTML_ENDS[name] = {open: new Set(open.split(' ')), within: new Set(within.split(' '))};
+const HTML_RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title', 'iframe', 'noscript', 'noembed', 'noframes', 'xmp', 'plaintext']);
 
 function parseTagAttributes(attrSource) {
 	const attrs = new Map();
@@ -583,7 +564,7 @@ function parseTagAttributes(attrSource) {
 	let m;
 	while ((m = re.exec(attrSource)) !== null) {
 		const rawVal = m[2] ?? m[3] ?? m[4] ?? '';
-		attrs.set(m[1], decodeHtmlEntities(rawVal));
+		if (!attrs.has(m[1])) attrs.set(m[1], decodeEntities(rawVal));
 	}
 	return attrs;
 }
@@ -596,17 +577,23 @@ export function parseMarkupTree(source, {xml = false} = {}) {
 	while (pos < str.length) {
 		const lt = str.indexOf('<', pos);
 		if (lt < 0) {
-			const tail = decodeHtmlEntities(str.slice(pos));
+			const tail = decodeEntities(str.slice(pos));
 			if (tail) stack[stack.length - 1].children.push({type: 'text', value: tail});
 			break;
 		}
 		if (lt > pos) {
-			const chunk = decodeHtmlEntities(str.slice(pos, lt));
+			const chunk = decodeEntities(str.slice(pos, lt));
 			if (chunk) stack[stack.length - 1].children.push({type: 'text', value: chunk});
 		}
+		if (!xml && !/^<[a-z/!?]/i.test(str.slice(lt, lt + 2))) {
+			stack[stack.length - 1].children.push({type: 'text', value: '<'});
+			pos = lt + 1;
+			continue;
+		}
 		if (str.startsWith('<!--', lt)) {
-			const endC = str.indexOf('-->', lt + 4);
-			pos = endC < 0 ? str.length : endC + 3;
+			const [over] = xml ? [] : /^<!--(?:-?>)/.exec(str.slice(lt, lt + 6)) || [];
+			const ends = [str.indexOf('-->', lt + 4), xml ? -1 : str.indexOf('--!>', lt + 4)].filter(at => at >= 0), endC = Math.min(...ends);
+			pos = over ? lt + over.length : ends.length ? endC + (str.startsWith('-->', endC) ? 3 : 4) : str.length;
 			continue;
 		}
 		if (str.startsWith('<![CDATA[', lt)) {
@@ -617,8 +604,8 @@ export function parseMarkupTree(source, {xml = false} = {}) {
 			continue;
 		}
 		if (str.startsWith('<?', lt)) {
-			const endPi = str.indexOf('?>', lt + 2);
-			pos = endPi < 0 ? str.length : endPi + 2;
+			const endPi = str.indexOf(xml ? '?>' : '>', lt + 2);
+			pos = endPi < 0 ? str.length : endPi + (xml ? 2 : 1);
 			continue;
 		}
 		if (str.startsWith('<!', lt)) {
@@ -632,7 +619,7 @@ export function parseMarkupTree(source, {xml = false} = {}) {
 			const ch = str[gt];
 			if (quote) {
 				if (ch === quote) quote = '';
-			} else if (ch === '"' || ch === "'") {
+			} else if ((ch === '"' || ch === "'") && (xml || /=\s*$/.test(str.slice(Math.max(lt, gt - 40), gt)))) {
 				quote = ch;
 			} else if (ch === '>') {
 				break;
@@ -648,8 +635,9 @@ export function parseMarkupTree(source, {xml = false} = {}) {
 			const targetName = xml ? closeName : closeName.toLowerCase();
 			for (let s = stack.length - 1; s >= 1; s--) {
 				const cand = xml ? stack[s].tag : stack[s].local;
-				if (cand === targetName || stack[s].local === closeName.split(':').pop().toLowerCase()) {
+				if (cand === targetName || stack[s].local === closeName.split(':').pop().toLowerCase() || !xml && /^h[1-6]$/.test(targetName) && /^h[1-6]$/.test(stack[s].local)) {
 					stack[s].endOffset = pos;
+					for (const open of stack.slice(s + 1)) if (HTML_NEVER_SIGNED.has(open.local)) open.endOffset = lt;
 					stack.length = s;
 					break;
 				}
@@ -663,6 +651,14 @@ export function parseMarkupTree(source, {xml = false} = {}) {
 		const rawTag = nameMatch[1];
 		const local = rawTag.includes(':') ? rawTag.slice(rawTag.indexOf(':') + 1).toLowerCase() : rawTag.toLowerCase();
 		const attrs = parseTagAttributes(nameMatch[2] || '');
+		const ends = xml ? null : HTML_ENDS[local];
+		if (ends) for (let s = stack.length - 1, at = 0; s >= 1 && !ends.within.has(stack[s].local); s--) {
+			if (ends.open.has(stack[s].local)) at = s;
+			if (at !== s || s > 1 && !ends.within.has(stack[s - 1].local)) continue;
+			for (const open of stack.slice(at)) open.endOffset = lt;
+			stack.length = at;
+			break;
+		}
 		const node = {
 			type: 'element',
 			tag: rawTag,
@@ -674,25 +670,27 @@ export function parseMarkupTree(source, {xml = false} = {}) {
 		};
 		stack[stack.length - 1].children.push(node);
 		if (!xml && HTML_RAW_TEXT_TAGS.has(local) && !selfClosing) {
-			const closeRe = new RegExp('<\\/' + local + '\\s*>', 'ig');
+			const closeRe = new RegExp('<\\/' + local + '(?=[\\s/>])[^>]*>', 'ig');
 			closeRe.lastIndex = pos;
-			const closeMatch = closeRe.exec(str);
+			const closeMatch = local === 'plaintext' ? null : closeRe.exec(str);
 			const rawContent = closeMatch ? str.slice(pos, closeMatch.index) : str.slice(pos);
 			if (rawContent) node.children.push({type: 'text', value: rawContent});
 			pos = closeMatch ? closeMatch.index + closeMatch[0].length : str.length;
 			node.endOffset = pos;
 			continue;
 		}
-		const isVoid = selfClosing || (!xml && HTML_VOID_TAGS.has(local));
+		const isVoid = selfClosing || (!xml && (HTML_VOID_TAGS.has(local) || local === 'form' && /^(?:table|tbody|thead|tfoot|tr)$/.test(stack.at(-1).local)));
 		if (!isVoid) stack.push(node);
 	}
+	for (const open of stack.slice(1)) if (HTML_NEVER_SIGNED.has(open.local)) open.endOffset = str.length;
 	return root;
 }
 
 function getAttrCI(node, name) {
 	const target = name.toLowerCase();
+	for (const [k, v] of node.attrs.entries()) if (k.toLowerCase() === target) return v;
 	for (const [k, v] of node.attrs.entries()) {
-		if (k.toLowerCase() === target || k.split(':').pop().toLowerCase() === target) return v;
+		if (k.split(':').pop().toLowerCase() === target) return v;
 	}
 	return null;
 }
@@ -717,7 +715,7 @@ const SIG_LINE_CUE_RE = /^\s*([^:\r\n]{0,48}?\b(?:signatures?|sign\s+here|signed
 
 function cueLabelFromLine(line) {
 	const m = SIG_LINE_CUE_RE.exec(String(line || '').trim());
-	if (!m || /\p{L}[.!?,;]$/u.test(m[0].trim())) return null;
+	if (!m || /\p{L}[.!?,;]$/u.test(m[0].trim()) || saysWhoSigned(m[0])) return null;
 	return m[1].replace(/[*_`~]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Signature';
 }
 
@@ -727,6 +725,35 @@ function safeStageImageUrl(url) {
 		/^data:image\/svg\+xml,[A-Za-z0-9%._~!'()*+,;=:@/?-]+$/i.test(s)
 		? s
 		: '';
+}
+
+function askInTable(grid, signHere) {
+	grid.forEach((cells, row) => cells.forEach((cell, at) => {
+		if (cell.sigIds.length) return;
+		const line = cell.paragraphs.find(({text}) => cueLabelFromLine(text)), label = line && cueLabelFromLine(line.text);
+		if (!label) return;
+		const beside = cells[at + 1], below = row === 0 ? grid.slice(1).map(cellsOf => cellsOf.find(({col}) => col === cell.col)) : [];
+		if (/_{3,}/.test(line.text)) signHere(cell, label, line.element);
+		else if (beside?.empty) signHere(beside, label);
+		else if (below.some(found => found?.empty)) below.forEach((found, under) => {
+			if (!found?.empty) return;
+			const who = at ? grid[under + 1][0].text : '';
+			signHere(found, who && who.length <= 40 && !cueLabelFromLine(who) ? who + ' \u2014 ' + label : label);
+		});
+		else if (/:$/.test(line.text) && !beside?.sigIds.length) signHere(cell, label, line.element);
+	}));
+}
+
+function nameAsked(boxes, asked, places = null) {
+	const taken = new Set(boxes.map(box => box.id));
+	let next = 1;
+	for (const {box, place, name} of asked) {
+		while (taken.has('sig-' + next)) next++;
+		box.id = 'sig-' + next;
+		taken.add(box.id);
+		places?.set(box.id, place);
+		name(box.id);
+	}
 }
 
 function styled(node, name) {
@@ -741,16 +768,85 @@ function markStruck(node, struck = false) {
 	for (const child of node.children || []) markStruck(child, struck);
 }
 
+const LIST_TYPES = {1: 'decimal', a: 'lower-alpha', A: 'upper-alpha', i: 'lower-roman', I: 'upper-roman'};
+function listMarks(list) {
+	const items = list.children.filter(child => child.type === 'element' && child.local === 'li'), ordered = list.local === 'ol', back = ordered && getAttrCI(list, 'reversed') !== null;
+	const kind = node => {
+		const said = (styled(node, /^list-style(?:-type)?$/i) || '').replace(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)|\b(?:in|out)side\b/gi, '').trim(), type = String(getAttrCI(node, 'type') || '');
+		return /^(?:[a-z][a-z-]*|"[^"\\]*"|'[^'\\]*')$/i.test(said) && !/^(?:inherit|unset|revert.*)$/i.test(said) ? said : LIST_TYPES[type] || (/^(?:disc|circle|square|none)$/i.test(type) ? type.toLowerCase() : '');
+	};
+	let next = parseInt(getAttrCI(list, 'start'), 10);
+	if (!ordered || !Number.isFinite(next)) next = back ? items.length : 1;
+	return new Map(items.map(item => {
+		const value = parseInt(getAttrCI(item, 'value'), 10), number = Number.isFinite(value) ? value : next;
+		next = number + (back ? -1 : 1);
+		return [item, {number, mark: kind(item) || kind(list) || (ordered ? 'decimal' : 'disc')}];
+	}));
+}
+
+const LETTERS = {alpha: 'abcdefghijklmnopqrstuvwxyz', greek: 'αβγδεζηθικλμνξοπρστυφχψω', hangul: '가나다라마바사아자차카타파하', hiragana: 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん',
+	katakana: 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン'};
+function markWords({number, mark}) {
+	if (/^["']/.test(mark)) return mark.slice(1, -1);
+	const [, upper, name] = /^(?:(upper)-|lower-)?(.*)$/.exec(mark.toLowerCase()), plain = {none: '', disc: '• ', circle: '◦ ', square: '▪ '}[name];
+	if (plain !== undefined) return plain;
+	const letters = LETTERS[name === 'latin' ? 'alpha' : name];
+	let words = '', left = number;
+	if (letters && number > 0) for (; left > 0; left = Math.floor((left - 1) / letters.length)) words = letters[(left - 1) % letters.length] + words;
+	else if (name === 'roman' && number > 0 && number < 4000) for (const [letter, worth] of Object.entries({m: 1000, cm: 900, d: 500, cd: 400, c: 100, xc: 90, l: 50, xl: 40, x: 10, ix: 9, v: 5, iv: 4, i: 1})) for (; left >= worth; left -= worth) words += letter;
+	else if (/^(?:cjk-ideographic|(?:simp|trad)-chinese-informal|japanese-informal)$/.test(name) && number > 0 && number < 100) {
+		const digit = value => ' 一二三四五六七八九'[value].trim(), tens = Math.floor(number / 10);
+		return (tens > 1 ? digit(tens) : '') + (tens ? '十' : '') + digit(number % 10) + '、';
+	} else words = name === 'decimal-leading-zero' ? String(number).padStart(2, '0') : String(number);
+	return (upper ? words.toUpperCase() : words) + (/^(?:hiragana|katakana)$/.test(name) ? '、' : '. ');
+}
+
+function tableRows(table) {
+	const parts = [];
+	let open = null;
+	const gather = node => {
+		for (const child of node.children) {
+			if (child.type !== 'element' || /^t[dh]$/.test(child.local)) continue;
+			if (child.local === 'tr') { if (!open) parts.push(open = {rows: []}); open.rows.push(child); gather(child); }
+			else if (/^(?:thead|tbody|tfoot)$/.test(child.local)) { parts.push(open = {name: child.local, rows: []}); gather(child); open = null; }
+			else gather(child);
+		}
+	};
+	gather(table);
+	const head = parts.find(part => part.name === 'thead'), foot = parts.find(part => part.name === 'tfoot');
+	return [head, ...parts.filter(part => part !== head && part !== foot), foot].filter(Boolean).flatMap(({rows}) => {
+		const down = [], count = (cell, name, most) => { const said = parseInt(getAttrCI(cell, name), 10); return said > 0 ? Math.min(said, most) : name === 'rowspan' && said === 0 ? most : 1; };
+		return rows.map((row, at) => {
+			let next = 0;
+			return row.children.filter(child => child.type === 'element' && /^t[dh]$/.test(child.local)).map(element => {
+				while (down[next] > at) next++;
+				const col = next, colSpan = count(element, 'colspan', 1000), rowSpan = count(element, 'rowspan', rows.length - at);
+				for (; next < col + colSpan; next++) down[next] = at + rowSpan;
+				return {element, col, colSpan, rowSpan};
+			});
+		});
+	});
+}
+
+const pictureWidth = said => { const width = Math.round(said); return width >= 48 && width <= 4000 ? {width} : {}; };
+
 function collectHtmlRuns(node, style = {}, runs = [], images = [], sigBoxes = [], rawHtml = '') {
 	if (node.struck && !style.strike) style = {...style, strike: true};
 	if (node.type === 'text') {
-		const txt = style.pre ? node.value : node.value.replace(/\s+/g, ' ');
+		const words = style.pre ? node.value : node.value.replace(/\s+/g, ' '), txt = runs.at(-1)?.mark ? words.trimStart() : words;
 		if (txt) runs.push({...style, text: txt});
 		return;
 	}
 	if (node.type !== 'element') return;
 	const tag = node.local;
-	if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template' || tag === 'head') return;
+	if (tag === 'style' || tag === 'head' || HTML_NEVER_SIGNED.has(tag)) return;
+	const said = name => String(getAttrCI(node, name) || '').trim();
+	if (tag === 'input') {
+		const mark = /^(?:checkbox|radio)$/i.test(said('type')) ? (getAttrCI(node, 'checked') === null ? '[ ] ' : '[x] ') : '', text = mark + (said('value') || said('placeholder') || (said('type').toLowerCase() === 'image' ? said('alt') : ''));
+		if (text) runs.push({...style, text: ' ' + text + ' '});
+		return;
+	}
+	if (tag === 'option') runs.push({...style, text: getAttrCI(node, 'selected') === null ? ' [ ] ' : ' [x] '});
 	if (tag === 'svg') {
 		const slice = rawHtml && node.endOffset > node.startOffset ? rawHtml.slice(node.startOffset, node.endOffset) : '';
 		const sig = slice ? readSignatureSVG(slice) : null;
@@ -768,20 +864,16 @@ function collectHtmlRuns(node, style = {}, runs = [], images = [], sigBoxes = []
 		if (src) {
 			if (/^data:image\/svg\+xml/i.test(src)) {
 				try {
-					const b64 = src.includes(';base64,') ? src.split(';base64,')[1] : '';
-					if (b64) {
-						const bin = atob(b64.replace(/\s+/g, ''));
-						const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-						const sig = readSignatureSVG(looseDecoder.decode(bytes));
-						if (sig) {
-							sigBoxes.push(sig);
-							return;
-						}
+					const at = src.indexOf(','), svg = /;base64$/i.test(src.slice(0, at)) ? looseDecoder.decode(Uint8Array.from(atob(src.slice(at + 1).replace(/\s+/g, '')), c => c.charCodeAt(0))) : decodeURIComponent(src.slice(at + 1));
+					const sig = readSignatureSVG(svg);
+					if (sig) {
+						sigBoxes.push(sig);
+						return;
 					}
 				} catch (_) {}
 			}
-			images.push({dataUrl: src, alt: getAttrCI(node, 'alt') || ''});
-		}
+			images.push({dataUrl: src, alt: said('alt'), title: said('title'), ...pictureWidth(/^\s*(\d+(?:\.\d+)?)\s*px\s*$/i.exec(styled(node, /^width$/i) || '')?.[1] ?? (styled(node, /^width$/i) === null && /^\d+$/.test(said('width')) ? said('width') : 0))});
+		} else if (said('src') || said('alt')) runs.push({...style, text: ' ' + pictureName({alt: said('alt'), url: said('src'), kept: /^data:/i.test(said('src'))}) + ' '});
 		return;
 	}
 	if (tag === 'br') {
@@ -793,37 +885,57 @@ function collectHtmlRuns(node, style = {}, runs = [], images = [], sigBoxes = []
 		...(tag === 'strong' || tag === 'b' ? {bold: true} : {}),
 		...(tag === 'em' || tag === 'i' ? {italic: true} : {}),
 		...(tag === 'u' ? {underline: true} : {}),
+		...(tag === 'pre' ? {pre: true} : {}),
 		...(tag === 'code' || tag === 'kbd' || tag === 'samp' ? {code: true} : {}),
 	};
-	const from = runs.length, apart = /^(?:p|div|li|ul|ol|dl|dt|dd|table|tr|blockquote|pre|h[1-6]|section|article|address|figure|figcaption|caption|legend|option)$/.test(tag) ? '\n' : /^t[dh]$/.test(tag) ? ' ' : '';
-	if (apart && from && !/\s$/.test(runs.at(-1).text)) runs.push({text: apart});
-	for (const c of node.children) collectHtmlRuns(c, nextStyle, runs, images, sigBoxes, rawHtml);
-	if (apart && runs.length > from) runs.push({text: apart});
+	const block = HTML_LINES.has(tag), from = runs.length, marks = tag === 'ol' || tag === 'ul' ? listMarks(node) : null;
+	const newLine = () => { if (runs.length && !runs.at(-1).mark && !runs.at(-1).text.endsWith('\n')) runs.push({...style, text: '\n'}); };
+	if (block) newLine();
+	else if (/^t[dh]$/.test(tag) && from && !/\s$/.test(runs.at(-1).text)) runs.push({text: ' '});
+	for (const c of node.children) {
+		const mark = marks?.has(c) ? markWords(marks.get(c)) : '';
+		if (mark) { newLine(); runs.push({text: mark, mark: true}); }
+		collectHtmlRuns(c, nextStyle, runs, images, sigBoxes, rawHtml);
+	}
+	if (block && runs.length > from) runs.push({...style, text: '\n'});
+	if (tag === 'sup') for (const run of runs.slice(from)) run.text = /^\s*\d+\s*$/.test(run.text) ? run.text.replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]) : '^' + run.text;
+	if (tag === 'a' && said('href') && !said('href').startsWith('#')) runs.push({...style, text: ' (' + said('href') + ')'});
 }
 
+const HTML_LINES = new Set(['p', 'div', 'li', 'ul', 'ol', 'dl', 'dt', 'dd', 'table', 'caption', 'tr', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'address', 'figure', 'figcaption', 'details', 'summary', 'legend', 'option']);
 const HTML_BLOCK_CONTAINERS = new Set([
 	'html', 'body', 'main', 'article', 'section', 'div', 'header', 'footer', 'aside', 'nav', 'form', 'fieldset', 'figure', 'figcaption',
 ]);
 
 function extractHtmlStage(htmlText) {
 	const tree = parseMarkupTree(htmlText, {xml: false});
+	markStruck(tree);
 	const carriedScript = findElements(tree, el => el.local === 'script' && getAttrCI(el, 'id') === 'rapier-document' && String(getAttrCI(el, 'type') || '').toLowerCase() === 'text/markdown')[0];
 	if (carriedScript) {
-		const mdText = textOfNode(carriedScript).replace(/^\uFEFF/, '');
-		return extractMarkdownLikeBlocks(mdText, new Map());
+		const mdText = decodeCarried(textOfNode(carriedScript)).replace(/^\uFEFF/, '');
+		return {...extractMarkdownLikeBlocks(mdText, new Map(), true), asked: new Set()};
 	}
-	markStruck(tree);
-	const bodyEl = findElements(tree, el => el.local === 'body')[0] || tree;
 	const blocks = [];
 	const boxes = [];
 	let autoSeq = 1;
-	const addDetectedCue = label => {
-		const id = 'sig-' + (autoSeq++);
-		boxes.push({id, label, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct: 60, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null});
-		blocks.push({type: 'signature-slot', boxId: id});
+	const asked = [];
+	let waiting = null;
+	const askBox = (label, widthPct) => {
+		const box = {id: '', label, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null};
+		boxes.push(box);
+		return box;
 	};
-	const addRecoveredBox = sig => {
-		const id = sig.id || ('sig-' + (autoSeq++));
+	const flushAsk = () => {
+		if (!waiting) return;
+		const slot = {type: 'signature-slot', boxId: ''};
+		blocks.push(slot);
+		asked.push({box: askBox(waiting, 60), name: id => { slot.boxId = id; }});
+		waiting = null;
+	};
+	const addRecoveredBox = (sig, inCell = false) => {
+		let id = /^[\w-]{1,128}$/.test(sig.id) ? sig.id : 'sig-' + autoSeq++;
+		while (boxes.some(box => box.id === id)) id = 'sig-' + autoSeq++;
+		waiting = null;
 		boxes.push({
 			id,
 			label: sig.label || '',
@@ -834,19 +946,23 @@ function extractHtmlStage(htmlText) {
 			strokes: Array.isArray(sig.strokes) ? sig.strokes : [],
 			existingPaths: Array.isArray(sig.paths) ? sig.paths : [],
 			signedAt: sig.date || null,
+			...(sig.signer ? {signer: sig.signer} : {}),
+			signed: sig.signed === true,
 		});
-		blocks.push({type: 'signature-slot', boxId: id});
+		if (!inCell) blocks.push({type: 'signature-slot', boxId: id});
 	};
 
 	const walkBlock = node => {
 		if (node.type === 'text') {
 			const trimmed = node.value.replace(/\s+/g, ' ').trim();
-			if (trimmed) blocks.push({type: 'p', runs: [{text: trimmed, ...(node.struck ? {strike: true} : {})}]});
+			if (trimmed) { flushAsk(); blocks.push({type: 'p', runs: [{text: trimmed, ...(node.struck ? {strike: true} : {})}]}); }
 			return;
 		}
 		if (node.type !== 'element') return;
 		const tag = node.local;
-		if (tag === 'head' || tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return;
+		if (tag === 'style' || tag === 'title' || HTML_NEVER_SIGNED.has(tag)) return;
+		const pictures = imgs => { for (const im of imgs) blocks.push({type: 'image', ...im}); };
+		if (tag === 'head') { for (const c of node.children) walkBlock(c); return; }
 		const sigAttr = getAttrCI(node, 'data-rapier-signature');
 		if (sigAttr) {
 			const svgNode = findElements(node, el => el.local === 'svg')[0];
@@ -859,15 +975,23 @@ function extractHtmlStage(htmlText) {
 				}
 			}
 		}
+		const isBox = HTML_BLOCK_CONTAINERS.has(tag) || tag === 'svg' || tag === 'img' || tag === 'p' || !textOfNode(node).trim();
+		if (!isBox) flushAsk();
 		if (/^h[1-6]$/.test(tag)) {
 			const runs = [], imgs = [], sigs = [];
 			collectHtmlRuns(node, {}, runs, imgs, sigs, htmlText);
 			if (runs.length) blocks.push({type: 'heading', level: Math.min(3, Number(tag[1])), runs});
+			pictures(imgs);
 			for (const s of sigs) addRecoveredBox(s);
 			return;
 		}
 		if (tag === 'pre') {
-			blocks.push({type: 'pre', text: textOfNode(node).replace(/^\r?\n/, '')});
+			const runs = [], imgs = [], sigs = [];
+			collectHtmlRuns(node, {}, runs, imgs, sigs, htmlText);
+			if (runs.length) { runs[0].text = runs[0].text.replace(/^\r?\n/, ''); runs.at(-1).text = runs.at(-1).text.replace(/\n$/, ''); }
+			blocks.push({type: 'pre', text: runs.map(run => run.text).join(''), runs: runs.filter(run => run.text)});
+			pictures(imgs);
+			for (const s of sigs) addRecoveredBox(s);
 			return;
 		}
 		if (tag === 'hr') {
@@ -875,38 +999,55 @@ function extractHtmlStage(htmlText) {
 			return;
 		}
 		if (tag === 'ul' || tag === 'ol') {
-			const items = [];
+			const items = [], numbers = [], marks = [], all = [], found = [], worn = listMarks(node), usual = tag === 'ol' ? 'decimal' : 'disc';
 			for (const child of node.children) {
-				if (child.type === 'element' && child.local === 'li') {
-					const runs = [], imgs = [], sigs = [];
-					collectHtmlRuns(child, {}, runs, imgs, sigs, htmlText);
-					items.push(runs);
-				}
+				const runs = [], item = worn.get(child);
+				collectHtmlRuns(child, {}, runs, all, found, htmlText);
+				if (!item && !runs.map(run => run.text).join('').trim()) continue;
+				items.push(runs); marks.push(item?.mark ?? 'none'); numbers.push(item?.number ?? 0);
 			}
-			if (items.length) blocks.push({type: 'list', ordered: tag === 'ol', items});
+			const own = marks.some(mark => mark !== usual);
+			if (items.length) blocks.push({type: 'list', ordered: tag === 'ol', items, ...(tag === 'ol' || own ? {numbers} : {}), ...(own ? {marks} : {})});
+			pictures(all);
+			for (const s of found) addRecoveredBox(s);
 			return;
 		}
 		if (tag === 'table') {
-			const rows = [];
-			for (const tr of findElements(node, el => el.local === 'tr')) {
-				const cells = [];
-				for (const c of tr.children) {
-					if (c.type === 'element' && (c.local === 'th' || c.local === 'td')) {
-						const runs = [], imgs = [], sigs = [];
-						collectHtmlRuns(c, {}, runs, imgs, sigs, htmlText);
-						const count = name => Math.min(100, parseInt(getAttrCI(c, name), 10) || 1);
-						cells.push({header: c.local === 'th', runs, ...(count('colspan') > 1 ? {colSpan: count('colspan')} : {}), ...(count('rowspan') > 1 ? {rowSpan: count('rowspan')} : {}), sigIds: sigs.map(s => { addRecoveredBox(s); return boxes.at(-1).id; })});
-					}
+			const rows = [], grid = [], all = [];
+			const loose = child => {
+				if (child.type === 'element' && child.local !== 'caption' && findElements(child, el => el.local === 'tr').length) { for (const c of child.children) if (!/^t[dh]$/.test(c.local)) loose(c); return; }
+				const runs = [], sigs = [];
+				collectHtmlRuns(child, {}, runs, all, sigs, htmlText);
+				if (runs.map(run => run.text).join('').trim()) blocks.push({type: 'p', runs});
+				for (const s of sigs) addRecoveredBox(s);
+			};
+			for (const c of node.children) loose(c);
+			for (const row of tableRows(node)) {
+				const cells = [], signable = [];
+				for (const {element, col, colSpan, rowSpan} of row) {
+					const runs = [], imgs = [], sigs = [];
+					collectHtmlRuns(element, {}, runs, imgs, sigs, htmlText);
+					all.push(...imgs);
+					const sigIds = sigs.map(s => { addRecoveredBox(s, true); return boxes.at(-1).id; }), text = runs.map(run => run.mark ? '' : run.text).join('').trim();
+					cells.push({header: element.local === 'th', runs, sigIds, ...(colSpan > 1 ? {colSpan} : {}), ...(rowSpan > 1 ? {rowSpan} : {})});
+					signable.push({col, sigIds, text, paragraphs: [{text, element}], empty: !sigIds.length && !imgs.length && /^(?:X\s*)?_*$/.test(text)});
 				}
-				if (cells.length) rows.push(cells);
+				rows.push(cells); grid.push(signable);
 			}
-			if (rows.length) blocks.push({type: 'table', rows});
+			askInTable(grid, (cell, label) => {
+				const at = cell.sigIds.push('') - 1;
+				cell.empty = false;
+				asked.push({box: askBox(label, 100), name: id => { cell.sigIds[at] = id; }});
+			});
+			if (rows.some(row => row.length)) blocks.push({type: 'table', rows});
+			pictures(all);
 			return;
 		}
 		if (tag === 'blockquote') {
 			const runs = [], imgs = [], sigs = [];
 			collectHtmlRuns(node, {}, runs, imgs, sigs, htmlText);
 			if (runs.length) blocks.push({type: 'blockquote', runs});
+			pictures(imgs);
 			for (const s of sigs) addRecoveredBox(s);
 			return;
 		}
@@ -914,53 +1055,60 @@ function extractHtmlStage(htmlText) {
 			const runs = [], imgs = [], sigs = [];
 			collectHtmlRuns(node, {}, runs, imgs, sigs, htmlText);
 			const plain = runs.map(r => r.text).join('').trim();
-			if (plain) blocks.push({type: 'p', runs});
-			for (const im of imgs) blocks.push({type: 'image', dataUrl: im.dataUrl, alt: im.alt});
+			if (sigs.length) waiting = null;
+			if (plain) { flushAsk(); blocks.push({type: 'p', runs}); }
+			pictures(imgs);
 			for (const s of sigs) addRecoveredBox(s);
 			const cue = cueLabelFromLine(plain);
-			if (cue && !sigs.length) addDetectedCue(cue);
+			if (cue && !sigs.length) waiting = cue;
 			return;
 		}
 		if (tag === 'svg' || tag === 'img') {
 			const runs = [], imgs = [], sigs = [];
 			collectHtmlRuns(node, {}, runs, imgs, sigs, htmlText);
-			for (const im of imgs) blocks.push({type: 'image', dataUrl: im.dataUrl, alt: im.alt});
+			const named = runs.map(run => run.text).join('').trim();
+			if (imgs.length || named) flushAsk();
+			if (named) blocks.push({type: 'p', runs});
+			pictures(imgs);
 			for (const s of sigs) addRecoveredBox(s);
 			return;
 		}
-		if (HTML_BLOCK_CONTAINERS.has(tag) || node.children.some(c => c.type === 'element' && (HTML_BLOCK_CONTAINERS.has(c.local) || /^(?:p|h[1-6]|ul|ol|table|pre|blockquote|hr)$/.test(c.local)))) {
+		if (node.children.some(c => c.type === 'element' && (HTML_BLOCK_CONTAINERS.has(c.local) || /^(?:p|h[1-6]|ul|ol|table|pre|blockquote|hr|svg|img)$/.test(c.local)))) {
 			for (const c of node.children) walkBlock(c);
 			return;
 		}
 		const runs = [], imgs = [], sigs = [];
 		collectHtmlRuns(node, {}, runs, imgs, sigs, htmlText);
 		const plain = runs.map(r => r.text).join('').trim();
-		if (plain) blocks.push({type: 'p', runs});
-		for (const im of imgs) blocks.push({type: 'image', dataUrl: im.dataUrl, alt: im.alt});
+		if (sigs.length) waiting = null;
+		if (plain) { flushAsk(); blocks.push({type: 'p', runs}); }
+		pictures(imgs);
 		for (const s of sigs) addRecoveredBox(s);
+		const cue = cueLabelFromLine(plain);
+		if (cue && !sigs.length && HTML_BLOCK_CONTAINERS.has(tag)) waiting = cue;
 	};
 
-	for (const child of bodyEl.children) walkBlock(child);
-	return {blocks, boxes};
-}
-
-function parseInlineMarkdownRuns(raw) {
-	const text = String(raw || '');
-	const runs = [];
-	const re = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
-	let cursor = 0, m;
-	while ((m = re.exec(text)) !== null) {
-		if (m.index > cursor) runs.push({text: text.slice(cursor, m.index)});
-		if (m[2] !== undefined) runs.push({text: m[2], bold: true});
-		else if (m[3] !== undefined) runs.push({text: m[3], italic: true});
-		else if (m[4] !== undefined) runs.push({text: m[4], code: true});
-		cursor = m.index + m[0].length;
+	for (const child of tree.children) walkBlock(child);
+	flushAsk();
+	nameAsked(boxes, asked);
+	const tidy = runs => {
+		const look = run => JSON.stringify([run.bold, run.italic, run.underline, run.strike, run.code, run.mark]), out = [];
+		for (const run of runs) if (run.text) { if (out.length && look(out.at(-1)) === look(run)) out.at(-1).text += run.text; else out.push({...run}); }
+		for (const run of out) run.text = run.text.replace(/\s*\n\s*/g, '\n');
+		if (out.length) { out[0].text = out[0].text.replace(/^\s+/, ''); out.at(-1).text = out.at(-1).text.replace(/\s+$/, ''); }
+		return out.filter(run => run.text);
+	};
+	for (const block of blocks) {
+		if (block.runs && block.type !== 'pre') block.runs = tidy(block.runs);
+		if (block.items) block.items = block.items.map(tidy);
+		if (block.rows) for (const cell of block.rows.flat()) cell.runs = tidy(cell.runs);
 	}
-	if (cursor < text.length) runs.push({text: text.slice(cursor)});
-	return runs;
+	return {blocks, boxes, asked: new Set(asked.map(({box}) => box.id))};
 }
 
-function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map()) {
+const parseInlineMarkdownRuns = raw => inlineRuns(asWritten(raw, withoutLook));
+
+function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map(), every = false) {
 	const found = findMarkdownSignatureBoxes(markdown);
 	const boxes = found.map(entry => ({
 		id: entry.id,
@@ -972,6 +1120,8 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map()) {
 		strokes: Array.isArray(entry.box.strokes) ? entry.box.strokes : [],
 		existingPaths: Array.isArray(entry.box.paths) ? entry.box.paths : [],
 		signedAt: entry.box.date || null,
+		...(entry.box.signer ? {signer: entry.box.signer} : {}),
+		signed: entry.box.signed === true,
 		assetLabel: entry.assetLabel || '',
 	}));
 	const byId = new Map(boxes.map(b => [b.id, b]));
@@ -989,63 +1139,50 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map()) {
 		if (assetUrlMap.has(clean)) return assetUrlMap.get(clean);
 		return safeStageImageUrl(clean);
 	};
+	const named = (alt, url) => blocks.push({type: 'p', runs: [{text: pictureName({alt, url, kept: /^data:/i.test(url)})}]});
 	const renderedIds = new Set();
 	const blocks = [];
-	const lines = String(markdown || '').split(/\r?\n/);
+	const lines = numberNotes(drawnMarkdown(markdown).split(/\r?\n/), number => '[' + number + ']');
 	let autoSeq = boxes.length + 1;
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		const trimmed = line.trim();
 		if (!trimmed) continue;
-		if (/^\[[^\]]+\]:\s*\S+/.test(trimmed)) continue;
+		if (isFileLine(line) || assetUrlMap.size && resolveImage(definedAddress(line))) continue;
 
-		const blockMatch = /^<!--\s*rapier-block:([A-Za-z0-9_-]+)\s+rapier-signature\s*-->$/.exec(trimmed);
-		if (blockMatch) {
-			while (i + 1 < lines.length && !lines[i + 1].trim()) i++;
-			if (i + 1 < lines.length && /^!\[/.test(lines[i + 1].trim())) i++;
-			const box = byId.get(blockMatch[1]);
-			if (box && !renderedIds.has(box.id)) {
-				renderedIds.add(box.id);
-				blocks.push({type: 'signature-slot', boxId: box.id});
-			}
+		const place = (box, end) => {
+			if (!box || renderedIds.has(box.id)) return false;
+			renderedIds.add(box.id);
+			blocks.push({type: 'signature-slot', boxId: box.id});
+			i = end;
+			return true;
+		};
+		const mark = signatureMark(lines, i), picture = mark || pictureLine(line);
+		if (picture && place(mark && byId.get(mark.id) || byAsset.get(picture.label), mark ? mark.end : i)) {
+			const name = writtenWords(picture.alt), box = boxes.find(row => row.id === blocks.at(-1).boxId);
+			if (name && name !== (box.label || 'Signature')) blocks.push({type: 'p', runs: [{text: name}]});
 			continue;
 		}
-		const refImgMatch = /^!\[([^\]]*)\]\[([^\]]+)\](?:\s*<!--md-layout:v1[^>]*-->)?$/.exec(trimmed);
-		if (refImgMatch) {
-			const key = refImgMatch[2].trim().toUpperCase();
-			const box = byAsset.get(key);
-			if (box && !renderedIds.has(box.id)) {
-				renderedIds.add(box.id);
-				blocks.push({type: 'signature-slot', boxId: box.id});
-				continue;
-			}
-			const url = resolveImage(refDefs.get(key) || '');
-			if (url) blocks.push({type: 'image', dataUrl: url, alt: refImgMatch[1]});
+		if (picture && !mark) {
+			const url = resolveImage(refDefs.get(picture.label) || '');
+			if (url) blocks.push({type: 'image', dataUrl: url, alt: picture.alt});
+			else if (refDefs.has(picture.label)) named(picture.alt, refDefs.get(picture.label));
+			else blocks.push({type: 'p', runs: [{text: trimmed}]});
 			continue;
 		}
-		const inlineImgMatch = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)(?:\s*<!--md-layout:v1[^>]*-->)?$/.exec(trimmed);
-		if (inlineImgMatch) {
+		const inlineImgMatch = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)(?:\s*(<!--md-layout:v1[^>]*-->))?$/.exec(trimmed);
+		if (inlineImgMatch && (!inlineImgMatch[3] || parseLayout(inlineImgMatch[3]))) {
 			const url = resolveImage(inlineImgMatch[2]);
 			if (url) blocks.push({type: 'image', dataUrl: url, alt: inlineImgMatch[1]});
+			else named(inlineImgMatch[1], inlineImgMatch[2]);
 			continue;
 		}
-		const fenceOpen = /^(`{3,}|~{3,})[ \t]*([^\r\n]*)/.exec(trimmed);
-		if (fenceOpen) {
-			const info = fenceOpen[2].trim();
-			if (/^rapier-signature\b/.test(info)) {
-				const idAttr = /\bid=([A-Za-z0-9_-]+)/.exec(info)?.[1] || '';
-				for (i++; i < lines.length && !lines[i].trim().startsWith(fenceOpen[1]); i++);
-				if (i + 1 < lines.length && /^<!--md-layout:v1/.test(lines[i + 1].trim())) i++;
-				const box = byId.get(idAttr) || boxes.find(b => !renderedIds.has(b.id));
-				if (box && !renderedIds.has(box.id)) {
-					renderedIds.add(box.id);
-					blocks.push({type: 'signature-slot', boxId: box.id});
-				}
-				continue;
-			}
-			const codeLines = [];
-			for (i++; i < lines.length && !lines[i].trim().startsWith(fenceOpen[1]); i++) codeLines.push(lines[i]);
-			blocks.push({type: 'pre', text: codeLines.join('\n')});
+		const fence = codeFence(lines, i);
+		if (fence) {
+			const signature = signatureFence(lines, i);
+			if (signature && place(signature.id ? byId.get(signature.id) : boxes.find(b => !renderedIds.has(b.id)), signature.end)) continue;
+			blocks.push({type: 'pre', text: lines.slice(i, fence.end + 1).join('\n')});
+			i = fence.end;
 			continue;
 		}
 		const h = /^(#{1,6})\s+(.+)$/.exec(trimmed);
@@ -1054,7 +1191,7 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map()) {
 			continue;
 		}
 		if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
-			const splitCells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+			const splitCells = row => row.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim());
 			const rows = [splitCells(line).map(c => ({header: true, runs: parseInlineMarkdownRuns(c), sigIds: []}))];
 			i += 2;
 			for (; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) {
@@ -1074,21 +1211,21 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map()) {
 			continue;
 		}
 		if (/^\d+[.)]\s+/.test(trimmed)) {
-			const items = [];
+			const items = [], numbers = [];
 			for (; i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]); i++) {
+				numbers.push(Number(/\d+/.exec(lines[i])[0]));
 				items.push(parseInlineMarkdownRuns(lines[i].replace(/^\s*\d+[.)]\s+/, '')));
 			}
 			i--;
-			blocks.push({type: 'list', ordered: true, items});
+			blocks.push({type: 'list', ordered: true, items, numbers});
 			continue;
 		}
 		if (/^>\s?/.test(trimmed)) {
 			blocks.push({type: 'blockquote', runs: parseInlineMarkdownRuns(trimmed.replace(/^>\s?/, ''))});
 			continue;
 		}
-		if (/^<!--md-layout:v1/.test(trimmed)) continue;
 		blocks.push({type: 'p', runs: parseInlineMarkdownRuns(trimmed)});
-		const cue = !boxes.length ? cueLabelFromLine(trimmed) : null;
+		const cue = !found.length && (every || !boxes.length) ? cueLabelFromLine(trimmed) : null;
 		if (cue) {
 			const id = 'sig-' + (autoSeq++);
 			boxes.push({id, label: cue, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct: 60, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null});
@@ -1134,53 +1271,180 @@ function mediaMimeFromPath(path) {
 	return '';
 }
 
+const WORD_WITHIN = /^(?:sdt|sdtcontent|customxml|smarttag|ins|moveto|hyperlink|fldsimple|dir|bdo|omathpara)$/, WORD_GONE = /^(?:del|movefrom)$/;
+const elements = node => (node?.children || []).filter(child => child.type === 'element'), childOf = (node, name) => elements(node).find(child => child.local === name), valueOf = (node, name) => { const found = childOf(node, name); return found ? getAttrCI(found, 'val') ?? '' : null; };
+const isOn = said => said !== null && !['0', 'false', 'none', 'off'].includes(said.toLowerCase());
+const wordTexts = (node, out = []) => { if (node.type === 'element' && node.local === 't') out.push(node); else if (!WORD_GONE.test(node.local)) for (const child of elements(node)) wordTexts(child, out); return out; };
+const SYMBOL_FONT = ' !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼' + ' '.repeat(33) + '€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪ 〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭';
+const DINGS = {
+	wingdings: {0x20: ' ', 0x22: '✂', 0x28: '☎', 0x2a: '✉', 0x36: '⌛', 0x3f: '✍', 0x41: '✌', 0x45: '☜', 0x46: '☞', 0x47: '☝', 0x48: '☟', 0x4a: '☺', 0x4c: '☹', 0x4e: '☠', 0x51: '✈', 0x52: '☼', 0x54: '❄', 0x6c: '●', 0x6e: '■', 0x6f: '☐', 0x71: '☐', 0x72: '☐', 0x73: '⬧', 0x75: '◆', 0x76: '❖', 0x78: '☒', 0x80: '⓪', 0x81: '①', 0x82: '②', 0x83: '③', 0x84: '④', 0x85: '⑤', 0x86: '⑥', 0x87: '⑦', 0x88: '⑧', 0x89: '⑨', 0x8a: '⑩',
+		0x8c: '❶', 0x8d: '❷', 0x8e: '❸', 0x8f: '❹', 0x90: '❺', 0x91: '❻', 0x92: '❼', 0x93: '❽', 0x94: '❾', 0x95: '❿', 0x9e: '·', 0x9f: '•', 0xa7: '▪', 0xa8: '☐', 0xab: '★', 0xd8: '➢', 0xdf: '←', 0xe0: '→', 0xe1: '↑', 0xe2: '↓', 0xe7: '←', 0xe8: '→', 0xe9: '↑', 0xea: '↓', 0xef: '⇦', 0xf0: '⇨', 0xf1: '⇧', 0xf2: '⇩', 0xfb: '✗', 0xfc: '✓', 0xfd: '☒', 0xfe: '☑'},
+	'wingdings 2': {0x20: ' ', 0x4f: '✗', 0x50: '✓', 0x51: '☒', 0x52: '☑', 0x53: '☒', 0x54: '☒', 0x97: '●', 0xa2: '■', 0xa3: '☐', 0xa4: '☐', 0xa5: '☐'}, 'wingdings 3': {0x20: ' ', 0x66: '←', 0x67: '→', 0x68: '↑', 0x69: '↓', 0x7d: '▶'}, webdings: {0x20: ' ', 0x31: '☐', 0x61: '✓', 0x63: '☐', 0x67: '■', 0x6e: '●', 0x72: '✗'},
+};
+const symbolFont = font => { const name = String(font || '').trim().toLowerCase(); return name === 'symbol' || Object.hasOwn(DINGS, name) ? name : ''; };
+const symbolOf = (code, font) => { const name = symbolFont(font) || 'symbol', at = code & 0xff; return (name === 'symbol' ? at > 31 && (at < 127 || at > 159) && SYMBOL_FONT[at - 32]?.trim() || (at === 32 ? ' ' : '') : DINGS[name][at]) || `[${font || 'Symbol'} ${at.toString(16).toUpperCase()}]`; };
+const plainWord = (text, font = '', high = font) => [...text].map(letter => { const code = letter.codePointAt(0), own = code < 0x80 ? font : high; return code >= 0xf000 && code <= 0xf0ff ? symbolOf(code, high || font) : code < 0x100 && symbolFont(own) ? symbolOf(code, own) : letter; }).join('');
+const raisedWords = text => /^\s*\d+\s*$/.test(text) ? text.replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]) : '^' + text;
+
+function numberSaid(number, order) {
+	const small = 'One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen'.split(' '), tens = 'Twenty Thirty Forty Fifty Sixty Seventy Eighty Ninety'.split(' '), rest = number % 100;
+	const words = [number > 99 ? small[Math.floor(number / 100) - 1] + ' Hundred' : '', rest > 19 ? tens[Math.floor(rest / 10) - 2] + (rest % 10 ? '-' + small[rest % 10 - 1].toLowerCase() : '') : rest ? small[rest - 1] : ''].filter(Boolean).join(' ');
+	return order ? words.replace(/[a-z]+$/i, last => ({one: 'first', two: 'second', three: 'third', five: 'fifth', eight: 'eighth', nine: 'ninth', twelve: 'twelfth'}[last.toLowerCase()]?.replace(/^./, first => /^[A-Z]/.test(last) ? first.toUpperCase() : first) || last.replace(/y$/, 'ie') + 'th')) : words;
+}
+
+function wordNumber(form, number) {
+	const repeated = text => { const letters = [...text]; return letters[(number - 1) % letters.length].repeat(Math.ceil(number / letters.length)); }, of = mark => markWords({number, mark}).replace(/[.、] ?$/, '');
+	if (number > 0) switch (form) {
+		case 'lowerLetter': return repeated(LETTERS.alpha);
+		case 'upperLetter': return repeated(LETTERS.alpha).toUpperCase();
+		case 'russianLower': return repeated('абвгдежзиклмнопрстуфхцчшщэюя');
+		case 'russianUpper': return repeated('АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ');
+		case 'arabicAlpha': return repeated('أبتثجحخدذرزسشصضطظعغفقكلمنهوي');
+		case 'arabicAbjad': return repeated('أبجدهوزحطيكلمنسعفصقرشتثخذضظغ');
+		case 'hebrew2': return repeated('אבגדהוזחטיכלמנסעפצקרשת');
+		case 'hebrew1': if (number < 500) return 'קרשת'.charAt(Math.floor(number / 100) - 1) + (/1[56]$/.test(number) ? 'ט' + 'וז'[number % 10 - 5] : 'יכלמנסעפצ'.charAt(Math.floor(number / 10) % 10 - 1) + 'אבגדהוזחט'.charAt(number % 10 - 1)); break;
+		case 'chicago': return repeated('*†‡§');
+		case 'hex': return number.toString(16).toUpperCase();
+		case 'cardinalText': case 'ordinalText': if (number < 1000) return numberSaid(number, form === 'ordinalText'); break;
+		case 'ganada': return repeated(LETTERS.hangul);
+		case 'chosung': return repeated('ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ');
+		case 'aiueo': case 'aiueoFullWidth': return repeated(LETTERS.katakana);
+		case 'iroha': case 'irohaFullWidth': return repeated('イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン');
+		case 'lowerRoman': return of('lower-roman');
+		case 'upperRoman': return of('upper-roman');
+		case 'japaneseCounting': case 'chineseCounting': case 'chineseCountingThousand': case 'taiwaneseCounting': case 'taiwaneseCountingThousand': case 'ideographDigital': case 'koreanDigital2': return of('cjk-ideographic');
+		case 'decimalEnclosedCircle': case 'decimalEnclosedCircleChinese': if (number <= 20) return String.fromCodePoint(0x245f + number); break;
+		case 'decimalFullWidth': case 'decimalFullWidth2': return String(number).replace(/\d/g, digit => String.fromCharCode(0xff10 + Number(digit)));
+		case 'ordinal': return number + (/1[123]$/.test(number) ? 'th' : {1: 'st', 2: 'nd', 3: 'rd'}[number % 10] || 'th');
+	}
+	return form === 'decimalZero' ? String(number).padStart(2, '0') : form === 'numberInDash' ? '- ' + number + ' -' : String(number);
+}
+
+function wordNumbering(tree, styles) {
+	const abstracts = new Map(), numbers = new Map(), counts = new Map(), begun = new Set();
+	for (const node of tree ? findElements(tree, el => el.local === 'abstractnum') : []) abstracts.set(getAttrCI(node, 'abstractNumId'), node);
+	for (const node of tree ? findElements(tree, el => el.local === 'num') : []) numbers.set(getAttrCI(node, 'numId'), node);
+	const levelsOf = (node, hops = 0) => {
+		const linked = valueOf(node, 'numstylelink'), id = linked && hops < 9 && styles.get(linked)?.numId;
+		return id && numbers.has(id) ? levelsOf(abstracts.get(valueOf(numbers.get(id), 'abstractnumid')), hops + 1) : new Map(elements(node).filter(el => el.local === 'lvl').map(el => [Number(getAttrCI(el, 'ilvl')), el]));
+	};
+	return (own, styleId, again = false) => {
+		const kept = again && new Map(counts), style = styles.get(styleId) || {}, id = own?.numId ?? style.numId, num = id && id !== '0' && numbers.get(id), abstract = num && valueOf(num, 'abstractnumid');
+		if (!abstracts.has(abstract)) return '';
+		const levels = levelsOf(abstracts.get(abstract)), changed = at => elements(num).find(el => el.local === 'lvloverride' && Number(getAttrCI(el, 'ilvl')) === at), levelAt = at => childOf(changed(at), 'lvl') || levels.get(at);
+		const at = own?.level ?? style.level ?? [...levels].find(([, el]) => valueOf(el, 'pstyle') === styleId)?.[0] ?? 0, level = levelAt(at);
+		if (!level) return '';
+		const startOf = depth => { const again = valueOf(changed(depth), 'startoverride') ?? valueOf(levelAt(depth), 'start'); return again === null ? 1 : Number(again) || 0; };
+		const key = depth => abstract + ':' + depth, first = childOf(changed(at), 'startoverride') && !begun.has(id + ':' + at), number = first || !counts.has(key(at)) ? startOf(at) : counts.get(key(at)) + 1;
+		begun.add(id + ':' + at);
+		counts.set(key(at), number);
+		for (const depth of levels.keys()) if (depth > at) {
+			const restart = valueOf(levelAt(depth), 'lvlrestart');
+			if (restart !== '0' && (restart === null || at < Number(restart))) counts.delete(key(depth));
+		}
+		const formOf = node => { const found = childOf(node, 'numfmt') || findElements(node || {children: []}, el => el.local === 'numfmt')[0], long = found && /^0*1(?=,)/.exec(getAttrCI(found, 'format') || '')?.[0]; return long ? long.length : found && getAttrCI(found, 'val') || 'decimal'; };
+		const write = (shape, number) => typeof shape === 'number' ? String(number).padStart(shape, '0') : wordNumber(shape, number);
+		const form = formOf(level), text = valueOf(level, 'lvltext') ?? '', font = getAttrCI(findElements(level, el => el.local === 'rfonts')[0] || {attrs: new Map()}, 'ascii');
+		const said = form === 'none' ? text.replace(/%\d/g, '') : form === 'bullet' ? !text ? '' : text === 'o' ? '◦' : symbolFont(font) || /^[\uf000-\uf0ff]$/.test(text) ? plainWord(text, font).replace(/^\[.*\]$/, '•') : text : plainWord(text).replace(/%(\d)/g, (_, digit) => {
+			const depth = digit - 1, shape = formOf(levelAt(depth)), legal = childOf(level, 'islgl') && !/^decimal/.test(shape) && typeof shape !== 'number';
+			return shape === 'none' ? '' : write(legal ? 'decimal' : shape, counts.get(key(depth)) ?? startOf(depth));
+		});
+		if (kept) { counts.clear(); for (const [name, number] of kept) counts.set(name, number); }
+		return said;
+	};
+}
+
+function sameDay(date, words, language) {
+	const [, year, month, day] = /^(\d{4})-(\d\d)-(\d\d)(?:T|$)/.exec(date) || [];
+	if (!year) return false;
+	const numbers = (words.match(/\d+/g) || []).map(Number), take = (...wanted) => { const at = numbers.findIndex(number => wanted.includes(number)); if (at >= 0) numbers.splice(at, 1); return at >= 0; };
+	if (!take(Number(year)) && !take(Number(year) % 100) || !take(Number(day))) return false;
+	const names = ['long', 'short'].flatMap(width => ['en', language].map(tag => { try { return new Intl.DateTimeFormat(tag, {month: width, day: 'numeric', timeZone: 'UTC'}).formatToParts(new Date(date.slice(0, 10) + 'T00:00:00Z')).find(part => part.type === 'month').value.replace(/\.$/, '').toLowerCase(); } catch (_) { return ''; } })).filter(name => /\p{L}/u.test(name));
+	return take(Number(month)) || names.some(name => words.toLowerCase().includes(name));
+}
+
+function looseFields(node, open = []) {
+	for (const child of elements(node)) if (child.local === 'fldchar') {
+		const type = getAttrCI(child, 'fldCharType');
+		if (type === 'begin') open.push(child); else if (type === 'end') open.pop();
+	} else if (!WORD_GONE.test(child.local)) looseFields(child, open);
+	return open;
+}
+
+function mathWords(node) {
+	const held = text => /^(?:[\p{L}\p{N}.,]+|\(.*\))$/u.test(text) ? text : '(' + text + ')';
+	return elements(node).filter(child => !WORD_GONE.test(child.local)).map(child => {
+		const go = name => mathWords({children: [childOf(child, name)].filter(Boolean)}), told = (name, other) => valueOf(childOf(child, child.local + 'pr'), name) ?? other;
+		switch (child.local) {
+			case 'f': return held(go('num')) + '/' + held(go('den'));
+			case 'ssup': return held(go('e')) + '^' + held(go('sup'));
+			case 'ssub': return held(go('e')) + '_' + held(go('sub'));
+			case 'ssubsup': case 'spre': return held(go('e')) + '_' + held(go('sub')) + '^' + held(go('sup'));
+			case 'rad': return (go('deg') ? held(go('deg')) : '') + '√' + held(go('e'));
+			case 'nary': return told('chr', '∫') + (go('sub') ? '_' + held(go('sub')) : '') + (go('sup') ? '^' + held(go('sup')) : '') + ' ' + go('e');
+			case 'd': return told('begchr', '(') + elements(child).filter(el => el.local === 'e').map(mathWords).join(told('sepchr', '|')) + told('endchr', ')');
+			case 'm': return '[' + elements(child).filter(el => el.local === 'mr').map(row => elements(row).map(mathWords).join(', ')).join('; ') + ']';
+			case 'eqarr': return elements(child).filter(el => el.local === 'e').map(mathWords).join('\n');
+			case 'acc': return go('e') + told('chr', '\u0302');
+			case 'bar': return go('e') + (told('pos', 'bot') === 'top' ? '\u0305' : '\u0332');
+			case 'groupchr': return go('e');
+			case 't': child.read = true; return textOfNode(child);
+			default: return /pr$/.test(child.local) ? '' : mathWords(child);
+		}
+	}).join('');
+}
+
 async function extractWordStage(bytes) {
 	const archive = await openArchive(new Blob([bytes]));
 	try {
-		let mainPath = 'word/document.xml';
-		if (archive.has('_rels/.rels')) {
-			const relTree = parseMarkupTree(looseDecoder.decode(await archive.read('_rels/.rels')), {xml: true});
-			const docRel = findElements(relTree, el => el.local === 'relationship' && /\/officeDocument$/i.test(getAttrCI(el, 'Type') || ''))[0];
-			if (docRel && getAttrCI(docRel, 'Target')) {
-				mainPath = resolveZipRelativePath('', getAttrCI(docRel, 'Target'));
-			}
-		}
+		const treeOf = async path => {
+			const tree = path && archive.has(path) ? parseMarkupTree(looseDecoder.decode(await archive.read(path)), {xml: true}) : null;
+			if (tree) for (const mark of looseFields(tree)) mark.loose = true;
+			return tree;
+		}, relTrees = new Map();
+		const relsOf = async path => {
+			if (!relTrees.has(path)) relTrees.set(path, new Map(findElements(await treeOf(relsPathForPart(path)) || {children: []}, el => el.local === 'relationship').map(el => {
+				const target = getAttrCI(el, 'Target') || '', type = (getAttrCI(el, 'Type') || '').split('/').pop();
+				return [getAttrCI(el, 'Id'), getAttrCI(el, 'TargetMode') === 'External' ? {type, url: target} : {type, path: resolveZipRelativePath(path, target)}];
+			})));
+			return relTrees.get(path);
+		};
+		const rootRel = findElements(await treeOf('_rels/.rels') || {children: []}, el => el.local === 'relationship' && /\/officeDocument$/i.test(getAttrCI(el, 'Type') || ''))[0];
+		const mainPath = rootRel && getAttrCI(rootRel, 'Target') ? resolveZipRelativePath('', getAttrCI(rootRel, 'Target')) : 'word/document.xml';
 		if (!archive.has(mainPath)) throw new Error('Word document is missing word/document.xml');
-		const docXml = looseDecoder.decode(await archive.read(mainPath));
-		const headingStyles = new Map();
-		const stylesPath = resolveZipRelativePath(mainPath, 'styles.xml');
-		if (archive.has(stylesPath)) {
-			const stylesTree = parseMarkupTree(looseDecoder.decode(await archive.read(stylesPath)), {xml: true});
-			for (const st of findElements(stylesTree, el => el.local === 'style')) {
-				const styleId = getAttrCI(st, 'styleId') || '';
-				const nameEl = findElements(st, el => el.local === 'name')[0];
-				const styleName = (nameEl && getAttrCI(nameEl, 'val')) || styleId;
-				const hm = /^heading\s*([1-6])$/i.exec(styleName) || /^heading([1-6])$/i.exec(styleId);
-				if (hm) headingStyles.set(styleId, Math.min(3, Number(hm[1])));
-				else if (/^title$/i.test(styleName) || /^title$/i.test(styleId)) headingStyles.set(styleId, 1);
-				else if (/^subtitle$/i.test(styleName) || /^subtitle$/i.test(styleId)) headingStyles.set(styleId, 2);
-			}
+		const mainRels = await relsOf(mainPath), partOf = type => [...mainRels.values()].find(rel => rel.type === type)?.path;
+
+		const styles = new Map(), styleNodes = new Map(findElements(await treeOf(partOf('styles') || resolveZipRelativePath(mainPath, 'styles.xml')) || {children: []}, el => el.local === 'style').map(el => [getAttrCI(el, 'styleId') || '', el]));
+		const lookOf = rPr => {
+			const look = {};
+			for (const [name, key] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline'], ['strike', 'strike'], ['dstrike', 'strike'], ['vanish', 'hidden']]) if (childOf(rPr, name)) look[key] = isOn(valueOf(rPr, name)) || key === 'strike' && look.strike || false;
+			const raised = valueOf(rPr, 'vertalign'), fonts = childOf(rPr, 'rfonts');
+			for (const [name, key] of [['ascii', 'font'], ['hAnsi', 'high']]) if (fonts && getAttrCI(fonts, name)) look[key] = getAttrCI(fonts, name);
+			if (raised !== null) look.raised = raised === 'superscript';
+			return look;
+		};
+		const numberOf = pPr => { const numPr = childOf(pPr, 'numpr'); return numPr ? {...(valueOf(numPr, 'numid') === null ? {} : {numId: valueOf(numPr, 'numid')}), ...(valueOf(numPr, 'ilvl') === null ? {} : {level: Number(valueOf(numPr, 'ilvl'))})} : null; };
+		const styleOf = (id, hops = 0) => {
+			if (!id || !styleNodes.has(id) || hops > 20) return {};
+			if (styles.has(id)) return styles.get(id);
+			const node = styleNodes.get(id), base = styleOf(valueOf(node, 'basedon'), hops + 1), name = valueOf(node, 'name') || id, heading = /^heading\s*([1-6])$/i.exec(name) || /^heading([1-6])$/i.exec(id);
+			const level = heading ? Math.min(3, Number(heading[1])) : /^title$/i.test(name) || /^title$/i.test(id) ? 1 : /^subtitle$/i.test(name) || /^subtitle$/i.test(id) ? 2 : base.heading, own = lookOf(childOf(node, 'rpr'));
+			styles.set(id, {...base, ...numberOf(childOf(node, 'ppr')), heading: level, look: {...base.look, ...own}});
+			return styles.get(id);
+		};
+		for (const id of styleNodes.keys()) styleOf(id);
+		const usualStyle = [...styleNodes].find(([, el]) => getAttrCI(el, 'type') === 'paragraph' && isOn(getAttrCI(el, 'default')))?.[0] || '';
+		const numbering = wordNumbering(await treeOf(partOf('numbering')), styles), docTree = await treeOf(mainPath), bodyEl = findElements(docTree, el => el.local === 'body')[0] || docTree;
+
+		const settings = await treeOf(partOf('settings')), noteForm = {};
+		for (const [kind, usual] of [['footnote', 'decimal'], ['endnote', 'lowerRoman']]) {
+			const said = name => [bodyEl, settings || {children: []}].map(root => findElements(root, el => el.local === kind + 'pr').map(el => valueOf(el, name)).findLast(value => value !== null)).find(value => value !== undefined);
+			noteForm[kind] = {form: said('numfmt') || usual, start: Number(said('numstart')) || 1};
 		}
-		const relMap = new Map();
-		const docRelsPath = relsPathForPart(mainPath);
-		if (archive.has(docRelsPath)) {
-			const relTree = parseMarkupTree(looseDecoder.decode(await archive.read(docRelsPath)), {xml: true});
-			for (const r of findElements(relTree, el => el.local === 'relationship')) {
-				const id = getAttrCI(r, 'Id');
-				const target = getAttrCI(r, 'Target');
-				const mode = getAttrCI(r, 'TargetMode');
-				if (id && target && mode !== 'External') {
-					relMap.set(id, resolveZipRelativePath(mainPath, target));
-				}
-			}
-		}
-		const docTree = parseMarkupTree(docXml, {xml: true});
-		const bodyEl = findElements(docTree, el => el.local === 'body')[0] || docTree;
-		const blocks = [];
-		const boxes = [];
+		const blocks = [], boxes = [];
 		const places = new Map();
 		const cued = [];
-		let waiting = null;
+		let waiting = null, autoSeq = 1, pendingList = null, tracked = false;
 		const cueBox = (label, widthPct) => {
 			const box = {id: '', label, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null};
 			boxes.push(box);
@@ -1193,126 +1457,279 @@ async function extractWordStage(bytes) {
 			cued.push({box, place, name: id => { slot.boxId = id; }});
 			waiting = null;
 		};
-		let autoSeq = 1;
-		let pendingList = null;
+		const signedBox = (sig, widthPct) => {
+			const id = sig.id || ('sig-' + (autoSeq++));
+			if (!places.has(id)) places.set(id, sig.place);
+			boxes.push({
+				id,
+				label: sig.label || '',
+				viewW: sig.width || DEFAULT_SIGNATURE_WIDTH,
+				viewH: sig.height || DEFAULT_SIGNATURE_HEIGHT,
+				widthPct,
+				offsetPct: 0,
+				strokes: Array.isArray(sig.strokes) ? sig.strokes : [],
+				existingPaths: Array.isArray(sig.paths) ? sig.paths : [],
+				signedAt: sig.date || null,
+				...(sig.signer ? {signer: sig.signer} : {}),
+				signed: sig.signed === true,
+			});
+			return id;
+		};
 		const flushList = () => {
-			if (pendingList && pendingList.length) {
-				blocks.push({type: 'list', ordered: false, items: pendingList});
-			}
+			if (pendingList) blocks.push({type: 'list', ordered: false, items: pendingList.map(({runs}) => runs), marks: pendingList.map(({mark}) => mark ? '"' + mark.replace(/["\\]/g, '”') + ' "' : 'none')});
 			pendingList = null;
 		};
-		const readParagraph = async pEl => {
-			const pPr = pEl.children.find(c => c.type === 'element' && c.local === 'ppr');
-			const pStyleEl = pPr && findElements(pPr, el => el.local === 'pstyle')[0];
-			const styleId = (pStyleEl && getAttrCI(pStyleEl, 'val')) || '';
-			const headingLevel = headingStyles.get(styleId) || (/^heading([1-6])$/i.test(styleId) ? Math.min(3, Number(RegExp.$1)) : 0);
-			const isList = Boolean(pPr && findElements(pPr, el => el.local === 'numpr').length);
-			const runs = [];
-			const images = [];
-			const sigs = [];
-			const visitRunOwner = async container => {
-				for (const child of container.children || []) {
-					if (child.type !== 'element') continue;
-					if (child.local === 'hyperlink' || child.local === 'ins' || child.local === 'sdt' || child.local === 'sdtcontent' || child.local === 'smarttag') {
-						await visitRunOwner(child);
-						continue;
+
+		const KNOWN_WAYS = /^(?:wps|wpg|wpc|wpi|wp14|w14|w15|w16\w*|a14|c14|c16r\d?|cx\d?|am3d|aink|v|oel)$/;
+		const waysOf = node => { const ways = elements(node), chosen = ways.find(way => way.local === 'choice' && (getAttrCI(way, 'Requires') || '').trim().split(/\s+/).every(need => KNOWN_WAYS.test(need))) || ways.find(way => way.local === 'fallback') || ways[0]; return [chosen, ...ways.filter(way => way !== chosen)].filter(Boolean); };
+		let relsNow = mainRels, again = 0;
+		const within = function* (node) {
+			for (const child of elements(node)) {
+				if (WORD_GONE.test(child.local)) { tracked = true; continue; }
+				if (child.local === 'alternatecontent') {
+					const [chosen, ...others] = waysOf(child), says = way => wordTexts(way).map(textOfNode).join('').replace(/\s+/g, '') + JSON.stringify([...new Set(findElements(way, el => el.local === 'blip' || el.local === 'imagedata').map(el => { const rel = relsNow.get(getAttrCI(el, 'embed') || getAttrCI(el, 'link') || getAttrCI(el, 'id')); return rel?.path || rel?.url; }))]), signs = way => findElements(way, el => /^(?:sym|d?strike)$/.test(el.local)).map(el => getAttrCI(el, 'char') || el.local).join();
+					if (chosen) yield* within(chosen);
+					for (const way of others) if (says(way) === says(chosen) && signs(way) === signs(chosen) || way.local === 'choice' && !says(way).replace('[]', '') && !signs(way)) for (const text of wordTexts(way)) text.read = true; else { again++; yield* within(way); again--; }
+				} else if (WORD_WITHIN.test(child.local)) {
+					if (/^(?:ins|moveto)$/.test(child.local)) tracked = true;
+					yield {local: 'begin', of: child};
+					yield* within(child);
+					yield {local: 'end', of: child};
+				} else yield child;
+			}
+		};
+
+		const stores = new Map();
+		const boundWords = async sdt => {
+			const binding = childOf(childOf(sdt, 'sdtpr'), 'databinding');
+			if (!binding) return '';
+			if (!stores.size) {
+				for (const {path, type} of (mainRels.values())) if (type === 'customXml' && path) for (const props of (await relsOf(path)).values()) if (props.type === 'customXmlProps') {
+					const item = findElements(await treeOf(props.path) || {children: []}, el => el.local === 'datastoreitem')[0];
+					if (item) stores.set((getAttrCI(item, 'itemID') || '').toUpperCase(), path);
+				}
+				stores.set('{6C3C8BC8-F283-45AE-878A-BAB7291924A1}', 'docProps/core.xml').set('{6668398D-A668-4E3E-A5EB-62B293D839F1}', 'docProps/app.xml');
+			}
+			const path = (getAttrCI(binding, 'xpath') || '').replace(/\/text\(\)(?:\[1\])?$/, ''), id = (getAttrCI(binding, 'storeItemID') || '').toUpperCase(), shown = wordTexts(sdt).map(textOfNode).join('').trim();
+			if (!/^(?:\/{1,2}@?[^/[\]()]+(?:\[\d+\])?)+$/.test(path)) return path ? '{' + path + '}' : '';
+			for (const part of id ? [stores.get(id)] : new Set(stores.values())) {
+				let node = await treeOf(part);
+				for (const [, deep, name, at] of path.matchAll(/(\/{1,2})([^/[]+)(?:\[(\d+)\])?/g)) if (node) {
+					const local = name.split(':').pop().toLowerCase(), found = deep === '//' ? findElements({children: node.children}, el => el.local === local) : elements(node).filter(el => el.local === local);
+					node = name[0] === '@' ? {type: 'text', value: getAttrCI(node, name.slice(1)) || ''} : found[(Number(at) || 1) - 1];
+				}
+				if (!node) continue;
+				const value = textOfNode(node).trim(), item = findElements(childOf(sdt, 'sdtpr'), el => el.local === 'listitem').find(el => getAttrCI(el, 'value') === value), says = item && getAttrCI(item, 'displayText') || value;
+				const day = childOf(childOf(sdt, 'sdtpr'), 'date');
+				if (day && sameDay(value, shown, valueOf(day, 'lid') || 'en')) return '';
+				return says && says.replace(/\s+/g, '') !== shown.replace(/\s+/g, '') ? says : '';
+			}
+			return '';
+		};
+
+		const notes = [], noteTrees = {}, fields = [];
+		let autoNumber = 0, listNumber = 0;
+		const fieldWords = ({says}) => {
+			const [, name = '', rest = ''] = /^\s*(\S+)\s*([^]*?)\s*$/.exec(says) || [], kind = name.toUpperCase();
+			if (kind === 'MACROBUTTON' || kind === 'GOTOBUTTON') return rest.replace(/^\S+\s*/, '');
+			if (kind === 'EQ') { let words = rest, last; do { last = words; words = words.replace(/\\f\s*\(([^(),;]*)[,;]([^(),;]*)\)/gi, '$1/$2').replace(/\\r\s*\((?:([^(),;]*)[,;])?([^(),;]*)\)/gi, '$1√$2').replace(/\\(?:[a-eg-qs-z]\w*)\s*/gi, ''); } while (words !== last); return words; }
+			if (kind === 'SYMBOL') { const [, code, more] = /^(0x[0-9a-f]+|\d+|\S)\s*([^]*)$/i.exec(rest) || [], number = Number(code), font = /\\f\s*"?([^"\\]+)/i.exec(more || '')?.[1].trim(); return Number.isNaN(number) ? code || '' : symbolFont(font) ? symbolOf(number, font) : decodeEntities('&#' + number + ';'); }
+			if (/^AUTONUM/.test(kind)) return ++autoNumber + (kind === 'AUTONUM' ? '.' : '');
+			if (kind === 'LISTNUM') return ++listNumber + ')';
+			return !kind || /^(?:XE|TC|TA|RD|SET|ASK|PAGE|NUMPAGES|SECTION|SECTIONPAGES|TOC|HYPERLINK|FORMTEXT|FORMCHECKBOX|FORMDROPDOWN|NEXT|NEXTIF|SKIPIF|PRIVATE|ADDIN|DATA|INCLUDEPICTURE|EMBED|LINK|INCLUDETEXT)$/.test(kind) ? '' : '{' + says.trim() + '}';
+		};
+		const readParagraph = async (pEl, partPath = mainPath) => {
+			const pPr = childOf(pEl, 'ppr'), styleId = valueOf(pPr, 'pstyle') ?? usualStyle, style = styles.get(styleId) || {}, rels = relsNow = await relsOf(partPath), runs = [], images = [], sigs = [], floats = [];
+			const lookIn = run => ({...style.look, ...styles.get(valueOf(childOf(run, 'rpr'), 'rstyle'))?.look, ...lookOf(childOf(run, 'rpr'))}), unseen = lookOf(childOf(pPr, 'rpr')).hidden && findElements(pEl, el => el.local === 'r').every(run => lookIn(run).hidden);
+			const mark = unseen || childOf(childOf(pPr, 'rpr'), 'del') && !wordTexts(pEl).length ? '' : numbering(numberOf(pPr), styleId, again > 0);
+			const put = run => { const open = fields.findLast(field => !field.result); if (open) open.says += run.text; else if (run.text) { for (const field of fields) field.text = (field.text || '') + run.text; runs.push(run); } };
+			const endField = (field, say) => {
+				const shown = (field.text || '').trim(), made = /^\s*(?:MACROBUTTON|GOTOBUTTON|EQ|SYMBOL|AUTONUM\w*|LISTNUM)\b/i.test(field.says);
+				if (shown && !made) return;
+				const words = fieldWords(field);
+				if (words.replace(/\s+/g, '') !== shown.replace(/\s+/g, '')) say((shown ? ' ' : '') + words);
+			};
+			const picture = async (rel, alt, main, element, svgRel, width = 0) => {
+				if (rel?.url) { put({text: ' ' + pictureName({alt, url: rel.url}) + ' '}); return; }
+				const path = [svgRel?.path, rel?.path].find(found => found && archive.has(found)), type = path && mediaMimeFromPath(path);
+				if (type === 'image/svg+xml' && main) {
+					const sig = readSignatureSVG(looseDecoder.decode(await archive.read(path)));
+					if (sig) {
+						const extent = findElements(element, el => el.local === 'extent')[0];
+						sigs.push({...sig, place: {start: element.startOffset, end: element.endOffset, drawing: true, cx: Number(extent && getAttrCI(extent, 'cx')) || 0}});
+						return;
 					}
-					if (child.local !== 'r') continue;
-					const rPr = child.children.find(c => c.type === 'element' && c.local === 'rpr');
-					const flagOn = name => {
-						if (!rPr) return false;
-						const f = rPr.children.find(c => c.type === 'element' && c.local === name);
-						if (!f) return false;
-						const v = getAttrCI(f, 'val');
-						return v === null || !['0', 'false', 'none', 'off'].includes(String(v).toLowerCase());
-					};
-					const style = {
-						...(flagOn('b') ? {bold: true} : {}),
-						...(flagOn('i') ? {italic: true} : {}),
-						...(flagOn('u') ? {underline: true} : {}),
-						...(flagOn('strike') || flagOn('dstrike') ? {strike: true} : {}),
-					};
-					for (const rc of child.children) {
-						if (rc.type !== 'element') continue;
-						if (rc.local === 't') {
-							const t = textOfNode(rc);
-							if (t) runs.push({...style, text: t});
-						} else if (rc.local === 'tab') {
-							runs.push({...style, text: '\t'});
-						} else if (rc.local === 'br' || rc.local === 'cr') {
-							runs.push({...style, text: '\n'});
-						} else if (rc.local === 'drawing') {
-							const svgBlip = findElements(rc, el => el.local === 'svgblip')[0];
-							const blip = findElements(rc, el => el.local === 'blip')[0];
-							const svgRid = svgBlip && getAttrCI(svgBlip, 'embed');
-							const pngRid = blip && getAttrCI(blip, 'embed');
-							const chosenPath = (svgRid && relMap.get(svgRid)) || (pngRid && relMap.get(pngRid)) || '';
-							if (chosenPath && archive.has(chosenPath)) {
-								const mBytes = await archive.read(chosenPath);
-								const mType = mediaMimeFromPath(chosenPath);
-								if (mType === 'image/svg+xml') {
-									const sig = readSignatureSVG(looseDecoder.decode(mBytes));
-									if (sig) {
-										const extent = findElements(rc, el => el.local === 'extent')[0];
-										sigs.push({...sig, place: {start: rc.startOffset, end: rc.endOffset, drawing: true, cx: Number(extent && getAttrCI(extent, 'cx')) || 0}});
-										continue;
-									}
-								}
-								if (mType) {
-									const docPr = findElements(rc, el => el.local === 'docpr')[0];
-									images.push({
-										dataUrl: `data:${mType};base64,${toBase64(mBytes)}`,
-										alt: (docPr && (getAttrCI(docPr, 'descr') || getAttrCI(docPr, 'name'))) || '',
-									});
-								}
-							}
+				}
+				if (type) images.push({dataUrl: `data:${type};base64,${toBase64(await archive.read(path))}`, alt, ...pictureWidth(width)});
+				else put({text: ' ' + pictureName({alt: alt || (path || 'picture').split('/').pop(), url: '', kept: true}) + ' '});
+			};
+			const drawing = async (element, say) => {
+				const named = findElements(element, el => el.local === 'docpr')[0], alt = (named && (getAttrCI(named, 'descr') || getAttrCI(named, 'name'))) || '';
+				const blips = findElements(element, el => el.local === 'blip'), wide = Number(getAttrCI(findElements(element, el => el.local === 'extent')[0] || {attrs: new Map()}, 'cx')) / 9525;
+				let drawn = false;
+				element.read = true;
+				for (const blip of blips) {
+					const svg = findElements(blip, el => el.local === 'svgblip')[0];
+					await picture(rels.get(getAttrCI(blip, 'embed')) || rels.get(getAttrCI(blip, 'link')), alt, partPath === mainPath, element, svg && rels.get(getAttrCI(svg, 'embed')), blips.length === 1 ? wide : 0);
+					drawn = true;
+				}
+				for (const shape of findElements(element, el => !!childOf(el, 'imagedata'))) {
+					const data = childOf(shape, 'imagedata'), [, size, unit] = /^([\d.]+)(pt|in|px)$/.exec(styled(shape, /^width$/i) || '') || [];
+					await picture(rels.get(getAttrCI(data, 'id')) || rels.get(getAttrCI(data, 'href')), getAttrCI(data, 'title') || '', false, element, null, size * ({pt: 96 / 72, in: 96}[unit] || 1) || 0);
+					drawn = true;
+				}
+				for (const held of findElements(element, el => el.local === 'textbox' && !findElements(el, inner => inner.local === 'txbxcontent').length)) { say(' ' + textOfNode(held).trim() + ' '); drawn = true; }
+				for (const path of findElements(element, el => el.local === 'textpath')) { say(' ' + (getAttrCI(path, 'string') || '') + ' '); drawn = true; }
+				for (const held of findElements(element, el => el.local === 'chart' || el.local === 'relids')) {
+					const part = rels.get(getAttrCI(held, held.local === 'chart' ? 'id' : 'dm'))?.path, tree = await treeOf(part);
+					if (tree) say(' ' + findElements(tree, el => el.local === 'v' || el.local === 't' || el.local === 'pt' && !elements(el).length).map(textOfNode).filter(text => text.trim()).join(' ') + ' ');
+					drawn = true;
+				}
+				const outer = found => { for (const child of elements(found)) if (child.local === 'txbxcontent') texts.push(child); else if (child.local !== 'alternatecontent') outer(child); else outer(waysOf(child)[0] || child); }, texts = [];
+				outer(element);
+				for (const box of texts) { floats.push(...await flowBlocks(box, partPath)); drawn = true; }
+				if (!drawn && named && getAttrCI(named, 'descr')) say(' ' + getAttrCI(named, 'descr') + ' ');
+			};
+			const readRun = async run => {
+				const look = lookIn(run), shape = Object.fromEntries(['bold', 'italic', 'underline', 'strike'].filter(key => look[key]).map(key => [key, true]));
+				if (style.heading) delete shape.bold;
+				const say = text => { put({...shape, text: look.raised && text.trim() ? raisedWords(text) : text}); };
+				for (const rc of within(run)) switch (rc.local) {
+					case 't': rc.read = true; say(plainWord(textOfNode(rc), look.font, look.high || '')); break;
+					case 'tab': case 'ptab': say('\t'); break;
+					case 'br': case 'cr': say('\n'); break;
+					case 'nobreakhyphen': say('\u2011'); break;
+					case 'sym': { const code = parseInt(getAttrCI(rc, 'char'), 16), font = getAttrCI(rc, 'font'); rc.read = true; say(code >= 0xf000 && code <= 0xf0ff || symbolFont(font) ? symbolOf(code, font) : String.fromCodePoint(code || 0xfffd)); break; }
+					case 'drawing': case 'pict': case 'object': await drawing(rc, say); break;
+					case 'r': await readRun(rc); break;
+					case 'ruby': {
+						for (const base of elements(childOf(rc, 'rubybase'))) await readRun(base);
+						put({...shape, text: ' ('}); for (const over of elements(childOf(rc, 'rt'))) await readRun(over); put({...shape, text: ')'}); break;
+					}
+					case 'footnotereference': case 'endnotereference': {
+						const kind = rc.local.slice(0, -9), id = getAttrCI(rc, 'id'), own = isOn(getAttrCI(rc, 'customMarkFollows'));
+						let note = notes.find(row => row.kind === kind && row.id === id);
+						if (!note) notes.push(note = {kind, id, own, mark: own ? '' : raisedWords(wordNumber(noteForm[kind].form, notes.filter(row => row.kind === kind && !row.own).length + noteForm[kind].start))});
+						if (note.mark) put({text: note.mark});
+						break;
+					}
+					case 'footnoteref': case 'endnoteref': if (readParagraph.note?.mark) { put({text: readParagraph.note.mark}); readParagraph.note.told = true; } break;
+					case 'instrtext': { const open = fields.findLast(field => !field.result); if (open) open.says += textOfNode(rc); break; }
+					case 'fldchar': {
+						const type = getAttrCI(rc, 'fldCharType'), box = findElements(rc, el => el.local === 'checkbox')[0], drop = findElements(rc, el => el.local === 'ddlist')[0];
+						if (type === 'begin') { if (!rc.loose) fields.push({says: '', box, drop}); }
+						else if (type === 'separate' && fields.length) { fields.at(-1).result = true; }
+						else if (type === 'end' && fields.length) {
+							const field = fields.pop(), link = /^\s*HYPERLINK\s+(?:\\\w\s+)*"([^"]+)"/i.exec(field.says)?.[1];
+							if (field.box) say(isOn(valueOf(field.box, 'checked') ?? valueOf(field.box, 'default') ?? 'off') ? '[x] ' : '[ ] ');
+							if (field.drop) say(getAttrCI(elements(field.drop).filter(el => el.local === 'listentry')[Number(valueOf(field.drop, 'result') ?? valueOf(field.drop, 'default')) || 0] || {attrs: new Map()}, 'val') || '');
+							if (!field.box && !field.drop) endField(field, say);
+							if (link && !/^\s*HYPERLINK\s+\\l/i.test(field.says)) linked(link);
 						}
+						break;
 					}
 				}
 			};
-			await visitRunOwner(pEl);
-			return {headingLevel, isList, runs, images, sigs};
+			const linked = url => { if (!runs.map(run => run.text).join('').trimEnd().endsWith(url.replace(/^mailto:/i, ''))) put({text: ' (' + url + ')'}); };
+			for (const child of within(pEl)) {
+				if (child.local === 'r') await readRun(child);
+				else if (child.of?.local === 'fldsimple') { if (child.local === 'begin') fields.push({says: getAttrCI(child.of, 'instr') || '', result: true}); else endField(fields.pop(), text => put({text})); }
+				else if (child.local === 'omath') { child.read = true; put({text: ' ' + mathWords(child) + ' '}); }
+				else if (child.local === 'end' && child.of.local === 'hyperlink') { const url = rels.get(getAttrCI(child.of, 'id'))?.url; if (url) linked(url); }
+				else if (child.local === 'end' && child.of.local === 'sdt') { const says = await boundWords(child.of); if (says) put({text: ' ' + says}); }
+				else if (child.local === 'subdoc') put({text: ' ' + (rels.get(getAttrCI(child, 'id'))?.url || rels.get(getAttrCI(child, 'id'))?.path || '') + ' '});
+			}
+			const joined = [];
+			for (const run of runs) { const last = joined.at(-1), alike = last && ['bold', 'italic', 'underline', 'strike'].every(key => !!last[key] === !!run[key]); if (alike) last.text += run.text; else joined.push({...run}); }
+			return {mark, heading: style.heading || 0, runs: joined, images, sigs, floats};
 		};
+		const said = runs => runs.filter(run => !run.mark).map(run => run.text).join('').trim(), marked = ({mark, runs}) => mark ? [{text: mark + ' ', mark: true}, ...runs] : runs;
 
-		for (const child of bodyEl.children) {
-			if (child.type !== 'element') continue;
+		const readTable = async (tbl, partPath) => {
+			const rows = [], above = new Map();
+			const held = async step => { if (step.local !== 'end' || step.of.local !== 'sdt') return; const says = await boundWords(step.of), cell = rows.at(-1)?.at(-1); if (says && cell) cell.runs.push({text: (cell.runs.length ? '\n' : '') + says}); };
+			for (const tr of within(tbl)) {
+				if (tr.local !== 'tr') { await held(tr); continue; }
+				const trPr = childOf(tr, 'trpr'), gone = childOf(trPr, 'del');
+				if (gone || childOf(trPr, 'ins')) tracked = true;
+				if (gone) { for (const text of wordTexts(tr)) text.read = true; continue; }
+				const row = [], before = Number(valueOf(trPr, 'gridbefore')) || 0;
+				let col = before;
+				rows.push(row);
+				if (before) row.push({runs: [], paragraphs: [], sigs: [], images: [], blank: true, col: 0, colSpan: before});
+				for (const tc of within(tr)) {
+					if (tc.local !== 'tc') { await held(tc); continue; }
+					const tcPr = childOf(tc, 'tcpr'), colSpan = Math.max(1, Math.min(63, Number(valueOf(tcPr, 'gridspan')) || 1)), merge = childOf(tcPr, 'vmerge') && (valueOf(tcPr, 'vmerge') || 'continue');
+					const cell = {tc, col, colSpan, rowSpan: 1, runs: [], paragraphs: [], sigs: [], images: []}, line = more => { if (more.length) cell.runs.push(...(cell.runs.length ? [{text: '\n'}] : []), ...more); };
+					for (const child of within(tc)) {
+						if (child.local === 'p') {
+							const read = await readParagraph(child, partPath);
+							line(marked(read));
+							cell.paragraphs.push({text: said(read.runs), element: child, pictures: read.images.length});
+							cell.images.push(...read.images); cell.sigs.push(...read.sigs);
+							for (const block of read.floats) { line(lineOf(block)); if (block.type === 'image') cell.images.push(block); }
+						} else if (child.local === 'tbl') for (const inner of await readTable(child, partPath)) {
+							line(inner.flatMap((held, at) => [...(at ? [{text: ' | ', mark: true}] : []), ...held.runs]));
+							for (const held of inner) { cell.images.push(...held.images); cell.sigs.push(...held.sigs); }
+						} else if (child.local === 'altchunk') for (const block of await chunkBlocks(child, partPath)) line(lineOf(block));
+						else if (child.local === 'end' && child.of.local === 'sdt') { const says = await boundWords(child.of); if (says) line([{text: says}]); }
+					}
+					const owner = above.get(col);
+					if (merge === 'continue' && owner?.colSpan === colSpan && !cell.runs.length && !cell.images.length && !cell.sigs.length) owner.rowSpan++;
+					else { row.push(cell); if (merge) above.set(col, cell); else above.delete(col); }
+					col += colSpan;
+				}
+			}
+			return rows;
+		};
+		const lineOf = block => block.runs || (block.rows ? block.rows.flatMap((row, at) => [...(at ? [{text: '\n'}] : []), ...row.flatMap((cell, col) => [...(col ? [{text: ' | ', mark: true}] : []), ...cell.runs])]) : block.items ? block.items.flatMap((runs, at) => [...(at ? [{text: '\n'}] : []), ...runs]) : block.text ? [{text: block.text}] : []);
+		const chunkBlocks = async (chunk, partPath) => {
+			const path = (await relsOf(partPath)).get(getAttrCI(chunk, 'id'))?.path, data = path && archive.has(path) ? await archive.read(path) : null, shown = found => found.blocks.filter(block => block.type !== 'signature-slot').map(block => block.rows ? {...block, rows: block.rows.map(row => row.map(cell => ({...cell, sigIds: []})))} : block);
+			if (data && /\.x?html?$/i.test(path)) return shown(extractHtmlStage(looseDecoder.decode(data)));
+			if (data && /\.txt$/i.test(path)) return [{type: 'pre', text: looseDecoder.decode(data)}];
+			if (data && /\.(?:docx|dotx|docm)$/i.test(path)) return shown(await extractWordStage(data));
+			return [{type: 'p', runs: [{text: (path || 'afchunk').split('/').pop()}]}];
+		};
+		const leftOver = async (root, partPath) => {
+			const lost = [], look = node => { for (const child of elements(node)) if (/^(?:t|sym|drawing|pict|object|omath)$/.test(child.local)) { if (!child.read && !(!/^(?:t|sym|omath)$/.test(child.local) && wordTexts(child).some(text => text.read))) lost.push(child); } else if (!WORD_GONE.test(child.local)) look(child); };
+			look(root);
+			if (!lost.length) return [];
+			const read = await readParagraph({type: 'element', local: 'p', attrs: new Map(), children: lost.map(child => child.local === 'omath' ? child : ({type: 'element', local: 'r', attrs: new Map(), children: [child, {type: 'element', local: 't', attrs: new Map(), children: [{type: 'text', value: ' '}]}]}))}, partPath);
+			if (read.runs.length) read.runs.at(-1).text = read.runs.at(-1).text.trimEnd();
+			return [...(said(read.runs) ? [{type: 'p', runs: read.runs}] : []), ...read.images.map(image => ({type: 'image', ...image})), ...read.floats];
+		};
+		const flowBlocks = async (node, partPath) => {
+			const out = [];
+			for (const child of within(node)) {
+				if (child.local === 'p') {
+					const read = await readParagraph(child, partPath), runs = marked(read);
+					if (runs.length && (read.mark || said(read.runs))) out.push({type: 'p', runs});
+					for (const image of read.images) out.push({type: 'image', ...image});
+					out.push(...read.floats);
+				} else if (child.local === 'tbl') {
+					const rows = await readTable(child, partPath);
+					if (rows.some(row => row.length)) out.push({type: 'table', rows: rows.map(row => row.map(cell => cellOf(cell, false)))}, ...rows.flat().flatMap(cell => cell.images.map(image => ({type: 'image', ...image}))));
+				} else if (child.local === 'altchunk') out.push(...await chunkBlocks(child, partPath));
+				else if (child.local === 'end' && child.of.local === 'sdt') { const says = await boundWords(child.of); if (says && !childOf(childOf(child.of, 'sdtcontent'), 'r')) out.push({type: 'p', runs: [{text: says}]}); }
+			}
+			return out;
+		};
+		const cellOf = (cell, header, sigIds = []) => ({header, runs: cell.runs, sigIds, ...(cell.colSpan > 1 ? {colSpan: cell.colSpan} : {}), ...(cell.rowSpan > 1 ? {rowSpan: cell.rowSpan} : {})});
+
+		for (const child of within(bodyEl)) {
 			if (child.local === 'p') {
-				const p = await readParagraph(child);
+				const p = await readParagraph(child), plain = said(p.runs);
 				if (p.sigs.length) waiting = null;
 				flushCue();
-				if (p.isList && p.runs.length) {
-					if (!pendingList) pendingList = [];
-					pendingList.push(p.runs);
-				} else {
+				if (p.mark && !p.heading) (pendingList ||= []).push(p);
+				else if (plain || p.mark) {
 					flushList();
-					const plain = p.runs.map(r => r.text).join('').trim();
-					if (plain) {
-						if (p.headingLevel > 0) blocks.push({type: 'heading', level: p.headingLevel, runs: p.runs});
-						else blocks.push({type: 'p', runs: p.runs});
-					}
-				}
-				for (const im of p.images) {
-					flushList();
-					blocks.push({type: 'image', dataUrl: im.dataUrl, alt: im.alt});
-				}
-				for (const sig of p.sigs) {
-					flushList();
-					const id = sig.id || ('sig-' + (autoSeq++));
-					if (!places.has(id)) places.set(id, sig.place);
-					boxes.push({
-						id,
-						label: sig.label || '',
-						viewW: sig.width || DEFAULT_SIGNATURE_WIDTH,
-						viewH: sig.height || DEFAULT_SIGNATURE_HEIGHT,
-						widthPct: 60,
-						offsetPct: 0,
-						strokes: Array.isArray(sig.strokes) ? sig.strokes : [],
-						existingPaths: Array.isArray(sig.paths) ? sig.paths : [],
-						signedAt: sig.date || null,
-					});
-					blocks.push({type: 'signature-slot', boxId: id});
-				}
-				const cue = !p.sigs.length ? cueLabelFromLine(p.runs.map(r => r.text).join('').trim()) : null;
+					blocks.push(p.heading ? {type: 'heading', level: p.heading, runs: marked(p)} : {type: 'p', runs: p.runs});
+				} else if (!p.images.length && !p.sigs.length && !p.floats.length) flushList();
+				for (const image of p.images) { flushList(); blocks.push({type: 'image', ...image}); }
+				for (const block of p.floats) { flushList(); blocks.push(block); }
+				for (const sig of p.sigs) { flushList(); blocks.push({type: 'signature-slot', boxId: signedBox(sig, 60)}); }
+				const cue = !p.sigs.length ? cueLabelFromLine(plain) : null;
 				if (cue) {
 					flushList();
 					waiting = {label: cue, place: {start: child.endOffset, end: child.endOffset}};
@@ -1320,82 +1737,55 @@ async function extractWordStage(bytes) {
 			} else if (child.local === 'tbl') {
 				flushCue();
 				flushList();
-				const rows = [], grid = [];
-				const trEls = child.children.filter(c => c.type === 'element' && c.local === 'tr');
-				for (let rIdx = 0; rIdx < trEls.length; rIdx++) {
-					const tcEls = trEls[rIdx].children.filter(c => c.type === 'element' && c.local === 'tc');
-					const cells = [], signable = [];
-					for (const tc of tcEls) {
-						const cellRuns = [];
-						const sigIds = [];
-						const paragraphs = [];
-						for (const tcp of tc.children.filter(c => c.type === 'element' && c.local === 'p')) {
-							const parsedP = await readParagraph(tcp);
-							if (cellRuns.length && parsedP.runs.length) cellRuns.push({text: ' '});
-							cellRuns.push(...parsedP.runs);
-							paragraphs.push({text: parsedP.runs.map(r => r.text).join('').trim(), element: tcp, pictures: parsedP.images.length});
-							for (const sig of parsedP.sigs) {
-								const id = sig.id || ('sig-' + (autoSeq++));
-								if (!places.has(id)) places.set(id, sig.place);
-								boxes.push({
-									id,
-									label: sig.label || '',
-									viewW: sig.width || DEFAULT_SIGNATURE_WIDTH,
-									viewH: sig.height || DEFAULT_SIGNATURE_HEIGHT,
-									widthPct: 100,
-									offsetPct: 0,
-									strokes: Array.isArray(sig.strokes) ? sig.strokes : [],
-									existingPaths: Array.isArray(sig.paths) ? sig.paths : [],
-									signedAt: sig.date || null,
-								});
-								sigIds.push(id);
-							}
-						}
-						cells.push({header: rIdx === 0 && trEls.length > 1, runs: cellRuns, sigIds});
-						const wide = findElements(tc, el => el.local === 'tcw')[0];
-						const text = paragraphs.map(row => row.text).filter(Boolean).join(' ');
-						signable.push({tc, sigIds, paragraphs, text, room: getAttrCI(wide || tc, 'type') === 'dxa' ? Number(getAttrCI(wide, 'w')) * 635 - 137160 : 0,
-							empty: !sigIds.length && paragraphs.length > 0 && !paragraphs.some(row => row.pictures) && /^(?:X\s*)?_*$/.test(text)});
-					}
-					if (cells.length) { rows.push(cells); grid.push(signable); }
-				}
-				const signHere = (cell, label, after = null) => {
+				const read = await readTable(child, mainPath), sigIds = new Map(read.flat().map(cell => [cell, cell.sigs.map(sig => signedBox(sig, 100))]));
+				const grid = read.map(row => row.map(cell => {
+					const wide = childOf(childOf(cell.tc, 'tcpr'), 'tcw'), text = cell.blank ? '' : cell.paragraphs.map(row => row.text).filter(Boolean).join(' ');
+					return {col: cell.col, tc: cell.tc, sigIds: sigIds.get(cell), paragraphs: cell.paragraphs, text, room: wide && getAttrCI(wide, 'type') === 'dxa' ? Number(getAttrCI(wide, 'w')) * 635 - 137160 : 0,
+						empty: !sigIds.get(cell).length && cell.paragraphs.length > 0 && !cell.images.length && /^(?:X\s*)?_*$/.test(said(cell.runs))};
+				}));
+				askInTable(grid, (cell, label, after = null) => {
 					const last = cell.paragraphs.at(-1).element, box = cueBox(label, 100);
 					const place = after ? {start: after.endOffset, end: after.endOffset} : {start: last.startOffset, end: cell.text ? last.startOffset : last.endOffset};
 					const at = cell.sigIds.push('') - 1;
 					cell.empty = false;
 					cued.push({box, place: {...place, room: cell.room}, name: id => { cell.sigIds[at] = id; }});
-				};
-				grid.forEach((cells, row) => cells.forEach((cell, col) => {
-					if (cell.sigIds.length) return;
-					const line = cell.paragraphs.find(({text}) => cueLabelFromLine(text)), label = line && cueLabelFromLine(line.text);
-					if (!label) return;
-					const beside = cells[col + 1], below = row === 0 ? grid.slice(1).map(cellsOf => cellsOf[col]) : [];
-					if (/_{3,}/.test(line.text)) signHere(cell, label, line.element);
-					else if (beside?.empty) signHere(beside, label);
-					else if (below.some(found => found?.empty)) below.forEach((found, at) => {
-						if (!found?.empty) return;
-						const who = col ? grid[at + 1][0].text : '';
-						signHere(found, who && who.length <= 40 && !cueLabelFromLine(who) ? who + ' \u2014 ' + label : label);
-					});
-					else if (/:$/.test(line.text) && !beside?.sigIds.length) signHere(cell, label, line.element);
-				}));
-				if (rows.length) blocks.push({type: 'table', rows});
-			}
+				});
+				if (read.some(row => row.length)) blocks.push({type: 'table', rows: read.map((row, at) => row.map(cell => cellOf(cell, at === 0 && read.length > 1, sigIds.get(cell))))});
+				for (const image of read.flat().flatMap(cell => cell.images)) blocks.push({type: 'image', ...image});
+			} else if (child.local === 'altchunk') { flushCue(); flushList(); blocks.push(...await chunkBlocks(child, mainPath)); }
+			else if (child.local === 'end' && child.of.local === 'sdt') { const says = await boundWords(child.of); if (says) { flushCue(); flushList(); blocks.push({type: 'p', runs: [{text: says}]}); } }
 		}
 		flushCue();
 		flushList();
-		const taken = new Set(boxes.map(box => box.id));
-		let next = 1;
-		for (const {box, place, name} of cued) {
-			while (taken.has('sig-' + next)) next++;
-			box.id = 'sig-' + next;
-			taken.add(box.id);
-			places.set(box.id, place);
-			name(box.id);
+
+		blocks.push(...await leftOver(bodyEl, mainPath));
+		for (const body of findElements(docTree, el => el.local === 'body').slice(1)) blocks.push(...await flowBlocks(body, mainPath), ...await leftOver(body, mainPath));
+		for (let at = 0; at < notes.length; at++) {
+			const note = notes[at], path = partOf(note.kind + 's');
+			noteTrees[note.kind] ??= new Map(findElements(await treeOf(path) || {children: []}, el => el.local === note.kind).map(el => [getAttrCI(el, 'id'), el]));
+			readParagraph.note = note;
+			const below = noteTrees[note.kind].has(note.id) ? [...await flowBlocks(noteTrees[note.kind].get(note.id), path), ...await leftOver(noteTrees[note.kind].get(note.id), path)] : [];
+			if (note.mark && !note.told && below[0]?.runs) below[0].runs.unshift({text: note.mark + ' '});
+			blocks.push(...below);
 		}
+		readParagraph.note = null;
+		const edges = {header: [], footer: []}, seen = new Set();
+		for (const reference of findElements(bodyEl, el => el.local === 'headerreference' || el.local === 'footerreference')) {
+			const path = mainRels.get(getAttrCI(reference, 'id'))?.path, tree = await treeOf(path), root = tree && elements(tree).find(el => /^(?:hdr|ftr)$/.test(el.local));
+			if (!root || seen.has(path)) continue;
+			seen.add(path);
+			const held = [...await flowBlocks(root, path), ...await leftOver(root, path)], says = JSON.stringify(held);
+			if (seen.has(says)) continue;
+			seen.add(says);
+			edges[reference.local.slice(0, 6)].push(...held);
+		}
+		blocks.unshift(...edges.header);
+		blocks.push(...edges.footer);
+		nameAsked(boxes, cued, places);
 		await archive.verify();
-		return {blocks, boxes, places};
+		const comments = findElements(await treeOf(partOf('comments')) || {children: []}, el => el.local === 'comment').length > 0;
+		tracked ||= findElements(bodyEl, el => /^(?:ins|del|movefrom|moveto)$/.test(el.local)).length > 0;
+		return {blocks, boxes, places, tracked, comments};
 	} finally {
 		archive.close();
 	}
@@ -1453,6 +1843,8 @@ async function extractOraStage(bytes) {
 						strokes: sig.strokes || [],
 						existingPaths: sig.paths || [],
 						signedAt: sig.date || null,
+						...(sig.signer ? {signer: sig.signer} : {}),
+						signed: sig.signed === true,
 					});
 				}
 			}
@@ -1497,66 +1889,31 @@ function extractPlainTextStage(rawText) {
 		strokes: Array.isArray(entry.box.strokes) ? entry.box.strokes : [],
 		existingPaths: Array.isArray(entry.box.paths) ? entry.box.paths : [],
 		signedAt: entry.box.date || null,
+		...(entry.box.signer ? {signer: entry.box.signer} : {}),
+		signed: entry.box.signed === true,
 	}));
 	let display = String(rawText || '');
 	for (const entry of [...found].sort((a, b) => b.start - a.start)) {
 		display = display.slice(0, entry.start) + display.slice(entry.end);
 	}
 	display = display.replace(/\n{3,}$/, '\n');
-	if (!boxes.length) {
-		for (const line of display.split(/\r?\n/)) {
-			const cue = cueLabelFromLine(line);
-			if (cue) {
-				boxes.push({
-					id: 'sig-1',
-					label: cue,
-					viewW: DEFAULT_SIGNATURE_WIDTH,
-					viewH: DEFAULT_SIGNATURE_HEIGHT,
-					widthPct: 60,
-					offsetPct: 0,
-					strokes: [],
-					existingPaths: [],
-					signedAt: null,
-				});
-				break;
-			}
-		}
+	const blocks = [], shown = new Set();
+	let part = '', next = 1;
+	for (const line of display.match(/[^\n]*\n|[^\n]+$/g) || []) {
+		part += line;
+		const cue = cueLabelFromLine(line);
+		if (!cue) continue;
+		const id = 'sig-' + next++;
+		let box = boxes.find(row => row.id === id);
+		if (box && box.label !== cue) continue;
+		if (!box) boxes.push(box = {id, label: cue, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct: 60, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null});
+		blocks.push({type: 'pre', text: part}, {type: 'signature-slot', boxId: id});
+		shown.add(id);
+		part = '';
 	}
-	const blocks = [];
-	if (display.length) blocks.push({type: 'pre', text: display});
-	for (const b of boxes) blocks.push({type: 'signature-slot', boxId: b.id});
+	if (part.trim() || !blocks.length && part) blocks.push({type: 'pre', text: part});
+	for (const b of boxes) if (!shown.has(b.id)) blocks.push({type: 'signature-slot', boxId: b.id});
 	return {blocks, boxes};
-}
-
-export async function stageMarkdown({blocks, boxes = []}) {
-	const plain = text => text.replace(/_{3,}|[!-/;-@[-`{-~]/g, mark => mark[2] ? mark : '\\' + mark), coded = text => text.replace(/[!-/;-@[-`{-~]/g, mark => '&#' + mark.charCodeAt(0) + ';');
-	const say = (runs, write) => (runs || []).map(run => run.strike ? run.text.replace(/[^\n]*\S[^\n]*/g, line => '~~' + write(line) + '~~') : write(run.text)).join('');
-	const lines = (runs, lead = '') => say(runs, plain).trim().split(/\s*\n\s*/).map(line => lead + line).join('\n'), rest = new Map(boxes.map(box => [box.id, box]));
-	const slot = id => {
-		if (!rest.delete(id)) return '';
-		const box = boxes.find(row => row.id === id);
-		return formatSignatureFence({id, label: box.label, width: box.viewW, height: box.viewH, signed: false}) + '\n\n';
-	};
-	const write = block => {
-		if (block.type === 'signature-slot') return slot(block.boxId);
-		if (block.type === 'image') return '![picture][paper-picture]';
-		if (block.type === 'hr') return '---';
-		if (block.type === 'heading') return '#'.repeat(block.level) + ' ' + lines(block.runs).replace(/\n/g, ' ');
-		if (block.type === 'pre') {
-			const text = block.runs ? say(block.runs, words => words) : block.text, fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(ticks => ticks.length + 1)));
-			return fence + '\n' + text + '\n' + fence;
-		}
-		if (block.type === 'list') return block.items.map((runs, at) => (block.ordered ? at + 1 + '. ' : '- ') + lines(runs)).join('\n');
-		if (block.type === 'table') return '<table>\n' + block.rows.map(row => '<tr>' + row.map(cell => {
-			const tag = cell.header ? 'th' : 'td';
-			return `<${tag}${cell.colSpan ? ` colspan="${cell.colSpan}"` : ''}${cell.rowSpan ? ` rowspan="${cell.rowSpan}"` : ''}>${say(cell.runs, coded).trim().replace(/\s*\n\s*/g, '<br>')}</${tag}>`;
-		}).join('') + '</tr>\n').join('') + '</table>\n\n' + block.rows.flat().flatMap(cell => cell.sigIds || []).map(slot).join('');
-		return lines(block.runs, block.type === 'blockquote' ? '> ' : '');
-	};
-	let text = blocks.map(write).join('\n\n') + '\n\n' + [...rest.keys()].map(slot).join('');
-	for (const box of boxes) if (box.strokes.length || box.existingPaths.length)
-		text = (await updateMarkdownSignatureBox(text, box.id, {signed: true, date: box.signedAt || '', signer: box.signer || '', strokes: box.strokes, paths: box.existingPaths})).source;
-	return text;
 }
 
 export async function inspectSignatureDocument({kind, filename, bytes}) {
@@ -1585,7 +1942,7 @@ export async function inspectSignatureDocument({kind, filename, bytes}) {
 	}
 	if (resolved === 'docx' || resolved === 'dotx') {
 		const parsed = await extractWordStage(u8);
-		return {stage: 'document', kind: resolved, filename, bytes: u8, blocks: parsed.blocks, boxes: parsed.boxes};
+		return {stage: 'document', kind: resolved, filename, bytes: u8, blocks: parsed.blocks, boxes: parsed.boxes, tracked: parsed.tracked, comments: parsed.comments};
 	}
 	if (resolved === 'textpack') {
 		const parsed = await extractTextPackStage(u8);
@@ -1647,6 +2004,7 @@ async function applySignedBoxesToMarkdownText(rawText, mergedBoxes) {
 				height: box.viewH,
 				signed: true,
 				date: box.date,
+				signer: box.signer,
 				strokes: box.strokes,
 				layout: layoutObj,
 			});
@@ -1656,7 +2014,7 @@ async function applySignedBoxesToMarkdownText(rawText, mergedBoxes) {
 			}
 		}
 		const detected = detectMarkdownSignatures(md);
-		const hit = detected.find(d => d.id === box.id) || (detected.length === 1 && mergedBoxes.length === 1 ? detected[0] : null);
+		const hit = detected.find(d => d.id === (box.askedAs || box.id)) || (detected.length === 1 && mergedBoxes.length === 1 ? detected[0] : null);
 		if (hit) {
 			md = await applyDetectedMarkdownBoxes(md, [{
 				...hit,
@@ -1666,6 +2024,7 @@ async function applySignedBoxesToMarkdownText(rawText, mergedBoxes) {
 				height: box.viewH,
 				signed: true,
 				date: box.date,
+				signer: box.signer,
 				strokes: box.strokes,
 				layout: normalizeSignatureLayout(layoutObj),
 			}]);
@@ -1678,6 +2037,7 @@ async function applySignedBoxesToMarkdownText(rawText, mergedBoxes) {
 			height: box.viewH,
 			signed: true,
 			date: box.date,
+			signer: box.signer,
 			strokes: box.strokes,
 			layout: layoutObj,
 		});
@@ -1699,6 +2059,7 @@ function buildSignedPlainText(origBytes, mergedBoxes, isoSignedAt, documentSha25
 		const body = JSON.stringify({
 			signed: true,
 			...(box.date ? {date: box.date} : {}),
+			...(box.signer ? {signer: box.signer} : {}),
 			signedAt: isoSignedAt,
 			...(documentSha256 ? {documentSha256} : {}),
 			width: box.viewW,
@@ -1722,46 +2083,107 @@ function buildSignedPlainText(origBytes, mergedBoxes, isoSignedAt, documentSha25
 	return concatBytes([origBytes, suffix]);
 }
 
-function findLastAsciiTagOffset(bytes, lowerTag) {
-	const needle = encoder.encode(lowerTag);
-	const m = needle.byteLength;
-	for (let i = bytes.byteLength - m; i >= 0; i--) {
-		let ok = true;
-		for (let j = 0; j < m; j++) {
-			const c = bytes[i + j];
-			const lc = c >= 0x41 && c <= 0x5a ? c + 32 : c;
-			if (lc !== needle[j]) {
-				ok = false;
-				break;
-			}
-		}
-		if (ok) return i;
-	}
-	return -1;
+const sha256Of = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+function readOf(blocks) {
+	const words = runs => (runs || []).filter(run => !run.mark).map(run => run.strike ? '~~' + run.text + '~~' : run.text).join(''), plain = text => decodeEntities(text).replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, '$1 ($2)').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\s+|_{3,}/g, '');
+	return JSON.stringify(blocks.map(block => block.type === 'image' ? block.dataUrl : block.type === 'signature-slot' ? '' : plain(block.type === 'pre' ? block.text
+		: block.items ? block.items.map(words).join('') : block.rows ? block.rows.flat().map(cell => words(cell.runs)).join('') : words(block.runs))).filter(Boolean));
 }
 
-function buildSignedHtml(origBytes, mergedBoxes, isoSignedAt, documentSha256) {
+export async function stageMarkdown({blocks, boxes = []}) {
+	const plain = text => text.replace(/_{3,}|[!-/;-@[-`{-~]/g, mark => mark[2] ? mark : '\\' + mark), coded = text => text.replace(/[!-/;-@[-`{-~]/g, mark => '&#' + mark.charCodeAt(0) + ';');
+	const joined = runs => (runs || []).reduce((out, run) => { if (out.length && !out.at(-1).strike === !run.strike) out.at(-1).text += run.text; else out.push({...run}); return out; }, []);
+	const say = (runs, write) => joined(runs).map(run => run.strike ? run.text.replace(/\S(?:[^\n]*\S)?/g, line => '~~' + write(line) + '~~') : write(run.text)).join('');
+	const lines = (runs, lead = '') => say(runs, plain).split('\n').map(line => lead + line).join('\n'), pictures = [], rest = new Map(boxes.map(box => [box.id, box]));
+	const slot = id => {
+		if (!rest.delete(id)) return '';
+		const box = boxes.find(row => row.id === id);
+		return formatSignatureFence({id, label: box.label, width: box.viewW, height: box.viewH, signed: false}) + '\n\n';
+	};
+	const write = block => {
+		if (block.type === 'signature-slot') return slot(block.boxId);
+		if (block.type === 'image') return `![${plain((block.alt || '').replace(/\|(?=\d+(?:x\d+)?\s*$)/, ' '))}${block.width ? '|' + block.width : ''}][paper-picture-${pictures.push(block.dataUrl)}]`;
+		if (block.type === 'hr') return '---';
+		if (block.type === 'heading') return !lines(block.runs).trim() ? '' : '#'.repeat(block.level) + ' ' + lines(block.runs).replace(/\n/g, ' ');
+		if (block.type === 'pre') {
+			const text = block.runs ? say(block.runs, words => words) : block.text, fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(ticks => ticks.length + 1)));
+			return fence + '\n' + text + '\n' + fence;
+		}
+		if (block.type === 'list') return block.items.map((runs, at) => {
+			const mark = block.marks?.[at] || (block.ordered ? 'decimal' : 'disc');
+			return (mark === 'decimal' && block.numbers[at] >= 0 ? block.numbers[at] + '. ' : mark === 'disc' ? '- ' : plain(markWords({number: block.numbers?.[at], mark}))) + lines(runs);
+		}).join('\n');
+		if (block.type === 'table') return '<table>\n' + block.rows.map(row => '<tr>' + row.map(cell => {
+			const tag = cell.header ? 'th' : 'td';
+			return `<${tag}${cell.colSpan ? ` colspan="${cell.colSpan}"` : ''}${cell.rowSpan ? ` rowspan="${cell.rowSpan}"` : ''}>${say(cell.runs, coded).replace(/\n/g, '<br>')}</${tag}>`;
+		}).join('') + '</tr>\n').join('') + '</table>\n\n' + block.rows.flat().flatMap(cell => cell.sigIds || []).map(slot).join('');
+		return lines(block.runs, block.type === 'blockquote' ? '> ' : '');
+	};
+	let text = blocks.map(write).join('\n\n') + '\n\n' + [...rest.keys()].map(slot).join('') + pictures.map((url, at) => `[paper-picture-${at + 1}]: ${url}\n`).join('');
+	for (const box of boxes) if (box.strokes.length || box.existingPaths.length)
+		text = (await updateMarkdownSignatureBox(text, box.id, {signed: true, date: box.signedAt || '', signer: box.signer || '', strokes: box.strokes, paths: box.existingPaths})).source;
+	return text;
+}
+
+const SCRIPT_OPEN = /^<script\b(?:"[^"]*"|'[^']*'|[^>"'])*>/i;
+async function sharedMarkdown(htmlText, tree, carrier) {
+	const attr = (el, name) => getAttrCI(el, name) || '', slice = htmlText.slice(carrier.startOffset, carrier.endOffset), held = slice.slice(SCRIPT_OPEN.exec(slice)?.[0].length).replace(/<\/script\s*>$/i, '');
+	const images = new Map(findElements(tree, el => el.local === 'img' && attr(el, 'id')).map(el => [attr(el, 'id'), attr(el, 'src')])), ids = attr(carrier, 'data-images').split(/\s+/).filter(Boolean);
+	const source = held.replace(/^\n/, '').replace(/\n$/, '').replace(/&#13;/g, '\r').replace(/#([A-Za-z0-9][A-Za-z0-9._:-]*)/g, (whole, id) => ids.includes(id) && images.get(id) || whole)
+		.replace(/&#35;/g, '#').replace(/&#13;/g, '\r').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+	return await sha256Of(source) === attr(carrier, 'data-sha256') ? source : null;
+}
+
+let writePage = null;
+export function setPageWriter(write) { writePage = write; }
+
+async function signCarriedMarkdown(htmlText, stage, mergedBoxes) {
+	const tree = parseMarkupTree(htmlText, {xml: false}), attr = (el, name) => getAttrCI(el, name) || '';
+	const carriers = findElements(tree, el => el.local === 'script' && attr(el, 'type').toLowerCase() === 'text/markdown' && attr(el, 'id') !== 'rapier-base'), own = carriers.find(el => attr(el, 'id') === 'rapier-document');
+	let source = own ? decodeCarried(textOfNode(own)) : null, carrier = own;
+	if (!own) for (const el of carriers) {
+		const text = (attr(el, 'data-kind') || 'markdown') === 'markdown' ? await sharedMarkdown(htmlText, tree, el) : null;
+		if (text !== null && readOf(extractMarkdownLikeBlocks(text.replace(/^\ufeff/, '')).blocks) === readOf(stage.blocks)) { source = text; carrier = el; break; }
+	}
+	if (source === null || !own && !writePage) return null;
+	if (!writePage) throw Object.assign(new Error('The offline editor package is unavailable on this host.'), {code: 'page_writer_unavailable'});
+	source = source.replace(/^\ufeff/, '');
+	const asked = detectMarkdownSignatures(source), empty = stage.boxes.filter(box => !box.strokes.length && !box.existingPaths.length);
+	const same = asked.length === empty.length && asked.every((place, at) => place.label === empty[at].label), at = box => same ? empty.findIndex(row => row.id === box.id) : -1;
+	const boxes = mergedBoxes.map(box => ({...box, ...(at(box) < 0 ? {} : {askedAs: asked[at(box)].id})}));
+	return writePage({markdown: await applySignedBoxesToMarkdownText(source, boxes.sort((a, b) => at(b) - at(a))), filename: attr(carrier, own ? 'data-name' : 'data-filename') || 'document.md', editor: !!own});
+}
+
+const SIGNED_PAGE = '<!doctype html>\n<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><meta name="viewport" content="width=device-width"><style>' +
+	':root{color-scheme:light dark}body{max-width:44rem;margin:2rem auto;padding:0 1rem;font:1rem/1.6 system-ui,sans-serif;overflow-wrap:anywhere}img,svg{max-width:100%;height:auto}pre{white-space:pre-wrap}table{border-collapse:collapse}th,td{border:1px solid #8888;padding:.4rem .7rem;text-align:start}blockquote{margin-inline:0;padding-inline-start:1rem;border-inline-start:3px solid #8888}figure{margin:1.5em 0}</style></head><body>\n';
+
+async function buildSignedHtml(origBytes, mergedBoxes, isoSignedAt, documentSha256) {
 	if (!mergedBoxes.length) return origBytes.slice();
-	const figures = mergedBoxes.map(box => {
-		const svg = buildSignatureSVG({
-			id: box.id,
-			label: box.label,
-			width: box.viewW,
-			height: box.viewH,
-			signed: true,
-			date: box.date,
-			signer: box.signer,
-			strokes: box.strokes,
-		});
-		const style = `margin:1.5em 0;max-width:${box.widthPct || 60}%;${box.offsetPct ? `margin-left:${box.offsetPct}%;` : ''}`;
-		return `<figure data-rapier-signature="${escapeXml(box.id)}" data-signed-at="${escapeXml(isoSignedAt)}"${documentSha256 ? ` data-document-sha256="${escapeXml(documentSha256)}"` : ''} style="${style}">${svg}</figure>`;
-	}).join('\n');
-	let insertAt = findLastAsciiTagOffset(origBytes, '</body>');
-	if (insertAt < 0) insertAt = findLastAsciiTagOffset(origBytes, '</html>');
-	if (insertAt < 0) insertAt = origBytes.byteLength;
-	const lead = insertAt > 0 && origBytes[insertAt - 1] !== 0x0a ? '\n' : '';
-	const injected = encoder.encode(lead + figures + '\n');
-	return concatBytes([origBytes.subarray(0, insertAt), injected, origBytes.subarray(insertAt)]);
+	const {text} = decodeUtf8WithBom(origBytes), stage = extractHtmlStage(text), anew = await signCarriedMarkdown(text, stage, mergedBoxes);
+	if (anew) return encoder.encode(anew);
+	const signed = new Map(mergedBoxes.map(box => [box.id, box])), before = new Map(stage.boxes.map(box => [box.id, box]));
+	const written = new Set(), figure = id => {
+		if (written.has(id)) return '';
+		written.add(id);
+		const mine = signed.get(id), box = mine || before.get(id);
+		if (!box || !mine && stage.asked.has(id)) return '';
+		const svg = buildSignatureSVG({id, label: box.label, width: box.viewW, height: box.viewH, signed: mine ? true : box.signed, date: mine ? box.date : box.signedAt || '', signer: box.signer, strokes: box.strokes, ...(box.existingPaths?.length && !box.strokes.length ? {paths: box.existingPaths} : {})});
+		return `<figure data-rapier-signature="${escapeXml(id)}"${mine ? ` data-signed-at="${escapeXml(isoSignedAt)}"${documentSha256 ? ` data-document-sha256="${escapeXml(documentSha256)}"` : ''}` : ''} style="max-width:${box.widthPct || 60}%;${box.offsetPct ? `margin-left:${box.offsetPct}%;` : ''}">${svg}</figure>\n`;
+	};
+	const words = runs => (runs || []).map(run => [['code', run.code], ['s', run.strike], ['u', run.underline], ['em', run.italic], ['strong', run.bold]].reduce((html, [tag, on]) => on ? `<${tag}>${html}</${tag}>` : html, escapeXml(run.text).replace(/\n/g, '<br>'))).join('');
+	const write = block => {
+		if (block.type === 'signature-slot') return figure(block.boxId);
+		if (block.type === 'image') return `<p><img src="${escapeXml(block.dataUrl)}" alt="${escapeXml(block.alt)}"${block.title ? ` title="${escapeXml(block.title)}"` : ''}${block.width ? ` width="${block.width}"` : ''}></p>\n`;
+		if (block.type === 'pre') return `<pre dir="auto">\n${words(block.runs)}</pre>\n`;
+		if (block.type === 'hr') return '<hr>\n';
+		if (block.type === 'heading') return `<h${block.level} dir="auto">${words(block.runs)}</h${block.level}>\n`;
+		if (block.type === 'list') { const tag = block.ordered ? 'ol' : 'ul'; return `<${tag}>\n${block.items.map((runs, at) => `<li dir="auto"${block.numbers ? ` value="${block.numbers[at]}"` : ''}${block.marks ? ` style="list-style-type:${escapeXml(block.marks[at])}"` : ''}>${words(runs)}</li>\n`).join('')}</${tag}>\n`; }
+		if (block.type === 'table') return `<table>\n${block.rows.map(row => `<tr>${row.map(cell => { const tag = cell.header ? 'th' : 'td'; return `<${tag} dir="auto"${cell.colSpan ? ` colspan="${cell.colSpan}"` : ''}${cell.rowSpan ? ` rowspan="${cell.rowSpan}"` : ''}>${words(cell.runs)}${(cell.sigIds || []).map(figure).join('')}</${tag}>`; }).join('')}</tr>\n`).join('')}</table>\n`;
+		const tag = block.type === 'blockquote' ? 'blockquote' : 'p';
+		return `<${tag} dir="auto">${words(block.runs)}</${tag}>\n`;
+	};
+	const body = stage.blocks.map(write).join('');
+	return encoder.encode(SIGNED_PAGE + body + [...signed.keys()].filter(id => !written.has(id)).map(figure).join('') + '</body></html>\n');
 }
 
 function findWordBodyInsertOffset(docXml) {
@@ -2146,12 +2568,17 @@ async function buildSignedOra(origBytes, mergedBoxes, modifiedMs) {
 	}
 }
 
-function signedByLine(merged, isoSignedAt, documentSha256) {
+function signedByLine(merged, isoSignedAt, documentSha256, language) {
 	const signer = merged.find(box => box.signer)?.signer;
-	return signer ? `\nSigned by ${signer}, ${isoSignedAt}${documentSha256 ? ', SHA-256 ' + documentSha256 : ''}\n` : '';
+	return signer ? `\n${signedBy(signer, language)}, ${isoSignedAt}${documentSha256 ? ', SHA-256 ' + documentSha256 : ''}\n` : '';
 }
 
-export async function buildSignedDocument({
+export async function buildSignedDocument(facts = {}) {
+	const signed = new Set((facts.sigBoxes || []).map(box => box?.id));
+	return {...await sealDocument(facts), open: (facts.metaBoxes || []).filter(box => box?.id && !signed.has(box.id)).map(({strokes, existingPaths, ...box}) => box)};
+}
+
+async function sealDocument({
 	kind,
 	filename,
 	originalBytes,
@@ -2160,6 +2587,7 @@ export async function buildSignedDocument({
 	signedAt = '',
 	documentSha256 = '',
 	signerName = '',
+	signerLanguage = '',
 } = {}) {
 	const resolved = isSignatureKind(kind) ? kind : (classifySignatureFormat(filename) || 'pdf');
 	const orig = originalBytes instanceof Uint8Array ? originalBytes : new Uint8Array(originalBytes || 0);
@@ -2178,6 +2606,7 @@ export async function buildSignedDocument({
 
 	if (resolved === 'pdf') {
 		const placements = merged.map(b => ({
+			id: b.id,
 			pageIndex: b.pageIndex,
 			x: b.x,
 			y: b.y,
@@ -2188,24 +2617,24 @@ export async function buildSignedDocument({
 			namePlaces: b.namePlaces,
 			strokes: b.strokes,
 		}));
-		const bytes = await writeSignedPdf(orig, placements, {signedAt: isoSignedAt, documentSha256, signerName});
+		const bytes = await writeSignedPdf(orig, placements, {signedAt: isoSignedAt, documentSha256, signerName, signerLanguage});
 		return {kind: resolved, filename: outName, bytes};
 	}
 
 	if (resolved === 'markdown') {
 		const {bom, text} = decodeUtf8WithBom(orig);
 		const signedMd = await applySignedBoxesToMarkdownText(text, merged);
-		const bytes = encoder.encode((bom ? '\uFEFF' : '') + signedMd + signedByLine(merged, isoSignedAt, documentSha256));
+		const bytes = encoder.encode((bom ? '\uFEFF' : '') + signedMd + signedByLine(merged, isoSignedAt, documentSha256, signerLanguage));
 		return {kind: resolved, filename: outName, bytes};
 	}
 
 	if (resolved === 'text') {
-		const bytes = concatBytes([buildSignedPlainText(orig, merged, isoSignedAt, documentSha256), encoder.encode(signedByLine(merged, isoSignedAt, documentSha256))]);
+		const bytes = concatBytes([buildSignedPlainText(orig, merged, isoSignedAt, documentSha256), encoder.encode(signedByLine(merged, isoSignedAt, documentSha256, signerLanguage))]);
 		return {kind: resolved, filename: outName, bytes};
 	}
 
 	if (resolved === 'html') {
-		const bytes = buildSignedHtml(orig, merged, isoSignedAt, documentSha256);
+		const bytes = await buildSignedHtml(orig, merged, isoSignedAt, documentSha256);
 		return {kind: resolved, filename: outName, bytes};
 	}
 
