@@ -175,7 +175,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.78 MB (30.4 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.17.
+Totals: the reader, 9.78 MB (30.4 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.18.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import

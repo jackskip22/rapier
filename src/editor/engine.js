@@ -4453,7 +4453,8 @@ function _rapierApplySourceSplices(splices, inverse = false, sourceBurst = null)
 		if (assetProof) globalThis.RapierSourceAssets.spliced(source, splice, assetProof);
 	}
 	if (rapier.document.docKind === 'markdown') {
-		if (globalThis.RapierComments) globalThis.RapierComments.commentSourceCommitted(rapier.document.source, applied, {rootAfter: globalThis.RapierSourceStore.rootAfter});
+		if (globalThis.RapierComments) globalThis.RapierComments.commentSourceCommitted(rapier.document.source, applied, {rootAfter: globalThis.RapierSourceStore.rootAfter}) ||
+			rapier.document.source.contains('md-comments:') && globalThis.RapierComments.prepareCommentSource(rapier.document.source, {rootAfter: globalThis.RapierSourceStore.rootAfter});
 		else if (rapier.document.source.contains('md-comments:') && typeof RapierParts !== 'undefined' && RapierParts.has('review')) void RapierParts.need('review').then(() => globalThis.RapierComments?.prepareCommentSource(rapier.document.source, {rootAfter: globalThis.RapierSourceStore.rootAfter}), () => {});
 	}
 	_rapierScheduleCarriedSource();

@@ -92,12 +92,14 @@ export function preflightLiveEditAck(entry, row, seq, gen, limit = LIVE_LIMITS.f
   return ack;
 }
 
+export const FORGOTTEN_WAIT_MS = 8000;
+const UNHEARD_MS = 1500;
 const LIVE_GRANT_RENEW_MS = 60 * 60 * 1000;
 export const LIVE_SOCKET_LIMITS = Object.freeze({peers: 32, joinsPerMinute: 64});
 export const PRESENCE_FANOUT_MS = 100;
 
 export class LiveSessions {
-  constructor(owner) { this.owner = owner; this.cached = null; this.prepared = new WeakMap(); this.joinWindow = {start: 0, count: 0}; this.nextPresenceFanout = 0; this.presenceTimer = null; }
+  constructor(owner) { this.owner = owner; this.cached = null; this.prepared = new WeakMap(); this.joinWindow = {start: 0, count: 0}; this.nextPresenceFanout = 0; this.presenceTimer = null; this.asking = 0; this.newest = -1; this.left = 0; this.heard = false; this.copies = []; }
 
   sockets() { return (this.owner.ctx.getWebSockets?.() || []).filter(socket => socket.readyState === 1); }
   attachment(socket) { try { return socket.deserializeAttachment(); } catch { return null; } }
@@ -106,20 +108,47 @@ export class LiveSessions {
     const attached = this.attachment(socket);
     return !!attached && !attached.reclaiming && !attached.access && attached.root === sha256(this.owner.env.EDITOR_KEY_SECRET) && attached.expiresAt >= Date.now();
   }
-  async wanted(ms, signal) {
+  async wanted(ms = FORGOTTEN_WAIT_MS, signal, unheard = ms) {
     const sockets = this.sockets().filter(socket => this.forgottenPage(socket));
-    if (!sockets.length) return null;
-    for (const socket of sockets) {
-      const ask = this.attachment(socket)?.custody === true ? {type: 'recall'} : {type: 'changed', forgotten: true, wanted: true};
-      try { socket.send(JSON.stringify(ask)); } catch {}
-    }
-    const end = Date.now() + ms;
-    while (Date.now() < end && !signal?.aborted) {
-      if (this.owner.ctx.storage.kv.get('head')) return true;
-      if (this.owner.changes?.next) await this.owner.changes.next(end - Date.now(), signal);
-      else await new Promise(done => setTimeout(done, Math.min(100, Math.max(1, end - Date.now()))));
-    }
-    return Boolean(this.owner.ctx.storage.kv.get('head'));
+    if (!sockets.length && !this.asking) return null;
+    this.asking++;
+    try {
+      for (const socket of sockets) {
+        const attached = this.attachment(socket);
+        this.newest = Math.max(this.newest, attached.sentGen ?? -1);
+        const ask = attached.custody === true ? {type: 'recall'} : {type: 'changed', forgotten: true, wanted: true};
+        try { socket.send(JSON.stringify(ask)); socket.serializeAttachment({...attached, asked: true}); } catch {}
+      }
+      const began = Date.now(), left = () => began + (this.heard ? ms : unheard) - Date.now(), stands = () => { const head = this.owner.ctx.storage.kv.get('head'); return !!head && !(head.revision === head.restoredRevision && head.revision < this.newest); };
+      while (left() > 0 && !signal?.aborted) {
+        if (stands()) return true;
+        if (this.owner.changes?.next) await this.owner.changes.next(Math.max(1, left()), signal);
+        else await new Promise(done => setTimeout(done, Math.min(100, Math.max(1, left()))));
+      }
+      return Boolean(this.owner.ctx.storage.kv.get('head'));
+    } finally { if (!--this.asking) { this.newest = -1; this.left = 0; this.heard = false; } }
+  }
+  hasLeft(socket) {
+    const attached = this.attachment(socket);
+    if (!this.asking || !attached?.asked || attached.reclaiming) return;
+    this.heard = true;
+    const last = this.copies.findLast(copy => copy.at > Date.now() - 1000);
+    if (last) last.answers(); else this.left++;
+  }
+  async brought(args, signal) {
+    if (this.owner.ctx.keepsNothing !== true || this.owner.ctx.storage.kv.get('head')) return false;
+    const given = this.sockets().filter(socket => this.forgottenPage(socket)).map(socket => this.attachment(socket));
+    if (!this.asking && given.every(row => typeof row.line === 'string' && row.line === args?.line && args.revision >= row.sentGen)) return false;
+    if (this.left > 0) { this.left--; return false; }
+    if (!this.asking) return await this.wanted(undefined, signal, UNHEARD_MS) === true;
+    let copy; const answers = new Promise(done => { copy = {at: Date.now(), answers: () => { this.copies.splice(this.copies.indexOf(copy), 1); done(false); }}; });
+    this.copies.push(copy);
+    try { return await Promise.race([answers, this.wanted(undefined, signal, UNHEARD_MS)]) === true; } finally { this.copies = this.copies.filter(row => row !== copy); }
+  }
+  askFirst(socket) {
+    const attached = this.attachment(socket);
+    if (this.owner.ctx.keepsNothing !== true || attached?.reclaiming !== true || attached.waited || this.owner.ctx.storage.kv.get('head')) return;
+    return this.wanted().then(behind => { try { socket.serializeAttachment({...attached, waited: true, ...(behind ? {behind} : {})}); } catch {} });
   }
   reset() { this.cached = null; this.prepared = new WeakMap(); }
   joinAdmission(now = Date.now()) {
@@ -660,7 +689,7 @@ export class LiveSessions {
       state = {...state, live: {...state.live, sessions: [...sessions, session], ...(retiring ? {joined: ordinal} : {})}};
       changed = true;
     }
-    const joined = {...attached, client: session.client, sentGen: doc.gen, ...(message.view === true ? {view: true} : {}), ...(typeof message.back === 'boolean' ? {back: true} : {})};
+    const joined = {...attached, client: session.client, sentGen: doc.gen, ...(typeof head.line === 'string' ? {line: head.line} : {}), ...(message.view === true ? {view: true} : {}), ...(typeof message.back === 'boolean' ? {back: true} : {})};
     const replayStart = message.gen === undefined ? doc.log.length : from - doc.base;
     const replaying = replayStart < doc.log.length;
     const fullHistory = message.gen === undefined;
@@ -840,7 +869,7 @@ export class LiveSessions {
     const refuse = reason => { this.send(socket, {type: 'error', reason}); this.close(socket, 1008, reason); };
     let sent = null;
     try { if (admittedUtf8Frame(raw, LIVE_LIMITS.frameBytes)) { new JsonDepthGuard(128, {failure: () => refused('message_too_deep')}).write(raw); sent = JSON.parse(raw); } } catch {}
-    if (sent?.type === 'hello' && sent.back === true) {
+    if (sent?.type === 'hello' && (head || sent.back === true)) {
       if (!head) { this.send(socket, {type: 'changed', forgotten: true, wanted: true}); return; }
       const verdict = await this.admit(head, attached.liveKey, this.binding.bind(this));
       return verdict.ok ? this.close(socket, 1012, 'document_restored') : this.close(socket);
@@ -855,12 +884,12 @@ export class LiveSessions {
     const copy = integer(sent.revision) && typeof sent.text === 'string' ? await goesOn(secret, sent.stamp, sent.documentId, sent.revision, sourceHash(sent.text)) : null;
     if (!copy) return refuse('stamp_refused');
     if (this.owner.agentsOff?.shuts(way.capabilityHash)) return refuse('sharing_stopped');
-    await this.restored(socket, way, {...sent, revision: copy.revision, line: way.line}) || this.close(socket, 1008, 'document_forgotten');
+    await this.restored(socket, way, {...sent, revision: copy.revision, line: way.line, behind: attached.behind}) || this.close(socket, 1008, 'document_forgotten');
   }
 
   async restored(socket, kept, sent) {
     const back = await this.owner.operate({operation: 'document.restore', editorAuthorized: true, capabilityHash: kept.capabilityHash, ownerKey: kept.ownerKey,
-      prefix: kept.prefix, ...(kept.bearer ? {bearer: true} : {}),
+      prefix: kept.prefix, ...(kept.bearer ? {bearer: true} : {}), ...(sent.behind ? {behind: true} : {}),
       args: {documentId: sent.documentId, revision: sent.revision, filename: sent.filename, docKind: sent.docKind, text: sent.text, ...(sent.line ? {line: sent.line} : {})}}).catch(() => null);
     if (!back || back.isError) return false;
     const held = this.owner.ctx.storage.kv.get('head');

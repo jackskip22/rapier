@@ -126,16 +126,6 @@ export async function bumpVersion(next, {root = ROOT, now = new Date(), date = p
 		const after = versions.reduce((text, [name, version]) => text.replace(new RegExp("^(  '" + name + "': ')[^']*(',)$", 'm'), (_, open, close) => open + version + close), before);
 		if (after !== before) { await writeFile(versionPath, after); if (!written.includes('version.mjs')) written.push('version.mjs'); }
 	} catch (error) { unread = error.message; }
-	const changelogPath = resolve(root, 'CHANGELOG.md'), changelog = await readFile(changelogPath, 'utf8');
-	if (!changelog.split('\n').some(line => line === '## ' + next || line.startsWith('## ' + next + ' '))) {
-		const top = /^## (\d+\.\d+\.\d+)(?: |$)/m.exec(changelog)?.[1];
-		if (!top) throw new Error('CHANGELOG.md has no version section to follow');
-		const newer = ordered(next).findIndex((number, index) => number !== ordered(top)[index]);
-		if (newer < 0 || ordered(next)[newer] < ordered(top)[newer]) throw new Error('CHANGELOG.md already holds ' + top + ', which is not older than ' + next);
-		const section = '## ' + next + ' (' + date + ')\n\n**Full Changelog**: https://github.com/jackskip22/rapier/compare/v' + top + '...v' + next + '\n\n';
-		const first = changelog.indexOf('\n## ');
-		await writeFile(changelogPath, changelog.slice(0, first + 1) + section + changelog.slice(first + 1)); written.push('CHANGELOG.md');
-	}
 	const sync = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {cwd: root, encoding: 'utf8'});
 	if (sync.status !== 0) throw new Error('version-sync failed after the bump: ' + (sync.stderr || sync.stdout).trim().split('\n').slice(-3).join(' '));
 	return {version: next, written, synced: JSON.parse(sync.stdout.trim().split('\n').pop()).drifted, unbuilt: !(await releaseBuild(root)), unread};
@@ -150,7 +140,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 			const wrote = [...result.written, ...result.synced];
 			console.log(wrote.length ? 'bumped to ' + result.version + ': wrote ' + wrote.join(', ') + '. Commit these together and land them, then release ' + result.version + '.'
 				+ (result.unbuilt ? ' This tree has no release build, so skills/embed-rapier/SKILL.md and packages/rapier-embed/README.md keep their plug-in table until the release build writes it.' : '')
-				: 'already at ' + result.version + ': version.mjs, the CHANGELOG section and every synced file say so. Nothing to write.');
+				: 'already at ' + result.version + ': version.mjs and every synced file say so. Nothing to write.');
 			if (result.unread) console.log('NOTICE: npm was not read (' + result.unread + '), so the install commands keep the versions in version.mjs. Run the same --bump again.');
 		} catch (error) { console.error('refused: ' + error.message); process.exit(1); }
 		process.exit(0);

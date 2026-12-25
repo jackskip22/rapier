@@ -61,6 +61,7 @@ const editor = Rapier.mount(element, {
 - [Gallery](https://rapier.website/gallery): Thousands of free ornaments, page borders and decorative capital letters, traced from old books. Open any piece in Rapier or download it as SVG.
 - [Image to SVG](https://rapier.website/svg): Image to SVG converter: turn PNG to SVG, JPG to SVG, WebP, GIF, AVIF or JPEG XL in your browser. Convert to SVG free, no upload. Pick a style and save.
 - [Gothic Web](https://rapier.website/gothic-web): Gothic Web Mono for code, and six display fonts in English and Japanese. Free and open. Install it from npm or download it.
+- [Rapier Sans](https://rapier.website/rapier-sans): Rapier Sans
 
 ## Docs and libraries
 

@@ -47,14 +47,10 @@ jobs:
           done
           if [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GH_TOKEN:-}" ]; then
             set --
-            notes=$(git log -1 --format=%B "$GITHUB_SHA" | awk -v v="$version" 'f && /^## /{exit} f{print} $0 == "## " v || index($0, "## " v " ") == 1 {f=1}' | sed -e '/./,$!d')
-            if ! printf '%s' "$notes" | grep -q '[^[:space:]]'; then notes="Rapier $version."; fi
             if [ -f rapier-linux ] && [ -f rapier-linux.json ]; then
               built=$(python3 -I -c 'import hashlib,json; d=json.load(open("rapier-linux.json")); b=open("rapier-linux","rb").read(); print(d["version"] if d["sha256"]==hashlib.sha256(b).hexdigest() and d["bytes"]==len(b) else "")')
               if [ -n "$built" ]; then
                 set -- "$@" rapier-linux
-                if [ "$built" = "$version" ]; then notes=$(printf '%s\n\n%s' "$notes" "rapier-linux: the Linux app (it opens in Chromium or another Chromium-based browser).")
-                else notes=$(printf '%s\n\n%s' "$notes" "rapier-linux: the Linux app, build $built (it opens in Chromium or another Chromium-based browser); the next Linux build replaces it."); fi
               fi
             fi
             if gh release view "$tag" > /dev/null 2>&1; then
@@ -62,6 +58,6 @@ jobs:
               for asset in "$@"; do printf '%s\n' "$attached" | grep -qx "$asset" || gh release upload "$tag" "$asset"; done
               echo "release $tag lists: $attached $*"
             else
-              gh release create "$tag" "$@" --verify-tag --latest --title "Rapier $version" --notes "$notes"
+              gh release create "$tag" "$@" --verify-tag --latest --title "Rapier $version" --notes ""
             fi
           fi

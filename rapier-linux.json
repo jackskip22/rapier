@@ -1,16 +1,15 @@
 {
   "schema": "rapier-linux/1",
-  "version": "1.3.16",
+  "version": "1.3.17",
   "file": "rapier-linux",
-  "bytes": 54486104,
-  "sha256": "0fbf55e51815cec6ee7119300f2f0e7f91a6af54b16913c4ef8d88998185bfb2",
-  "payload": "0adac154aff95413b2f9a3a13519d1aa7f10dcb839306b5170f43da75edebea4",
-  "pageCertificate": "f4c3477713def4a898b6f4bb76a269e406d06886e9c50166666a4009278edad7",
+  "bytes": 55002784,
+  "sha256": "bd59ee10b89f9eaeaab198dd6590edcf866e11f12511ba2ae8ab1b3eb67c61aa",
+  "pageCertificate": "df0dc4ca6d710c989734f4a1a4c721a43d55f16ca5dd07c46dfda0cc37287eab",
   "page": [
     [
       "rapier.html",
-      2248508,
-      "113a9d8e29cd0709d419f0c36d0782b0cfe323da46fe5d6dcd70915bcf8db97c"
+      2238753,
+      "4d10d6aa733c02eaab96d9585828ea4a01f9d700bf0635c580be613e90969239"
     ],
     [
       "parts/rapier-acorn-b0a23b7c0f0f677d.txt",
@@ -18,119 +17,119 @@
       "b0a23b7c0f0f677d665d9a5ea1ec66eef101def30fadcd62e0f6fb5d8c9dc359"
     ],
     [
-      "parts/rapier-structure-80ae78fb93b52848.txt",
-      18691,
-      "80ae78fb93b52848d423fb485e44f069f062bed63b35a257ec7d285f2443c385"
+      "parts/rapier-structure-a1eea8fce95df024.txt",
+      18740,
+      "a1eea8fce95df02417e5591ad58d13f6cdc0ed586f40d9ef5b4faf9071d5f8d9"
     ],
     [
-      "parts/rapier-sheets-cb4cd2a2541f4845.txt",
-      20654,
-      "cb4cd2a2541f48455dd6aea831295fb23c3fcc62a0da9d2d9d04792657930be6"
+      "parts/rapier-sheets-bc218c714f41032c.txt",
+      20626,
+      "bc218c714f41032c642d202de166bcc84060dca0635900c39db61a8ac7fa9798"
     ],
     [
-      "parts/rapier-document-5a58407a7a93783e.txt",
-      910017,
-      "5a58407a7a93783e6991938ebaf2703f053ce9984d1970ccf7c751f10569baf0"
+      "parts/rapier-document-73b9249ded9075f9.txt",
+      910087,
+      "73b9249ded9075f9b5b1194aadca82ac0d59cfef982025b149bcec029cadc714"
     ],
     [
-      "parts/rapier-tables-b03222e159989798.txt",
-      18792,
-      "b03222e159989798adcea799f4105c2307923837a5abd5b0e703ccc822e019a5"
+      "parts/rapier-tables-23ead0923b6af30d.txt",
+      18806,
+      "23ead0923b6af30d75605a6d532c079764d45c842ccf526f1283cfd20fcb4c37"
     ],
     [
-      "parts/rapier-paste-93dfe06ddbdfd31d.txt",
-      18329,
-      "93dfe06ddbdfd31d4b79d5dcfb066c3c9b76177542bfa8c75dbb2461d3f8cd24"
+      "parts/rapier-paste-6fe9575e1641f27b.txt",
+      18399,
+      "6fe9575e1641f27bcad09bf6b3b931594304d163762d0b4782842edf7be5f052"
     ],
     [
-      "parts/rapier-imagetools-8e2f200db26857e0.txt",
-      12408,
-      "8e2f200db26857e02279ca6bf517436d461f94bc6540d710a2213fa75cf07d2c"
+      "parts/rapier-imagetools-bd4ea5d673d2129d.txt",
+      12401,
+      "bd4ea5d673d2129daed03ee06cdda951a945765f2c6453f96af726bdbad4c4ea"
     ],
     [
-      "parts/rapier-zoom-e940d6b5a3792f04.txt",
-      4844,
-      "e940d6b5a3792f0409e729ce4965104e2b594384c8260cd250d1a52f342f188e"
+      "parts/rapier-zoom-a8c36650c60131fa.txt",
+      4851,
+      "a8c36650c60131fa4bac2cdbd7b37c623438b385087c6b1719a35f34f1e37585"
     ],
     [
-      "parts/rapier-partshared-b78d51cfd5c994e8.txt",
-      62625,
-      "b78d51cfd5c994e8d530c46fc0d284d3be117bbfd05445472811eda16851696d"
+      "parts/rapier-partshared-936ee95acee6721b.txt",
+      76129,
+      "936ee95acee6721b3ac1d0ab50ae8caaf4be334bdb9a739b7ba924b4755148bc"
     ],
     [
-      "parts/rapier-presets-8d8040c4e1482861.txt",
-      252971,
-      "8d8040c4e1482861a89935fbb10cb203b17d11cf63521622316fce13ac8a2ad3"
+      "parts/rapier-presets-de6083996a8c51ae.txt",
+      252922,
+      "de6083996a8c51aee1b6a7e94bb1d3da3add8fd5c66d49efce49d20da609f72c"
     ],
     [
-      "parts/rapier-pen-d8c3efd9fb095f35.txt",
-      11673,
-      "d8c3efd9fb095f35f77124ef10c977819c8c3c3844b89699a1a3aa7c3a9e6226"
+      "parts/rapier-pen-34a13de378689b99.txt",
+      11659,
+      "34a13de378689b9923c302e358373cc7fca10b543aa4d35455dda19aa474bf1c"
     ],
     [
-      "parts/rapier-drawing-e298e2b565dd868a.txt",
-      489330,
-      "e298e2b565dd868a2b86610436f6e1758486cfec0f9ec1c738af9a6d75bb8570"
+      "parts/rapier-drawing-94fccb54a12dfa6f.txt",
+      489722,
+      "94fccb54a12dfa6f7937def44586ca65958b561edc47c24fa614d4f3e8f17b43"
     ],
     [
-      "parts/rapier-archive-d4b4b460026631fc.txt",
-      10851,
-      "d4b4b460026631fc2cc697cb7a1099457e443d625fdcf66cedd32447986ad528"
+      "parts/rapier-archive-f989626b52a28136.txt",
+      21673,
+      "f989626b52a28136114c93ee12be55a4802feb63cea9af7fdf410527c2b1e79c"
     ],
     [
-      "parts/rapier-largephoto-a6901ba2c68c57d2.txt",
-      17246,
-      "a6901ba2c68c57d27ba8c050262ade2fadd59b5951b57df8e56b0ef5c80b5221"
+      "parts/rapier-largephoto-aea3d9f28d01673f.txt",
+      17183,
+      "aea3d9f28d01673f4e5d0e85e932d39d119491d2e00c2ad48e9ec8df41df6cc2"
     ],
     [
-      "parts/rapier-jxl-0dd485eabdb594e8.txt",
-      75237,
-      "0dd485eabdb594e8c75174b1e638b2a5335708eaab9202eeb52f80fb0dadfa57"
+      "parts/rapier-jxl-79e98a8a73937060.txt",
+      75958,
+      "79e98a8a739370600126597f4bfe0f82418d34d044d7323ba04231bb9a57d323"
     ],
     [
-      "parts/rapier-convert-0e54dda47e35b48f.txt",
-      10682,
-      "0e54dda47e35b48fbb8363493fd7318f98360d9f007b890b6193fc5b12dd7e64"
+      "parts/rapier-convert-80b230c2d47ad220.txt",
+      10913,
+      "80b230c2d47ad220f9c306678699e8fbc786d5c3d8db2816699e37ac5fc39a23"
     ],
     [
-      "parts/rapier-diff-064806d18f414eb6.txt",
-      20647,
-      "064806d18f414eb6bc9041a718c15b6041147d94464e2dfd0d155195e518c8de"
+      "parts/rapier-diff-9763cd9da3a66a72.txt",
+      20661,
+      "9763cd9da3a66a729be2553cac89e534027b2ec9844900910353cd90d536a135"
     ],
     [
-      "parts/rapier-review-fc80813eaa295ab3.txt",
-      29670,
-      "fc80813eaa295ab3a571bc1fadd013a329f0eecdd8bffb594e9801af7f46def3"
+      "parts/rapier-review-ad6722082047c69c.txt",
+      29901,
+      "ad6722082047c69cbab4a4a2848685e455e60d77b8372b32759cb4e0d0dbd4be"
     ],
     [
-      "parts/rapier-print-cd8355f5532c4b19.txt",
-      24175,
-      "cd8355f5532c4b19a568d4b4ce0e19e328c0cf884b706f1df1e8e53092c401ea"
+      "parts/rapier-print-b324aaf57108e4e2.txt",
+      24196,
+      "b324aaf57108e4e27f0adf260cbd5ec51365d1feb606b144fea1862135788d2f"
     ],
     [
-      "parts/rapier-word-1d47bdfe739bf4f4.txt",
-      100492,
-      "1d47bdfe739bf4f43128e2ca3181c300056eb5d3cdac81cc77955782bb7e4ec0"
+      "parts/rapier-word-7aa9e4413b1ad839.txt",
+      101472,
+      "7aa9e4413b1ad83906d360b8838887e2d7ee7ff1ed7a74e2bdf74ee17c7afbb1"
     ],
     [
-      "parts/rapier-pdf-eb43b05f74eabcd7.txt",
-      8741,
-      "eb43b05f74eabcd77122e0ff49e092431366bd9edce513aca29fd165e5740da0"
+      "parts/rapier-pdf-123a16eedaa9b94e.txt",
+      12332,
+      "123a16eedaa9b94e7befcb63ea11156bb5136aa1561dc8ef2a6952518cfcb4d3"
     ],
     [
-      "parts/rapier-ocr-c1d3a380d45359c9.txt",
-      35997,
-      "c1d3a380d45359c962ea19554eec404040b263998f4d3239132ece3cd34a83f3"
+      "parts/rapier-ocr-bd81bf61209c933a.txt",
+      35920,
+      "bd81bf61209c933aec90b2382784d300f933741943e5ce722b0bcfed6b6a5cf3"
     ],
     [
-      "parts/rapier-trace-0349068c94d2660d.txt",
-      30420,
-      "0349068c94d2660dc41731d2b9efde98856777e05b5801a6733107d4a0f6e6d4"
+      "parts/rapier-trace-65e4a83df60254fe.txt",
+      30399,
+      "65e4a83df60254fed150b3f7503fd50b9b00f140d884461154d5ed9b796d5c43"
     ],
     [
-      "parts/rapier-diagrams-0fbd2f88a7e0a294.txt",
+      "parts/rapier-diagrams-c680cedc6d47f44e.txt",
       6863,
-      "0fbd2f88a7e0a29492e8a8a5236fa738b4006d729a4a58aed1fe578f75099461"
+      "c680cedc6d47f44eda79b32a36e0f24a2d3443a551190d531c43467829dac7a9"
     ],
     [
       "parts/rapier-diagramtheme-27f5890e53f2629b.txt",
@@ -138,109 +137,124 @@
       "27f5890e53f2629b5e41db2347badd43ae32370d2b63861cdf537dce40d5c59f"
     ],
     [
-      "parts/rapier-jxlcomplete-6ee2334ff6628bee.txt",
-      995079,
-      "6ee2334ff6628beeebd63a68d56407f4abaec2b3121632fde1123db64c46b91b"
+      "parts/rapier-jxlcomplete-41ef212ec5566648.txt",
+      995184,
+      "41ef212ec5566648d8a8511d9b83e7d7e49f1b35b783036b0018ffcbd0c762e0"
     ],
     [
-      "parts/rapier-mediabunny-db4952012b67cd31.txt",
-      174110,
-      "db4952012b67cd31219250ef3dd94e895b0ac219ba0d2275f8b974313c888e06"
+      "parts/rapier-mediabunny-7202631a369e337d.txt",
+      174327,
+      "7202631a369e337db744c3d014b66a60e61dde073c83db1fda23376057eff740"
     ],
     [
-      "parts/rapier-jxlmax-f2ec6e2db3c2f2df.txt",
-      863966,
-      "f2ec6e2db3c2f2dfc4413b15de12cc1bab3880f1129619e4881f2732db39edc0"
+      "parts/rapier-jxlmax-78f0e9719d714074.txt",
+      864141,
+      "78f0e9719d714074b2ea37ca241b73eaa7e1e30e75c7a000059baf1153ee9982"
     ],
     [
-      "parts/rapier-jxlscene-c3b44a32f533caa9.txt",
-      6100,
-      "c3b44a32f533caa9b40a52248eb9c73eb2f6d5df35c3a39802b57335559ac230"
+      "parts/rapier-jxlscene-5df507c3bb54fc3a.txt",
+      6065,
+      "5df507c3bb54fc3a5cc6f925e0996d2a877906916a04791ee93da7e4b097827b"
     ],
     [
-      "parts/rapier-jxlexample-b5e3946b90186773.txt",
-      2662278,
-      "b5e3946b90186773ba5810cf818fe9a7e4c89ebeaf7324bcb61dfd5b605aead0"
+      "parts/rapier-jxlglitch-94fce761daeec747.txt",
+      314520,
+      "94fce761daeec74716de918c8b973e8ac0fad523447e4d2653b9653ac17f2052"
     ],
     [
-      "parts/rapier-jxlclip-d42595b47f322f18.txt",
-      535608,
-      "d42595b47f322f18dab5796af636acc6b8d09f39c8b118342e2c6f3413844d3a"
+      "parts/rapier-watercolorpage-32b3c4eaedabe7db.txt",
+      2327,
+      "32b3c4eaedabe7dbbdfec15825d805909a92565c8b097e1dbff022b7db7aef8d"
     ],
     [
-      "parts/rapier-jxlglitch-70cb055c615509f9.txt",
-      314681,
-      "70cb055c615509f9bf51f565dc41d3a71bf15a29561638a61932c9c4221633e8"
+      "parts/rapier-mathview-db7025ab6fdd283d.txt",
+      5574,
+      "db7025ab6fdd283d771ab4b0605f741d1da050096efad0f38120bf4b31a0c1bc"
     ],
     [
-      "parts/rapier-jxlbig-ce5e6a2c99daa0f0.txt",
-      836633,
-      "ce5e6a2c99daa0f058a358ce71608e3e1caf7078b6d88bba1735c14499120757"
-    ],
-    [
-      "parts/rapier-mathview-220efabec163acff.txt",
-      5588,
-      "220efabec163acff646e212b69d61ce58b6a20ec719a52985c1d5539dd6b7f6b"
-    ],
-    [
-      "parts/rapier-keystrips-bce89870fd992ad7.txt",
+      "parts/rapier-keystrips-888e8ad377938e2d.txt",
       3485,
-      "bce89870fd992ad72e26b525a26e4e79cf90c840f2ad77454a542f98c691dfe8"
+      "888e8ad377938e2d22856f63283041cb5c65795a3484fabe396cef4584820c8d"
     ],
     [
-      "parts/rapier-speech-ba213fe77a613d54.txt",
-      2790,
-      "ba213fe77a613d548dcc1300e14ffa8a18b04c1cca8f5366fb58a5c6541c3188"
+      "parts/rapier-speech-b492d2cb88150675.txt",
+      2797,
+      "b492d2cb88150675b9b9b9fd2e752ec871c69da03111f1e32aff9c9a13f26f23"
     ],
     [
-      "parts/rapier-find-ab87ae6d8eff2a3d.txt",
-      11885,
-      "ab87ae6d8eff2a3d3ab11f123a6462e25f6014b0bc038a7b682c115b26413ec6"
+      "parts/rapier-find-bfe30f24bf3232e6.txt",
+      11892,
+      "bfe30f24bf3232e69af7d024ad22f5940b6503bdb18bc84f3d45a2404e20c163"
     ],
     [
-      "parts/rapier-fonts-49760f990126dcf5.txt",
-      73865,
-      "49760f990126dcf5fbf18466a4046d290d237d4deeec94fb15377539fbefc8f3"
+      "parts/rapier-fonts-e6292149dd0f4fb8.txt",
+      73830,
+      "e6292149dd0f4fb8603696869d629514e8283be6f138a55724cd87c0552eca80"
     ],
     [
-      "parts/rapier-notes-80240c02a1581260.txt",
-      571304,
-      "80240c02a15812601c075647b95d0e6fadcf34032ed3e9ff005cb43a3fd1cc46"
+      "parts/rapier-listen-fcde8fffe63fa914.txt",
+      4806,
+      "fcde8fffe63fa9143cdbfc82d724fa1980695cf7caa536ba17498b1106cdd140"
     ],
     [
-      "parts/rapier-agent-53ecaddc90fc7509.txt",
-      209129,
-      "53ecaddc90fc75098da557bd9e20c9c9aee5301ff45ea83b884cb67e9bf920b5"
+      "parts/rapier-notes-5609eec6e461c9fd.txt",
+      603175,
+      "5609eec6e461c9fdaba35f2f3f75d54d8eb037375c3646131a97c18ffef46a8f"
     ],
     [
-      "parts/rapier-compare-a2bc21168737c909.txt",
-      18874,
-      "a2bc21168737c909c73bf89a6111968965ae9036d56e7658dff15c20c5cd23cc"
+      "parts/rapier-agent-918377f9d0d1d49f.txt",
+      212237,
+      "918377f9d0d1d49f86a7799fb099d8151bdd74383a58e862b68e57a05e639232"
     ],
     [
-      "parts/rapier-share-620e33599112469a.txt",
-      56307,
-      "620e33599112469a163320f70c7019d0757be361ad53c18237c9e3def67ff160"
+      "parts/rapier-compare-fb8e6746559e10ae.txt",
+      18902,
+      "fb8e6746559e10ae28c80a62a3621f9d3413c593a20120c2f346488bc70718cc"
     ],
     [
-      "parts/rapier-sourceview-73d03dc14abf21a6.txt",
-      9069,
-      "73d03dc14abf21a6dc72e7a09e5c8d1d1a651b45311586343e09b5812180c31a"
+      "parts/rapier-share-c3ffd7f3cd523e01.txt",
+      57091,
+      "c3ffd7f3cd523e015ddc8165beb867b92da8e60af5929dc37b2167475ac6350c"
     ],
     [
-      "parts/rapier-embed-8db3183b7b6d94b9.txt",
-      18398,
-      "8db3183b7b6d94b9891db8fe7022f76471a7bb2d981bb2cc16fe14271efd2dc5"
+      "parts/rapier-sourceview-6b80b39a2f787f89.txt",
+      9055,
+      "6b80b39a2f787f89e7b8b2114f4876ed2e78458bec8b05142c59a16569ded013"
     ],
     [
-      "parts/rapier-navigator-5ae6209334e3dae1.txt",
-      15611,
-      "5ae6209334e3dae18c7174ab07bd3941ee02591a4b906142be0694a0eaa356c6"
+      "parts/rapier-embed-8110f462d5a95bce.txt",
+      18419,
+      "8110f462d5a95bcea7a3ca3adb4c95f1bb9c7e3710fbe1043e300e55abe37db9"
     ],
     [
-      "parts/rapier-signature-82508f21ce6a28f7.txt",
-      89718,
-      "82508f21ce6a28f7299b62bda523fbdc9c81f83de5aaeaf5eb59320b316d66eb"
+      "parts/rapier-navigator-9b8cdd66bc95c9a5.txt",
+      15583,
+      "9b8cdd66bc95c9a5f1d371d703785433d283594463420e975c9a152b4f93617a"
+    ],
+    [
+      "parts/rapier-signature-15d44a8f8d9e84e9.txt",
+      120133,
+      "15d44a8f8d9e84e9745e07d9a0c35d2070c5f3b1c3172529968f106df50d1679"
+    ],
+    [
+      "words/ko-760e5f97ea5f449f.json",
+      495690,
+      "760e5f97ea5f449fa3e5bb1c061cf43e516b7dbab66286c461ef21c0ed01d88c"
+    ],
+    [
+      "words/ko-opening-290c69670e59c1e1.json",
+      4355,
+      "290c69670e59c1e14cbf21b2c73a4d7b0635488c20e5de4dbd939a30ffa908a4"
+    ],
+    [
+      "words/ja-35436c406f2a13d9.json",
+      697929,
+      "35436c406f2a13d9814962ef6417ef36daf59d131f1d8646c8449d24737f17f5"
+    ],
+    [
+      "words/ja-opening-247ee9098f270fce.json",
+      4480,
+      "247ee9098f270fcea86a5845307f2e8183205387d8c5d1764f88f0a6b0fdc480"
     ]
   ],
   "resources": [
@@ -2115,6 +2129,41 @@
       "f3924f89b139ca7636a57b1ed06f99bdcfb7e4f852d92db21679a342e2ebe927"
     ],
     [
+      "fonts/house/gothic-web-4950b14d.woff2",
+      50884,
+      "4950b14d6d33c37d4c6cee0f93ee4dbfd028e7181c5403b9206576769bea9a11"
+    ],
+    [
+      "fonts/house/gothic-web-kanji-efe4f0b4.woff2",
+      188772,
+      "efe4f0b46efde94637bfd4882118e905635ae985b52f4d82f91c0db9bff3d774"
+    ],
+    [
+      "fonts/house/gothic-web-edge-79dcc24f.woff2",
+      148256,
+      "79dcc24f9e696766989dbb53545ca2be718a135e0bc57d216fc21cf657018bbf"
+    ],
+    [
+      "fonts/house/gothic-web-blade-09ac5039.woff2",
+      315712,
+      "09ac50397dbd8bd456ecda0fbeacac6decb61ee8a8e6f42ada8efc52b13047c6"
+    ],
+    [
+      "fonts/house/gothic-web-shadow-95002577.woff2",
+      277320,
+      "950025771ad2c86d6ee37c6fa0ade70b80f33e0712e25fd70fb19daedeb6e6e0"
+    ],
+    [
+      "fonts/house/gothic-web-neon-7c8e904a.woff2",
+      904360,
+      "7c8e904a32c7d075889b47cd81a9b433fb113ebf3744949ee953853286fd763a"
+    ],
+    [
+      "fonts/house/gothic-web-retro-7655089d.woff2",
+      462732,
+      "7655089d4f34af5552b92daefe28ff2b9f1196438f960641436f7c42763b5b80"
+    ],
+    [
       "fonts/house/kimm-light-4ad29686.woff2",
       142100,
       "4ad29686670d801dde044b9e3851b23efc3381a9b5122a8a50cfae64b5a269c5"
@@ -2148,6 +2197,21 @@
       "shell/fonts/carlito/Bold.woff2",
       197836,
       "99d35df5a7cad563d5cd71592db5a962ca06c5202a1934f4bc7a8b2f6414e30f"
+    ],
+    [
+      "fonts/letters/noto-kr-everyday-0-6b11688b.woff2",
+      52716,
+      "6b11688bb318447195700574be02f08e498fdf56b2ee12b4c17cef45ad0b05ce"
+    ],
+    [
+      "fonts/letters/noto-kr-everyday-1-2a55d3ed.woff2",
+      59340,
+      "2a55d3edf906075fdc7ae3588711d40f0b8b8fe26c6ab10f9ac2d71a5843cb09"
+    ],
+    [
+      "fonts/letters/noto-kr-everyday-2-a298e257.woff2",
+      51772,
+      "a298e25776fd548a4d8c7105d04ea5e75723672716db4da460f51ed181659a81"
     ],
     [
       "fonts/letters/noto-jp-0-a38bf108.woff2",
@@ -2233,171 +2297,274 @@
       "fonts/letters/noto-kr-5-cbce5b23.woff2",
       71548,
       "cbce5b23b678aecab5d5b9f989a7698486bdc816b5a0900fab99409618ff75ca"
+    ],
+    [
+      "fonts/letters/noto-sc-0-ab2ae035.woff2",
+      124452,
+      "ab2ae0352508550825710505ed55d7a35ad4d1cb2372c39e2a506536b6e57c14"
+    ],
+    [
+      "fonts/letters/noto-sc-1-bc9b03c9.woff2",
+      139020,
+      "bc9b03c9d44fa615d0d13fb4e92b88d472fb802cbd294536726d405cf8259678"
+    ],
+    [
+      "fonts/letters/noto-sc-2-ccaa6f18.woff2",
+      104620,
+      "ccaa6f18e4aa16e9f2e01761587bf012974f1caa3c2c84566162d1236ad12be4"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-0-722b883d.woff2",
+      120572,
+      "722b883d4783c586950a6c879b8f7f13438be49ca8277f57106e17db9874a476"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-1-dd5d849e.woff2",
+      137636,
+      "dd5d849e00d298cdff7d6be3f5b934bad5a49d657bd5a67b6055ba9c74d38804"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-2-5b8effe6.woff2",
+      139872,
+      "5b8effe60d720d6d9ad0ee5d3dad8bbb0d2232c7e51c65c179756531b164a40c"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-3-2d336669.woff2",
+      139192,
+      "2d336669982d9049c84a05a15a3b2ceaabc2983004201a3a7abb9b8178f52873"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-4-6a709831.woff2",
+      149204,
+      "6a70983159a7c2d677ed31d0c0b7b78fa7b1afa69854538811a89beb207a552b"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-5-fc388bc2.woff2",
+      145776,
+      "fc388bc2a3fbbc062b05b619cd2211ad242bbaa32664bf722b535d4aad689c52"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-6-d818f50d.woff2",
+      144680,
+      "d818f50d197144d91c3a9935ab37c101c546727a890c704322e63ea6412eec8b"
+    ],
+    [
+      "fonts/letters/noto-sc-rare-7-4f0500b9.woff2",
+      97552,
+      "4f0500b92cb15cf261733c97d177646a8a205b79e8f80d7dd2384651e5c6bcf2"
     ]
   ],
-  "sourceDigest": "fcb1d3a7da6c7a06bdb291d846bb13e272540e13326065b1ef3b2dc10ac726c1",
+  "sourceDigest": "617deda63479130ac4ade83a1e6fc4ffd02981c024d8514d499f534dd0a56c17",
   "sources": [
     [
-      "linux/app/src/app_env.h",
+      "linux/app/src/browser.c",
       420,
-      2909,
-      "dfcb02687a415af87f7f114c33286f2602b88f835ec464ae5890d4a1e18cc6da"
+      13127,
+      "80237c9bda1486be7d9a463a640f701c9aa251ce3e06cfef5c99e531d88bd361"
     ],
     [
-      "linux/app/src/attachment_open.c",
+      "linux/app/src/browser.h",
       420,
-      21214,
-      "b8c9429b945781bc159290c3c49c620109c38281895725a75ffd13d5fb2261a2"
+      924,
+      "cef1432bd64062f68ccd639f69818d7f9944c62e33b1d072a12570a544c8bede"
     ],
     [
-      "linux/app/src/attachment_open.h",
+      "linux/app/src/desktop.c",
       420,
-      1297,
-      "af9f37aa8f6e81f4128d1030c55b21fc42e14a8c693d44b878b120a40d9efc65"
+      7407,
+      "f87bab05aba814b85d31425872a2e94736037b7be1f4c905f62beec4ba6a916c"
     ],
     [
-      "linux/app/src/buf.h",
+      "linux/app/src/desktop.h",
       420,
-      9252,
-      "3ac8b1fa842f91ae7882f613b447bf1b0ee54964b7dd610595dce6d691b2aaa7"
+      497,
+      "a2758f4275814d690eabcbf0ca414d9a000a404ca5fdf0996bad7425fbb39b37"
     ],
     [
       "linux/app/src/files.c",
       420,
-      34174,
-      "909440659a4269c6dd4bfb1793ac8201fc9874b871e56fadb56227efdfadf717"
+      11320,
+      "c8ec61c813614a368a375d55372180c3498b39d81925b8dc3f160e6c4390e340"
     ],
     [
       "linux/app/src/files.h",
       420,
-      1375,
-      "3e50d5c9c9dec7c3de9d1ed4357b469a7cbcb8b9819c617e45cc89f565e0904a"
+      1005,
+      "33c02e95641c47f83832f776f81e84bedc91b94eb2dc39acef20d19c2816326c"
     ],
     [
       "linux/app/src/folder.c",
       420,
-      85903,
-      "7236310c0a6a75be8be02220cff91ba325573d5ae6f06c612ace80693662e771"
+      26835,
+      "a635d23fa5c921704226f307d759926e4fb9748af1fd7a350288ce93d103f735"
     ],
     [
       "linux/app/src/folder.h",
       420,
-      746,
-      "9659749f7553de1fd6fb7e57f48baac990cfcc2d2a726ca381da6d37c55c9f82"
+      363,
+      "e492cc7b217f85346bc6f66e22ed63ccf61b6b9260943aaf4ffa88e8971060f5"
     ],
     [
-      "linux/app/src/host.c",
+      "linux/app/src/hosts.c",
       420,
-      198734,
-      "334d3c0145c2f2d04c4c2a247fee58817252f3cb0654c1df2d85018d66d896cf"
+      2657,
+      "22a117cb38e1f5ac9a53a13f742e5817a2caf59c1410e491f4808c846e5bb7d0"
     ],
     [
-      "linux/app/src/host.h",
+      "linux/app/src/hosts.h",
       420,
-      2040,
-      "ecfd54e46f471e52485cd8e9dcebfa78f8808b9786e1367d14e72ac63e7cfc8f"
+      133,
+      "eaf24960df7fdbd3af84d915b86bcf91eb94ff03bdb36480308eee0492b2ca8e"
+    ],
+    [
+      "linux/app/src/install.c",
+      420,
+      9503,
+      "e44af128888ff3370e073800feb5f4b4a1daa7c801930a05bb2291398bbec1ca"
+    ],
+    [
+      "linux/app/src/install.h",
+      420,
+      225,
+      "944d15be7d4635c9694dcbc6e9ad6b6004e6d97c1dee502869f09132cf46be10"
     ],
     [
       "linux/app/src/json.c",
       420,
-      30430,
-      "3a2cdd1c915c322f859a13c8bd9d55c29e0ba5973b23ad191f60c2325acfd6fc"
+      7508,
+      "c5e48534f316057beab2cb6d78871b99351ff82c75c7d56f4d1fdaeacb0a7768"
     ],
     [
       "linux/app/src/json.h",
       420,
-      3039,
-      "48327de7bf73c53af180b61d49cc9399a994f84d4d1c3b334c44f87b842dc460"
+      892,
+      "c7783cbb1d6b95ba384319b1edc97b88d749e76cc9930607b30597294a88ebf7"
     ],
     [
       "linux/app/src/main.c",
       420,
-      52641,
-      "32b84e022d273d2a328655a22a1eba90671d7361cc2ad9f5b1c72ac2365566b3"
+      10491,
+      "c866163ed3c28e8725aa11e5e7b025be319247b5fcda42c90c5bd038d08aba7a"
     ],
     [
-      "linux/app/src/note_shortcuts.c",
+      "linux/app/src/open.c",
       420,
-      14190,
-      "c46d7d7166a6ce040c7d5b9430483aadbad163c53d0dce5fa5d37c0edd5a00bb"
+      8444,
+      "dd6ab9485724b93cb455b25a8c123cc38dd72768444b6d0766a54d1f41123cf1"
     ],
     [
-      "linux/app/src/note_shortcuts.h",
+      "linux/app/src/open.h",
       420,
-      673,
-      "e38faf8e00e6406fb6b8fdd2e2cb3172414ab2bfe13f00a7ed46d502c9b57914"
+      447,
+      "6b472367bb3999cd67931256433fafe44c94af6c956c7df91c632f96d275f594"
     ],
     [
-      "linux/app/src/payload.c",
+      "linux/app/src/outside.c",
       420,
-      45001,
-      "54606d274c3de3a46a0e6b8ab5b030e0bf0c17434687f61c6746e423a522ed0b"
+      4596,
+      "eea094bfe6a02017b6051620470ac4f333a07699381dbb491d16a10ed0fe782f"
     ],
     [
-      "linux/app/src/payload.h",
+      "linux/app/src/outside.h",
       420,
-      678,
-      "0fed6a9d0a4f799635e107e994c09912a89bfac63efacc8f74be580e75695243"
+      359,
+      "3e62eb6be07119d925cd5b8819d44ea4fcdfeb9b6084732883f82cb447654f27"
     ],
     [
-      "linux/app/src/portal.c",
+      "linux/app/src/page.js",
       420,
-      66020,
-      "3856885d9adf4c736123924e8c103a67201e2a59a23bff6c6e748d01fc98b2f6"
+      8303,
+      "442cee2280cded54c2e2a7b84de2d31451c0d1ad6929a64e8d7fd8c319e9bab0"
     ],
     [
-      "linux/app/src/portal.h",
+      "linux/app/src/recents.c",
       420,
-      1200,
-      "073387d2d22c92ec3cb7f22c5acd033c0cea60595deffc66851e1c580119c6a6"
+      2037,
+      "f279b7e13256a6f575ab981a7ee15fcb2b4f0b64d006cfdac866820294cb189a"
     ],
     [
-      "linux/app/src/profile.c",
+      "linux/app/src/recents.h",
       420,
-      7565,
-      "e7dddda4345ffc9795614595a770eb6332ffb8d04888248a090dca30d7b29095"
+      135,
+      "65fbfcfe40cbacaff3950ac537927fe6dae703ebac10d70d7d1a59970dcd2ee8"
     ],
     [
-      "linux/app/src/profile.h",
+      "linux/app/src/request.c",
       420,
-      276,
-      "6c2b688cbd83a447b40d14959d2b2785ff827127e92ed3f6dc0a7a8741b92539"
+      12811,
+      "cb232b09c815af4a44762bb4501c0d4288591d7d5b7a2d5ffb801b46069154ce"
     ],
     [
-      "linux/app/src/sha256.c",
+      "linux/app/src/save.c",
       420,
-      9239,
-      "91a0053585e1e48bc151e84cd99e82073e9c01b62638fcebeec92066663917bd"
+      16630,
+      "3427dddbe3f61c7c8b5df732be4f79fdef4ced7a9a147fd2681e38f45fcde8d9"
     ],
     [
-      "linux/app/src/sha256.h",
+      "linux/app/src/save.h",
       420,
-      805,
-      "adb3e3a755b55d2e35f8af63c65400f6cbf466163d626419cc874f43d8c8c818"
+      667,
+      "1f5743bbcf8ce3a99a0ec1425a1c06af399182c33d4273db9c8f5e1339dda384"
+    ],
+    [
+      "linux/app/src/secret.c",
+      420,
+      7265,
+      "76f343c103ac2b6e3bc91bdb1c1bdf8a8e1913d92fedd1b1117f14e133d1b44f"
+    ],
+    [
+      "linux/app/src/secret.h",
+      420,
+      96,
+      "9d3409a591250b5501bdc98fd5515ab548f0de8a52f57dd2862166ffbf6a6023"
+    ],
+    [
+      "linux/app/src/shortcut.c",
+      420,
+      1575,
+      "41fe95fe066b208e49a0c2b0e1a733b9acb4bc2711af9addba5806ca6c565842"
+    ],
+    [
+      "linux/app/src/shortcut.h",
+      420,
+      243,
+      "ee67b4376287408983c277471a1a9bc96cd436974698a0e54386dc796655fc6d"
+    ],
+    [
+      "linux/app/src/sync.c",
+      420,
+      14875,
+      "40dc4617ca75a69ce8c2607c83ce5d6bae41b67be426bcbae9ce95588d54b1e6"
+    ],
+    [
+      "linux/app/src/sync.h",
+      420,
+      433,
+      "895c5fbfe3822c9f49b8c030be825bace142a5d1be701f104f5f15a7615dfffe"
     ],
     [
       "linux/app/src/theme.c",
       420,
-      21873,
-      "65de77e5801a1ff723fddd699abbc8c46c6ffb89716662eae448f0fe6264ff29"
+      5497,
+      "87f6829acb1a470196882c91a568f146931bfca3b389f9fca0af8ab3eade2434"
     ],
     [
       "linux/app/src/theme.h",
       420,
-      916,
-      "47cc22285243a5dea25cf00b12ac4477ba4400ee77a830405071ff75ba9cdd36"
+      155,
+      "4ae1f5149e66f1cbedcee8c35621eafde61ee1877cec82750b42d29006c13e45"
     ],
     [
-      "linux/app/src/wm.c",
+      "linux/app/src/window.c",
       420,
-      6465,
-      "fe36a6876bc0e01ed62c3b50f04a3d983c133e9b237c9f9447b44c75bf1af921"
+      23241,
+      "ec8170d2813d13827d82660c79e9c8a91115b55c6c8f3e0447e35301c75eda90"
     ],
     [
-      "linux/app/src/wm.h",
+      "linux/app/src/window.h",
       420,
-      133,
-      "4665991c5666299cff37ec534af440eeff9ad7058501e9bb84587d22b890fbcd"
+      2182,
+      "b6ef52585fc7906cc7ed7760752e6e0180e8625aae2da7f8352cfbbf9862ac07"
     ],
     [
       "linux/rapier",
@@ -2420,8 +2587,8 @@
     [
       "tools/stage-linux.mjs",
       420,
-      20797,
-      "32d8d651e8d67f4335275c78860a4affb4868eaad25fe685d83f869440f2d6d8"
+      21271,
+      "c812cde411079cf2df191c9ae3cb6c9649b4bc6155a656cff86a4b723ba49f96"
     ]
   ],
   "runtime": {
@@ -2430,12 +2597,13 @@
     "machine": 62,
     "glibc": "2.34",
     "kernel": "5.6 or newer (openat2)",
+    "glib": "2.72",
     "browser": "installed Chromium-compatible browser",
     "portal": "session D-Bus and xdg-desktop-portal with a desktop backend for file choosers"
   },
   "toolchain": {
-    "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
     "node": "v22.23.4"
   },
-  "source": "b8492860164220e930626212a1db380a3da0389d"
+  "source": "2fe62e98f88b404a32f6ac5e0ca75fb3e01a7fe5"
 }

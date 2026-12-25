@@ -316,7 +316,12 @@ export const STANDALONE = Object.freeze({
 		description: 'Gothic Web Mono for code, and six display fonts in English and Japanese. Free and open. Install it from npm or download it.',
 		image: 'og-gothic-web.png', imageSize: [1200, 630], imageAlt: 'A zero in Gothic Web Mono with six white paper wings and a diamond of colored light inside',
 		h1: 'Gothic Web', lead: 'Gothic Web Mono is a geometric font for code. Six display fonts in English and Japanese come with it. All of them are free for everything, from npm, GitHub or a download.',
-		sections: Object.freeze([['Get Gothic Web', 'Install it with `npm i gothic-web`, or download it.', [['Download', 'https://github.com/jackskip22/gothic-web/releases/latest'], ['GitHub', 'https://github.com/jackskip22/gothic-web'], ['npm', 'https://www.npmjs.com/package/gothic-web']]]])}),
+		sections: Object.freeze([['Get Gothic Web', 'Install it with `npm i gothic-web`, or download it.', [['Download', 'https://github.com/jackskip22/gothic-web/archive/refs/heads/main.zip'], ['GitHub', 'https://github.com/jackskip22/gothic-web'], ['npm', 'https://www.npmjs.com/package/gothic-web']]]])}),
+	'/rapier-sans': Object.freeze({name: 'Rapier Sans', file: 'rapier-sans.html', title: 'Rapier Sans | Rapier',
+		description: 'Rapier Sans',
+		image: 'og-rapier-sans.png', imageSize: [1200, 630], imageAlt: 'Rapier Sans',
+		h1: 'Rapier Sans', lead: '`npm i rapier-sans`',
+		sections: Object.freeze([['Rapier Sans', '`npm i rapier-sans`', [['Download', 'https://github.com/jackskip22/rapier-sans/archive/refs/heads/main.zip'], ['GitHub', 'https://github.com/jackskip22/rapier-sans'], ['npm', 'https://www.npmjs.com/package/rapier-sans']]]])}),
 });
 export const SITE_PAGES = Object.freeze({...PAGES, ...STANDALONE});
 
@@ -678,7 +683,7 @@ export function llmsTxt() {
 	const toolOrder = [
 		'/notes', '/draw', '/watercolor', '/paint', '/jxl', '/diff',
 		'/convert', '/markdown-to-pdf', '/markdown-to-word', '/word-to-markdown', '/pdf-to-markdown',
-		'/math', '/diagrams', '/signature', '/gallery', '/svg', '/gothic-web',
+		'/math', '/diagrams', '/signature', '/gallery', '/svg', '/gothic-web', '/rapier-sans',
 	];
 	const infoOrder = ['/privacy', '/commercial'];
 	const encoders = [];

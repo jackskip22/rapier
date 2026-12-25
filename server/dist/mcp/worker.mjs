@@ -1049,7 +1049,6 @@ const savedCopyLine = (name, copies) => `Rapier no longer holds "${name}". ` + (
   : `The person's saved copies are ChatGPT files ${copies.map(copy => `${copy.fileId} (revision ${copy.revision}, saved ${new Date(copy.at).toISOString().slice(0, 16)}Z)`).join(' and ')}, and open {chat_file} with its id opens one.`);
 const savedCopyField = copy => ({file_id: copy.fileId, revision: copy.revision, saved_at: new Date(copy.at).toISOString()});
 const VIEW_AFTER_REPLY = 'The document is open. In ChatGPT, Rapier\'s view shows it in the chat when this reply ends, and reports to Rapier from then on. Read, edit and export work now.';
-const FORGOTTEN_WAIT_MS = 8000;
 const PAGE_AWAY_PLAIN = 'The document is open in a Rapier page that did not hand it back in time, so the page is away (asleep, hidden or offline). Call again once it is back.';
 const PAGE_AWAY = PAGE_AWAY_PLAIN.slice(0, -1) + ', or, if this chat named a ChatGPT library file for it, open {chat_file} with its file_id opens it here.';
 const PDF_RECOVERY = 'No PDF was made because this Door writes no PDF itself and no editor is open, so call open {document} to open the editor, then export the PDF again.';
@@ -4405,8 +4404,9 @@ export class RapierDocument {
           'Nothing was read or changed. ' + (pictureFile(head.filename) ? FILE_PICTURE : Date.now() - head.createdAt > FILE_FAIR_MS ? FILE_MISSED : input.afterReply === true ? FILE_COMES_AFTER : FILE_COMES))));
       }
       if (this.ctx.keepsNothing === true && !input.page && input.create !== true && input.operation !== 'document.restore' &&
-          !this.ctx.storage.kv.get('head') && await this.live.wanted(FORGOTTEN_WAIT_MS, lifetime.signal) === false)
+          !this.ctx.storage.kv.get('head') && await this.live.wanted(undefined, lifetime.signal) === false)
         return json(toolError(failure('DOCUMENT_UNAVAILABLE', PAGE_AWAY)));
+      if (input.operation === 'document.restore' && await this.live.brought(input.args, lifetime.signal)) input.behind = true;
       if (input.oauthBudget === true) {
         const created = await this.exclusive(() => this.ctx.storage.kv.get('head') ? null : operate());
         if (created) return created;
@@ -4499,9 +4499,10 @@ export class RapierDocument {
       if (!attached?.access || !await this.env.accessCurrent(attached.access)) {this.live.close(socket); return;}
       return this.relay.intercept(socket, message) ?? this.exclusive(() => this.live.message(socket, message));
     })();
-    return this.relay.intercept(socket, message) ?? this.exclusive(() => this.live.message(socket, message));
+    const go = () => this.relay.intercept(socket, message) ?? this.exclusive(() => this.live.message(socket, message));
+    return this.live.askFirst(socket)?.then(go) ?? go();
   }
-  webSocketClose(socket) { this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
+  webSocketClose(socket) { this.live.hasLeft(socket); this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
   webSocketError(socket) { this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
 
   admits(head, authority) {
@@ -5390,7 +5391,7 @@ export class RapierDocument {
     const knownClosedRev = closedCustody ? Math.max(head.custody.since || 0, this.relay.memory?.rev ?? 0, head.revision || 0) : 0;
     const provenOverClosed = closedCustody && typeof args.documentId === 'string' && args.documentId === head.documentId &&
       Number.isSafeInteger(args.revision) && args.revision >= knownClosedRev;
-    const comesBackOver = state => this.copyOver(head, state, args, handBack).later;
+    const comesBackOver = state => !input.behind && this.copyOver(head, state, args, handBack).later;
     if (handBack && head && (head.capabilityHash !== capabilityHash || (closedCustody ? !provenOverClosed : !comesBackOver(this.readState(head))))) {
       if (!input.page && head.capabilityHash !== capabilityHash) return this.agentsOut(input);
       if (closedCustody) return operationEnvelope('open', {outcome: 'refused', reason: 'page_closed', hint: OPEN_PAGE_HINT}, head, {notesVersions: true});
