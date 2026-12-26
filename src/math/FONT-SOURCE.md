@@ -16,7 +16,7 @@ GUST Font License.
 | Original GUST Font License | `2bd69affc3da00715116f713f57eab9707e96daf3562ad0215987b15b9c16f73` |
 | LPPL 1.3c | `3d262cdf34dafa6955f703c634a8c238ec44109bc8dd6ef34fb7aa54809f7e66` |
 | Combined `FONT-LICENSE.txt` | `fb1f153e363d003180781b4a043f34ab76d17f1c338de9229c40149b52cfdf2f` |
-| Geist 1.800, weight axis 400–700 | `6e3a140e3812161e292fbe42a1fc90533b2407b699c65abc7a098b0979df4e82` |
+| Rapier Sans 0.3.0, weight axis 100–1000 | `4c4cfd42dd83fe5c8c7903a4274bc58e22778ef222002e924f887e2ab050dee1` |
 
 The [complete original font package](https://mirrors.ctan.org/fonts/lm-math.zip) is available from CTAN.
 The generator's font and GUST license URLs are under
@@ -32,9 +32,9 @@ unmodified GUST Font License and LPPL 1.3c. The same text is kept in the `/*! ..
 the plug-in and its license sheet. Preserve this notice when packaging. The conversion has a different filename
 and identifies its changes. The original font authors do not maintain it. Rapier's separate typesetter is MIT.
 
-The calibration font is the editor's exact Geist file, from the pinned public source at
-<https://raw.githubusercontent.com/jackskip22/rapier/326a7387a190b011543fae5f5f2c6144f6163b3d/src/shell/fonts/Geist.wght400-700.woff2>.
-Only its numeric height measurements enter the math asset. Geist outlines are not included in the math plug-in.
+The calibration font is the editor's exact Rapier Sans file, from the pinned public source at
+<https://cdn.jsdelivr.net/npm/rapier-sans@0.3.0/fonts/webfonts/RapierSans.woff2>.
+Only its numeric height measurements enter the math asset. Rapier Sans outlines are not included in the math plug-in.
 
 ## Rebuild
 
@@ -47,7 +47,7 @@ python src/math/build-font.py
 
 To regenerate without network access, supply the
 exact inputs with `--font`, `--mono-font`, `--hook-font`, `--license`, `--lppl` and `--text-font`. `--out` selects the JavaScript path and writes
-the combined license beside it. When available, the generator uses the editor's local Geist font.
+the combined license beside it. When available, the generator uses the editor's local Rapier Sans font.
 
 The generator preserves all **2,045 Unicode mappings** in the math font and **4,741 glyphs** reachable from those
 mappings. The glyph set is closed over stretch variants, assembly parts, first- and second-level optical script
@@ -83,12 +83,12 @@ Node 22.23.3 by `src/tools/build-math.mjs`. The packed stream always decodes to 
 ## Height and optical forms
 
 The math and calibration fonts use 1,000 units per em. Their `OS/2.sxHeight` values are **431** for Latin Modern Math and **530** for
-Geist. The regular upright `x` outlines confirm these values: their vertical bounds are 0–431 and 0–530.
+Rapier Sans. The regular upright `x` outlines confirm these values: their vertical bounds are 0–431 and 0–530.
 Math therefore scales by **530/431**, approximately **1.2296983758700697**, relative to surrounding text.
 The font's italic `x` retains its designed overshoot, with bounds −11–442.
 
-Geist's nominal height remains 530 across its weight axis. Its drawn `x` reaches 532 at weight 500, 535 at 650,
-and 536 at 700. The normalization uses the nominal height. It applies continuously at every text size.
+Rapier Sans' nominal height remains 530 across its weight axis. Its drawn `x` is 530 at
+every weight too. The normalization uses the nominal height. It applies continuously at every text size.
 Latin Modern supplies 70% and 50% optical script scales. Screen layout can enlarge scripts while retaining the
 appropriate `ssty` outlines. The source's fraction and radical rule thicknesses are 40 units.
 
@@ -100,7 +100,7 @@ vertical axis. Measurements are in design units unless specified otherwise.
 | Field | Value |
 | --- | --- |
 | `units`, `xHeight` | Math units per em and nominal x-height. |
-| `textUnits`, `textXHeight` | Geist units per em and nominal x-height. |
+| `textUnits`, `textXHeight` | Rapier Sans units per em and nominal x-height. |
 | `chars` | Decimal Unicode code point to glyph index. |
 | `styledGlyphs` | A style's exceptional Unicode mappings: monospace punctuation, visible space and sharp s select original Mono outlines. |
 | `arrowHook` | The original small math-italic hook outline. The arrow composer supplies its advance. |

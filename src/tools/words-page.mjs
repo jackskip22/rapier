@@ -13,7 +13,7 @@ export const WORD_LANGUAGES = Object.freeze({ko: 'korean', ja: 'japanese'});
 const QUIET = /worker|-styles\.json$|^dompurify|^turndown|^gpu-lexer|codecs|markdown-binding|^rapier-part-agent-shared|^rapier-part-(?:jxl\w*|acorn|mediabunny|fonts|ocr)(?:-shared)?\.js$/;
 const SEEN = {'rapier-part-agent.js': ['editor/will.js', 'editor/agent-bar.js', 'agent/presence.js']};
 const COUNTED = new Set(['paragraph', 'heading', 'list item', 'task item', 'table row', 'code block', 'code change', 'code fence', 'spacing', 'section', 'table', 'quote', 'rule', 'picture', 'image', 'footnote', 'declaration', 'function', 'variable', 'comment', 'list', 'block', 'cell', 'html', 'math']);
-export const WRITTEN_OUTSIDE = ['Signed text put back'];
+export const WRITTEN_OUTSIDE = ['Signed text put back', 'Signature waits'];
 const hash = (value, algorithm = 'sha256', form = 'hex') => createHash(algorithm).update(value).digest(form);
 
 export function pageSpans(html, parts) {

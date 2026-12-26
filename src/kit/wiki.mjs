@@ -4,6 +4,10 @@ export function wikiAddress(target) {
   const at = target.indexOf('#'), path = at < 0 ? target : target.slice(0, at);
   return WIKI_PREFIX + encodeURIComponent(path) + (at < 0 ? '' : '#' + encodeURIComponent(target.slice(at + 1)));
 }
+export function wikiWords(target) {
+  const [path, ...parts] = target.split('#'), heads = parts.filter(part => part.trim() && !part.startsWith('^'));
+  return [path, ...(heads.length ? ['\u00a7', heads.at(-1).trim()] : [])].filter(Boolean).join(' ') || target;
+}
 export function wikiTarget(address) {
   if (typeof address !== 'string' || !address.startsWith(WIKI_PREFIX)) return null;
   try { return decodeURIComponent(address.slice(WIKI_PREFIX.length).split('#')[0]); }
@@ -24,8 +28,8 @@ export function installWikiParser(md, render) {
     if (!silent) {
       const token = state.push('rapier_wiki', '', 0);
       token.content = state.src.slice(start, end + 2);
-      const rawLabel = pipe < 0 ? target : body.slice(pipe + 1);
-      token.meta = {target, label: rawLabel || target, hasAlias: pipe >= 0, embed};
+      const rawLabel = pipe < 0 ? '' : body.slice(pipe + 1);
+      token.meta = {target, label: rawLabel || wikiWords(target), hasAlias: pipe >= 0, embed};
     }
     state.pos = end + 2;
     return true;

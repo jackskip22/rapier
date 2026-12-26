@@ -604,7 +604,7 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
 
     const semiboldWeight = resolveExpr('var(--md-fw-semibold)') || '560';
     const defaultTextRgba = parseColorToRgba(resolveExpr('var(--md-color-text)')) || [18, 18, 18, 1];
-    const defaultSansFamily = normalizeFontFamily(resolveExpr('var(--md-font-sans)') || 'Geist, system-ui, sans-serif');
+    const defaultSansFamily = normalizeFontFamily(resolveExpr('var(--md-font-sans)') || 'Rapier Sans, system-ui, sans-serif');
     const bodyFontSizePx = 17.6;
 
     for (const diagram of diagrams) {

@@ -633,7 +633,7 @@ function _rapierAgentMarker(resolved, label) {
 	if (!style) {
 		style = document.createElement('style');
 		style.id = 'rapier-agent-presence-style';
-		style.textContent = '.rapier-agent-presence{position:fixed;z-index:2147482000;pointer-events:none;display:flex;align-items:center;gap:5px;padding:3px 5px;background:var(--color-text);color:var(--color-bg,#fff);font:560 9px/1.2 Geist,system-ui;letter-spacing:var(--track-caps)}.rapier-agent-presence::before{content:"";width:2px;height:18px;background:var(--color-accent,#12a594)}';
+		style.textContent = '.rapier-agent-presence{position:fixed;z-index:2147482000;pointer-events:none;display:flex;align-items:center;gap:5px;padding:3px 5px;background:var(--color-text);color:var(--color-bg,#fff);font:560 9px/1.2 Rapier Sans,system-ui;letter-spacing:var(--track-caps)}.rapier-agent-presence::before{content:"";width:2px;height:18px;background:var(--color-accent,#12a594)}';
 		document.head.append(style);
 	}
 	const region = resolved.kind === 'markdown-range'

@@ -26,6 +26,7 @@ export function fontPreviewSvg(preview, label) {
 	return svg;
 }
 
+const REPLACED = new Set(['gf-21b9a3fc4c993ebdfce23b94', 'gf-73012584b364b3755ec3fcd5']);
 export function fontLibraryDetail(family, added) {
 	const kind = KIND_NAME[family.category] || '';
 	const styles = family.axes?.some(axis => axis.tag === 'wght') ? 'Variable' : family.variants.length + (family.variants.length === 1 ? ' style' : ' styles');
@@ -120,7 +121,7 @@ export function openFontLibrary({catalog, library, manifest: manifestPin, readJs
 	}
 	function refilter() {
 		const asked = fold(query.trim()).split(/\s+/).filter(Boolean);
-		shown = families.filter(family => (!kind || family.category === kind) && asked.every(word => words.get(family.id).includes(word)));
+		shown = families.filter(family => !REPLACED.has(family.id) && (!kind || family.category === kind) && asked.every(word => words.get(family.id).includes(word)));
 		drawn = 0; list.replaceChildren(); if (offered) offer(null);
 		note(shown.length ? '' : 'No fonts match.');
 		drawMore();

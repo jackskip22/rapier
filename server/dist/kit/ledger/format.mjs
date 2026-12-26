@@ -234,8 +234,14 @@ function* produceLedger({text, metadata, records, documentAuthority, revision, r
   const from = base && base.documentAuthority === documentAuthority && base.complete === payload.complete &&
     base.startRoot === startRoot && base.startRevision === startRevision ? {index: base.rows.length, root: base.chainRoot, revision: base.chainRevision} : null;
   for (const _record of checkedRecords(payload, prepared, from)) yield;
-  if (expanded.some(row => Object.hasOwn(row, 'authored'))) {
-    try { authoredHistory(startText, expanded); } catch (_) { throw fault('authored origin differs'); }
+  while (expanded.some(row => Object.hasOwn(row, 'authored'))) {
+    try { authoredHistory(startText, expanded); break; } catch (error) {
+      const at = expanded.findIndex(row => row.transaction.id === error.act), own = row => Object.hasOwn(row, 'authored');
+      const from = at < 0 ? expanded.length - 1 : at, before = expanded.slice(0, from + 1).findLastIndex(own), index = before < 0 ? expanded.findIndex(own) : before;
+      const {authored: _, ...row} = expanded[index], record = prepared.rows[index].record;
+      expanded[index] = ownRow(row); expandedRows.set(record, {...expandedRows.get(record), row: expanded[index]});
+    }
+    yield;
   }
   const replayedMetadata = prepared.replayMetadata(startMetadata);
   if (!replayedMetadata || canonicalJSON(replayedMetadata) !== canonicalJSON(metadata)) throw fault('metadata does not describe this document');

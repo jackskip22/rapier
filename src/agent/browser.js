@@ -33,6 +33,9 @@
   const abort = request => request.signal?.throwIfAborted();
   const context = (request, operation) => {
     if (!request.author?.id || request.author.kind !== request.actor) throw new Error('Canonical author identity is required.');
+    const person = request.actor !== 'human' && !request.carriedLedger && (_rapierLive.active() || _rapierLive.status().joining) && _rapierLive.author();
+    if (person) return {actor: {...person}, transport: 'platform', operation, requestId: null,
+      ...(request.sourceTransactionIds ? {sourceTransactionIds: request.sourceTransactionIds.slice()} : {})};
     return {
       actor: {...request.author},
     transport: request.transport === 'webmcp' ? 'webmcp' : 'platform',
@@ -359,21 +362,23 @@
       docKind: String(rapier.document.docKind), ...(includeText ? {text: edge ? edge.source.read() : _rapierSourceText()} : {})};
   }
 
+  const madeBy = tx => transactionPrincipals.get(tx.id)?.author || tx.actor;
+
   function current() {
     const edge = _rapierUntouchedEdgeMark();
     const journal = (edge ? rapier.undo.ledger.slice(0, edge.ledger) : rapier.undo.ledger).flatMap(entry => {
       const tx = entry.transaction;
-      const splices = tx && _rapierRecordSplices(entry, rapier.undo.ledger);
+      const splices = tx && _rapierRecordSplices(entry, rapier.undo.ledger), author = tx && madeBy(tx);
       return splices ? [{id: tx.id, ...(tx.remoteTransactionId ? {remoteTransactionId: tx.remoteTransactionId} : {}), revision: tx.revision, baseRevision: tx.baseRevision,
-        author: {...tx.actor}, ...(entry.authored ? {authored: structuredClone(entry.authored)} : {}),
+        author: {...author}, ...(entry.authored ? {authored: structuredClone(entry.authored)} : {}),
         ...(tx.reverts ? {reverts: tx.reverts} : {}), ...(tx.reapplies ? {reapplies: tx.reapplies} : {}),
         ...(RapierLedger._rapierRecordMetadata(entry, rapier.undo.ledger) ? {metadata: RapierLedger._rapierRecordMetadata(entry, rapier.undo.ledger)} : {}),
         ...(tx.turnLabel === undefined ? {} : {turnLabel: tx.turnLabel}),
-        actor: tx.actor.kind, principal: transactionPrincipals.get(tx.id)?.principal || (tx.actor.kind === 'agent' ? 'unverified:' + doorSession : tx.actor.id), transport: tx.transport,
+        actor: author.kind, principal: transactionPrincipals.get(tx.id)?.principal || (author.kind === 'agent' ? 'unverified:' + doorSession : tx.actor.id), transport: tx.transport,
         ...(transactionPrincipals.get(tx.id)?.hostAgent ? {hostAgent: transactionPrincipals.get(tx.id).hostAgent} : {}),
         operation: tx.operation, createdAt: tx.createdAt, label: entry.changeSet?.label ?? tx.label,
         ...(Array.isArray(tx.affectedBlockIds) ? {affectedBlockIds: tx.affectedBlockIds.slice()} : {}), sourceTransactionId: tx.sourceTransactionId,
-        ...(tx.turnId ? {turnId: tx.turnId} : {}),
+        ...(tx.turnId || author.kind === 'agent' && transactionPrincipals.get(tx.id)?.turnId ? {turnId: tx.turnId || transactionPrincipals.get(tx.id).turnId} : {}),
         ...(Number.isSafeInteger(tx.turnBaseRevision) ? {turnBaseRevision: tx.turnBaseRevision} : {}),
         ...(Array.isArray(tx.sourceTransactionIds) ? {sourceTransactionIds: tx.sourceTransactionIds.slice()} : {}),
         splices: splices.map(row => ({pos: row.pos, removed: row.removed, inserted: row.inserted}))}] : [];
@@ -867,12 +872,12 @@
     _rapierProjectSplicesInPlace(made.splices);
     _bumpDocGeneration(); _rapierArmAutosave(); _notifyHistoryState();
     const transaction = made.transaction;
-    transactionPrincipals.set(transaction.id, {principal: request.principal, hostAgent: request.hostAgent});
+    transactionPrincipals.set(transaction.id, {principal: request.principal, hostAgent: request.hostAgent, ...(request.actor === 'agent' && {author: request.author, turnId: request.turnId})});
     _rapierRememberAgentReview(transaction, request.label, {beforeGeneration, afterGeneration: Number(rapier.revision.generation)});
     void refresh();
     return {ok: true, revision: Number(rapier.revision.settled), documentId: String(rapier.identity.authority),
       transactionId: transaction.id, createdAt: transaction.createdAt, metadata: _rapierDocumentMetadata(),
-      author: {...transaction.actor}, affectedBlockIds: [...affected]};
+      author: {...madeBy(transaction)}, affectedBlockIds: [...affected]};
   }
 
   async function commit(request) {
@@ -939,11 +944,11 @@
       if (typeof _rapierDrawFollow === 'function') _rapierDrawFollow(request.splices);
       committed = {ok: true, revision: result.commitReceipt.documentRevision,
         documentId: result.commitReceipt.documentAuthority, transactionId: result.transaction?.id, createdAt: result.transaction?.createdAt,
-        metadata: _rapierDocumentMetadata(), ...(result.transaction ? {author: {...result.transaction.actor}} : {}),
+        metadata: _rapierDocumentMetadata(), ...(result.transaction ? {author: {...(request.actor === 'agent' ? request.author : result.transaction.actor)}} : {}),
         ...(Array.isArray(result.transaction?.affectedBlockIds) ? {affectedBlockIds: result.transaction.affectedBlockIds.slice()} : {})};
       if (caret.point) caretPut('document_changed');
       if (committed.transactionId && !request.carriedLedger) {
-        transactionPrincipals.set(committed.transactionId, {principal: request.principal, hostAgent: request.hostAgent});
+        transactionPrincipals.set(committed.transactionId, {principal: request.principal, hostAgent: request.hostAgent, ...(request.actor === 'agent' && {author: request.author, turnId: request.turnId})});
         const retained = new Set(rapier.undo.ledger.map(row => row.transaction.id));
         for (const id of transactionPrincipals.keys()) if (!retained.has(id)) transactionPrincipals.delete(id);
       }
@@ -1938,7 +1943,7 @@
       files: rows, delivered, ...(who.signal?.aborted ? {stopped: true} : {})};
   }
   const host = {
-    ready: part, convert: convertPictures,
+    ready: part, ownHistory: true, convert: convertPictures,
     snapshot: async options => {
       try { return await snapshot(options); }
       catch (error) {
@@ -2123,6 +2128,7 @@
         requestId: resolved.requestId, rejectedInvocationKey: true, signal: request.signal || idleSignal, documentGuard});
     }
     const who = {actor: resolved.actor, principal: resolved.principal, transport: resolved.transport,
+      ...(resolved.actor === 'human' && request.authorName ? {authorName: String(request.authorName)} : {}),
       hostAgent: doorNames.get(resolved.transport === 'webmcp' ? 'webmcp' : 'platform') || '',
       requestId: resolved.requestId, invocationKey: resolved.invocationKey, signal: request.signal || idleSignal, documentGuard,
       ...(typeof request.notesGuard === 'function' ? {notesGuard: request.notesGuard} : {})};
@@ -2424,7 +2430,7 @@
         const events = value.documentId === prior.documentId
           ? value.journal ? value.journal.filter(row => row.revision > prior.revision)
             : rapier.undo.ledger.filter(row => row.transaction.revision > prior.revision).map(({transaction: tx}) => ({
-              actor: tx.actor.kind,
+              actor: madeBy(tx).kind,
               principal: transactionPrincipals.get(tx.id)?.principal || (tx.actor.kind === 'agent' ? 'unverified:' + doorSession : tx.actor.id),
             })) : [];
         if (!events.length) events.push({actor: remoteProjecting() ? 'system' : 'human', principal: replacing ? 'mcp' : remoteProjecting() ? 'live' : 'local'});
@@ -2867,7 +2873,9 @@
   const wovenKept = new Set(), actId = act => act.remoteTransactionId || act.id;
   function keepWoven() {
     checkSigned();
-    const rows = rapier.undo.ledger, at = rows.findLastIndex(entry => entry.transaction?.operation === 'document.signed_aside'), act = rows[at]?.transaction;
+    const rows = rapier.undo.ledger;
+    if (rows.at(-1)?.transaction?.operation === 'document.signature_waits') setTimeout(() => void _rapierSignaturePart?.signAgain?.(), 0);
+    const at = rows.findLastIndex(entry => entry.transaction?.operation === 'document.signed_aside'), act = rows[at]?.transaction;
     if (!act || wovenKept.has(actId(act))) return;
     wovenKept.add(actId(act));
     const splicesOf = entry => _rapierRecordSplices(entry, rows) || [], count = (text, words) => text.split(words).length - 1;
@@ -2880,11 +2888,14 @@
   }
 
   const SIGNED = 'rapier-signature-signed', paperRoot = text => RapierLedger.textRoot(globalThis.RapierKernel.paperOf(text));
-  const signedHere = () => { try { const rows = JSON.parse(localStorage.getItem(SIGNED)); return Array.isArray(rows) ? rows.filter(row => row?.act && row.read) : []; } catch (_) { return []; } };
-  function keepSigned(read) {
-    const act = rapier.undo.ledger.findLast(entry => entry.transaction?.operation === 'document.signature')?.transaction;
-    if (act) try { localStorage.setItem(SIGNED, JSON.stringify([...signedHere(), {document: String(rapier.identity.authority), act: actId(act), read: paperRoot(read)}].slice(-50))); } catch (_) {}
+  const signedHere = () => { try { const rows = JSON.parse(localStorage.getItem(SIGNED)); return Array.isArray(rows) ? rows.filter(row => row?.act) : []; } catch (_) { return []; } };
+  const keepRows = rows => { try { localStorage.setItem(SIGNED, JSON.stringify(rows.slice(-50))); } catch (_) {} };
+  function keepSigned(read, more) {
+    const act = rapier.undo.ledger.findLast(entry => /^document\.sign(?:ature|ed_aside)$/.test(entry.transaction?.operation))?.transaction;
+    if (act) keepRows([...signedHere(), {document: String(rapier.identity.authority), act: actId(act), read: read === null ? null : paperRoot(read), ...more}]);
   }
+  const lastSigned = () => signedHere().findLast(({document, act}) => document === String(rapier.identity.authority) && rapier.undo.ledger.some(({transaction}) => transaction && [transaction.id, transaction.remoteTransactionId].includes(act))) || null;
+  const changeSigned = (act, more) => keepRows(signedHere().map(row => row.act === act ? {...row, ...more} : row));
   const signAgain = () => showToast('Someone changed this. Read it again, then sign.', 'success', {stay: true, id: 'signature-waits'});
   let signedCheck = 0;
   const signedOn = new Map();
@@ -2892,11 +2903,16 @@
     clearTimeout(signedCheck);
     signedCheck = setTimeout(async () => {
       const rows = rapier.undo.ledger, source = _rapierSourceText(), here = String(rapier.identity.authority), gone = new Set();
-      const kept = signedHere().filter(row => row.document === here).map(row => ({...row, at: rows.findLastIndex(({transaction}) => transaction && [transaction.id, transaction.remoteTransactionId].includes(row.act))})).filter(row => row.at >= 0);
-      if (!kept.length) return;
-      const texts = [source], first = Math.min(...kept.map(row => row.at));
-      for (const entry of rows.slice(first).reverse()) { if (texts[0] === null) return; texts.unshift(RapierLedger._rapierTransformSplices(texts[0], _rapierRecordSplices(entry, rows) || [], true)); }
-      if (texts[0] === null) return;
+      const all = signedHere().filter(row => row.read && row.document === here).map(row => ({...row, at: rows.findLastIndex(({transaction}) => transaction && [transaction.id, transaction.remoteTransactionId].includes(row.act))})).filter(row => row.at >= 0);
+      if (!all.length) return;
+      const texts = [source];
+      let first = rows.length;
+      for (const oldest = Math.min(...all.map(row => row.at)); first > oldest; first--) {
+        const before = RapierLedger._rapierTransformSplices(texts[0], _rapierRecordSplices(rows[first - 1], rows) || [], true);
+        if (before === null) break;
+        texts.unshift(before);
+      }
+      const kept = all.filter(row => row.at >= first);
       let next = source;
       for (const {act, read, at} of kept) {
         const from = at - first;
@@ -2904,8 +2920,8 @@
         if (texts.slice(from, from + 5).some(text => paperRoot(text) === read)) { signedOn.set(act, texts[from]); continue; }
         next = globalThis.RapierKernel.unsign(texts[from], texts[from + 1], next); gone.add(act);
       }
-      const forget = () => { if (gone.size) try { localStorage.setItem(SIGNED, JSON.stringify(signedHere().filter(row => !gone.has(row.act)))); } catch (_) {} };
-      if (next === source) return forget();
+      const forget = () => { for (const act of gone) changeSigned(act, {read: null}); };
+      if (next === source) { if (gone.size && rows.slice(first).some(({transaction}) => transaction?.operation === 'document.signature_waits') && !_rapierSignaturePart?.signAgain) signAgain(); return forget(); }
       const {pos, removed, inserted} = _rapierPrefixSuffixDiff(source, next);
       if (await _rapierCommitSourceProjection([{pos, removed, inserted}], 'document.human_edit') === true) { forget(); signAgain(); }
       else checkSigned();
@@ -3454,7 +3470,7 @@
     appToolList, callAppTool,
     executeWebMcp: (name, args, options) => registrations.get(name)?.execute ? registrations.get(name).execute(args, options) : Promise.resolve({outcome: 'refused', reason: 'host_not_connected'}),
     undoDrawingChange, undoHistoryAct,
-    remoteLedger, keepWoven, keepSigned, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
+    remoteLedger, keepWoven, keepSigned, lastSigned, changeSigned, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
     viewPlace: Object.freeze({read: readViewPlace, apply: applyViewPlace, caret: applyViewCaret}),
     prepareSave: () => _rapierDocumentFonts.prepare(),
     isSavePrepared: text => _rapierDocumentFonts.isPrepared(text),

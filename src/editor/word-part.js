@@ -286,6 +286,7 @@ async function _rapierConvertPortableHtmlToDocx(prepared) {
 
 async function _rapierBuildDocxArtifact(captured, confirmWarnings = false, progress = null) {
 	if ((!globalThis.RapierDocxImport || !globalThis.RapierDocxFonts) && typeof RapierParts !== 'undefined') await RapierParts.need('word');
+	captured = _rapierTitledCapture(captured);
 	const context = await _rapierPrepareInterchangeContext({ format: 'docx' }, captured, progress);
 	progress?.(null);
 	const prepared = await _rapierBuildDocxHtml(context);
@@ -346,26 +347,29 @@ async function _rapierCreateDocxArtifact(suppliedCapture = null) {
 
 async function _rapierPerformDocxAction() {
 	let captured, exportTo = null;
-	const task = _rapierProgressTask({leaves: true, label: 'Exporting Word', size: rapier.document.source.length, current: () => !captured?.stamp || _rapierMutationStampIsCurrent(captured.stamp)});
+	const requested = _rapierMutationStamp(), current = () => _rapierMutationStampSharesDocument(requested);
+	const task = _rapierProgressTask({leaves: true, label: 'Exporting Word', size: rapier.document.source.length, current});
 	const work = task;
 	const prepare = window.RapierPlatform?.files?.prepareExportArtifact, requestedFilename = _rapierGetDocumentMetadata().filename;
 	const destination = typeof prepare === 'function'
 		? Promise.resolve(prepare(_rapierExportStem(requestedFilename) + '.docx')).then(value => ({value}), error => ({error})) : null;
 	try {
+		await task.yield(0);
+		captured = await _rapierCaptureSettledExternalDocument();
+		if (!captured) return false;
+		captured = {...captured, work};
+		task.check();
 		if (destination) {
 			const selected = await destination;
 			if (selected.error) throw selected.error;
 			if (!selected.value) return false;
 			exportTo = selected.value;
 		}
-		await task.yield(0);
-		captured = await _rapierCaptureSettledExternalDocument();
-		if (!captured) return false;
-		captured = {...captured, work};
-		task.check();
 		const artifact = await _rapierCreateDocxArtifact(captured);
-		if (!artifact || _rapierUiDocx.cancelled) return false;
-		task.check(); task.end();
+		if (_rapierUiDocx.cancelled) return false;
+		task.check();
+		if (!artifact) return false;
+		task.end();
 		const saved = exportTo ? _rapierExportOutcome(await exportTo(artifact.blob, {check: task.check})) : await _download(artifact.blob, artifact.filename);
 		if (saved !== true) {
 			if (saved === null) showToast('Couldn’t save the Word file.', 'error');
@@ -375,7 +379,7 @@ async function _rapierPerformDocxAction() {
 		showToast((summary ? 'Saved ' + artifact.filename + ' · ' + summary : 'Saved ' + artifact.filename), summary ? 'info' : 'success');
 		return true;
 	} catch (error) {
-		if (error?.name !== 'AbortError' && error?.code !== 'cancelled') showToast('Couldn’t export.', 'error', null, error);
+		if (error?.name !== 'AbortError' && error?.code !== 'cancelled' || !current()) showToast('Couldn’t export.', 'error', null, error);
 		return false;
 	} finally { task.end(); }
 }

@@ -620,7 +620,7 @@ const startupVendorIds = WATERCOLOR ? [] : ['lib-markdownit', 'lib-gpu-lexer'];
 let runtimeStartupSource = fillBuiltinSlot(fillBuiltinSlot(runtimeParts[1], '/* RAPIER_STARTUP_VENDORS */ []', JSON.stringify(startupVendorIds)),
   '/* RAPIER_BUILTIN_PLUGINS_READY */', 'try { await RapierBundledPlugins.ready(); } catch (error) { console.warn(\'[rapier] started without its plug-ins\', error); }');
 // RAPIER_SELECTIVE_EAGER_FONTS
-runtimeStartupSource = runtimeStartupSource.replace(/document\.fonts\.add\(face\),\s*face\.load\(\)/g, 'document.fonts.add(face), face.family === "Geist" ? face.load() : face');
+runtimeStartupSource = runtimeStartupSource.replace(/document\.fonts\.add\(face\),\s*face\.load\(\)/g, 'document.fonts.add(face), face.family === "Rapier Sans" ? face.load() : face');
 const codecText = await lean('(() => {\nconst modules = {}, workerFactories = {};\n' +
   [...MODULES].filter(([path]) => codecPaths.has(path)).map(([, source]) => source).join('\n') +
   '\nObject.freeze(modules);Object.freeze(workerFactories);globalThis.RapierCodecs = Object.freeze({get modules(){return globalThis.RapierModuleRegistry?.modules||modules},get factories(){return globalThis.RapierModuleRegistry?.workerFactories||workerFactories},' +

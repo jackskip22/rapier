@@ -79,23 +79,23 @@ function _rapierArtifactStyles(theme, includeFonts, printMode, houseDefaults = f
 	else if (includeFonts) parts.push(_rapierStyleText('rapier-font-style'));
 	parts.push(_rapierStyleText('rapier-content-style'));
 	parts.push(_rapierArtifactThemeCss(houseDefaults));
-	if (!includeFonts && fontCss === null) parts.push(`@font-face{font-family:'Geist/Roboto';src:local('Roboto');font-weight:400 500;size-adjust:105%;ascent-override:95.7%;descent-override:28.1%;line-gap-override:0%}
-@font-face{font-family:'Geist/Roboto';src:local('Roboto Bold');font-weight:600 700;size-adjust:105%;ascent-override:95.7%;descent-override:28.1%;line-gap-override:0%}
-@font-face{font-family:'Geist/Helvetica Neue';src:local('Helvetica Neue');font-weight:400 500;size-adjust:103.8%;ascent-override:96.8%;descent-override:28.4%;line-gap-override:0%}
-@font-face{font-family:'Geist/Helvetica Neue';src:local('Helvetica Neue Bold');font-weight:600 700;size-adjust:103.8%;ascent-override:96.8%;descent-override:28.4%;line-gap-override:0%}
-@font-face{font-family:'Geist/Segoe UI';src:local('Segoe UI');font-weight:400 500;size-adjust:105.3%;ascent-override:95.4%;descent-override:28%;line-gap-override:0%}
-@font-face{font-family:'Geist/Segoe UI';src:local('Segoe UI Bold');font-weight:600 700;size-adjust:105.3%;ascent-override:95.4%;descent-override:28%;line-gap-override:0%}
-@font-face{font-family:'Geist/Arial';src:local('Arial');font-weight:400 500;size-adjust:104.8%;ascent-override:95.9%;descent-override:28.2%;line-gap-override:0%}
-@font-face{font-family:'Geist/Arial';src:local('Arial Bold');font-weight:600 700;size-adjust:104.8%;ascent-override:95.9%;descent-override:28.2%;line-gap-override:0%}
-@font-face{font-family:'Geist/Noto Sans';src:local('Noto Sans');font-weight:400 500;size-adjust:98.5%;ascent-override:102%;descent-override:29.9%;line-gap-override:0%}
-@font-face{font-family:'Geist/Noto Sans';src:local('Noto Sans Bold');font-weight:600 700;size-adjust:98.5%;ascent-override:102%;descent-override:29.9%;line-gap-override:0%}
-@font-face{font-family:'Geist/Ubuntu';src:local('Ubuntu');font-weight:400 500;size-adjust:102.6%;ascent-override:97.9%;descent-override:28.7%;line-gap-override:0%}
-@font-face{font-family:'Geist/Ubuntu';src:local('Ubuntu Bold');font-weight:600 700;size-adjust:102.6%;ascent-override:97.9%;descent-override:28.7%;line-gap-override:0%}
-@font-face{font-family:'Geist/Liberation Sans';src:local('Liberation Sans');font-weight:400 500;size-adjust:105.7%;ascent-override:95%;descent-override:27.9%;line-gap-override:0%}
-@font-face{font-family:'Geist/Liberation Sans';src:local('Liberation Sans Bold');font-weight:600 700;size-adjust:105.7%;ascent-override:95%;descent-override:27.9%;line-gap-override:0%}
-@font-face{font-family:'Geist/DejaVu Sans';src:local('DejaVu Sans');font-weight:400 500;size-adjust:92.1%;ascent-override:109.1%;descent-override:32%;line-gap-override:0%}
-@font-face{font-family:'Geist/DejaVu Sans';src:local('DejaVu Sans Bold');font-weight:600 700;size-adjust:92.1%;ascent-override:109.1%;descent-override:32%;line-gap-override:0%}
-:root,.md-render{--md-font-sans:'Geist','Geist/Roboto','Geist/Helvetica Neue','Geist/Segoe UI','Geist/Arial','Geist/Noto Sans','Geist/Ubuntu','Geist/Liberation Sans','Geist/DejaVu Sans',system-ui,sans-serif}`);
+	if (!includeFonts && fontCss === null) parts.push(`@font-face{font-family:'Rapier Sans/Roboto';src:local('Roboto');font-weight:400 500;size-adjust:103.4%;ascent-override:97.2%;descent-override:28.5%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Roboto';src:local('Roboto Bold');font-weight:600 700;size-adjust:103.4%;ascent-override:97.2%;descent-override:28.5%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Helvetica Neue';src:local('Helvetica Neue');font-weight:400 500;size-adjust:102.2%;ascent-override:98.3%;descent-override:28.9%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Helvetica Neue';src:local('Helvetica Neue Bold');font-weight:600 700;size-adjust:102.2%;ascent-override:98.3%;descent-override:28.9%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Segoe UI';src:local('Segoe UI');font-weight:400 500;size-adjust:103.7%;ascent-override:96.9%;descent-override:28.4%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Segoe UI';src:local('Segoe UI Bold');font-weight:600 700;size-adjust:103.7%;ascent-override:96.9%;descent-override:28.4%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Arial';src:local('Arial');font-weight:400 500;size-adjust:103.2%;ascent-override:97.4%;descent-override:28.6%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Arial';src:local('Arial Bold');font-weight:600 700;size-adjust:103.2%;ascent-override:97.4%;descent-override:28.6%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Noto Sans';src:local('Noto Sans');font-weight:400 500;size-adjust:97%;ascent-override:103.6%;descent-override:30.4%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Noto Sans';src:local('Noto Sans Bold');font-weight:600 700;size-adjust:97%;ascent-override:103.6%;descent-override:30.4%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Ubuntu';src:local('Ubuntu');font-weight:400 500;size-adjust:101.1%;ascent-override:99.4%;descent-override:29.2%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Ubuntu';src:local('Ubuntu Bold');font-weight:600 700;size-adjust:101.1%;ascent-override:99.4%;descent-override:29.2%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Liberation Sans';src:local('Liberation Sans');font-weight:400 500;size-adjust:104.1%;ascent-override:96.5%;descent-override:28.3%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/Liberation Sans';src:local('Liberation Sans Bold');font-weight:600 700;size-adjust:104.1%;ascent-override:96.5%;descent-override:28.3%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/DejaVu Sans';src:local('DejaVu Sans');font-weight:400 500;size-adjust:90.7%;ascent-override:110.8%;descent-override:32.5%;line-gap-override:0%}
+@font-face{font-family:'Rapier Sans/DejaVu Sans';src:local('DejaVu Sans Bold');font-weight:600 700;size-adjust:90.7%;ascent-override:110.8%;descent-override:32.5%;line-gap-override:0%}
+:root,.md-render{--md-font-sans:'Rapier Sans','Rapier Sans/Roboto','Rapier Sans/Helvetica Neue','Rapier Sans/Segoe UI','Rapier Sans/Arial','Rapier Sans/Noto Sans','Rapier Sans/Ubuntu','Rapier Sans/Liberation Sans','Rapier Sans/DejaVu Sans',system-ui,sans-serif}`);
 	const highlightCss = _rapierStyleText('rapier-highlight-style');
 	parts.push(highlightCss);
 	if (printMode) parts.push(_rapierArtifactPrintCss());

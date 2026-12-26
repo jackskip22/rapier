@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {SANS_STACK} from '../spec/md-marks.mjs';
 import {base64url, fromBase64url} from '../agent/door-identity.mjs';
 import {editorSecretUsable, editorSecretKeyMaterial} from './editor-keys.mjs';
 import {DOOR_LIMITS} from './limits.mjs';
@@ -113,11 +114,11 @@ function json(status, value, extra) {
   return new Response(JSON.stringify(value), {status, headers: out});
 }
 export const HOUSE_STYLE = ':root{color-scheme:light dark;--bg:#fff;--surface:#f7f6f3;--surface-2:#f1f0ee;--hover:#e6e4e0;--text:#121212;--muted:#606060;--negative:color-mix(in srgb,#c00 80%,#000)}'
-  + '@media (prefers-color-scheme:dark){:root{--bg:#000;--surface:#0d0d0d;--surface-2:#121212;--hover:#1a1a1a;--text:#fafafa;--muted:#878787;--negative:color-mix(in srgb,#ec5156 80%,#000)}}'
+  + '@media (prefers-color-scheme:dark){:root{--bg:#000;--surface:#0d0d0d;--surface-2:#121212;--hover:#1a1a1a;--text:#fafafa;--muted:#878787;--negative:color-mix(in srgb,#ec5156 80%,#000)}*{font-variation-settings:"GRAD" -60!important}}'
   + '*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}'
-  + 'body{display:flex;align-items:center;justify-content:center;min-height:100dvh;padding:20px;font:400 1rem/1.5 Geist,system-ui,sans-serif}'
+  + 'body{display:flex;align-items:center;justify-content:center;min-height:100dvh;padding:20px;font:400 1rem/1.5 ' + SANS_STACK + '}'
   + 'main{display:flex;flex-direction:column;width:100%;max-width:420px;min-height:min(72dvh,32rem);padding:20px;background:var(--surface)}'
-  + 'h1{margin:0 0 12px;font:400 3.5rem/1 Geist,system-ui,sans-serif;letter-spacing:-.03em;overflow-wrap:anywhere}'
+  + 'h1{margin:0 0 12px;font:400 3.5rem/1 ' + SANS_STACK + ';letter-spacing:-.015em;overflow-wrap:anywhere}'
   + 'p{margin:0 0 16px;overflow-wrap:anywhere}.where{color:var(--muted);font:400 .75rem/1.5 "Gothic Web Mono",monospace}a{color:inherit}'
   + 'ul{margin:0 0 16px;padding:0;list-style:none}li{margin:0 0 12px}li p{margin:0 0 8px;font:400 .75rem/1.5 "Gothic Web Mono",monospace}'
   + 'pre{margin:0 0 16px;padding:12px;max-height:18rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);font:400 .75rem/1.5 "Gothic Web Mono",monospace}'

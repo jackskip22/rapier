@@ -1977,7 +1977,7 @@
           },
           {
             "property": "inset-inline-start",
-            "value": "calc(-1.75 * var(--md-unit) - var(--md-ol-circle) / 2 + var(--md-marker, 0px))",
+            "value": "calc(-1.75 * var(--md-unit) - var(--md-ol-circle) / 2 + var(--md-ol-shift))",
             "important": false
           },
           {
@@ -2006,7 +2006,7 @@
           },
           {
             "property": "inset-inline-start",
-            "value": "calc(calc(-1.75 * var(--md-unit)) - 1.5px + var(--md-marker, 0px))",
+            "value": "calc(calc(-1.75 * var(--md-unit)) - 1.5px + var(--md-ol-shift))",
             "important": false
           },
           {
@@ -2035,7 +2035,7 @@
           },
           {
             "property": "inset-inline-start",
-            "value": "calc(calc(-1.75 * var(--md-unit)) - 1.5px + var(--md-marker, 0px))",
+            "value": "calc(calc(-1.75 * var(--md-unit)) - 1.5px + var(--md-ol-shift))",
             "important": false
           },
           {
@@ -2386,6 +2386,73 @@
       "reason": "This logical-inline-end offset seats the fold control beside its heading, not on a viewport-bottom surface."
     },
     {
+      "id": "section-link-control",
+      "file": "editor/styles/rapier-editor.css",
+      "selector": ".section-link-btn",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "absolute",
+            "important": false
+          },
+          {
+            "property": "inset-block-start",
+            "value": "0",
+            "important": false
+          },
+          {
+            "property": "inset-inline-end",
+            "value": "calc(0px - var(--editor-h-pad))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".block-wrapper",
+      "reason": "The section sign stands beside the fold arrow inside its own heading block, not on a viewport-bottom surface."
+    },
+    {
+      "id": "section-link-control-seat",
+      "file": "editor/styles/rapier-editor.css",
+      "selector": ".section-link-btn",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 2,
+        "declarations": [
+          {
+            "property": "inset-inline-end",
+            "value": "calc(48px - var(--editor-h-pad))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".block-wrapper",
+      "reason": "The section sign stands beside the fold arrow inside its own heading block, not on a viewport-bottom surface."
+    },
+    {
+      "id": "section-link-control-below",
+      "file": "editor/styles/rapier-editor.css",
+      "selector": ".section-link-btn[data-below]",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "inset-inline-end",
+            "value": "calc(0px - var(--editor-h-pad))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".block-wrapper",
+      "reason": "Where a heading fills its line, the section sign stands under the fold arrow in the page margin of its own block."
+    },
+    {
       "id": "fence-copy-control",
       "file": "editor/styles/rapier-editor.css",
       "selector": ".fence-copy",
@@ -2417,7 +2484,7 @@
     {
       "id": "section-fold-control-h1",
       "file": "editor/styles/rapier-editor.css",
-      "selector": ".block-wrapper--heading[data-heading-level=\"1\"] > :is(.section-fold-btn, .section-move-btn)",
+      "selector": ".block-wrapper--heading[data-heading-level=\"1\"] > :is(.section-fold-btn, .section-link-btn, .section-move-btn)",
       "rule": {
         "origin": "stylesheet",
         "at": [],
@@ -2436,7 +2503,7 @@
     {
       "id": "section-fold-control-h2-h3",
       "file": "editor/styles/rapier-editor.css",
-      "selector": ".block-wrapper--heading:is([data-heading-level=\"2\"], [data-heading-level=\"3\"]) > :is(.section-fold-btn, .section-move-btn)",
+      "selector": ".block-wrapper--heading:is([data-heading-level=\"2\"], [data-heading-level=\"3\"]) > :is(.section-fold-btn, .section-link-btn, .section-move-btn)",
       "rule": {
         "origin": "stylesheet",
         "at": [],
@@ -2455,7 +2522,7 @@
     {
       "id": "section-fold-control-h4-h6",
       "file": "editor/styles/rapier-editor.css",
-      "selector": ".block-wrapper--heading:is([data-heading-level=\"4\"], [data-heading-level=\"5\"], [data-heading-level=\"6\"]) > :is(.section-fold-btn, .section-move-btn)",
+      "selector": ".block-wrapper--heading:is([data-heading-level=\"4\"], [data-heading-level=\"5\"], [data-heading-level=\"6\"]) > :is(.section-fold-btn, .section-link-btn, .section-move-btn)",
       "rule": {
         "origin": "stylesheet",
         "at": [],

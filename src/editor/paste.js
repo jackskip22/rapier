@@ -1172,6 +1172,7 @@ function _rapierRenderPastePlan(plan) {
 	plan.caretCharOffset = _blockUsesRawEditor(raw, plan.referenceIndex) ? at : Infinity;
 	for (const mark of _blockUsesRawEditor(raw, plan.referenceIndex) ? [] : ['', '\uE0A1', '\u2E3A']) {
 		scratch.innerHTML = mark ? renderBlock(raw.slice(0, at) + mark + raw.slice(at), plan.referenceIndex) : caretBlock.rendered;
+		_rapierNormalizeReadProjectionText(scratch);
 		const words = String(scratch.textContent || ''), found = mark ? words.indexOf(mark) : -1;
 		if (!mark) whole = words;
 		else if (found >= 0 && words.slice(0, found) + words.slice(found + mark.length) === whole) { plan.caretCharOffset = found; break; }
@@ -1209,6 +1210,7 @@ async function _rapierPreparePastePlan(plan, job) {
 	plan.caretCharOffset = _blockUsesRawEditor(raw, plan.referenceIndex) ? at : Infinity;
 	for (const mark of _blockUsesRawEditor(raw, plan.referenceIndex) ? [] : ['', '\uE0A1', '\u2E3A']) {
 		scratch.innerHTML = mark ? renderBlock(raw.slice(0, at) + mark + raw.slice(at), plan.referenceIndex) : caretBlock.rendered;
+		_rapierNormalizeReadProjectionText(scratch);
 		const words = String(scratch.textContent || ''), found = mark ? words.indexOf(mark) : -1;
 		if (!mark) whole = words;
 		else if (found >= 0 && words.slice(0, found) + words.slice(found + mark.length) === whole) { plan.caretCharOffset = found; break; }

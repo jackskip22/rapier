@@ -516,5 +516,5 @@ fields and `Retry-After`. Never split a retried mutation into different argument
 storage confirms the bytes. See the [embed contract](embed-contract.md) and the
 [package guide](https://github.com/jackskip22/rapier-plugins/blob/main/npm/rapier-embed/README.md).
 
-The four packaged skills cover live work, offline HTML, Self-contained Markdown and embedding. Hosts find them with
+The packaged skills cover live work, offline HTML, Self-contained Markdown, embedding, Sync, JPEG XL and free fonts. Hosts find them with
 `skills/list`, `skills/get` and skill `resources/read`.

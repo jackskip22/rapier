@@ -9,7 +9,7 @@ import {sha256} from '../kit/ledger/hash.mjs';
 import {agentActorId} from '../kit/ledger/format.mjs';
 import {_rapierValidAuthored, _rapierValidMetadata, _rapierValidMetadataEffect, _rapierMetadataDelta, _rapierTransformMetadata,
   _rapierReplayMetadata, _rapierHasHistoryEffect} from '../kit/ledger/journal-records.mjs';
-import { createKernel, createState, documentEdit, canonicalJson, serializeJson, admissibleText, minimalSplice, signedRefusal, signedStands, transformSplices, waitTimeout, exportFilename, exportFidelity, admitExportArtifact, showTarget, LIMITS, HINTS } from '../agent/kernel.mjs';
+import { createKernel, createState, documentEdit, canonicalJson, serializeJson, admissibleText, minimalSplice, signedRefusal, signedStands, underSignature, standsRow, signsStill, transformSplices, waitTimeout, exportFilename, exportFidelity, admitExportArtifact, showTarget, LIMITS, HINTS } from '../agent/kernel.mjs';
 import {fencedBlocks} from '../agent/text-surface.mjs';
 import {prepareDoorLetters} from './letters.mjs';
 import {inputErrorResult, modelReply, parseReply} from '../agent/page-result.mjs';
@@ -47,7 +47,7 @@ import {verifyWordExport, unavailableExport} from './export-artifact.mjs';
 import {nameForCall} from '../agent/agent-names.mjs';
 import {timedHop, noteHop} from './hops.mjs';
 import {handleOAuth, oauthChallenge, oauthForbidden, oauthOrigin, HOUSE_STYLE, validGrantReference, oauthGrantCurrent} from './oauth.mjs';
-import {handleNotesGrant, consumeNotesGrantCode, bindOwnerNotesGrant, ownerNotesGrant} from './notes-grant.mjs';
+import {handleNotesGrant, consumeNotesGrantCode, bindOwnerNotesGrant, ownerNotesGrant, NOTES_CODE} from './notes-grant.mjs';
 import {createDoorNotesHost} from './notes-door.mjs';
 import {changeSignal, validWait, waitInObject} from './waited-read.mjs';
 import {oauthStoreRequest} from './oauth-store.mjs';
@@ -1371,6 +1371,19 @@ async function takeToolBudget(request, env, authority, name, args, door, editorP
   } catch { return unavailable(); }
 }
 
+const TOOL_LIMIT_REACHED = Object.freeze({status: 429, code: 'TOOL_BUDGET_EXCEEDED',
+  message: 'This caller has reached its tool invocation limit. Retry after the current minute window resets.',
+  retryAfter: DOOR_LIMITS.minuteMs / 1000});
+function pairCaller(request, authority) {
+  const address = request.headers.get('CF-Connecting-IP') || 'unknown'; let from = address.slice(address.lastIndexOf(':') + 1);
+  if (address.includes(':') && !address.includes('.')) {
+    const [head, tail] = address.split('::').map(part => part.split(':').filter(Boolean)), groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+    from = groups.slice(0, 4).map(group => parseInt(group, 16).toString(16)).join(':');
+  }
+  const signed = authority.kept === true || !['anonymous', 'page'].includes(authority.source);
+  return (signed ? 'notes-pair-signed:' : 'notes-pair:') + sha256(from);
+}
+
 async function takePairingAttempt(env, principal) {
   const unavailable = () => ({status: 503, code: 'PAIRING_ATTEMPTS_UNAVAILABLE',
     message: 'Pairing admission is unavailable. Retry when the service is available.'});
@@ -1400,9 +1413,7 @@ async function takeVerifiedToolBudget(env, editor, principal) {
     const limit = editor ? DOOR_LIMITS.editorCallsPerMinute : DOOR_LIMITS.toolCallsPerMinute;
     if (limited) {
       const {success} = await (editor ? env.EDITOR_CALLS : env.MODEL_CALLS).limit({key});
-      if (success !== true) return {status: 429, code: 'TOOL_BUDGET_EXCEEDED',
-        message: 'This caller has reached its tool invocation limit. Retry after the current minute window resets.',
-        retryAfter: DOOR_LIMITS.minuteMs / 1000};
+      if (success !== true) return TOOL_LIMIT_REACHED;
       if (bound) takeIsolateToolCall(env, key, limit, DOOR_LIMITS.minuteMs, Date.now(), {enforce: false});
       return null;
     }
@@ -1844,6 +1855,7 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
   if (name === ROTATE && !successor) return toolError(failure('PAIRING_REQUIRED', NOT_PAIRED));
   const requestKey = mintId('request_'), requestExpiresAt = Date.now() + REQUEST_LEASE_MS;
   const payload = { operation: name === 'show' && args.target === 'pair' ? PAIR_BROWSER : name, args: name === 'show' && args.target === 'pair' ? {code: input.code} : input, create, ...(name === 'show' && args.target === 'ask' ? {waitBound: door === '/muse' ? MUSE_WAIT_MS : 120000} : {}), ...(door === '/muse' && ['edit', 'undo'].includes(name) ? {holdBound: MUSE_WAIT_MS} : {}), ...(file ? {hostFileBinding: await digest(JSON.stringify(file))} : {}), ...(page ? {page: {...page.authority, ...(pageRotation ? {rotationEpoch: pageRotation.epoch, rotationRetry: pageRotation.retry} : {})}} : {ownerKey, capabilityHash, ...(connectionKey ? {connectionKey, oauthGrant: authority.grant} : {})}), ...(create || handBack || name === 'document.restore' && !page ? {prefix: document.slice(0, ADDRESS_CHARS), ...(anonymous ? {bearer: true} : {})} : {}), ...(handBack ? {handBack: true, copyStamp: stamp} : {}), ...(hostAgent ? {hostAgent} : {}), ...(hostAgent && hostGiven ? {hostGiven: true} : {}), ...(humanTool ? {humanTool: true} : {}), ...(EDITOR_ONLY_TOOLS.has(name) || humanTool ? {editorAuthorized: true} : {}), ...(editorSource === 'page' && editorActivity === true && ['document.commit', 'document.human_context'].includes(name) ? {editorActivity: true} : {}), ...(name === 'show' && args.target === 'return' ? { returnAddress: documentAddress } : {}), ...(name === 'export' ? { exportAddress: documentAddress, exportOrigin: new URL(request.url).origin } : {}), ...(createBudget ? { createBudget } : {}), ...(successor ? { rotateToHash: await digest(successor) } : {}), ...(operationName !== undefined ? { operationId: operationName } : {}), requestKey, requestExpiresAt, ...(task ? {task} : {}), ...(authority.kept && /^[a-f0-9]{64}$/.test(authority.keeper || '') ? {keeper: authority.keeper} : {}), ...(peek ? {peek: true} : {}), ...(wait ? {waitFor: wait} : {}), ...(ownerLink ? {ownerLink: true} : {}), ...(connectionKey ? {workspaceAddress: documentAddress} : {}) };
+  if (payload.operation === PAIR_BROWSER) payload.pairCaller = pairCaller(request, authority);
   if (page && ![PAIR_STATUS, ROTATE].includes(name))
     payload.pageBudgetAddress = request.headers.get('CF-Connecting-IP') || 'unknown';
   if (UNIQUE_ADDRESS.test(documentAddress)) payload.objectAddress = documentAddress;
@@ -5686,6 +5698,7 @@ export class RapierDocument {
       const store = new PairingStore(this.ctx.storage.kv, head.pairEpoch || 0), found = store.code(code, now);
       const row = found?.confirmedAt ? null : found;
       if (!row) {
+        if (NOTES_CODE.test(code.replace(/[\s-]/g, '')) && this.env.NOTES_PAIR_CALLS && (await this.env.NOTES_PAIR_CALLS.limit({key: input.pairCaller})).success !== true) return {toolAdmission: TOOL_LIMIT_REACHED};
         const notesGrantId = await consumeNotesGrantCode(this.env, code);
         if (notesGrantId) {
           head.notesGrantId = notesGrantId;
@@ -6316,11 +6329,11 @@ export class RapierDocument {
             ...(args.label !== undefined ? {label: args.label} : {}), splices: merged.splices,
             ...(placement ? {authored: placement} : {}), ...(effect ? {metadata: effect} : {})});
         }
-        const others = state.journal.filter(row => row.revision > args.expectedRevision), stands = signedStands({read: original, signed: args.text, text, rows: [...others, ...entries], others});
+        const others = state.journal.filter(row => row.revision > args.expectedRevision), stands = signedStands({read: original, signed: args.text, text, rows: [...others, ...entries], others, still: signsStill(entries)}) ?? (entries.length ? underSignature(original, state.text, text) : null);
         if (stands) {
           const id = mintId('change_'), baseRevision = state.revision + entries.length;
           entries.push({id, ...who, author: entries.at(-1)?.author || {kind: 'human', id: 'local'}, baseRevision, revision: baseRevision + 1,
-            operation: stands.aside ? 'document.signed_aside' : 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands.splice]});
+            createdAt: Date.now(), ...standsRow(stands)});
           draftEdits = [...draftEdits, {client: 'act:' + id, splices: [{at: stands.splice.pos, remove: stands.splice.removed.length, insert: stands.splice.inserted}]}];
           text = stands.text;
         }

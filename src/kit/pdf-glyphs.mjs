@@ -285,7 +285,8 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
   const admit = style => {
     if (!/^(normal|italic|oblique(?: -?[\d.]+deg)?)$/.test(style.fontStyle) || !['ltr', 'rtl'].includes(style.direction) || style.writingMode !== 'horizontal-tb') return 'direction-or-style';
     if (style.textTransform !== 'none' || style.textShadow !== 'none' || style.hyphens === 'auto' || Number.parseFloat(style.webkitTextStrokeWidth) > 0) return 'text-effect';
-    if (['fontFeatureSettings', 'fontVariationSettings', 'fontVariantAlternates', 'fontVariantCaps', 'fontVariantEastAsian', 'fontVariantPosition'].some(name => style[name] && style[name] !== 'normal') || !['normal', 'tabular-nums'].includes(style.fontVariantNumeric)) return 'font-feature';
+    if (style.fontVariationSettings && !/^(?:normal|"GRAD" -?\d+)$/.test(style.fontVariationSettings)) return 'font-feature';
+    if (['fontFeatureSettings', 'fontVariantAlternates', 'fontVariantCaps', 'fontVariantEastAsian', 'fontVariantPosition'].some(name => style[name] && style[name] !== 'normal') || !['normal', 'tabular-nums'].includes(style.fontVariantNumeric)) return 'font-feature';
     if ((style.fontSizeAdjust && style.fontSizeAdjust !== 'none') || !['normal', '100%'].includes(style.fontStretch) || style.textRendering === 'optimizeSpeed'
       || !['normal', 'none', 'no-common-ligatures'].includes(style.fontVariantLigatures)) return 'font-feature';
     return '';
@@ -370,13 +371,14 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     }
     const markerRules = [], sheet = document.createElement('style');
     for (const list of main.querySelectorAll('ol')) {
-      let value = Number(/(?:^|\s)rapier-ol\s+(-?\d+)/.exec(styleOf(list).counterReset)?.[1] || 0);
+      const step = list.reversed ? -1 : 1;
+      let value = (list.reversed && !list.hasAttribute('start') ? list.children.length : list.start) - step;
       for (const item of list.children) {
         if (item.localName !== 'li') continue;
         if (needFrameYield(2.5)) { await pause(work); check(); }
-        value += Number(/(?:^|\s)rapier-ol(?:\s+(-?\d+))?/.exec(styleOf(item).counterIncrement)?.[1] || 1);
+        value = item.hasAttribute('value') ? item.value : value + step;
         const style = window.getComputedStyle(item, '::before');
-        if (style.content !== 'counter(rapier-ol)' || !safe(item) || admit(style)) continue;
+        if (style.content !== 'counter(list-item)' || !safe(item) || admit(style)) continue;
         const font = await fontFor(style); if (!font) {record(String(value), 'marker-font-unavailable', style); continue;}
         const probe = document.createElement('span');
         for (const property of style) probe.style.setProperty(property, style.getPropertyValue(property));

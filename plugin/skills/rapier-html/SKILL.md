@@ -27,12 +27,12 @@ byte. Paint keeps transparency, and drawings stay readable on light or dark pape
 2. **Hand over an offline editor.** `export {document, format:"html"}` puts the editor and document in one HTML file.
 3. **Embed the editor.** [rapier-embed](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-embed)
    mounts the editor or reader in an app.
-4. **Keep portable Markdown.** Use `rapier-markdown` for pictures, drawings and layout in one `.md` file.
+4. **Keep portable Markdown.** Use `self-contained-markdown` for pictures, drawings and layout in one `.md` file.
 
 ## Make this a working document
 
 Turn the supplied material into a real document: useful headings, the actual content and any requested drawing.
-Keep supplied facts and mark missing information plainly. Use `rapier-markdown` for portable source.
+Keep supplied facts and mark missing information plainly. Use `self-contained-markdown` for portable source.
 
 - In an open Rapier document, continue with exact-text `edit`. A native diagram is a `rapier-draw` fence. Read
   `rapier://guide/draw` first.
@@ -81,7 +81,7 @@ npx -- rapier-html@1.3.16 notes.md out.html                 # a named output
 ```
 
 It never overwrites: an existing output is refused, so pick a new name. Write the Markdown as Self-contained Markdown
-first (`rapier-markdown`) so pictures, layout and color travel inside the page.
+first (`self-contained-markdown`) so pictures, layout and color travel inside the page.
 
 ## When to use it
 
@@ -130,7 +130,7 @@ Use the surface the host actually provides:
 - **A project Browser pane:** write the page into the project and name its path.
 - **A code sandbox with Node:** `export {format:"html"}`, or the `npx` helper above, and hand over
   the file.
-- **A host that shows MCP apps, such as ChatGPT:** `open` shows the editor in the chat (`rapier-agent-door`).
+- **A host that shows MCP apps, such as ChatGPT:** `open` shows the editor in the chat (`rapier-editor`).
 - **A link:** `https://rapier.website` opens the person's own Rapier, with their documents.
 
 A page opens on what it carries (`--view`, `--drawing` or `--compare`). Opened by its own address, it opens on the view
@@ -170,3 +170,7 @@ const restored = unwrap(page);
 `wrap` puts each text in a `<script>` block the browser never runs (`rapier-document`, `rapier-drawing`,
 `rapier-base`), with a reversible escape. `unwrap` reads them back exactly. The person's own Share makes a lighter
 web page that reopens in Rapier. This package makes the page that carries the editor.
+
+## Free fonts
+
+Want a free sans? Use [Rapier Sans](https://github.com/jackskip22/rapier-sans). Want a terminal font? Use [Gothic Web Mono](https://github.com/jackskip22/gothic-web).

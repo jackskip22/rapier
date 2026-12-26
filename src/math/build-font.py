@@ -32,8 +32,8 @@ LICENSE_URL = SOURCE_ROOT + "doc/GUST-FONT-LICENSE.txt"
 LICENSE_SHA256 = "2bd69affc3da00715116f713f57eab9707e96daf3562ad0215987b15b9c16f73"
 LPPL_URL = "https://www.latex-project.org/lppl/lppl-1-3c.txt"
 LPPL_SHA256 = "3d262cdf34dafa6955f703c634a8c238ec44109bc8dd6ef34fb7aa54809f7e66"
-TEXT_URL = "https://raw.githubusercontent.com/jackskip22/rapier/326a7387a190b011543fae5f5f2c6144f6163b3d/src/shell/fonts/Geist.wght400-700.woff2"
-TEXT_SHA256 = "6e3a140e3812161e292fbe42a1fc90533b2407b699c65abc7a098b0979df4e82"
+TEXT_URL = "https://cdn.jsdelivr.net/npm/rapier-sans@0.3.0/fonts/webfonts/RapierSans.woff2"
+TEXT_SHA256 = "4c4cfd42dd83fe5c8c7903a4274bc58e22778ef222002e924f887e2ab050dee1"
 MONO_URL = "https://ftp.riken.jp/CTAN/fonts/lm/fonts/opentype/public/lm/lmmono10-regular.otf"
 MONO_SHA256 = "22deb6d3be3ffcb40b33f0e010afb256c677d97c2a2bdee1f5740cdc97751558"
 HOOK_URL = "https://ftp.riken.jp/CTAN/fonts/lm/fonts/type1/public/lm/lmmi10.pfb"
@@ -479,7 +479,7 @@ def main():
     parser.add_argument("--font", type=Path, help="Optional pinned source font; otherwise fetch it")
     parser.add_argument("--license", type=Path, help="Optional pinned GUST Font License; otherwise fetch it")
     parser.add_argument("--lppl", type=Path, help="Optional pinned LPPL 1.3c; otherwise fetch it")
-    parser.add_argument("--text-font", type=Path, help="Optional pinned Geist calibration font; otherwise use the editor copy or fetch it")
+    parser.add_argument("--text-font", type=Path, help="Optional pinned Rapier Sans calibration font; otherwise use the editor copy or fetch it")
     parser.add_argument("--mono-font", type=Path, help="Optional pinned Latin Modern Mono font for text punctuation; otherwise fetch it")
     parser.add_argument("--hook-font", type=Path, help="Optional pinned Latin Modern Math Italic font for its arrow hook; otherwise fetch it")
     parser.add_argument("--out", type=Path, default=Path(__file__).with_name("font.js"))
@@ -487,7 +487,7 @@ def main():
     font_bytes = source_bytes(args.font, SOURCE_URL, SOURCE_SHA256)
     gust = source_bytes(args.license, LICENSE_URL, LICENSE_SHA256)
     lppl = source_bytes(args.lppl, LPPL_URL, LPPL_SHA256)
-    local_text = Path(__file__).parents[1] / "shell/fonts/Geist.wght400-700.woff2"
+    local_text = Path(__file__).parents[1] / "shell/fonts/RapierSans.woff2"
     text_bytes = source_bytes(args.text_font or (local_text if local_text.exists() else None), TEXT_URL, TEXT_SHA256)
     font = TTFont(io.BytesIO(font_bytes))
     text_font = TTFont(io.BytesIO(text_bytes))

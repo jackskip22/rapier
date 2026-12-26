@@ -130,7 +130,7 @@ static void read_current(Window *w, const char *id, const Json *args) {
 static void check_external(Window *w, const char *id, const Json *args) {
     if (!owns(w, args)) return window_refuse(w, id, "the document authority changed", NULL);
     g_autofree char *now = files_version(w->bound->path);
-    if (*now && strcmp(now, w->bound->version)) {
+    if (*now && !files_same_words(now, w->bound->version)) {
         g_autofree char *detail = json_make("{'path':%s,'documentAuthority':%s,'fileGeneration':%s}", w->bound->path, w->bound->authority, now);
         window_tell(w, "file.changed", detail);
     }
@@ -145,7 +145,7 @@ static void accept_opened(Window *w, const char *id, const Json *args) {
         return window_refuse(w, id, "opened document does not match native intake authority", NULL);
     offered = g_steal_pointer(&w->offered);
     g_autofree char *now = files_version(offered->path);
-    if (strcmp(now, offered->version)) window_refuse(w, id, "opened file changed or became unavailable before acceptance", NULL);
+    if (!files_same_words(now, offered->version)) window_refuse(w, id, "opened file changed or became unavailable before acceptance", NULL);
     else {
         window_bind(w, bound_new(offered->path, authority, offered->version));
         window_answer(w, id, "{\"bound\":true}");

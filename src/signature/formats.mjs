@@ -23,6 +23,7 @@ import {decodeEntities, pictureName, withoutLook, writtenWords} from './pictures
 import {parseLayout} from '../spec/md-layout.mjs';
 import {codeFence, definedAddress, isFileLine, pictureLine, signatureFence, signatureMark} from './lines.mjs';
 import {drawnMarkdown, numberNotes} from './drawn.mjs';
+import {lookLines} from './looks.mjs';
 import {decodeCarried} from '../kit/ledger/carried.mjs';
 import {signedBy} from './signed-by.mjs';
 import {asWritten, inlineRuns} from './inline.mjs';
@@ -899,7 +900,8 @@ function collectHtmlRuns(node, style = {}, runs = [], images = [], sigBoxes = []
 	}
 	if (block && runs.length > from) runs.push({...style, text: '\n'});
 	if (tag === 'sup') for (const run of runs.slice(from)) run.text = /^\s*\d+\s*$/.test(run.text) ? run.text.replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]) : '^' + run.text;
-	if (tag === 'a' && said('href') && !said('href').startsWith('#')) runs.push({...style, text: ' (' + said('href') + ')'});
+	const shown = tag === 'a' ? runs.slice(from).map(run => run.text).join('').trim() : '';
+	if (tag === 'a' && said('href') && !said('href').startsWith('#') && ![shown, 'mailto:' + shown].includes(said('href'))) runs.push({...style, text: ' (' + said('href') + ')'});
 }
 
 const HTML_LINES = new Set(['p', 'div', 'li', 'ul', 'ol', 'dl', 'dt', 'dd', 'table', 'caption', 'tr', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'address', 'figure', 'figcaption', 'details', 'summary', 'legend', 'option']);
@@ -1121,6 +1123,7 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map(), every = fa
 		existingPaths: Array.isArray(entry.box.paths) ? entry.box.paths : [],
 		signedAt: entry.box.date || null,
 		...(entry.box.signer ? {signer: entry.box.signer} : {}),
+		...(entry.box.unconfirmed ? {unconfirmed: true} : {}),
 		signed: entry.box.signed === true,
 		assetLabel: entry.assetLabel || '',
 	}));
@@ -1142,7 +1145,7 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map(), every = fa
 	const named = (alt, url) => blocks.push({type: 'p', runs: [{text: pictureName({alt, url, kept: /^data:/i.test(url)})}]});
 	const renderedIds = new Set();
 	const blocks = [];
-	const lines = numberNotes(drawnMarkdown(markdown).split(/\r?\n/), number => '[' + number + ']');
+	const written = numberNotes(drawnMarkdown(markdown).split(/\r?\n/), number => '[' + number + ']'), lines = lookLines(written);
 	let autoSeq = boxes.length + 1;
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
@@ -1203,7 +1206,7 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map(), every = fa
 		}
 		if (/^[-*+]\s+/.test(trimmed)) {
 			const items = [];
-			for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]); i++) {
+			for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !codeFence(lines, i); i++) {
 				items.push(parseInlineMarkdownRuns(lines[i].replace(/^\s*[-*+]\s+/, '')));
 			}
 			i--;
@@ -1212,7 +1215,7 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map(), every = fa
 		}
 		if (/^\d+[.)]\s+/.test(trimmed)) {
 			const items = [], numbers = [];
-			for (; i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]); i++) {
+			for (; i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]) && !codeFence(lines, i); i++) {
 				numbers.push(Number(/\d+/.exec(lines[i])[0]));
 				items.push(parseInlineMarkdownRuns(lines[i].replace(/^\s*\d+[.)]\s+/, '')));
 			}
@@ -1225,7 +1228,7 @@ function extractMarkdownLikeBlocks(markdown, assetUrlMap = new Map(), every = fa
 			continue;
 		}
 		blocks.push({type: 'p', runs: parseInlineMarkdownRuns(trimmed)});
-		const cue = !found.length && (every || !boxes.length) ? cueLabelFromLine(trimmed) : null;
+		const cue = !found.length && (every || !boxes.length) ? cueLabelFromLine(written[i]) : null;
 		if (cue) {
 			const id = 'sig-' + (autoSeq++);
 			boxes.push({id, label: cue, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct: 60, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null});
@@ -1360,7 +1363,7 @@ function sameDay(date, words, language) {
 	const numbers = (words.match(/\d+/g) || []).map(Number), take = (...wanted) => { const at = numbers.findIndex(number => wanted.includes(number)); if (at >= 0) numbers.splice(at, 1); return at >= 0; };
 	if (!take(Number(year)) && !take(Number(year) % 100) || !take(Number(day))) return false;
 	const names = ['long', 'short'].flatMap(width => ['en', language].map(tag => { try { return new Intl.DateTimeFormat(tag, {month: width, day: 'numeric', timeZone: 'UTC'}).formatToParts(new Date(date.slice(0, 10) + 'T00:00:00Z')).find(part => part.type === 'month').value.replace(/\.$/, '').toLowerCase(); } catch (_) { return ''; } })).filter(name => /\p{L}/u.test(name));
-	return take(Number(month)) || names.some(name => words.toLowerCase().includes(name));
+	return (take(Number(month)) || names.some(name => words.toLowerCase().includes(name))) && !numbers.length;
 }
 
 function looseFields(node, open = []) {
@@ -1890,6 +1893,7 @@ function extractPlainTextStage(rawText) {
 		existingPaths: Array.isArray(entry.box.paths) ? entry.box.paths : [],
 		signedAt: entry.box.date || null,
 		...(entry.box.signer ? {signer: entry.box.signer} : {}),
+		...(entry.box.unconfirmed ? {unconfirmed: true} : {}),
 		signed: entry.box.signed === true,
 	}));
 	let display = String(rawText || '');
@@ -2092,8 +2096,15 @@ function readOf(blocks) {
 
 export async function stageMarkdown({blocks, boxes = []}) {
 	const plain = text => text.replace(/_{3,}|[!-/;-@[-`{-~]/g, mark => mark[2] ? mark : '\\' + mark), coded = text => text.replace(/[!-/;-@[-`{-~]/g, mark => '&#' + mark.charCodeAt(0) + ';');
-	const joined = runs => (runs || []).reduce((out, run) => { if (out.length && !out.at(-1).strike === !run.strike) out.at(-1).text += run.text; else out.push({...run}); return out; }, []);
-	const say = (runs, write) => joined(runs).map(run => run.strike ? run.text.replace(/\S(?:[^\n]*\S)?/g, line => '~~' + write(line) + '~~') : write(run.text)).join('');
+	const around = (text, open, close = open) => text.replace(/\S(?:[^\n]*\S)?/g, part => open + part + close), tags = [text => around(text, '<b><i>', '</i></b>'), text => around(text, '<b>', '</b>'), text => around(text, '<i>', '</i>'), text => around(text, '<s>', '</s>')], bare = [text => text, text => text, text => text, text => around(text, '~~')];
+	const say = (runs, write, [both, bold, italic, struck] = tags) => {
+		const groups = [];
+		for (const run of runs || []) {
+			const words = write(run.text), said = run.bold && run.italic ? both(words) : run.bold ? bold(words) : run.italic ? italic(words) : words, last = groups.at(-1);
+			if (last && !last.strike === !run.strike) last.said += said; else groups.push({strike: run.strike, said});
+		}
+		return groups.map(group => group.strike ? struck(group.said) : group.said).join('');
+	};
 	const lines = (runs, lead = '') => say(runs, plain).split('\n').map(line => lead + line).join('\n'), pictures = [], rest = new Map(boxes.map(box => [box.id, box]));
 	const slot = id => {
 		if (!rest.delete(id)) return '';
@@ -2106,7 +2117,7 @@ export async function stageMarkdown({blocks, boxes = []}) {
 		if (block.type === 'hr') return '---';
 		if (block.type === 'heading') return !lines(block.runs).trim() ? '' : '#'.repeat(block.level) + ' ' + lines(block.runs).replace(/\n/g, ' ');
 		if (block.type === 'pre') {
-			const text = block.runs ? say(block.runs, words => words) : block.text, fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(ticks => ticks.length + 1)));
+			const text = block.runs ? say(block.runs, words => words, bare) : block.text, fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(ticks => ticks.length + 1)));
 			return fence + '\n' + text + '\n' + fence;
 		}
 		if (block.type === 'list') return block.items.map((runs, at) => {
@@ -2115,13 +2126,13 @@ export async function stageMarkdown({blocks, boxes = []}) {
 		}).join('\n');
 		if (block.type === 'table') return '<table>\n' + block.rows.map(row => '<tr>' + row.map(cell => {
 			const tag = cell.header ? 'th' : 'td';
-			return `<${tag}${cell.colSpan ? ` colspan="${cell.colSpan}"` : ''}${cell.rowSpan ? ` rowspan="${cell.rowSpan}"` : ''}>${say(cell.runs, coded).replace(/\n/g, '<br>')}</${tag}>`;
+			return `<${tag}${cell.colSpan ? ` colspan="${cell.colSpan}"` : ''}${cell.rowSpan ? ` rowspan="${cell.rowSpan}"` : ''}>${say(cell.runs, coded, tags).replace(/\n/g, '<br>')}</${tag}>`;
 		}).join('') + '</tr>\n').join('') + '</table>\n\n' + block.rows.flat().flatMap(cell => cell.sigIds || []).map(slot).join('');
 		return lines(block.runs, block.type === 'blockquote' ? '> ' : '');
 	};
 	let text = blocks.map(write).join('\n\n') + '\n\n' + [...rest.keys()].map(slot).join('') + pictures.map((url, at) => `[paper-picture-${at + 1}]: ${url}\n`).join('');
 	for (const box of boxes) if (box.strokes.length || box.existingPaths.length)
-		text = (await updateMarkdownSignatureBox(text, box.id, {signed: true, date: box.signedAt || '', signer: box.signer || '', strokes: box.strokes, paths: box.existingPaths})).source;
+		text = (await updateMarkdownSignatureBox(text, box.id, {signed: true, date: box.signedAt || '', signer: box.signer || '', unconfirmed: box.unconfirmed === true, strokes: box.strokes, paths: box.existingPaths})).source;
 	return text;
 }
 
@@ -2167,7 +2178,7 @@ async function buildSignedHtml(origBytes, mergedBoxes, isoSignedAt, documentSha2
 		written.add(id);
 		const mine = signed.get(id), box = mine || before.get(id);
 		if (!box || !mine && stage.asked.has(id)) return '';
-		const svg = buildSignatureSVG({id, label: box.label, width: box.viewW, height: box.viewH, signed: mine ? true : box.signed, date: mine ? box.date : box.signedAt || '', signer: box.signer, strokes: box.strokes, ...(box.existingPaths?.length && !box.strokes.length ? {paths: box.existingPaths} : {})});
+		const svg = buildSignatureSVG({id, label: box.label, width: box.viewW, height: box.viewH, signed: mine ? true : box.signed, date: mine ? box.date : box.signedAt || '', signer: box.signer, unconfirmed: !mine && box.unconfirmed, strokes: box.strokes, ...(box.existingPaths?.length && !box.strokes.length ? {paths: box.existingPaths} : {})});
 		return `<figure data-rapier-signature="${escapeXml(id)}"${mine ? ` data-signed-at="${escapeXml(isoSignedAt)}"${documentSha256 ? ` data-document-sha256="${escapeXml(documentSha256)}"` : ''}` : ''} style="max-width:${box.widthPct || 60}%;${box.offsetPct ? `margin-left:${box.offsetPct}%;` : ''}">${svg}</figure>\n`;
 	};
 	const words = runs => (runs || []).map(run => [['code', run.code], ['s', run.strike], ['u', run.underline], ['em', run.italic], ['strong', run.bold]].reduce((html, [tag, on]) => on ? `<${tag}>${html}</${tag}>` : html, escapeXml(run.text).replace(/\n/g, '<br>'))).join('');

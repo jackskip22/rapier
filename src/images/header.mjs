@@ -11,7 +11,8 @@ export function inspectJPEGXL(input, prefix = false, {animatedPixels = KEPT_JPEG
   const dimensions = boundedDimensions(info.width, info.height, limits);
   for (const size of [info.intrinsicSize, info.preview]) if (size) boundedDimensions(size.width, size.height, limits);
   const curve = info.colorEncoding?.transferFunction, hdr = curve === 'pq' || curve === 'hlg' || (info.toneMapping?.intensityTarget ?? 255) > 255;
-  return {...dimensions, orientation: info.orientation, animated: !!info.animation, alpha: info.extraChannels.some(c => c.type === 0 || c.type === 'alpha'), reconstruction: info.reconstruction, hdr};
+  return {...dimensions, orientation: info.orientation, animated: !!info.animation, alpha: info.extraChannels.some(c => c.type === 0 || c.type === 'alpha'), reconstruction: info.reconstruction, hdr,
+    deep: !info.bitDepth.float && info.bitDepth.bits > 8};
 }
 
 export function jxlCodestreamParts(input, prefix = false) {

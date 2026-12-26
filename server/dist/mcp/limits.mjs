@@ -18,6 +18,7 @@ export const DOOR_LIMITS = Object.freeze({
   pairingStartsPerMinute: 5,
   pairingAttemptsPerMinute: 5,
   pairingMissesPerWindow: 5,
+  notesPairingsPerAddressPerMinute: 90,
   documentRowsPerDay: 20000,
   doorRowsPerDay: 80000,
   dayMs: 24 * 60 * 60 * 1000,

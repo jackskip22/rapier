@@ -16,7 +16,7 @@ function dimensions(width, height, pixels = JPEG_XL_ENCODE_PIXELS) {
 }
 
 function result(type, width, height, orientation = 1, maximumPixels = JPEG_XL_ENCODE_PIXELS) {
-  dimensions(width, height, type === 'image/jpeg' ? KEPT_JPEG_PIXELS : maximumPixels);
+  dimensions(width, height, maximumPixels);
   orientation ||= 1;
   return {type, width, height, orientation, displayWidth: orientation >= 5 ? height : width, displayHeight: orientation >= 5 ? width : height};
 }
@@ -63,7 +63,8 @@ function png(bytes, view, maximumPixels) {
   return result('image/png', width, height, orientation, maximumPixels);
 }
 
-function jpeg(bytes, view) {
+function jpeg(bytes, view, maximumPixels) {
+  const kept = Math.max(KEPT_JPEG_PIXELS, maximumPixels);
   let position = 2, width, height, orientation = null, auxiliaryPictures = false, cameraMotion = false;
   while (position + 1 < bytes.length) {
     if (bytes[position] !== 255) break;
@@ -76,7 +77,7 @@ function jpeg(bytes, view) {
     const length = view.getUint16(position), start = position + 2, end = position + length;
     if (length < 2 || end > bytes.length) break;
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker) && start + 5 <= end) {
-      const frame = dimensions(view.getUint16(start + 3), view.getUint16(start + 1), KEPT_JPEG_PIXELS);
+      const frame = dimensions(view.getUint16(start + 3), view.getUint16(start + 1), kept);
       width ??= frame.width; height ??= frame.height;
     } else if (marker === 0xe1) {
       if (end - start >= 6 && fourCC(bytes, start) === 'Exif' && bytes[start + 4] === 0) {
@@ -89,7 +90,7 @@ function jpeg(bytes, view) {
     } else if (marker === 0xe2 && end - start >= 4 && fourCC(bytes, start) === 'MPF\0') auxiliaryPictures = true;
     position = end;
   }
-  return {...result('image/jpeg', width, height, orientation), auxiliaryPictures, cameraMotion};
+  return {...result('image/jpeg', width, height, orientation, kept), auxiliaryPictures, cameraMotion};
 }
 
 function webp(bytes, view, maximumPixels) {
@@ -178,7 +179,7 @@ export function inspectRaster(input, {maximumBytes = PICTURE_BYTES, maximumPixel
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length >= 6 && fourCC(bytes, 0) === 'GIF8') return inspectGIF(bytes);
   if (bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) return png(bytes, view, maximumPixels);
-  if (bytes.length >= 2 && bytes[0] === 255 && bytes[1] === 0xd8) return jpeg(bytes, view);
+  if (bytes.length >= 2 && bytes[0] === 255 && bytes[1] === 0xd8) return jpeg(bytes, view, maximumPixels);
   if (bytes.length >= 12 && fourCC(bytes, 0) === 'RIFF' && fourCC(bytes, 8) === 'WEBP') return webp(bytes, view, maximumPixels);
   fail('RASTER_SIGNATURE', 'Choose a PNG, JPEG, WebP or GIF image.');
 }

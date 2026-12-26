@@ -83,10 +83,13 @@ export function normalizeSignatureBox(input = {}) {
 		signed,
 		date,
 		...(signer ? {signer} : {}),
+		...(signed && input.unconfirmed === true ? {unconfirmed: true} : {}),
 		strokes: signed ? strokes : [],
 		...(signed && !strokes.length && paths.length ? {paths} : {}),
 	};
 }
+
+export const NOT_CONFIRMED = 'Not confirmed';
 
 export function buildSignatureSVG(input) {
 	const box = normalizeSignatureBox(input);
@@ -102,6 +105,7 @@ export function buildSignatureSVG(input) {
 		width,
 		height,
 		signed,
+		...(box.unconfirmed ? {unconfirmed: true} : {}),
 		...(signed && date ? {date} : {}),
 		...(signed && signer ? {signer} : {}),
 		...(signed && strokes.length ? {strokes} : {}),
@@ -114,7 +118,7 @@ export function buildSignatureSVG(input) {
 		const ds = strokes.length ? strokes.map(pts => signingPenPath(pts)).filter(Boolean) : (box.paths || []);
 		if (ds.length) ink = '<g data-signature-ink="1">' + ds.map(d => '<path d="' + escapeXml(d) + '" fill="#121212"/>').join('') + '</g>';
 	}
-	const caption = signed && signer ? (label ? label + ' \u00b7 ' + signer : signer) : label;
+	const caption = [label, signed && signer, box.unconfirmed && NOT_CONFIRMED].filter(Boolean).join(' \u00b7 ');
 	const labelEl = caption
 		? '<text x="12" y="' + captionY + '" font-family="system-ui,sans-serif" font-size="11" fill="#595959">' + escapeXml(caption) + '</text>'
 		: '';
@@ -363,6 +367,7 @@ export async function updateMarkdownSignatureBox(source, id, patch = {}) {
 	const entries = findMarkdownSignatureBoxes(text);
 	const target = entries.find(row => row.id === id);
 	if (!target) return null;
+	const ink = box => JSON.stringify([box?.strokes || [], box?.paths || []]);
 	const nextBox = normalizeSignatureBox({
 		...target.box,
 		...(patch.label !== undefined ? {label: patch.label} : {}),
@@ -371,9 +376,11 @@ export async function updateMarkdownSignatureBox(source, id, patch = {}) {
 		...(patch.strokes !== undefined ? {strokes: patch.strokes} : {}),
 		...(patch.paths !== undefined ? {paths: patch.paths} : {}),
 		...(patch.signed !== undefined ? {signed: patch.signed} : {}),
+		...(patch.unconfirmed === true ? {unconfirmed: true} : {}),
 		...(patch.date !== undefined ? {date: patch.date} : {}),
 		...(patch.signer !== undefined ? {signer: patch.signer} : patch.strokes !== undefined && JSON.stringify(normalizeSignatureStrokes(patch.strokes)) !== JSON.stringify(target.box.strokes) ? {signer: ''} : {}),
 	});
+	if (patch.unconfirmed !== true && ink(nextBox) !== ink(target.box)) delete nextBox.unconfirmed;
 	const nextLayout = patch.layout !== undefined ? normalizeSignatureLayout(patch.layout) : target.layout;
 	const svg = buildSignatureSVG(nextBox);
 	const asset = await createAsset(encoder.encode(svg), null, {
@@ -415,8 +422,8 @@ export function putSignatureBoxBack(source, id, prior) {
 
 export function wordsBesideSignatures(source) {
 	let text = String(source || '');
-	const found = findMarkdownSignatureBoxes(text);
-	for (const {id, start, end, box} of found.toReversed()) text = text.slice(0, start) + '\n\n[' + id + ' ' + box.label + ']\n\n' + text.slice(end);
+	const found = findMarkdownSignatureBoxes(text), first = new Map(found.toReversed().map(row => [row.id, row]));
+	for (const row of found.toReversed()) text = text.slice(0, row.start) + (first.get(row.id) === row ? '\n\n[' + row.id + ' ' + row.box.label + ']\n\n' : '\n\n') + text.slice(row.end);
 	return found.reduce((words, row) => dropUnusedDefinition(words, row.assetLabel), text);
 }
 
@@ -428,7 +435,7 @@ export function formatSignatureFence(box, layout = '') {
 		...(norm.signed && norm.date ? {signed: norm.date} : {}),
 	};
 	const body = norm.signed
-		? {signed: true, ...(norm.date ? {date: norm.date} : {}), width: norm.width, height: norm.height, strokes: norm.strokes.length}
+		? {signed: true, ...(norm.unconfirmed ? {unconfirmed: true} : {}), ...(norm.date ? {date: norm.date} : {}), width: norm.width, height: norm.height, strokes: norm.strokes.length}
 		: {signed: false, width: norm.width, height: norm.height};
 	const cleanLayout = normalizeSignatureLayout(layout);
 	return blockText('rapier-signature', attrs, JSON.stringify(body, null, 2)) + (cleanLayout ? '\n' + cleanLayout : '');

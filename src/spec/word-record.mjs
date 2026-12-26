@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {markdownParser, markdownBodyOffset} from './md-assets.mjs';
-import {commentDigest, commentThreads, parseComments, serializeComments} from './md-comments.mjs';
+import {commentDigest, commentSplices, commentThreads, parseComments, serializeComments} from './md-comments.mjs';
+import {readDocumentSettings, titleSplices} from './document-settings.mjs';
 import {WORD_SIDECAR_OPEN, isWordSidecarBlock} from './word-sidecar.mjs';
 
 export const encodeWordRecord = record => JSON.stringify(record).replace(/[<>&-]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
@@ -244,10 +245,22 @@ function quoteNow(anchor, body) {
   return quote === anchor.quote ? anchor : {...anchor, quote, exact: commentDigest(quote), end: anchor.start + quote.length};
 }
 
+export function wordRecordLast(source) {
+  const at = source.lastIndexOf('\n\n' + WORD_SIDECAR_OPEN), close = at < 0 ? -1 : source.indexOf('\n-->', at), stop = close + 4;
+  if (close < 0 || !source.slice(stop).trim()) return source;
+  const word = source.slice(at + 2, stop) + '\n', offset = markdownBodyOffset(source), line = source.slice(offset, at + 2).split('\n').length - 1;
+  if (at + 2 < offset || !isWordSidecarBlock(word) || !markdownParser().parse(source.slice(offset), {}).some(token => token.type === 'html_block' && !token.level && token.map[0] === line)) return source;
+  const behind = source.slice(stop).trim(), rows = [{pos: at, removed: source.slice(at, source.indexOf(behind, stop)), inserted: source[at - 1] === '\n' ? '\n' : '\n\n'}];
+  let next = source.slice(0, at) + rows[0].inserted + source.slice(at + rows[0].removed.length);
+  rows.push({pos: next.length, removed: '', inserted: (next.endsWith('\n') ? '\n' : '\n\n') + word}); next += rows[1].inserted;
+  for (const row of commentSplices(source, rows)) next = next.slice(0, row.pos) + row.inserted + next.slice(row.pos + row.removed.length);
+  return next;
+}
+
 let last = null;
-export function withoutTakenOut(source) {
-  if (last?.source === source) return last.clean;
-  const parsed = parseComments(source), {record} = parsed, threads = record ? commentThreads(source, parsed) : [];
+export function withoutTakenOut(given) {
+  if (last?.source === given) return last.clean;
+  const source = wordRecordLast(given), parsed = parseComments(source), {record} = parsed, threads = record ? commentThreads(source, parsed) : [];
   const write = (text, rows) => { const at = parseComments(text).record; return text.slice(0, at.start) + serializeComments(rows, text.slice(0, at.start) + text.slice(at.end)) + text.slice(at.end); };
   let clean = source, rows = threads;
   if (record) {
@@ -257,7 +270,7 @@ export function withoutTakenOut(source) {
   }
   const bound = recordNow(clean, parseComments(clean));
   if (record && bound !== clean) clean = write(bound, rows); else clean = bound;
-  last = {source, clean};
+  last = {source: given, clean};
   return clean;
 }
 function recordNow(source, {record: comments}) {
@@ -281,4 +294,19 @@ function recordNow(source, {record: comments}) {
     })};
   }
   return next.style === record.style && next.review === record.review ? source : source.slice(0, at + 2) + WORD_SIDECAR_OPEN + encodeWordRecord(next) + tail.slice(end);
+}
+
+export function titledAsShown(given) {
+  const source = wordRecordLast(given);
+  const at = source.lastIndexOf('\n\n' + WORD_SIDECAR_OPEN), title = readDocumentSettings(source).title;
+  if (at < 0 || !title || !isWordSidecarBlock(source.slice(at + 2))) return source;
+  let opened;
+  try { opened = JSON.parse(source.slice(at + 2 + WORD_SIDECAR_OPEN.length, source.lastIndexOf('\n-->'))).style?.source; } catch { return source; }
+  const plain = text => text.replace(/\s+/g, ' ').trim(), body = source.slice(0, at);
+  if (typeof opened !== 'string' || readDocumentSettings(opened).title !== title || plain(plainParagraphs(body).join(' ')).includes(plain(title))) return source;
+  const tokens = markdownParser().parse(body.slice(markdownBodyOffset(body)), {}), head = tokens.findIndex((token, i) => token.type === 'heading_open' && plain(tokens[i + 1]?.children?.map(child => child.type === 'text' || child.type === 'code_inline' ? child.content : ' ').join('') || ''));
+  const heading = head < 0 ? null : plain(tokens[head + 1].children.map(child => child.type === 'text' || child.type === 'code_inline' ? child.content : ' ').join(''));
+  let next = source; const rows = titleSplices(source, heading);
+  for (const row of [...rows, ...commentSplices(source, rows)]) next = next.slice(0, row.pos) + row.inserted + next.slice(row.pos + row.removed.length);
+  return next;
 }

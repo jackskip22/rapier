@@ -2,6 +2,7 @@ import {parseJSON, stringifyJSON, cloneJSON, inheritJSON, inheritJSONField} from
 import {parseFrontMatter, stripFrontMatter, tagsOf, setTags} from './frontmatter.mjs';
 import {stripInkMarkers} from '../spec/md-marks.mjs';
 import {markdownParser} from '../spec/md-assets.mjs';
+import {wikiWords} from '../kit/wiki.mjs';
 function frontLineCount(pieces, raw, body) {
 	if (body.length >= raw.length) return 0;
 	const hidden = raw.length - body.length;
@@ -787,7 +788,19 @@ function cardInkWords(line) {
 }
 const TITLE_ENTITIES = {nbsp: ' ', lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&'};
 export function titleWords(text) {
-	return text.replace(/\\([\\`*_{}\[\]()#+\-.!~|<>&])|[*_`~]|&(nbsp|lt|gt|quot|#39|amp);/g, (_, kept, entity) => kept || (entity ? TITLE_ENTITIES[entity] : '')).trim();
+	return readWords(text).trim();
+}
+const READ_INLINE = /\\([!-\/:-@[-`{-~])|(`+)(.+?)(?<!`)\2(?!`)|!?\[\[([^[\]|\n]+)(?:\|([^[\]\n]*))?\]\]|\[\^[^\]\s]+\]|!?\[((?:\\.|\[(?:\\.|[^\]\\])*\]|[^[\]\\])*)\](?:\((?:\\.|[^()\\]|\((?:\\.|[^()\\])*\))*\)|\[[^\]]*\])|<((?:https?:\/\/|mailto:)[^\s<>]+|[^\s<>@]+@[^\s<>]+)>|<\/?[A-Za-z][^<>]*>|\*+|~~|==|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])|&(nbsp|lt|gt|quot|#39|amp);/gu;
+export function readWords(text) {
+	return text.replace(READ_INLINE, (_, kept, ticks, code, wiki, alias, words, address, entity) =>
+		kept ?? code ?? (wiki !== undefined ? alias || wikiWords(wiki.trim()) : undefined) ?? (words !== undefined ? readWords(words) : undefined) ?? address ?? (entity ? TITLE_ENTITIES[entity] : ''));
+}
+export function readLine(line) {
+	const text = line.trim();
+	if (/^(?:([-*_])[ \t]*)(?:\1[ \t]*){2,}$/.test(text) || /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/.test(text) && text.includes('-')) return '';
+	const own = text.replace(/^(?:>[ \t]*)+/, '').replace(/^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?$/, '$1').replace(/^(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, '').replace(/^\[\^[^\]\s]+\]:[ \t]*/, '');
+	const cells = /^\|.*\|$/.test(own) ? own.slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim()).filter(Boolean).join(' \u00b7 ') : own;
+	return readWords(cardInkWords(cells)).trim();
 }
 export function cardHead(lines, rawLines = lines) {
 	let lead = -1;
@@ -859,9 +872,10 @@ export function projectCard(file, text, {bodyLines = 6, taskDepth = false} = {})
 		const line = lines[i].trim();
 		if (!line) continue;
 		const raw = rawLines[i].trim(), box = checkable && /^[-*]\s+\[( |x|X)\](?:\s+(.*))?$/.exec(raw);
-		if (box) { checks.push({done: box[1] !== ' ', text: cutText(cardInkWords(box[2] || ''), 120, 120), ...(taskDepth ? {depth: /^  [-*]\s/.test(lines[i]) ? 1 : 0} : {})}); continue; }
+		if (box) { checks.push({done: box[1] !== ' ', text: cutText(readWords(cardInkWords(box[2] || '')), 120, 120), ...(taskDepth ? {depth: /^  [-*]\s/.test(lines[i]) ? 1 : 0} : {})}); continue; }
 		if (/^!\[/.test(raw)) { body.push('\u{1F5BC}'); continue; }
-		body.push(cutText(cardInkWords(raw.replace(/^#{1,6}\s+/, '').replace(/^[-*>]\s+/, '')).replace(/[*_`~]/g, ''), 280, 280));
+		const words = readLine(raw);
+		if (words) body.push(cutText(words, 280, 280));
 	}
 	return {file, title: linkCardLines(lines)?.title || title || (body.length || checks.length ? '' : file.replace(/\.md$/i, '')), body, checks, empty: !title && !body.length && !checks.length, needsReview, start, lead};
 }
@@ -909,6 +923,7 @@ function noteWords(text) {
 	const first = lines.find(l => !PICTURE_LINE.test(l)) || lines[0] || '';
 	return first.replace(/^#{1,6}\s+/, '').replace(/^(?:[-*+]|\d+[.)])\s+(?:\[( |x|X)\]\s*)?/, '').replace(/^>\s+/, '').replace(/<!--md-layout:v1[ \t][^>\r\n]*-->/g, ' ')
 		.replace(/!\[((?:\\.|[^\]\\])*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g, (m, alt) => alt.replace(/\.[a-z0-9]{2,5}$/i, '')).replace(/\[((?:\\.|[^\]\\])*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+		.replace(/!?\[\[([^[\]|\n]+)(?:\|([^[\]\n]*))?\]\]/g, (m, target, alias) => alias || wikiWords(target.trim()))
 		.replace(/\\([!-\/:-@\[-`{-~])/g, '$1');
 }
 export function noteTitle(text) { return cutText(cardInkWords(noteWords(text)).replace(/[*_`~]/g, '').trim(), 80, 80); }

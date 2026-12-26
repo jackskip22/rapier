@@ -79,6 +79,9 @@ export function formatColorRun(hex, content) {
 	return typography.wrap({color: hex}, content);
 }
 
+export const SANS_FAMILY = 'Rapier Sans';
+export const SANS_STACK = "'" + SANS_FAMILY + "',system-ui,sans-serif";
+export const isSansFamily = name => /^(?:rapier sans|geist)$/i.test(name);
 export const MONO_FAMILY = 'Gothic Web Mono';
 export const isMonoFamily = name => /^(?:gothic web|geist) mono$/i.test(name);
 
@@ -88,16 +91,16 @@ export const FONT_STACKS = Object.freeze({
 	mono: Object.freeze({stack: 'mono', css: "ui-monospace,'Courier New',Courier,monospace", word: 'Courier New'}),
 	system: Object.freeze({stack: 'system', css: 'system-ui,sans-serif', word: 'Calibri'}),
 	hand: Object.freeze({stack: 'hand', css: 'cursive', word: 'Segoe Print'}),
-	'gothic web': Object.freeze({stack: 'gothic-web', name: 'Gothic Web', css: "'Gothic Web','Geist',system-ui,sans-serif", word: 'Gothic Web'}),
-	'gothic web edge': Object.freeze({stack: 'gothic-web-edge', name: 'Gothic Web Edge', css: "'Gothic Web Edge','Geist',system-ui,sans-serif", word: 'Gothic Web Edge'}),
-	'gothic web blade': Object.freeze({stack: 'gothic-web-blade', name: 'Gothic Web Blade', css: "'Gothic Web Blade','Geist',system-ui,sans-serif", word: 'Gothic Web Blade'}),
-	'gothic web shadow': Object.freeze({stack: 'gothic-web-shadow', name: 'Gothic Web Shadow', css: "'Gothic Web Shadow','Geist',system-ui,sans-serif", word: 'Gothic Web Shadow'}),
-	'gothic web neon': Object.freeze({stack: 'gothic-web-neon', name: 'Gothic Web Neon', css: "'Gothic Web Neon','Geist',system-ui,sans-serif", word: 'Gothic Web Neon'}),
-	'gothic web retro': Object.freeze({stack: 'gothic-web-retro', name: 'Gothic Web Retro', css: "'Gothic Web Retro','Geist',system-ui,sans-serif", word: 'Gothic Web Retro'}),
+	'gothic web': Object.freeze({stack: 'gothic-web', name: 'Gothic Web', css: "'Gothic Web'," + SANS_STACK, word: 'Gothic Web'}),
+	'gothic web edge': Object.freeze({stack: 'gothic-web-edge', name: 'Gothic Web Edge', css: "'Gothic Web Edge'," + SANS_STACK, word: 'Gothic Web Edge'}),
+	'gothic web blade': Object.freeze({stack: 'gothic-web-blade', name: 'Gothic Web Blade', css: "'Gothic Web Blade'," + SANS_STACK, word: 'Gothic Web Blade'}),
+	'gothic web shadow': Object.freeze({stack: 'gothic-web-shadow', name: 'Gothic Web Shadow', css: "'Gothic Web Shadow'," + SANS_STACK, word: 'Gothic Web Shadow'}),
+	'gothic web neon': Object.freeze({stack: 'gothic-web-neon', name: 'Gothic Web Neon', css: "'Gothic Web Neon'," + SANS_STACK, word: 'Gothic Web Neon'}),
+	'gothic web retro': Object.freeze({stack: 'gothic-web-retro', name: 'Gothic Web Retro', css: "'Gothic Web Retro'," + SANS_STACK, word: 'Gothic Web Retro'}),
 	'gothic web mono': Object.freeze({stack: 'gothic-web-mono', name: 'Gothic Web Mono', css: "'Gothic Web Mono',monospace", word: 'Gothic Web Mono'}),
-	kimm: Object.freeze({stack: 'kimm', name: 'KIMM', css: "'KIMM','Geist',system-ui,sans-serif", word: 'KIMM'}),
-	'851 gothic cut': Object.freeze({stack: 'gothic', name: '851 Gothic Cut', css: "'851 Gothic Cut','Geist',system-ui,sans-serif", word: '851 Gothic Cut'}),
-	'm plus u': Object.freeze({stack: 'mplus', name: 'M PLUS U', css: "'M PLUS U','Geist',system-ui,sans-serif", word: 'M PLUS U'}),
+	kimm: Object.freeze({stack: 'kimm', name: 'KIMM', css: "'KIMM'," + SANS_STACK, word: 'KIMM'}),
+	'851 gothic cut': Object.freeze({stack: 'gothic', name: '851 Gothic Cut', css: "'851 Gothic Cut'," + SANS_STACK, word: '851 Gothic Cut'}),
+	'm plus u': Object.freeze({stack: 'mplus', name: 'M PLUS U', css: "'M PLUS U'," + SANS_STACK, word: 'M PLUS U'}),
 });
 
 export function houseFontName(value) {
@@ -115,7 +118,7 @@ export function fontFamilyCss(value) {
 	const family = normalizeFontFamily(value);
 	if (family == null) return '';
 	const generic = Object.hasOwn(FONT_STACKS, family.toLowerCase()) ? FONT_STACKS[family.toLowerCase()] : null;
-	return generic ? generic.css || "'Geist',system-ui,sans-serif" : '"' + family.replace(/[\\"]/g, '\\$&') + '"';
+	return generic ? generic.css || SANS_STACK : '"' + family.replace(/[\\"]/g, '\\$&') + '"';
 }
 
 export function formatFontRun(family, content) {

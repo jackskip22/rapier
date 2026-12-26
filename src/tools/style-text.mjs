@@ -28,6 +28,7 @@ export function packStyleWhitespace(source) {
 }
 
 export function inlineFonts(css, path) {
+  css = stripStyleComments(css);
   for (const [url, file] of new Map([...css.matchAll(/url\('([\w./-]+\.woff2)'\)/g)].map(m => [m[0], m[1]])))
     css = css.replaceAll(url, "url('data:font/woff2;base64," + readFileSync(resolve(root, dirname(path), file)).toString('base64') + "')");
   return css;

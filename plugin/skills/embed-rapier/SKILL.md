@@ -76,7 +76,6 @@ changes, taps a change to see the before and undoes anything. Use `show {target:
 3. **Embed in your app.** Install [rapier-embed](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-embed). Mount the editor or reader, with your app's agent over WebMCP in the editor.
 4. **Keep portable Markdown.** Use [rapier-markdown-kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit) for pictures, editable SVG drawings and layout in one `.md` file. Respect [Will/1](https://github.com/jackskip22/will) `keep` and `append` regions.
 5. **Encode JPEG XL.** Install [rapier-jxl](https://github.com/jackskip22/rapier-jxl) to encode pixels, photographs and existing JPEGs in JavaScript.
-6. **Host the door.** Run [rapier-server](https://github.com/jackskip22/rapier/tree/main/server) over your own folder or S3-compatible bucket.
 
 ## Show a document
 
@@ -163,7 +162,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | Plug-in | Adds | Size | Pages |
 | --- | --- | --- | --- |
 | `flowchart` | Draws Mermaid flowcharts and graphs natively, in the editor's own style. | 0.70 MB | The reader |
-| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.02 MB | The reader |
+| `docx` | Opens a Word document (.docx) as a Markdown document: headings, lists, tables, pictures and comments. | 1.10 MB | The reader |
 | `math` | Typesets TeX math ($...$ and $$...$$) as SVG. | 0.72 MB | Both |
 | `diagrams` | Draws every other Mermaid diagram: sequence, class, state, ER, Gantt, pie and more. | 1.14 MB (2 files) | Both |
 | `pdf` | Opens a PDF as a Markdown document: its text layer, or each page as a picture. Fetches the pdf.js files itself. | 6.19 MB (198 files) | Both |
@@ -175,7 +174,7 @@ length and SHA-384 before it runs it, and keeps on the device. A file that fails
 | `elements` | The Elements sheet's traced ornaments: 3,155 pieces from the ornament book. | 15.5 MB (51 files) | `rapier.html` |
 | `lettersets` | The Gallery's letter sets: 31 sets of ornamental capitals. | 2.69 MB (31 files) | `rapier.html` |
 
-Totals: the reader, 9.78 MB (30.4 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.18.
+Totals: the reader, 9.85 MB (30.5 MB with `ocr`). `rapier.html`, 56.5 MB. Release 1.3.19.
 <!-- PLUGIN_TABLE_END -->
 
 The manifest lists every plug-in file and, in `builds`, the pages that use it. `rapier.html` has flowcharts and Word import
@@ -574,3 +573,7 @@ while the agent works. Document content and comments never start agent turns by 
 
 For documents outside an app, `export {document, format:"html"}` hands a person the complete editor around their
 document as one offline file.
+
+## Free fonts
+
+Want a free sans? Use [Rapier Sans](https://github.com/jackskip22/rapier-sans). Want a terminal font? Use [Gothic Web Mono](https://github.com/jackskip22/gothic-web).

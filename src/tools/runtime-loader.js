@@ -64,8 +64,9 @@ async function inflate(id, text, codecs, bytesOnly = false) {
     scope.onmessage = async ({data}) => {
       try {
         const spans = await inflate(data.name, data.text, codecs, data.bytesOnly === true);
-        const fonts = data.name === 'rapier-styles-runtime'
-          ? codecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.map(font => { try { return font.read(); } catch (_) { return null; } }) : [];
+        const owned = data.name === 'rapier-styles-runtime' && codecs.modules['shell/fonts/docx-fonts.mjs'];
+        const fonts = owned
+          ? [...owned.DOCX_FONTS, owned.SCREEN_FONT].map(font => { try { return font.read(); } catch (_) { return null; } }) : [];
         if (fonts.length) spans[0].fonts = fonts;
         scope.postMessage({id: data.id, spans}, [...new Set([...spans.map(span => span.bytes.buffer), ...fonts.filter(Boolean).map(bytes => bytes.buffer)])]);
       } catch (error) {
@@ -936,9 +937,11 @@ async function _rapierLoadPaintStyles(mountScreen = true, pending = null) {
     screen.innerHTML = _rapierSaid(styles[2].name, styles[2].source);
     if (_rapierWords) _rapierWords.screen = true;
   }
-  const fonts = Promise.allSettled(globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.map(async (font, index) => {
+  const {DOCX_FONTS, SCREEN_FONT} = globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'];
+  const fonts = Promise.allSettled([...DOCX_FONTS, SCREEN_FONT].map(async (font, index) => {
     if (!styles[0].fonts[index]) throw new Error('Bundled font unavailable');
-    const faces = [font.family, font.also].filter(Boolean).map(family => new FontFace(family, styles[0].fonts[index], {weight: String(font.weight), display: 'swap'}));
+    const faces = [font.family, font.also].filter(Boolean).flatMap(family => (font.weights || [font.weight]).map(weight =>
+      new FontFace(family, styles[0].fonts[index], {weight: String(weight), unicodeRange: font.unicodeRange, display: 'swap'})));
     for (const face of faces) document.fonts.add(face);
     return Promise.all(faces.map(face => face.load()));
   }));
@@ -1006,6 +1009,8 @@ async function _rapierShowFirstEarly(fonts) {
       document.head.append(style);
     }
     if (typeof view.built === 'string') surface.dataset.rapierEarlyBuilt = view.built;
+    const pick = surface.querySelector('.rapier-jxl-view__pick>span');
+    if (pick?.textContent === 'Choose files' && matchMedia('(hover: hover) and (pointer: fine)').matches) pick.textContent = 'Choose/drop files';
     const field = surface.querySelector('input[type="file"]');
     for (let node = field; node && node !== surface; node = node.parentElement)
       for (const sibling of node.parentElement.children) if (sibling !== node) { sibling.inert = true; sibling.dataset.rapierEarlyInert = ''; }

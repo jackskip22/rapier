@@ -129,14 +129,16 @@ function _rapierRecoveryStamp(meta) {
 	return meta && meta.encoding === 'windows-1252' ? base + ':' + String(meta.encodingIntegrity?.fnv || '') : base;
 }
 
-function _rapierTypedKeeper(storage, root, epochNow, unsaved, read) {
+function _rapierTypedKeeper(storage, root, epochNow, unsaved, read, aside) {
 	const prefix = 'rapier:recovery:typed:', own = prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + ':';
 	let typed = null, timer = 0;
 	const keep = () => {
 		clearTimeout(timer);
 		if (typed !== epochNow() || !unsaved()) return;
-		try { const {filename, text} = read(); storage().setItem(own + typed, JSON.stringify({filename, text, at: Date.now()})); }
+		let row;
+		try { row = {...read(), at: Date.now()}; storage().setItem(own + typed, JSON.stringify(row)); }
 		catch (error) { console.warn('[rapier] the typed words could not be kept', error); }
+		if (row) aside?.(own + typed, row);
 	};
 	root?.addEventListener('input', event => {
 		if (!event.isTrusted || !event.target?.closest?.('#editor-blocks, #editor-source')) return;
@@ -176,8 +178,10 @@ function _rapierTypedKeeper(storage, root, epochNow, unsaved, read) {
 		},
 		keep,
 		saved() {
-			try { if (typed === epochNow()) storage().removeItem(own + typed); }
+			if (typed !== epochNow()) return;
+			try { storage().removeItem(own + typed); }
 			catch (error) { console.warn('[rapier] the typed words kept aside could not be cleared', error); }
+			aside?.(own + typed, null);
 		},
 		records(integrityOf, textIntegrity) {
 			let keys = [];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {frontMatterFrame, frontMatterLine} from './frontmatter.mjs';
-import {normalizeFontFamily, fontFamilyCss, FONT_STACKS} from './md-marks.mjs';
+import {normalizeFontFamily, fontFamilyCss, FONT_STACKS, SANS_FAMILY, isSansFamily, MONO_FAMILY, isMonoFamily} from './md-marks.mjs';
 
 const NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 export const DOCUMENT_LEADING = 1.75 / 1.1;
@@ -314,7 +314,7 @@ export function documentFont(value) {
 	const family = normalizeFontFamily(value);
 	if (!family) return null;
 	const named = Object.hasOwn(FONT_STACKS, family.toLowerCase()) ? FONT_STACKS[family.toLowerCase()] : null;
-	return Object.freeze(named ? {...named, family} : {family, stack: 'named', css: fontFamilyCss(family), word: family});
+	return Object.freeze(named ? {...named, family} : {family, stack: 'named', css: fontFamilyCss(family), word: isSansFamily(family) ? SANS_FAMILY : isMonoFamily(family) ? MONO_FAMILY : family});
 }
 
 const FONT_KEYS = ['mainfont', 'sansfont', 'monofont', 'defaultfont'];
@@ -355,6 +355,12 @@ export function readDocumentSettings(markdown) {
 		pagestyle: page === 'plain' || page === 'empty' ? page : null,
 		template: String(take('template') || '').toLowerCase() === 'page' ? 'page' : null,
 	});
+}
+
+export function titleSplices(source, title) {
+	const rows = fieldsOf(source).fields.filter(item => item.key === 'title' && !item.children.length && !item.opaque && !item.invalid && !item.multiline && !item.block);
+	return rows.length !== 1 ? [] : title ? [{pos: rows[0].start, removed: source.slice(rows[0].start, rows[0].end), inserted: (source[rows[0].start - 1] === ':' ? ' ' : '') + JSON.stringify(title)}]
+		: [{pos: rows[0].line.start, removed: source.slice(rows[0].line.start, rows[0].line.next), inserted: ''}];
 }
 
 export function pageFrontMatter(source) {

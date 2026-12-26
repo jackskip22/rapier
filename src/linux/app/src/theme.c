@@ -78,8 +78,31 @@ static void read_theme(void) {
                             contrast ? "active" : "", contrast ? "more" : "");
 }
 
+static void soon(void);
+
+static void on_file(GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer data) {
+    (void)monitor, (void)file, (void)other, (void)event, (void)data;
+    soon();
+}
+
+static GFileMonitor *watch(const char *path) {
+    g_autoptr(GFile) folder = g_file_new_for_path(path);
+    if (!g_file_query_exists(folder, NULL)) return NULL;
+    GFileMonitor *monitor = g_file_monitor_directory(folder, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+    if (monitor) g_signal_connect(monitor, "changed", G_CALLBACK(on_file), NULL);
+    return monitor;
+}
+
+static void watch_theme(void) {
+    static GFileMonitor *inside;
+    g_autofree char *colors = omarchy("colors.toml"), *folder = colors ? g_path_get_dirname(colors) : NULL;
+    g_clear_object(&inside);
+    if (folder) inside = watch(folder);
+}
+
 static gboolean settle(gpointer source) {
     *(guint *)source = 0;
+    watch_theme();
     read_theme();
     on_changed();
     return G_SOURCE_REMOVE;
@@ -91,20 +114,14 @@ static void soon(void) {
     source = g_timeout_add(200, settle, &source);
 }
 
-static void on_file(GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer data) {
-    (void)monitor, (void)file, (void)other, (void)event, (void)data;
-    soon();
-}
-
 void theme_start(void (*changed)(void)) {
     on_changed = changed;
+    watch_theme();
     read_theme();
     desktop_watch(soon);
     static const char *const folders[] = {".local/state/omarchy/current", ".config/omarchy/current", ".config/fontconfig"};
     for (guint i = 0; i < G_N_ELEMENTS(folders); i++) {
-        g_autoptr(GFile) folder = g_file_new_build_filename(g_get_home_dir(), folders[i], NULL);
-        if (!g_file_query_exists(folder, NULL)) continue;
-        GFileMonitor *monitor = g_file_monitor_directory(folder, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-        if (monitor) g_signal_connect(monitor, "changed", G_CALLBACK(on_file), NULL);
+        g_autofree char *folder = g_build_filename(g_get_home_dir(), folders[i], NULL);
+        watch(folder);
     }
 }

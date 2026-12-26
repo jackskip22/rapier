@@ -184,7 +184,7 @@ void open_again(Window *w) {
     Opening *o = w->opening;
     if (!o) return;
     if (!w->offered && w->bound && o->sent && o->path && !strcmp(o->path, w->bound->path) && strcmp(o->purpose, "compare") &&
-        !strcmp(o->version, w->bound->version)) {
+        files_same_words(o->version, w->bound->version)) {
         w->offered = bound_new(o->path, o->authority, o->version);
         w->offered_id = o->id;
     }

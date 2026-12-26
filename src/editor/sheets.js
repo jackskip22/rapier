@@ -295,7 +295,7 @@ function _rapierLinkAddress(value) {
 	return /^www\./i.test(text) || web.test(host[2]) ? 'https://' + text : value;
 }
 
-function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link', okLabel = 'ok', notes = null }) {
+function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link', okLabel = 'ok', notes = null, sections = null }) {
 	document.getElementById('rapier-link-dialog')?.remove();
 	const serial = ++_rapierDialogRuntime.serial;
 	const titleId = 'rapier-link-dialog-title-' + serial;
@@ -304,6 +304,7 @@ function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link
 	const noteSource = typeof notes === 'function' ? notes : null;
 	let noteRows = null;
 	if (noteSource) try { noteRows = noteSource(''); } catch (_) { noteRows = null; }
+	const listed = noteRows || !!sections?.('').length;
 	const overlay = document.createElement('dialog');
 	overlay.id = 'rapier-link-dialog';
 	overlay.className = 'link-dialog__overlay';
@@ -318,9 +319,9 @@ function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link
 				'<label class="link-dialog__label" for="' + noteId + '">note</label>' +
 				'<input id="' + noteId + '" type="text" class="link-dialog__input" placeholder="find a note" ' +
 					'spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="go" ' +
-					'role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="true" aria-controls="' + noteId + '-rows" />' +
-				'<div id="' + noteId + '-rows" class="link-dialog__notes" role="listbox" aria-label="notes to link"></div>'
+					'role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="true" aria-controls="' + noteId + '-rows" />'
 			: '') +
+			(listed ? '<div id="' + noteId + '-rows" class="link-dialog__notes" role="listbox" aria-label="' + (noteRows ? 'notes to link' : 'sections to link') + '"></div>' : '') +
 			'<div class="link-dialog__actions">' +
 				(canClear ? '<button type="button" class="link-dialog__btn link-dialog__btn--danger" data-act="clear">clear</button>' : '') +
 				'<span class="link-dialog__spacer"></span>' +
@@ -337,19 +338,21 @@ function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link
 	});
 
 	const noteInput = noteRows ? overlay.querySelector('#' + noteId) : null;
-	const noteList = noteRows ? overlay.querySelector('.link-dialog__notes') : null;
-	let offered = noteRows || [], chosen = 0;
+	const noteList = overlay.querySelector('.link-dialog__notes');
+	let offered = [], chosen = 0, within = null;
 	function choose(at) {
 		chosen = at;
 		for (const row of noteList.querySelectorAll('[data-link-note]')) row.setAttribute('aria-selected', String(Number(row.dataset.linkNote) === at));
 		const row = noteList.querySelector('[aria-selected="true"]');
 		row?.scrollIntoView({ block: 'nearest' });
+		if (!noteInput) return;
 		if (row) noteInput.setAttribute('aria-activedescendant', row.id); else noteInput.removeAttribute('aria-activedescendant');
 	}
 	function paintNotes() {
-		try { offered = noteSource(noteInput.value) || []; } catch (_) { offered = []; }
+		const query = noteInput?.value || '';
+		try { offered = within ? [within, ...within.sections()] : [...sections?.(query) || [], ...noteInput && noteSource(query) || []]; } catch (_) { offered = []; }
 		noteList.replaceChildren();
-		noteInput.removeAttribute('aria-activedescendant');
+		noteInput?.removeAttribute('aria-activedescendant');
 		if (!offered.length) {
 			const empty = document.createElement('div');
 			empty.className = 'rapier-notes-picker-empty';
@@ -372,13 +375,13 @@ function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link
 			const span = document.createElement('span');
 			span.textContent = row.title;
 			button.appendChild(span);
-			noteList.appendChild(button);
+			noteList.appendChild(_rapierLinkRow(button, row.title, row.sections && (() => { within = within ? null : row; paintNotes(); })));
 		});
-		choose(0);
+		choose(noteInput ? 0 : -1);
 	}
-	if (noteInput) {
+	if (noteList) {
 		paintNotes();
-		noteInput.addEventListener('input', paintNotes);
+		noteInput?.addEventListener('input', () => { within = null; paintNotes(); });
 		noteList.addEventListener('focusin', event => { const row = event.target.closest('[data-link-note]'); if (row) choose(Number(row.dataset.linkNote)); });
 		noteList.addEventListener('click', event => {
 			const row = event.target.closest('[data-link-note]');

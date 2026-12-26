@@ -472,7 +472,7 @@
 		if (making.again && self.live && !self.go.disabled) return makeIt(self);
 	}
 	async function showResult(self) {
-		const r = self.result, change = Math.round((1 - r.size / r.before) * 100);
+		const r = self.result, change = C.percentSaved(r);
 		const video = self.sources.some(each => each.kind === 'Video');
 		self.afterNote.textContent = 'JPEG XL · ' + C.sizeWords(r.size) + (video ? '' : change > 0 ? ' · ' + change + '% smaller' : change < 0 ? ' · ' + -change + '% larger' : '') + (r.exact ? ' · every frame exact' : '');
 		self.after.hidden = false; self.download.hidden = false;

@@ -3,6 +3,7 @@ import {crc32} from '../images/crc32.mjs';
 import {tiff, cleanBlock, cleanXmp, isPlace, jpegWithoutPlace, jxlWithoutPlace, joined as join} from './place.mjs';
 
 const ORIENTATION = 0x0112;
+const textBytes = said => Uint8Array.from(said, c => c.charCodeAt(0));
 const text = (bytes, at, length) => String.fromCharCode(...bytes.subarray(at, at + length));
 const big16 = (bytes, at) => bytes[at] << 8 | bytes[at + 1];
 const big32 = (bytes, at) => (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
@@ -349,18 +350,55 @@ function makePngChunk(type, data) {
 	return out;
 }
 
-export async function encodeRgbaPng(width, height, data) {
-	const stride = width * 4, ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
-	hv.setUint32(0, width); hv.setUint32(4, height); ihdr[8] = 8; ihdr[9] = 6;
+const packed = async bytes => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+
+function displayP3Icc() {
+	const words = said => { const out = new Uint8Array(28 + said.length * 2), v = new DataView(out.buffer); out.set(textBytes('mluc')); v.setUint32(8, 1); v.setUint32(12, 12); out.set(textBytes('enUS'), 16); v.setUint32(20, said.length * 2); v.setUint32(24, 28); [...said].forEach((c, i) => v.setUint16(28 + i * 2, c.charCodeAt(0))); return out; };
+	const numbers = (type, values, head = 8) => { const out = new Uint8Array(head + values.length * 4), v = new DataView(out.buffer); out.set(textBytes(type)); if (type === 'para') v.setUint16(8, 3); values.forEach((value, i) => v.setInt32(head + i * 4, Math.round(value * 65536))); return out; };
+	const curve = numbers('para', [2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045], 12);
+	const tags = [['desc', words('Display P3')], ['cprt', words('CC0')], ['wtpt', numbers('XYZ ', [0.9642, 1, 0.82491])], ['rXYZ', numbers('XYZ ', [0.51512, 0.2412, -0.00105])],
+		['gXYZ', numbers('XYZ ', [0.29198, 0.69225, 0.04189])], ['bXYZ', numbers('XYZ ', [0.1571, 0.06657, 0.78407])], ['rTRC', curve], ['gTRC', curve], ['bTRC', curve]];
+	const parts = [], table = new Uint8Array(132 + tags.length * 12), v = new DataView(table.buffer);
+	let at = table.length;
+	for (const [i, [name, data]] of tags.entries()) {
+		const same = tags.findIndex(tag => tag[1] === data);
+		if (same < i) table.copyWithin(136 + i * 12, 136 + same * 12, 144 + same * 12);
+		else { const whole = new Uint8Array(Math.ceil(data.length / 4) * 4); whole.set(data); parts.push(whole); v.setUint32(136 + i * 12, at); v.setUint32(140 + i * 12, data.length); at += whole.length; }
+		table.set(textBytes(name), 132 + i * 12);
+	}
+	v.setUint32(0, at); v.setUint32(8, 0x04400000); table.set(textBytes('mntrRGB XYZ '), 12); v.setUint16(24, 2026); v.setUint16(26, 1); v.setUint16(28, 1); table.set(textBytes('acsp'), 36);
+	[0.9642, 1, 0.82491].forEach((value, i) => v.setInt32(68 + i * 4, Math.round(value * 65536))); v.setUint32(128, tags.length);
+	return join([table, ...parts]);
+}
+
+export async function pngColors({rgbaICC, colorSpace, transferFunction}) {
+	const profile = async icc => makePngChunk('iCCP', join([textBytes('ICC profile\0\0'), await packed(icc)]));
+	if (rgbaICC?.length) return text(rgbaICC, 16, 4) === 'RGB ' ? [await profile(rgbaICC)] : null;
+	if (transferFunction !== 'srgb') return null;
+	return colorSpace === 'srgb' ? [makePngChunk('sRGB', Uint8Array.of(1))] : colorSpace === 'display-p3' ? [makePngChunk('cICP', Uint8Array.of(12, 13, 0, 1)), await profile(displayP3Icc())] : null;
+}
+
+export async function encodeRgbaPng(width, height, samples, colors = []) {
+	const deep = samples instanceof Uint16Array, stride = width * (deep ? 8 : 4), ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
+	const data = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+	hv.setUint32(0, width); hv.setUint32(4, height); ihdr[8] = deep ? 16 : 8; ihdr[9] = 6;
 	let y = 0;
 	const stream = new ReadableStream({pull(c) {
 		if (y >= height) { c.close(); return; }
 		const rows = Math.min(64, height - y), chunk = new Uint8Array((stride + 1) * rows);
-		for (let i = 0; i < rows; i++, y++) chunk.set(data.subarray(y * stride, (y + 1) * stride), i * (stride + 1) + 1);
+		for (let i = 0; i < rows; i++, y++) {
+			const start = i * (stride + 1) + 1, from = y * stride;
+			if (!deep) { chunk.set(data.subarray(from, from + stride), start); continue; }
+			chunk[start - 1] = 1;
+			for (let at = 0; at < stride; at += 2) {
+				chunk[start + at] = data[from + at + 1] - (at < 8 ? 0 : data[from + at - 7]);
+				chunk[start + at + 1] = data[from + at] - (at < 8 ? 0 : data[from + at - 8]);
+			}
+		}
 		c.enqueue(chunk);
 	}}).pipeThrough(new CompressionStream('deflate'));
 	const idat = new Uint8Array(await new Response(stream).arrayBuffer());
-	return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), makePngChunk('IHDR', ihdr), makePngChunk('IDAT', idat), makePngChunk('IEND', new Uint8Array(0))]);
+	return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), makePngChunk('IHDR', ihdr), ...colors, makePngChunk('IDAT', idat), makePngChunk('IEND', new Uint8Array(0))]);
 }
 
 export function withPngMetadata(png, meta) {

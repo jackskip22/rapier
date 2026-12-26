@@ -16,11 +16,21 @@ function _rapierHouseChipCss(name) { return "'" + name + " name',sans-serif"; }
 _rapierHouseShadow([]);
 
 function _rapierFontSplices(before, after) {
+	const lines = (from, to) => {
+		const whole = _rapierPrefixSuffixDiff(from, to), was = whole.removed.split('\n'), now = whole.inserted.split('\n');
+		if (was.length !== now.length) return [whole];
+		let pos = whole.pos;
+		return was.flatMap((line, at) => {
+			const row = _rapierPrefixSuffixDiff(line, now[at]), start = pos;
+			pos += now[at].length + 1;
+			return line === now[at] ? [] : [{...row, pos: start + row.pos}];
+		});
+	};
 	const head = source => /^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n/.exec(source)?.[0] || '';
 	const was = head(before), now = head(after);
-	if (was === now || before.slice(was.length) === after.slice(now.length)) return [_rapierPrefixSuffixDiff(before, after)];
+	if (was === now || before.slice(was.length) === after.slice(now.length)) return lines(before, after);
 	const between = now + before.slice(was.length);
-	return [_rapierPrefixSuffixDiff(before, between), _rapierPrefixSuffixDiff(between, after)];
+	return [_rapierPrefixSuffixDiff(before, between), ...lines(between, after)];
 }
 
 const _rapierDocumentFonts = (() => {
@@ -300,7 +310,7 @@ const _rapierDocumentFonts = (() => {
 			return globalThis.RapierExportFonts[comparison ? 'materializeComparisonFonts' : 'materializeDocumentFonts'](source, {parser: md});
 		}
 		await _rapierPersonalStore.ready;
-		if (!comparison && !force && isPrepared(source)) return source;
+		if (!comparison && !force && !prepared?.waits && isPrepared(source)) return source;
 		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
 		const writer = globalThis.RapierExportFonts[comparison ? 'materializeComparisonFonts' : 'materializeDocumentFonts'];
 		const state = stateKey(), key = documentKey(), catalog = shelf();
@@ -334,8 +344,19 @@ const _rapierDocumentFonts = (() => {
 		const next = await materialize(captured.canonical);
 		if (!same()) return false;
 		if (next === captured.canonical) { prepared = {source: next, document: key, state}; return true; }
-		if (!current()) return false;
+		if (rapier.undo.cursor < rapier.undo.branch.length) { prepared = {source: captured.canonical, document: key, state, waits: true, file: next}; return true; }
 		const splices = _rapierFontSplices(captured.canonical, next);
+		if (!current()) {
+			if (!rapier.composition.block || rapier.composition.source || !_rapierSettleComposingWord() || !same()) return false;
+			rapier.composition.block = false;
+			try {
+				if (captured.canonical.includes('md-comments:') || _rapierUserMutationBlocked(false) || !_rapierProjectSplicesInPlace(splices, true)) return false;
+				void _rapierApplyCanonicalSplices(splices, {operation: 'document.embed-fonts', derive: false});
+			} finally { rapier.composition.block = true; }
+			if (_rapierSourceText() !== next) return false;
+			prepared = {source: next, document: key, state};
+			return true;
+		}
 		const done = !captured.canonical.includes('md-comments:') && !_rapierUserMutationBlocked(false) && _rapierProjectSplicesInPlace(splices, true)
 			? !!await _rapierApplyCanonicalSplices(splices, {operation: 'document.embed-fonts', derive: false})
 			: await _rapierCommitSourceProjection(splices, 'document.embed-fonts', null, null, _rapierCaptureEditorViewport(), null, current);
@@ -352,10 +373,11 @@ const _rapierDocumentFonts = (() => {
 			queueMicrotask(() => { _rapierApplyDocumentSettings(); renderSettings(); });
 		});
 	}
+	const fileSource = source => prepared?.waits && isPrepared(source) && prepared.source === source ? prepared.file : source;
 	return Object.freeze({add, remove, fonts: available,
 		installed: (family = null) => shelf().filter(font => family === null || font.origin?.family === family).map(font => fonts.admitFonts([font])[0]),
 		ready: _rapierPersonalStore?.ready,
-		preview, refresh, materialize, prepare, isPrepared,
+		preview, refresh, materialize, prepare, isPrepared, fileSource,
 		chooseDefault, defaultFamily, defaultLabel, preferenceChanged, stateKey,
 		prepared(source) { prepared = {source, document: documentKey(), state: stateKey()}; }, descriptors});
 })();
@@ -565,8 +587,14 @@ const _rapierFontPicker = (() => {
 			_rapierUiClosePicker('heading', false);
 			rapierFocusEditingHost();
 			_rapierRestoreSelectionBookmark(held.bookmark);
+			const places = [held.bookmark?.startId, held.bookmark?.endId].map(id => rapier.document.blocks.findIndex(block => block.id === id));
 			if (splices.length && !await _rapierCommitSourceProjection(splices, 'document.typography', null, null, held.viewport, null, admitted)) return false;
 			const after = _rapierSourceText();
+			const [first, last] = places.map(place => rapier.document.blocks[place]?.id);
+			if (first != null && last != null) {
+				Object.assign(held.bookmark, {startId: first, endId: last});
+				rapier.view.caret = {blockId: last, offset: held.bookmark.endOffset, at: _rapierNow(), authority: rapier.identity.authority};
+			}
 			if (_rapierMutationStampSharesDocument(held.stamp) && (after === portable || Number(rapier.revision.settled) === held.stamp.documentRevision + 1) && fontState === _rapierDocumentFonts.stateKey()) {
 				_rapierDocumentFonts.prepared(after);
 				_rapierRestoreSelectionBookmark(held.bookmark);

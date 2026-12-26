@@ -4,7 +4,7 @@
 .rapier-diagrams-view__title{font:var(--fw-semibold) var(--text-lg)/1 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
 .rapier-diagrams-view__bar>.navigator-close{width:48px;height:48px;margin-right:calc(-1 * var(--space-2))}
 .rapier-diagrams-view__body{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--space-6);max-width:720px;width:100%;margin:0 auto;box-sizing:border-box;padding:var(--space-2) max(var(--space-4),var(--native-inset-right,env(safe-area-inset-right,0px))) calc(var(--space-8) + var(--native-inset-bottom,env(safe-area-inset-bottom,0px))) max(var(--space-4),var(--native-inset-left,env(safe-area-inset-left,0px)))}
-.rapier-diagrams-view__note{margin:0;font:var(--fw-regular) var(--text-sm)/1.4 var(--font-sans)}
+.rapier-diagrams-view__note{margin:0 -1px 0 0;font:var(--fw-regular) var(--text-sm)/1.4 var(--font-sans)}
 .rapier-diagrams-view__note:empty{display:none}
 .rapier-diagrams-view__stage{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
 .rapier-diagrams-view__drawing{min-height:160px;overflow:auto;display:flex;justify-content:center;align-items:flex-start}

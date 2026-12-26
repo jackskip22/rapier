@@ -234,7 +234,7 @@ function mountPage(document, window) {
  style.id = 'rapier-bench-style';
  style.textContent = `
 html{color-scheme:dark;background:#000;color:#fafafa;scroll-behavior:auto}
-body{margin:0;min-height:100dvh;background:#000;color:#fafafa;font:400 16px/1.5 Geist,system-ui,sans-serif}
+body{margin:0;min-height:100dvh;background:#000;color:#fafafa;font:400 16px/1.5 Rapier Sans,system-ui,sans-serif}
 #rapier-bench{--bench-muted:#a1a1a1;--bench-line:#252525;--bench-hover:#1a1a1a;box-sizing:border-box;width:min(100%,720px);margin:0 auto;padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
 #rapier-bench *{box-sizing:border-box;border-radius:0}
 #rapier-bench h1{margin:0 0 8px;font-size:28px;font-weight:500;line-height:1.2}
@@ -301,6 +301,7 @@ body{margin:0;min-height:100dvh;background:#000;color:#fafafa;font:400 16px/1.5 
  results.append(summary, resultActions, output, message);
  main.append(results);
  document.body.replaceChildren(main);
+ document.body.classList.add('rapier-first-ready');
  document.title = 'Rapier · Phone benchmark';
  return {main, model, custom, start, stop, progress, status, wakeNotice, results, summary, copy, share, output, message};
 }

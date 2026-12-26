@@ -396,7 +396,8 @@ async function rapierShare(kind) {
 	if (kind === 'agent') return _rapierShareForAgent();
 	let captured;
 	if (typeof _rapierMoveOn === 'function') _rapierMoveOn();
-	const task = _rapierProgressTask({leaves: true, label: kind === 'web' ? 'Sharing web page' : 'Sharing file', size: rapier.document.source.length, current: () => !captured?.stamp || _rapierMutationStampIsCurrent(captured.stamp)});
+	const requested = _rapierMutationStamp(), current = () => _rapierMutationStampSharesDocument(requested);
+	const task = _rapierProgressTask({leaves: true, label: kind === 'web' ? 'Sharing web page' : 'Sharing file', size: rapier.document.source.length, current});
 	const work = task;
 	try {
 		await task.yield(0);
@@ -420,14 +421,14 @@ async function rapierShare(kind) {
 			filename: sourceName, mime: sourceMime,
 			});
 		}
-		const page = await (kind === 'editor' ? _rapierEditablePageChosen(captured, 'share', task) : _rapierRenderModule('render')._rapierBuildSharedPage(captured));
+		const page = await (kind === 'editor' ? _rapierEditablePageChosen(captured, 'share', task) : _rapierRenderModule('render')._rapierBuildSharedPage(_rapierTitledCapture(captured)));
 		if (!page) return false;
 		task.check(); task.end();
 		const shared = await _rapierShareFile({...page, mime: 'text/html'});
 		if (shared && page.linkedWords) showToast(page.linkedWords, 'info');
 		return shared;
 	} catch (error) {
-		if (error?.name !== 'AbortError' && error?.code !== 'cancelled') showToast('Couldn’t share.', 'error', null, error);
+		if (error?.name !== 'AbortError' && error?.code !== 'cancelled' || !current()) showToast('Couldn’t share.', 'error', null, error);
 		return false;
 	} finally { task.end(); _rapierShareLedgerReset(); }
 }
@@ -450,7 +451,7 @@ async function _rapierShareForAgent() {
 
 async function _rapierExportPage(captured, exportTo, task) {
 	try {
-		const page = await _rapierRenderModule('render')._rapierBuildSharedPage(captured);
+		const page = await _rapierRenderModule('render')._rapierBuildSharedPage(_rapierTitledCapture(captured));
 		if (!page) return false;
 		task.check(); task.end();
 		const saved = await _rapierExportSave(page.blob, page.filename, exportTo, task);

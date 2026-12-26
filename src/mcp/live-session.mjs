@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {createKernel, canonicalJson, admissibleText, transformSplices, signedStands} from '../agent/kernel.mjs';
+import {createKernel, canonicalJson, admissibleText, transformSplices, signedStands, underSignature, standsRow, signsStill, unseenBy} from '../agent/kernel.mjs';
 import {createDoc, applyEdit, rebasePresence, undoEdit, parallelSplices} from '../kernel/live-merge.mjs';
 import {validateLiveAct, placedLiveAct} from '../kernel/live-act.mjs';
 import {_rapierHistoryEffects, _rapierTransformMetadata, _rapierMetadataState, _rapierMetadataDelta} from '../kit/ledger/journal-records.mjs';
@@ -99,7 +99,7 @@ export const LIVE_SOCKET_LIMITS = Object.freeze({peers: 32, joinsPerMinute: 64})
 export const PRESENCE_FANOUT_MS = 100;
 
 export class LiveSessions {
-  constructor(owner) { this.owner = owner; this.cached = null; this.prepared = new WeakMap(); this.joinWindow = {start: 0, count: 0}; this.nextPresenceFanout = 0; this.presenceTimer = null; this.asking = 0; this.newest = -1; this.left = 0; this.heard = false; this.copies = []; }
+  constructor(owner) { this.owner = owner; this.cached = null; this.prepared = new WeakMap(); this.joinWindow = {start: 0, count: 0}; this.nextPresenceFanout = 0; this.presenceTimer = null; this.asking = 0; this.newest = -1; this.left = 0; this.heard = 0; this.copies = []; }
 
   sockets() { return (this.owner.ctx.getWebSockets?.() || []).filter(socket => socket.readyState === 1); }
   attachment(socket) { try { return socket.deserializeAttachment(); } catch { return null; } }
@@ -110,7 +110,7 @@ export class LiveSessions {
   }
   async wanted(ms = FORGOTTEN_WAIT_MS, signal, unheard = ms) {
     const sockets = this.sockets().filter(socket => this.forgottenPage(socket));
-    if (!sockets.length && !this.asking) return null;
+    if (!sockets.length && (!this.asking || this.heard && Date.now() - this.heard >= ms)) return null;
     this.asking++;
     try {
       for (const socket of sockets) {
@@ -119,19 +119,19 @@ export class LiveSessions {
         const ask = attached.custody === true ? {type: 'recall'} : {type: 'changed', forgotten: true, wanted: true};
         try { socket.send(JSON.stringify(ask)); socket.serializeAttachment({...attached, asked: true}); } catch {}
       }
-      const began = Date.now(), left = () => began + (this.heard ? ms : unheard) - Date.now(), stands = () => { const head = this.owner.ctx.storage.kv.get('head'); return !!head && !(head.revision === head.restoredRevision && head.revision < this.newest); };
+      const began = Date.now(), left = () => (this.heard >= began ? began + ms : this.heard && !sockets.length ? this.heard + ms : began + unheard) - Date.now(), stands = () => { const head = this.owner.ctx.storage.kv.get('head'); return !!head && !(head.revision === head.restoredRevision && head.revision < this.newest); };
       while (left() > 0 && !signal?.aborted) {
         if (stands()) return true;
         if (this.owner.changes?.next) await this.owner.changes.next(Math.max(1, left()), signal);
         else await new Promise(done => setTimeout(done, Math.min(100, Math.max(1, left()))));
       }
       return Boolean(this.owner.ctx.storage.kv.get('head'));
-    } finally { if (!--this.asking) { this.newest = -1; this.left = 0; this.heard = false; } }
+    } finally { if (!--this.asking) { this.newest = -1; this.left = 0; this.heard = 0; } }
   }
   hasLeft(socket) {
     const attached = this.attachment(socket);
     if (!this.asking || !attached?.asked || attached.reclaiming) return;
-    this.heard = true;
+    this.heard = Date.now();
     const last = this.copies.findLast(copy => copy.at > Date.now() - 1000);
     if (last) last.answers(); else this.left++;
   }
@@ -837,17 +837,30 @@ export class LiveSessions {
     await this.owner.persist(described, next, kernel.invocationJournal({readonly: true}), false, null, undefined,
       attached.access ? {ownerKey: head.ownerKey, access: attached.access} : null);
     this.send(socket, ack);
-    const others = state.journal.filter(row => row.revision > edit.gen);
-    if (!edit.splices.some(row => /rapier-signature|data:image\/svg/.test(row.insert)) || others.some(row => row.live?.client === session.client)) return;
-    let read = state.text;
-    for (const row of others.toReversed()) read = read === null ? null : transformSplices(read, row.splices, true);
-    const signed = read === null ? null : edit.splices.toReversed().reduce((text, row) => text.slice(0, row.at) + row.insert + text.slice(row.at + row.remove), read);
-    const stands = signed && signedStands({read, signed, text: result.state.text, rows: [...others, entry], others});
+    const signs = edit.splices.some(row => /rapier-signature|data:image\/svg/.test(row.insert)), inked = /rapier-signature|data:image\/svg/.test(state.text);
+    if (!signs && !inked) return;
+    const others = (stored.authored ? unseenBy(stored.authored, state.journal) : state.journal.filter(row => row.revision > edit.gen)).filter(row => row.live?.client !== session.client);
+    if (!others.length) return;
+    const unread = new Set(others.map(row => row.id)), from = Math.min(...others.map(row => row.revision));
+    let stands = null;
+    if (inked) for (let index = state.journal.length - 1, text = state.text; index >= 0 && state.journal[index].revision >= from; index--) {
+      const row = state.journal[index], after = text; text = transformSplices(after, row.splices, true);
+      if (text === null) break;
+      if (unread.has(row.id) && underSignature(text, after, '')) stands = underSignature(text, state.text, result.state.text) ?? stands;
+    }
+    if (!stands && signs) {
+      const since = state.journal.filter(row => row.revision >= others[0].revision), whole = since.length === others.length;
+      let start = state.text;
+      for (const row of since.toReversed()) start = start === null ? null : transformSplices(start, row.splices, true);
+      if (start === null) return;
+      const signed = whole ? entry.authored ? transformSplices(start, entry.authored.splices) : edit.splices.toReversed().reduce((text, row) => text.slice(0, row.at) + row.insert + text.slice(row.at + row.remove), start) : result.state.text;
+      stands = signed && signedStands({read: whole ? start : null, start, signed, text: result.state.text, rows: [...since, entry], others, still: signsStill([entry])});
+    }
     if (!stands) return;
     const held = this.owner.ctx.storage.kv.get('head'), words = {...who, principal: 'signed', session: 'signed', requestId: act.id}, back = createKernel({state: this.owner.readState(held), clock: Date.now,
       mintId: prefix => prefix + crypto.randomUUID().replaceAll('-', ''), invocationJournal: this.owner.readJournal(), host: {retainHistory: true, liveSession: true}});
     back.reconcile({documentId: state.documentId, text: stands.text, revision: result.gen + 1, ...metadata, journal: [{...words, id: 'change_' + crypto.randomUUID().replaceAll('-', ''),
-      author: {kind: 'human', id: 'local'}, actor: 'human', baseRevision: result.gen, revision: result.gen + 1, operation: stands.aside ? 'document.signed_aside' : 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands.splice]}]}, words);
+      author: {kind: 'human', id: 'local'}, actor: 'human', baseRevision: result.gen, revision: result.gen + 1, createdAt: Date.now(), ...standsRow(stands)}]}, words);
     await this.owner.persist(this.owner.describe(back.snapshot(), held, held.version + 1, back.collaboration()), back.snapshot(), back.invocationJournal({readonly: true}), false, null, undefined,
       attached.access ? {ownerKey: held.ownerKey, access: attached.access} : null);
   }

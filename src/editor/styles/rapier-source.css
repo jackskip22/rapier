@@ -1152,7 +1152,7 @@ dialog.settings-overlay.open {
 }
 
 #switch-language{margin-top:var(--space-2)}
-#switch-language .onoff-btn{font:500 16px/1 'Rapier Names','Geist',sans-serif;letter-spacing:0;text-transform:none;white-space:nowrap}
+#switch-language .onoff-btn{font:500 16px/1 'Rapier Names','Rapier Sans',sans-serif;letter-spacing:0;text-transform:none;white-space:nowrap}
 #switch-language .onoff-btn:lang(ko){font-size:18px}
 #switch-language .onoff-btn:lang(ja){font-size:19px}
 
@@ -1284,7 +1284,6 @@ html:not(.rapier-watercolor-app) #settings-panel {
 	& #view-mode-toggle { width: 50%;
 		& .theme-switcher__btn { flex: 1; width: auto; }
 	}
-	& #accent-swatches { gap: 0; }
 	& .settings-section__title { margin-inline-start: -2px; }
 	& .settings-panel__header { overflow: hidden; scrollbar-width: thin; scrollbar-gutter: stable; }
 	& .settings-close-btn { margin-inline-end: -20px; }
@@ -1418,6 +1417,7 @@ html:not(.rapier-watercolor-app) #settings-panel {
 	outline: none;
 	background: var(--color-surface-hover);
 }
+.link-dialog__btn--primary:focus-visible { background: var(--color-accent); opacity: .88; }
 .settings-action-btn:disabled {
 	opacity: .72;
 	cursor: wait;

@@ -102,7 +102,7 @@ static void report(Window *w, const Saving *s, const char *status, const char *p
 static void tell_linked(const Window *from, const char *path, const char *version) {
     for (guint i = 0; i < windows->len; i++) {
         Window *w = windows->pdata[i];
-        if (w == from || !w->bound || !strcmp(w->bound->version, version) || !files_same(w->bound->path, path)) continue;
+        if (w == from || !w->bound || files_same_words(w->bound->version, version) || !files_same(w->bound->path, path)) continue;
         g_autofree char *detail = json_make("{'path':%s,'documentAuthority':%s,'fileGeneration':%s}", w->bound->path, w->bound->authority, version);
         window_tell(w, "file.changed", detail);
     }
@@ -132,7 +132,7 @@ static void finish(Window *w, Saving *saving, const char *path, gboolean unasked
     else if (s->exclusive && !strcmp(s->purpose, "saveInPlace")) why = "exclusive copy cannot replace an in-place save", code = "copy_not_created";
     if (!why && !chosen) {
         g_autofree char *now = files_version(to);
-        if (strcmp(now, w->bound->version) || (s->version && *s->version && strcmp(s->version, now))) {
+        if (!files_same_words(now, w->bound->version) || (s->version && *s->version && !files_same_words(s->version, now))) {
             g_autofree char *state = *now ? json_make("'fileGeneration':%s", now) : json_make("'missing':true");
             g_autofree char *detail = json_make("{'path':%s,'documentAuthority':%s,%j}", to, s->authority, state);
             window_tell(w, "file.changed", detail);

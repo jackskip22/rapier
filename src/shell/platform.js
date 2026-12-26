@@ -1997,7 +1997,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	var _WEB_PICKER_UNAVAILABLE = Object.freeze({ unavailable: true }), _webPickerSilent = false;
 	function _webPickSaveDestination(filename, offerRapierFile) {
 		if (_webPickerSilent) return Promise.resolve(_WEB_PICKER_UNAVAILABLE);
-		var pickerPromise, asked = Date.now();
+		var pickerPromise, shown = false, seen = function () { shown = true; };
+		window.addEventListener('blur', seen);
 		try {
 			var pickerOptions = { suggestedName: filename || 'document' };
 			var pickerTypes = _pickerAcceptFor(filename, offerRapierFile);
@@ -2017,11 +2018,13 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			return { handle: handle, generation: selectedGeneration };
 		}).catch(function (error) {
 			if (error && (error.name === 'AbortError' || error.code === 20)) {
-				if (Date.now() - asked < 150) { _webPickerSilent = true; return _WEB_PICKER_UNAVAILABLE; }
-				return null;
+				if (shown) return null;
+				_webPickerSilent = true;
+				return _WEB_PICKER_UNAVAILABLE;
 			}
+			if (error && (error.name === 'SecurityError' || error.name === 'NotAllowedError')) return _WEB_PICKER_UNAVAILABLE;
 			throw error;
-		});
+		}).finally(function () { window.removeEventListener('blur', seen); });
 	}
 
 	function _webPickerSave(blob, filename, options, persistedKey, selected) {

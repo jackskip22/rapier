@@ -370,7 +370,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 }
 
 function licensesSheet(sheet, pretextLicense, notice, includePretext) {
-	const drop = /Turndown|gpu-lexer|acorn 8|Geist|AndroidX|Google Play/;
+	const drop = /Turndown|gpu-lexer|acorn 8|Rapier Sans|AndroidX|Google Play/;
 	let text = dropElements(sheet.replace(/<template data-rapier-later>([\s\S]*?)<\/template>/g, '$1'), (row, markup) => /\blicense-(?:entry|row)\b/.test(row.cls) && drop.test(markup.slice(0, 400)));
 	text = text.replaceAll('<pre class="license-text" data-license="rapier-mit"></pre>', () => '<pre class="license-text">' + escapeHtml(notice) + '</pre>');
 	if (includePretext) {

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {signingPenPath} from '../draw/pen-path.mjs';
-import {findMarkdownSignatureBoxes, normalizeSignatureBox, normalizeSignatureStrokes} from './box.mjs';
+import {NOT_CONFIRMED, findMarkdownSignatureBoxes, normalizeSignatureBox, normalizeSignatureStrokes} from './box.mjs';
 import {drawnMarkdown, numberNotes} from './drawn.mjs';
+import {codeFence} from './lines.mjs';
+import {FIRST_MARK, LOOKS, TAGS, endTags, lookLines, lookMark} from './looks.mjs';
 import {decodeEntities, pictureName, pictureSources, readPicture, splitPictures} from './pictures.mjs';
 import {asWritten, inlineRuns, plainInline} from './inline.mjs';
 import {signedBy} from './signed-by.mjs';
@@ -977,21 +979,23 @@ const stripTags = text => text.replace(/<!--.*?-->/gs, '')
 	.replace(/<\/?(?:s|del|strike)>/gi, '~~').replace(PART, ' ').replace(TAG, '');
 
 const PICTURE = /\ue010(\d+)\ue011/g;
-const own = text => text.replace(/[\ue010-\ue013]/g, '\ufffd');
+const own = text => text.replace(/[\ue010-\ue017]/g, '\ufffd');
 const printed = text => asWritten(text, words => stripTags(words).replace(PICTURE, '').replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, ''));
 
-const cellMarks = (html, open = []) => stripTags(html.replace(/<(\/?)(s|del|strike)(?:\s[^<>]*)?>/gi, (_, end, tag) => {
-	const name = tag.toLowerCase(), at = open.lastIndexOf(name);
-	if (!end) return open.push(name), '\ue012';
-	if (at < 0) return '';
-	const left = name === 'del' ? open.toSpliced(at, 1) : open.filter((one, index) => index < at || index > at && one !== 'del'), ends = open.length - left.length;
-	open = left;
-	return '\ue013'.repeat(ends);
-})).replace(/(?<!~)~~(?=\S)(.+?)(?<=\S)~~(?!~)/gs, '\ue012$1\ue013')
-	.replace(/&#?\w+;/g, entity => own(decodeEntities(entity)));
-const cellRuns = (line, bold, look) => {
+const cellMarks = (html, open = []) => stripTags(html.replace(/<(\/?)(s|del|strike|b|strong|i|em)(?:\s[^<>]*)?>/gi, (_, end, tag) => {
+	const name = tag.toLowerCase();
+	if (!end) return open.push(name), lookMark(TAGS[name]);
+	const left = endTags(open, name);
+	open = left.open;
+	return left.ended.map(one => lookMark(TAGS[one], true)).join('');
+})).replace(/(?<!~)~~(?=\S)(.+?)(?<=\S)~~(?!~)/gs, '\ue012$1\ue013').replace(/&#?\w+;/g, entity => own(decodeEntities(entity)));
+const cellRuns = (line, head, open) => {
 	const runs = [];
-	for (const text of line.split(/([\ue012\ue013])/)) if (/^[\ue012\ue013]/.test(text)) look.struck = Math.max(0, (look.struck || 0) + (text === '\ue012' ? 1 : -1)); else if (text) runs.push({text, bold, strike: look.struck > 0});
+	for (const text of line.split(/([\ue012-\ue017])/).filter(Boolean)) {
+		const mark = text.charCodeAt(0) - FIRST_MARK, look = LOOKS[mark >> 1];
+		if (look) open[look] = Math.max(0, (open[look] || 0) + (mark % 2 ? -1 : 1));
+		else runs.push({text, bold: head || open.bold > 0, italic: open.italic > 0, strike: open.strike > 0});
+	}
 	return runs;
 };
 
@@ -1027,7 +1031,7 @@ function htmlTableRows(html) {
 	});
 	const title = /<caption\b[^>]*>(.*?)<\/caption>/is.exec(source);
 	if (title) rows.unshift([{col: 0, span: Math.max(1, ...rows.flat().map(cell => cell.col + cell.span)), head: false, text: cellMarks(title[1]).replace(/\s+/g, ' ').trim()}]);
-	const bare = text => text.replace(/[\s\ue012\ue013]+/g, '');
+	const bare = text => text.replace(/[\s\ue012-\ue017]+/g, '');
 	return bare(rows.flat().map(cell => cell.text).join('')) === bare(cellMarks(html)) ? rows : null;
 }
 
@@ -1043,13 +1047,13 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 	const byAsset = new Map(entries.filter(e => e.assetLabel).map(e => [e.assetLabel.toUpperCase(), e]));
 	const placedIds = new Set();
 
-	const lines = numberNotes(own(drawnMarkdown(markdown)).split(/\r?\n/), number => '\\[' + number + '\\]');
+	const lines = lookLines(numberNotes(own(drawnMarkdown(markdown)).split(/\r?\n/), number => '\\[' + number + '\\]'));
 	const sources = pictureSources(markdown), drawn = [], read = new Map();
-	let pictures = false, fence = '';
+	let pictures = false;
 	for (let i = 0; i < lines.length; i++) {
-		const mark = /^\s*(`{3,}|~{3,})/.exec(lines[i])?.[1];
-		if (mark && (!fence || mark.startsWith(fence))) { fence = fence ? '' : mark; continue; }
-		if (fence || !/!\[|<img\b/i.test(lines[i])) continue;
+		const code = codeFence(lines, i);
+		if (code) { i = code.end; continue; }
+		if (!/!\[|<img\b/i.test(lines[i])) continue;
 		let line = '';
 		for (const part of splitPictures(lines[i], sources)) {
 			if (typeof part === 'string' || byAsset.has(part.label)) { line += part.raw ?? part; continue; }
@@ -1060,9 +1064,12 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 		}
 		lines[i] = line;
 	}
-	const written = lines.filter(line => !/data:image\//.test(line)).map(line => line.replace(PICTURE, '')).flatMap(line => [line, stripInlineMd(line)]);
-	const letters = await lettersFor([...written, ...written.filter((line, at) => /^\s*#{1,6}\s|\||<th\b|\*\*|__/.test(written[at - at % 2])).map(text => ({text, bold: true})),
-		signerName ? signedBy(signerName, signerLanguage) : '', ...entries.flatMap(entry => [String(overrideById.get(entry.id)?.label ?? entry.box.label ?? ''), ' \u00b7 ' + (entry.box.signer || '')])]);
+	const written = lines.filter(line => !/data:image\//.test(line)).flatMap(line => {
+		const words = line.replace(PICTURE, '').replace(/[\ue012-\ue017]/g, '');
+		return [words, own(stripInlineMd(words))].flatMap(text => [text, ...(/^\s*#{1,6}\s|\||\ue014|<th\b|<(?:b|strong)\b/.test(line) ? [{text, bold: true}] : [])]);
+	});
+	const letters = await lettersFor([...written,
+		signerName ? signedBy(signerName, signerLanguage) : '', ...entries.flatMap(entry => [String(overrideById.get(entry.id)?.label ?? entry.box.label ?? ''), ' \u00b7 ' + (entry.box.signer || '') + NOT_CONFIRMED])]);
 	const wrap = (text, size, width, bold = false) => {
 		const lines = letters.wrapRuns(inlineRuns(printed(text).trim().replace(/\s+/g, ' ')).map(run => ({...run, bold: bold || Boolean(run.bold)})), size, width);
 		return lines.length ? lines : [[]];
@@ -1155,7 +1162,7 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 		const svgH = Number(ov?.viewH || ov?.svgHeight || entry.box.height || 110);
 		const boxH = Math.round(Math.max(44, Math.min(110, boxW * (svgH / Math.max(80, svgW)) * 0.72)));
 		const signed = signedBefore(entry);
-		const label = [String(ov?.label ?? entry.box.label ?? '').trim(), signed && entry.box.signer].filter(Boolean).join(' \u00b7 ');
+		const label = [String(ov?.label ?? entry.box.label ?? '').trim(), signed && entry.box.signer, signed && entry.box.unconfirmed && NOT_CONFIRMED].filter(Boolean).join(' \u00b7 ');
 		const nameOffset = label ? 15 : 1;
 		const nameLines = signed ? 0 : signerName ? Math.max(1, Math.ceil(letters.width(signedBy(signerName, signerLanguage), NAME_SIZE) / (Math.max(boxW, 180) - 24))) : 1;
 		const totalNeed = boxH + Math.max(label ? 18 : 10, nameLines ? nameOffset + 4 + nameLines * NAME_LEAD : 0);
@@ -1218,15 +1225,16 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 			placeSignatureSlot(entry);
 			continue;
 		}
-		if (/^(`{3,}|~{3,})/.test(trimmed)) {
-			const fence = /^(`{3,}|~{3,})/.exec(trimmed)[1];
-			for (i++; i < lines.length && !lines[i].trim().startsWith(fence); i++) {
+		const code = codeFence(lines, i);
+		if (code) {
+			for (i++; i < code.end + !code.closed; i++) {
 				for (const part of letters.wrap(lines[i], 9.5, contentW - 8, {mono: true})) {
 					ensureSpace(14);
 					cursorY += 12;
 					emit(textOp('F3', 9.5, marginX + 8, pageH - cursorY, part));
 				}
 			}
+			i = code.end;
 			cursorY += 4;
 			continue;
 		}
@@ -1246,7 +1254,7 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 				const colW = contentW / Math.max(1, ...rows.flat().map(cell => cell.col + cell.span));
 				cursorY += 2;
 				for (const row of rows) {
-					drawRow(row.map((cell, _, __, look = {}) => ({x: marginX + cell.col * colW + 4, lines: cell.text.replace(PICTURE, '').split('\n').flatMap(line => letters.wrapRuns(cellRuns(line.trim().replace(/\s+/g, ' '), cell.head, look), 9.5, colW * cell.span - 8))})),
+					drawRow(row.map((cell, _, __, open = {}) => ({x: marginX + cell.col * colW + 4, lines: cell.text.replace(PICTURE, '').split('\n').flatMap(line => letters.wrapRuns(cellRuns(line.trim().replace(/\s+/g, ' '), cell.head, open), 9.5, colW * cell.span - 8))})),
 						row.map(cell => ({text: cell.text, x: marginX + cell.col * colW + 4, room: colW * cell.span - 8})));
 					drawRule(cursorY);
 				}

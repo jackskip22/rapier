@@ -421,11 +421,6 @@ function* _rapierProjectStyledRootSteps(semanticRoot, options) {
 		}
 	}
 	const admitted = opts.sanitized ? root : yield* cleanTree(root, sanitizeRapierHtml, 'export');
-	for (const list of admitted.querySelectorAll('ol[start]')) {
-		yield;
-		const start = list.getAttribute('start');
-		if (/^-?\d{1,9}$/.test(start)) list.style.setProperty('counter-reset', 'rapier-ol ' + (Number(start) - 1));
-	}
 	return admitted;
 }
 

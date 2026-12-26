@@ -1286,7 +1286,8 @@
 		clearInterval(view.roomTimer);
 		view.followTimer = view.roomTimer = 0;
 		view.stage.style.marginBottom = '';
-		view.words = null;
+		view.words = view.heldFor = null;
+		view.held = 0;
 		globalThis.CSS?.highlights?.delete('rapier-signature-new');
 		view.open = view.over = false;
 		view.root.hidden = true;
@@ -2290,6 +2291,7 @@
 			if (d) box.svgEl.append(makeSvg('path', {d, fill: 'currentColor'}));
 		}
 		box.el.dataset.signed = isBoxTaken(box) ? 'true' : 'false';
+		if (box.againEl) box.againEl.hidden = inkOf(box) !== box.came;
 		updateBar();
 	}
 
@@ -2357,7 +2359,7 @@
 		if (!isPdf) {
 			el.append(make('span', 'rapier-signature-cta', 'SIGN'));
 			el.append(make('span', 'rapier-signature-rule'));
-			const label = [box.label, box.held && box.signer].filter(Boolean).join(' \u00b7 ');
+			const label = [box.label, box.held && box.signer, box.held && box.unconfirmed && (globalThis.RapierWords?.say('Not confirmed') ?? 'Not confirmed')].filter(Boolean).join(' \u00b7 ');
 			if (label) el.append(make('span', 'rapier-signature-label', label));
 		}
 		const svgH = isPdf ? box.viewH : Math.max(24, Math.round(box.viewH * 0.78));
@@ -2415,11 +2417,11 @@
 		const box = typeof boxOrId === 'string' ? view.boxes.find(b => b.id === boxOrId) : boxOrId;
 		if (!box || box.held) return false;
 		setActiveBox(box.id, {scroll: false});
-		const wasSigned = isBoxSigned(box);
-		const strokes = box.rawPadStrokes?.length
+		const anew = box.unconfirmed && inkOf(box) === box.came, wasSigned = isBoxSigned(box) && !anew;
+		const strokes = anew ? [] : box.rawPadStrokes?.length
 			? cloneStrokes(box.rawPadStrokes)
 			: box.strokes.length ? mapBoxStrokesToPad(box.strokes) : [];
-		const existingPaths = !strokes.length && box.existingPaths.length ? box.existingPaths.slice() : [];
+		const existingPaths = !anew && !strokes.length && box.existingPaths.length ? box.existingPaths.slice() : [];
 		view.pad = {box, strokes, existingPaths, live: null, wasSigned, kx: 48, ky: Math.round(PAD_H * 0.62), kbStroke: null};
 		view.head.inert = true;
 		view.stage.inert = true;
@@ -2551,8 +2553,7 @@
 		if (!hasInk) {
 			if (!wasSigned) return false;
 			box.rawPadStrokes = null;
-			box.strokes = [];
-			box.existingPaths = [];
+			[box.strokes, box.existingPaths] = box.unconfirmed ? JSON.parse(box.came) : [[], []];
 			box.signedAt = null;
 			closePad();
 			redrawBoxSvg(box);
@@ -2987,7 +2988,7 @@
 		const renderedIds = new Set();
 
 		const sources = runtime().pictureSources(markdown);
-		const lines = runtime().numberNotes(runtime().drawnMarkdown(markdown).split(/\r?\n/), number => '\\[' + number + '\\]');
+		const lines = runtime().lookLines(runtime().numberNotes(runtime().drawnMarkdown(markdown).split(/\r?\n/), number => '\\[' + number + '\\]'));
 		let start = 0;
 		const closes = lines[0]?.trim() === '---' ? lines.findIndex((line, at) => at && /^(?:---|\.\.\.)\s*$/.test(line)) : -1;
 		if (closes > 0 && lines.slice(1, closes).every(line => /^(?:[^\s:][^:]*:(?:\s|$)|\s|-\s|#|$)/.test(line))) {
@@ -3054,7 +3055,7 @@
 			}
 			if (/^[-*+]\s+/.test(trimmed)) {
 				const ul = make('ul');
-				for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]); i++) {
+				for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !runtime().codeFence(lines, i); i++) {
 					const li = make('li');
 					appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ''), sources);
 					ul.append(li);
@@ -3088,6 +3089,13 @@
 		widget.style.height = (box.heightPx || 104) + 'px';
 		box.slotEl = slot;
 		slot.append(widget);
+		if (box.unconfirmed && !box.held) {
+			const press = make('button', 'rapier-signature-again', 'Sign again'), row = make('div', 'rapier-signature-unconfirmed');
+			press.type = 'button';
+			press.addEventListener('click', event => { event.stopPropagation(); openPad(box, {scroll: true}); });
+			row.append(make('span', '', 'Not confirmed'), press);
+			slot.append(box.againEl = row);
+		}
 		return slot;
 	}
 
@@ -3105,6 +3113,9 @@
 			? options.markdown
 			: (typeof _rapierSourceText === 'function' ? _rapierSourceText() : '');
 		const opened = flow === 'none' && typeof options.markdown !== 'string' ? md : null, openedAs = String(rapier?.identity?.authority || '');
+		const waits = opened !== null && !options.mine ? waitingSignature() : null;
+		if (waits) options = {...options, mine: waits.mine, presetBoxes: [...options.presetBoxes || [], ...waits.mine.filter(box => box.added)]};
+		self.still = (waits?.kept.times || 0) + (self.held || 0) > 1;
 		self.dropped = [];
 		self.docKind = 'markdown';
 		self.rawBytes = options.rawBytes instanceof Uint8Array ? options.rawBytes : null;
@@ -3175,6 +3186,7 @@
 				existingPaths: Array.isArray(entry.box.paths) ? entry.box.paths.slice() : [],
 				signedAt: entry.box.date || null,
 				signer: entry.box.signer || '',
+				unconfirmed: entry.box.unconfirmed === true,
 				lost: entry.box.signed === true && !entry.box.strokes?.length && !entry.box.paths?.length,
 			};
 		});
@@ -3209,6 +3221,44 @@
 		return goesOn ? followDocument() : openMarkdown(options);
 	}
 
+	const isAct = id => row => row.transaction?.id === id || row.transaction?.remoteTransactionId === id;
+
+	function waitingSignature() {
+		const kept = typeof rapier === 'undefined' ? null : globalThis.RapierAgentBrowser?.lastSigned?.(), rows = kept && rapier.undo?.ledger;
+		if (!rows) return null;
+		const at = rows.findLastIndex(row => row.transaction?.operation === 'document.signature_waits'), seen = kept.seen ? rows.findIndex(isAct(kept.seen)) : -1;
+		if (at < 0 || at < rows.findLastIndex(isAct(kept.act)) || !rows.some(isAct(kept.act))) return null;
+		const before = from => rows.slice(from).reduceRight((text, row) => text === null ? null : globalThis.RapierLedger._rapierTransformSplices(text, _rapierRecordSplices(row, rows) || [], true), _rapierSourceText());
+		const rt = runtime(), signed = before(at), now = new Map(rt.findMarkdownSignatureBoxes(_rapierSourceText()).map(row => [row.id, row]));
+		const mine = signed === null ? [] : rt.findMarkdownSignatureBoxes(signed).filter(row => row.box.signed && !now.get(row.id)?.box.signed).map(({id, box, layoutProps}) => {
+			const viewH = box.height || rt.DEFAULT_SIGNATURE_HEIGHT, strokes = cloneStrokes(box.strokes || []), existingPaths = (box.paths || []).slice();
+			return {id, label: box.label, viewW: box.width, viewH, heightPx: Math.round(viewH * 0.95), widthPct: layoutProps?.width ?? 60, offsetPct: layoutProps?.x ?? 0, strokes, existingPaths,
+				rawPadStrokes: null, signedAt: box.date || null, added: !now.has(id), came: inkOf({strokes: [], existingPaths: []})};
+		});
+		return mine.length ? {id: rows[at].transaction.id, mine, read: kept.seen && seen < 0 ? null : before(seen + 1), kept} : null;
+	}
+
+	async function signAgain() {
+		const waits = waitingSignature();
+		if (!waits || waits.kept.told === waits.id || view?.open && view.flow !== 'none') return false;
+		globalThis.RapierAgentBrowser.changeSigned(waits.kept.act, {told: waits.id, times: (waits.kept.times || 0) + 1});
+		let had = null;
+		if (waits.read !== null) { await openMarkdown({markdown: waits.read}); had = shownWords(); }
+		await openMarkdown({autoDetected: true});
+		if (had) markNewWords(had);
+		say(view.still ? STILL : 'Someone changed this. Read it again, then sign.');
+		return true;
+	}
+	const STILL = 'Still being changed. You sign what you see here.', say = words => { if (typeof showToast === 'function') showToast(words, 'success', {stay: true, id: 'signature-waits'}); };
+	function heldBack() {
+		if (view.still || view.heldFor === view.words) return;
+		view.heldFor = view.words;
+		view.held = (view.held || 0) + 1;
+		if ((waitingSignature()?.kept.times || 0) + view.held < 2) return;
+		view.still = true;
+		say(STILL);
+	}
+
 	const sourceRoot = () => typeof rapier === 'undefined' ? null : rapier.document?.source?.rootId;
 	const shapeOf = box => JSON.stringify([box.widthPct, box.offsetPct]);
 	const inkOf = box => JSON.stringify([box.strokes, box.existingPaths]);
@@ -3216,7 +3266,7 @@
 	async function followDocument() {
 		const self = view;
 		if (self?.following) return self.following;
-		if (!self?.open || self.mode !== 'markdown' || self.flow !== 'none' || self.shownSource === null || self.pad?.live || _rapierSignatureDoor?.committing) return false;
+		if (!self?.open || self.mode !== 'markdown' || self.flow !== 'none' || self.shownSource === null || self.still || self.pad?.live || _rapierSignatureDoor?.committing) return false;
 		const text = _rapierSourceText();
 		if (text === self.shownSource) { self.shownRoot = sourceRoot(); return false; }
 		self.following = showNewWords(self);
@@ -3329,7 +3379,9 @@
 		const waits = !notices || notices.root.dataset.rapierTransientState === 'waiting' || notices.root.hasAttribute('data-rapier-centered') || !view.padWrap.hidden;
 		const tops = waits ? [] : [...notices.root.children].map(row => row.getBoundingClientRect()).filter(row => row.height && row.top < end).map(row => row.top);
 		const room = tops.length ? Math.ceil(end - Math.min(...tops)) + 6 : 0;
-		if (room !== wasRoom) stage.style.marginBottom = room ? room + 'px' : '';
+		if (room === wasRoom) return;
+		stage.style.marginBottom = room ? room + 'px' : '';
+		if (view.sought?.unseen && view.words?.includes(view.sought)) bring(view.sought);
 	}
 
 	const SEEN_AFTER = 700;
@@ -3347,13 +3399,17 @@
 		});
 	}
 
+	function bring(word) {
+		const stage = view.stage.getBoundingClientRect(), place = (word.cell || word.range).getBoundingClientRect(), x = place.left + place.width / 2;
+		const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		view.stage.scrollBy({top: place.top + place.height / 2 - (stage.top + stage.height / 2), left: x < stage.left || x > stage.right ? x - (stage.left + stage.width / 2) : 0, behavior: reduced ? 'auto' : 'smooth'});
+	}
+
 	function goToUnseen() {
 		const [word] = lookedAt();
 		if (!word) return false;
 		if (view.root.contains(document.activeElement)) document.activeElement.blur();
-		const stage = view.stage.getBoundingClientRect(), place = (word.cell || word.range).getBoundingClientRect(), x = place.left + place.width / 2;
-		const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-		view.stage.scrollBy({top: place.top + place.height / 2 - (stage.top + stage.height / 2), left: x < stage.left || x > stage.right ? x - (stage.left + stage.width / 2) : 0, behavior: reduced ? 'auto' : 'smooth'});
+		bring(view.sought = word);
 		announce(word.node?.picture ? word.node.alt ?? word.node.textContent : word.node ? word.key.split('\n')[1] : (word.cell || word.range.startContainer).parentNode.textContent);
 		return true;
 	}
@@ -4452,19 +4508,21 @@
 
 		if (view.mode === 'markdown') {
 			if (await followDocument()) return finishSigning();
-			if (goToUnseen()) return false;
+			if (goToUnseen()) { heldBack(); return false; }
 			const now = () => typeof _rapierSourceText === 'function' ? _rapierSourceText() : '', shown = view.shownSource;
 			const next = shown === null ? await syncCurrentMarkdownBoxes(view.markdown) : await withMyBoxes(shown), before = now();
-			if (shown !== null && before !== shown) return finishSigning();
+			const {still} = view, waited = waitingSignature()?.kept.times || 0;
+			if (shown !== null && !still && before !== shown) return finishSigning();
+			const seen = typeof rapier === 'undefined' ? null : rapier.undo?.ledger?.at(-1)?.transaction;
 			const door = _rapierSignatureDoor;
 			if (door) door.committing = true;
 			try {
 				if (next !== before) {
 					let committed = false;
 					if (typeof _rapierCommitSourceProjection === 'function') {
-						try { committed = await _rapierCommitSourceProjection(lineSplices(before, next), 'document.signature') === true; } catch (_) { committed = false; }
+						try { committed = await _rapierCommitSourceProjection(lineSplices(before, next), still ? 'document.signed_aside' : 'document.signature') === true; } catch (_) { committed = false; }
 					}
-					if (!committed && shown !== null && now() !== shown) return false;
+					if (!committed && shown !== null && now() !== (still ? before : shown)) return false;
 					if (!committed && typeof rapierOpenPlatformPayload === 'function') {
 						const curName = typeof rapier !== 'undefined' ? rapier?.document?.filename || 'signed.md' : 'signed.md';
 						await rapierOpenPlatformPayload({text: next, name: curName, transient: true});
@@ -4473,7 +4531,7 @@
 				if (typeof rapierFlushDirty === 'function') {
 					try { await rapierFlushDirty({snapshot: true, durable: true}); } catch (_) {}
 				}
-				try { if (shown !== null && next !== before) globalThis.RapierAgentBrowser?.keepSigned?.(shown); globalThis.RapierAgentBrowser?.refresh?.(); } catch (_) {}
+				try { if (next !== before) globalThis.RapierAgentBrowser?.keepSigned?.(shown, {seen: seen?.remoteTransactionId || seen?.id || '', times: waited + (view.held || 0)}); globalThis.RapierAgentBrowser?.refresh?.(); } catch (_) {}
 				const fname = typeof rapier !== 'undefined' ? rapier?.document?.filename || '' : '';
 				const after = typeof _rapierSourceText === 'function' ? _rapierSourceText() : next;
 				if (door) {
@@ -5040,6 +5098,7 @@
 		resizeTextBox,
 		deleteTextBox,
 		openLoaded,
+		signAgain,
 		openSignOwnFile: file => openChosen(file, {flow: 'sign-own'}),
 		openEmpty: () => showSurface('empty'),
 		openPathwayOne: openPathwayOneCompose,

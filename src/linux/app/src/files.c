@@ -59,6 +59,11 @@ char *files_version(const char *path) {
     return version ? version : g_strdup("");
 }
 
+gboolean files_same_words(const char *a, const char *b) {
+    const char *one = strrchr(a, ':'), *two = strrchr(b, ':');
+    return !strcmp(one ? one : a, two ? two : b);
+}
+
 char *files_authority(const char *path) {
     g_autofree char *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, path, -1);
     return g_strconcat("linux:", digest, NULL);

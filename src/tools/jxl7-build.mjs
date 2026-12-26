@@ -11,8 +11,6 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {CODEC_DEFAULTS} from '../images/jxl/v7/defaults.mjs';
 import {reportSizes} from './jxl-budgets.mjs';
 import {shrinkShaders, shaderNames} from './jxl-shaders.mjs';
-import {fillChangelogSection, jxlReleaseNotes, JXL_HISTORY_BASELINE} from './changelog.mjs';
-import {notesPath} from './release-notes.mjs';
 import {assertPhotoOwners, assertPhotoKernels} from './jxl-photo-owners.mjs';
 import {allHazards, newDeadCalls} from './jxl-fold-hazards.mjs';
 import {createKernelStripper, createBridgeCutter, kernelProfile, keptExports} from './jxl-kernel-strip.mjs';
@@ -74,11 +72,6 @@ const terser = createRequire(import.meta.url)(terserRoot), terserVersion = JSON.
 if (terserVersion !== TERSER_VERSION) throw new Error('rapier-jxl 7.0 builds with terser ' + TERSER_VERSION + ', not ' + terserVersion + '.');
 const finalMaps = process.env.JXL_MAPS ? (await import('./jxl-build-maps.mjs')).moduleMaps(terserRoot, process.env.JXL_MAPS) : null;
 const version = '9.0.0';
-
-if (existsSync(join(v7, 'CHANGELOG.md')) && !Object.hasOwn(JXL_HISTORY_BASELINE.notes, version)) {
-  const early = await readFile(join(v7, 'CHANGELOG.md'), 'utf8');
-  jxlReleaseNotes(fillChangelogSection(early, version, section => section), version, await readFile(join(repo, 'tools/fixtures', JXL_HISTORY_BASELINE.fixture), 'utf8'));
-}
 
 export const ONE_FILE = ['rapier', 'max', 'upload', 'capture', 'capture-complete', 'animation', 'format', 'decode', 'jpeg', 'metadata', 'hdr', 'polyfill', 'serve', 'verify', 'resumable'];
 export const WASM_MODULES = ['rapier', 'max', 'upload', 'capture', 'capture-complete', 'animation', 'format', 'decode', 'jpeg', 'verify', 'resumable'];
@@ -602,7 +595,6 @@ await cp(join(v7, 'bench'), join(out, 'bench'), {recursive: true});
 for (const tool of ['cvvdp-still.mjs', 'jxl-wat-compile.mjs'])
   await copyFile(join(repo, 'tools', tool), join(out, 'bench', tool));
 if (existsSync(join(v7, 'webp-comparison.md'))) await copyFile(join(v7, 'webp-comparison.md'), join(out, 'bench', 'webp-comparison.md'));
-const changelog = existsSync(join(v7, 'CHANGELOG.md'));
 const webpFiguresFile = join(v7, 'size-figures.json');
 const webpFigures = existsSync(webpFiguresFile) ? JSON.parse(await readFile(webpFiguresFile, 'utf8')).figures : {};
 const positive = line => (!line.includes('__WEBP_UNDER_092__') || 2 * Number(webpFigures.UNDER_092) > Number(webpFigures.CASES_092))
@@ -744,19 +736,6 @@ for (const [key, value] of Object.entries(fill)) if (typeof value === 'string') 
 if (/__[A-Z][A-Z_0-9]*__/.test(readme)) throw new Error('README.md placeholder left unfilled: ' + readme.match(/__[A-Z][A-Z_0-9]*__/)[0]);
 await writeFile(join(out, 'README.md'), readme);
 sizes.readme = fill;
-await rm(notesPath(out), {force: true});
-if (changelog && !Object.hasOwn(JXL_HISTORY_BASELINE.notes, version)) {
-  const sourceChangelog = await readFile(join(v7, 'CHANGELOG.md'), 'utf8');
-  const filled = fillChangelogSection(sourceChangelog, version, section => {
-    let current = fillWebp('CHANGELOG.md', section.replaceAll('__AUTO_GPU__', AUTO_GPU));
-    for (const [key, value] of Object.entries(fill)) if (typeof value === 'string') current = current.replaceAll('__' + key + '__', value);
-    return current.replaceAll('__RELEASE_DATE__', process.env.RAPIER_RELEASE_DATE || new Date().toISOString().slice(0, 10));
-  });
-  const notes = jxlReleaseNotes(filled, version, await readFile(join(repo, 'tools/fixtures', JXL_HISTORY_BASELINE.fixture), 'utf8'));
-  if (/__[A-Z][A-Z_0-9]*__/.test(notes)) throw new Error('release notes placeholder left unfilled: ' + notes.match(/__[A-Z][A-Z_0-9]*__/)[0]);
-  await writeFile(notesPath(out), notes);
-  sizes.notes = createHash('sha256').update(notes).digest('hex');
-}
 
 const [{files: packed}] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts', '--silent', out], {encoding: 'utf8', cwd: tmpdir()}));
 const shipped = packed.map(({path}) => path).sort();

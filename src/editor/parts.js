@@ -535,7 +535,7 @@ function _rapierSyncStartersButton() {
 	const host = document.getElementById('editor-blocks');
 	if (!host) return;
 	let box = host.querySelector(':scope > .rapier-empty-starters');
-	const empty = _rapierPartAvailable('presets') && rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source' && !rapier.access.readOnly &&
+	const empty = _rapierPartAvailable('presets') && !document.body.classList.contains('rapier-notes-mode') && rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source' && !rapier.access.readOnly &&
 		typeof globalThis.RAPIER_PAIRED_DOCUMENT !== 'string' && !_rapierEmbed.active && rapier.document.source.length === 0;
 	if (!empty) { box?.remove(); return; }
 	if (!box) {

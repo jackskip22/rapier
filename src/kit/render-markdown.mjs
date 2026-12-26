@@ -315,10 +315,6 @@ function initMarkdownIt() {
 		token.attrSet('data-rapier-list-delimiter', token.markup === ')' ? ')' : '.');
 		const startAttr = token.attrGet && token.attrGet('start');
 		const start = parseInt(startAttr, 10);
-		if (Number.isFinite(start) && start !== 1) {
-			const existing = token.attrGet('style') || '';
-			token.attrSet('style', (existing ? existing + ';' : '') + 'counter-reset:rapier-ol ' + (start - 1));
-		}
 		let generated = Number.isFinite(start) ? start : 1;
 		for (let scan = idx + 1; scan < tokens.length && tokens[scan].level > token.level; scan++) {
 			if (tokens[scan].type !== 'list_item_open' || tokens[scan].level !== token.level + 1) continue;
@@ -422,6 +418,7 @@ function initMarkdownIt() {
 	md.renderer.rules.list_item_open = function (tokens, idx, opts, env, self) {
 		const token = tokens[idx];
 		if (token.info) token.attrSet('data-rapier-list-ordinal', String(token.info));
+		if (String(token.info).length > 2) token.attrSet('data-rapier-list-wide', String(token.info).length > 3 ? 'more' : '');
 		return _liOpenDefault(tokens, idx, opts, env, self);
 	};
 

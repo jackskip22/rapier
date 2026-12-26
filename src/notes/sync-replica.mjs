@@ -1060,6 +1060,9 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				next.moves = next.moves.filter(move => next.base[move.from] || !unsent && next.base[move.to]?.hash !== next.files[move.to]);
 				if (!unsent && !previous.more && !previous.operations.some(({operation: row}) => row.merge) && equal(previous.intent, intent)) { held = null; return; }
 			}
+			for (const [name, operation] of Object.entries(next.pending)) if (!operation.attempted && !pendingCurrent(next, {name, operation})) { delete next.pending[name]; next.last = 'waiting'; }
+			discardTrashedMoves(next);
+			next.moves = next.moves.filter(move => move.native || next.pending[move.from] || next.base[move.from] && (!next.files[move.from] || next.base[move.to]?.hash !== next.files[move.to]));
 			if (Object.keys(next.pending).length) {
 				const entries = Object.entries(next.pending).map(([name, operation]) => ({name, operation}));
 				if (entries.some(({operation: row}) => atomic() ? !row.atomic : !courier() || !row.courier || row.attempted)) throw fail('pending');
@@ -1070,7 +1073,6 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				next.batch = {id: crypto.randomUUID().replaceAll('-', ''), place, ...head, ...(selected.length < entries.length ? {more: true} : {}), intent, operations: selected};
 				held = structuredClone(next.batch); return;
 			}
-			discardTrashedMoves(next);
 			if (Object.entries(next.holds).some(([name, reason]) => name || !['offline', 'network', 'timeout', 'server'].includes(reason))) throw fail('attention');
 			const entries = [], linked = new Set(), dependencies = new Map();
 			for (const [name, id] of Object.entries(next.files)) {
@@ -2349,6 +2351,8 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 				});
 			}
 			if (!cardsSettled && state.files[CARDS]) await settleCards();
+			const done = move => !move.native && state.files[move.from] && !state.pending[move.to] && state.base[move.to]?.hash === state.files[move.to] && state.base[move.from] && remote.get(move.from)?.rev === state.base[move.from].rev;
+			if (state.moves.some(done)) await change(next => { next.moves = next.moves.filter(move => !done(move)); });
 			const due = state.moves.filter(row => !ignoredPath(row.from) && !ignoredPath(row.to) && !row.native && !(store.caseInsensitive && fold(row.from) === fold(row.to)));
 			for (const move of due) await attempt(move.to, async () => {
 				if (state.holds[move.from] || state.holds[move.to]) throw fail('rename', move.to);
@@ -2379,7 +2383,7 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 						!remote.has(move.to) && await get(move.to)) throw fail('rename', move.to);
 					if (destination?.hash !== next) await publish(move.to, next, destination || null); else await agree(move.to, destination);
 					if (other) { await change(next => { next.moves = next.moves.filter(row => row.from !== move.from || row.to !== move.to); delete next.base[move.from]; }); return; }
-					if (!source || await erase(move.from, source) !== false) break;
+					if (!source || (atomic() || courier()) && state.files[move.from] || await erase(move.from, source) !== false) break;
 					if (again) throw fail('rename', move.to);
 				}
 				if (!atomic() && !courier()) await change(next => finishDirectMove(next, move, origin.upload));

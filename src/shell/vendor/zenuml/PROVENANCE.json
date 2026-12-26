@@ -1,9 +1,9 @@
 {
-  "adapter": "4.5.0-svg-2",
+  "adapter": "4.5.0-svg-3",
   "npmLockSha256": "a942b5de64c9b3600739a432abde9dd4bbf1d9723149fb8a0f6f34e5e4e1d0b7",
   "sources": {
     "zenuml-adapter.mjs": "6efaf4038644be89d75d6e4dc4118c0d271124da41bba6aa10c113685bc3d560",
-    "zenuml-svg.mjs": "24a4f49afb88f0bc6c59078bab1e91c590dafa663c3c0fc2743f88a8c6adb044"
+    "zenuml-svg.mjs": "d6fdc279a4057d5abafc9a68450ddcca2def2bd710b252a00f1c0afe46f0e4af"
   },
   "esbuild": "0.28.2",
   "renderer": {
@@ -38,7 +38,7 @@
       "fragment keywords draw their authored styles",
       "Rapier theme"
     ],
-    "fontFamily": "Geist, system-ui, sans-serif"
+    "fontFamily": "Rapier Sans, system-ui, sans-serif"
   },
   "target": "es2022",
   "strictIIFE": true,
@@ -63,7 +63,7 @@
     "marked": "MIT"
   },
   "noticesSha256": "7adbc88a847da9d15890added92c5ba91aac82ae01a5b8ea5272cdf1b2b45dd8",
-  "bytes": 421169,
-  "sha256": "95e0460dd5f9784e7e26628cd08a31db063216015a5eb8677a250e634b5e1093",
-  "sha384": "g5vdITVAGyvxD4BJdaFJjNZKvlTUXxXlJkqeFyfXREsJVsopr/iH4DC8gPhuEjDK"
+  "bytes": 421253,
+  "sha256": "7a94249458a22b184507edc899a9d3f8ac47a6d0b3fa316d661a3b425c3225e2",
+  "sha384": "w8b320kL5NOsSvcTFmhE0CJoDhetOWaM9Qo2jvE3V/JhaxIfCjzI6x1J63NHtPuf"
 }

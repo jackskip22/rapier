@@ -324,6 +324,22 @@ hidden or under `prefers-reduced-motion: reduce`, and has a first-frame still fo
 
 v1 has no interactivity. A future key for it is kept and ignored.
 
+## Heading addresses
+
+A heading's address is its own words: Unicode NFC, trimmed, lower case, only letters, marks, digits, `_` and `-` kept in
+every script, spaces as one `-`. A repeated address takes `-1`, `-2` and so on in document order. The file holds no ids.
+
+| Link | Leads to |
+| --- | --- |
+| `[§ Keys](#keys)` | a section of the same document |
+| `[words](Summer%20house.md#keys)` | a section of another note |
+| `[[Summer house#Keys]]`, `[[Summer house#Keys\|words]]` | the same, named by its words |
+
+- `[[House#Keys]]` with no words of its own reads `House § Keys`.
+- A name that holds `#`, `^`, `|`, `[` or `]` is written as a Markdown link.
+- When Rapier renames a heading, it rewrites the links to it. Links in code stay as they are.
+- Runs of spaces and hyphens become one `-`. GitHub keeps each, so `A - B` is `a---b` there and `a-b` here.
+
 ## Will, a separate standard
 
 Layout is read through Markdown tokens. [Will/1](will.md) markers are lines at column zero, even in fences. Neither
@@ -390,7 +406,7 @@ A <span style="font-size:13.5pt;color:#175dc4;font-family:serif">precise **phras
 
 | Preset | Stack |
 | --- | --- |
-| `sans` | `'Geist',system-ui,sans-serif` |
+| `sans` | `'Rapier Sans',system-ui,sans-serif` |
 | `serif` | `Georgia,'Palatino Linotype',Palatino,'Times New Roman',Times,serif` |
 | `mono` | `ui-monospace,'Courier New',Courier,monospace` |
 | `system` | `system-ui,sans-serif` |
@@ -596,7 +612,7 @@ kit's `style.css`. It parses nothing and downloads nothing.
 
 - `data-md-theme`: `light`, `dark`, or absent for `prefers-color-scheme`.
 - Every property is `--md-*` on `:root` and `.md-render`. Hosts may override them.
-- Faces: Geist and Geist Mono with x-height-matched fallbacks.
+- Faces: Rapier Sans and Gothic Web Mono with x-height-matched fallbacks.
 - `--md-unit` scales everything. Headings balance. Paragraphs break greedily.
 
 | Element | Size × body | Line box | Space at M |
@@ -614,7 +630,7 @@ The first block of the page, and of a quote, item, cell or callout, has no top m
 | --- | --- |
 | Text | `p`, `h1`–`h6`, `dir="auto"`. `strong`, `em`, `a[href]`, `code`, `del`/`s`, `u`/`ins`, `abbr[title]`, `sub`, `sup` |
 | Alignment | `data-md-align` `left`, `center`, `right`, `justify` on the block. A picture's on its `p` |
-| Lists | `ul`, `ol`, `li`. Start 5: `start="5" style="counter-reset:rapier-ol 4"` |
+| Lists | `ul`, `ol`, `li`. Start 5: `start="5"`. From 100 on: `data-rapier-list-wide` on the `li` |
 | Tasks | `li.task-list-item > input[type="checkbox"]`, `checked` when done |
 | Table | `table`, `thead`, `tbody`, `tr`, `th`, `td`, `text-align`. Optional `.table-scroll-wrap` |
 | Table caption | Next `p.rapier-table-caption`, named in the table's `aria-describedby` |

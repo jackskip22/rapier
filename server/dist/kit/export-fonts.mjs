@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 import {documentFontUsage, CSS_GENERIC_FONT_FAMILIES} from '../spec/document-fonts.mjs';
-import {normalizeFontFamily, houseFontName, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
+import {normalizeFontFamily, houseFontName, SANS_FAMILY, SANS_STACK, isSansFamily, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
 import {finish, finishAsync, needFrameYield, pause} from './render-work.mjs';
 const FONT_FIELDS = new Set(['font', 'font-family', 'font-weight', 'font-style', 'font-stretch', 'text-transform']);
-const FAMILY = "'Geist',system-ui,sans-serif";
+const FAMILY = SANS_STACK;
 const MONO = "'" + MONO_FAMILY + "',monospace";
 
 const FACTORY_FONT_BYTES = 8 * 1024, FACTORY_FONT_CSS_BYTES = 12 * 1024;
@@ -427,7 +427,7 @@ export async function exportFontCss(root, {settings, css = '', fontCss = '', sub
     let candidates = fontFaces(fontCss);
     if (portableFactory) {
       const custom = new Set(fontFaces(customFontCss).map(face => face.family));
-      candidates = candidates.filter(face => face.family === 'geist' && !custom.has(face.family));
+      candidates = candidates.filter(face => face.family === SANS_FAMILY.toLowerCase() && !custom.has(face.family));
     }
     const faces = await fontRunsAsync(root, {settings, css, faces: candidates}, work), output = [], prepared = new Map();
     let payloadBytes = 0;
@@ -444,7 +444,7 @@ export async function exportFontCss(root, {settings, css = '', fontCss = '', sub
         const bytes = await subset(original, subsetInput);
         if (portableFactory) {
           if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length >= original.length || bytes.length > FACTORY_FONT_BYTES) return '';
-          if (typeof validateFont !== 'function' || await validateFont(Uint8Array.from(bytes), {family: 'Geist'}) !== true) return '';
+          if (typeof validateFont !== 'function' || await validateFont(Uint8Array.from(bytes), {family: SANS_FAMILY}) !== true) return '';
         } else if (bytes === null) { variants.set(subsetInput, null); continue; }
         if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error('The page font subset is empty.');
         variants.set(subsetInput, {source: fontSource(bytes), length: bytes.length});
@@ -467,7 +467,7 @@ export async function exportFontCss(root, {settings, css = '', fontCss = '', sub
 
 export async function requireDocumentFonts(source, {parser, index, root, settings, css = '', fontCss = '', validateFont, work = null}) {
   const candidates = fontFaces(fontCss), known = new Set(candidates.map(face => face.family));
-  for (const family of ['Geist', MONO_FAMILY, ...documentFontUsage(source, parser).keys()]) {
+  for (const family of [SANS_FAMILY, MONO_FAMILY, ...documentFontUsage(source, parser).keys()]) {
     const name = family.toLowerCase();
     if (!known.has(name)) {
       candidates.push({family: name, properties: {}, runs: []});
@@ -479,7 +479,7 @@ export async function requireDocumentFonts(source, {parser, index, root, setting
   for (const family of used) {
     const assets = index.assets.filter(asset => asset.family.toLowerCase() === family);
     if (!assets.length) {
-      const factory = family === 'geist' || isMonoFamily(family) || !!houseFontName(family);
+      const factory = isSansFamily(family) || isMonoFamily(family) || !!houseFontName(family);
       const declared = Object.entries(index.references).some(([label, definition]) => {
         if (!label.startsWith('FONT:')) return false;
         if (label === 'FONT:' + family.toUpperCase() || label.startsWith('FONT:' + family.toUpperCase() + '/')) return true;

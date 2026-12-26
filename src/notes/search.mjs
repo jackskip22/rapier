@@ -318,8 +318,9 @@ function lineIsHeading(text, i) {
 	return n >= 1 && n <= 6 && (text[j] === ' ' || text[j] === '\t');
 }
 
-function bodyTags(text, mask, from = 0) {
+function bodyTags(text, mask, from = 0, links = []) {
 	const tags = [];
+	const address = p => links.some(L => p >= L.destEnd && p < L.end && !(p >= L.altStart && p < L.altEnd));
 	let i = from;
 	if (i === 0 && text[0] === '\uFEFF') i = 1;
 	let h = text.indexOf('#', i);
@@ -331,7 +332,7 @@ function bodyTags(text, mask, from = 0) {
 		for (let p = h; p >= 0 && p < end; p = text.indexOf('#', p + 1)) {
 			if (mask[p]) continue;
 			const prev = p === 0 ? ' ' : text[p - 1];
-			if (/[\p{L}\p{N}_]/u.test(prev)) continue;
+			if (/[\p{L}\p{N}_]/u.test(prev) || address(p)) continue;
 			if (text[p + 1] === ' ' || text[p + 1] === '\t' || text[p + 1] === '#' || text[p + 1] == null) continue;
 			let j = p + 1, closed = false;
 			while (j < end && !mask[j]) {
@@ -376,9 +377,9 @@ function emitEmphasis(ch, prev, next) {
 	return true;
 }
 
-function projectBody(text, mask, links, from = 0, omit = null) {
+function projectBody(text, mask, links, from = 0, omit = null, shown = false) {
 	let body = '';
-	const next = /[\r\n`<\[*_~]|!\[|data:/g;
+	const next = shown ? /[\r\n`<\[*_~\\]|!\[|data:/g : /[\r\n`<\[*_~]|!\[|data:/g;
 	const atLink = new Map();
 	for (const L of links) if (!atLink.has(L.start)) atLink.set(L.start, L);
 	let i = from;
@@ -407,12 +408,13 @@ function projectBody(text, mask, links, from = 0, omit = null) {
 		}
 		const L = atLink.get(i);
 		if (L) {
-			if (L.kind === 'inline' || L.kind === 'reference' || L.kind === 'wikilink' || L.kind === 'embed') body += (L.text || '') + (L.text && !/\s/.test(text[L.end] || ' ') ? ' ' : '');
+			if (L.kind === 'inline' || L.kind === 'reference' || L.kind === 'wikilink' || L.kind === 'embed') body += (L.text || '') + (L.text && !shown && !/\s/.test(text[L.end] || ' ') ? ' ' : '');
 			else body += L.text || '';
 			i = L.end;
 			continue;
 		}
 		const ch = text[i];
+		if (shown && ch === '\\' && /[!-\/:-@[-`{-~]/.test(text[i + 1] || '')) { body += text.slice(i, i + 2); i += 2; continue; }
 		if (!emitEmphasis(ch, text[i - 1], text[i + 1])) { i++; continue; }
 		if (ch === '\r' || ch === '\n' || i === 0 && ch === '\uFEFF') { body += ch; i++; continue; }
 		next.lastIndex = i + 1;
@@ -449,7 +451,7 @@ export function projectText(text, entry = {}, file = '', snippet = false, getPar
 	const source = cardSource(s), head = cardHead(source.visible, source.lines);
 	const title = head.title;
 	const heads = headingAnchors(s).filter(h => h.text && h.text !== title).map(h => derived ? derived.mapLink(h) : h);
-	const tags = [...tagsOf(s), ...bodyTags(s, mask, restAt)];
+	const tags = [...tagsOf(s), ...bodyTags(s, mask, restAt, links)];
 	const seen = new Set();
 	const tagList = [];
 	for (const t of tags) {
@@ -463,7 +465,7 @@ export function projectText(text, entry = {}, file = '', snippet = false, getPar
 		const from = source.pieces.slice(0, head.at).reduce((n, line) => n + line.length, 0);
 		omit = {from, to: from + source.pieces.slice(head.at, head.start).reduce((n, line) => n + line.length, 0)};
 	}
-	const body = projectBody(s, mask, links, restAt, omit);
+	const body = projectBody(s, mask, links, restAt, omit, snippet);
 	const tasks = countTasks(rest, getParser);
 	let hasPicture = false, hasDrawing = false, hasLink = false;
 	for (const L of links) {
@@ -1438,6 +1440,10 @@ function passesFilters(proj, file, sidx, f, excluded, allSections, meta = proj, 
 	return true;
 }
 
+function shownBody(body) {
+	return body.replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*(?:\n|$)/gm, '').replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, row) => row.split(/(?<!\\)\|/).map(cell => cell.trim()).filter(Boolean).join(' \u00b7 '))
+		.replace(/^[ \t]*(?:>[ \t]?)+/gm, '').replace(/\[\^[^\]\s]+\]:?[ \t]*/g, (mark, at) => at && !/\s/.test(body[at - 1]) && /\s$/.test(mark) ? ' ' : '').replace(/==(?=\S)([^=\n]+)==/g, '$1').replace(/\\([!-\/:-@[-`{-~])/g, '$1');
+}
 function snippetWindow(field, index, length) {
 	let from = Math.max(0, index - 40), to = Math.min(field.length, index + length + 60);
 	if (from > 0) {
@@ -1497,7 +1503,7 @@ export function snippetFor(note, query, text) {
 	const q = searchQuery(query);
 	const needles = [...q.phrases.map(text => ({text, phrase: true})), ...q.words.map((text, i) => ({text, prefix: i === q.words.length - 1}))];
 	const proj = projectText(text, {}, note.file, true);
-	const fields = [proj.title, proj.headings.map(h => h.text).join(' · '), proj.tags.join(' '), proj.body.replaceAll(ASSET_TOKEN, ' ').replace(/\r\n?/g, '\n')].filter(Boolean);
+	const fields = [proj.title, proj.headings.map(h => h.text).join(' · '), proj.tags.join(' '), shownBody(proj.body.replaceAll(ASSET_TOKEN, ' ').replace(/\r\n?/g, '\n'))].filter(Boolean);
 	const range = (field, needle) => needle.phrase ? foldedRange(field, needle.text) : wordRange(field, needle.text, needle.prefix);
 	for (const needle of needles) for (const field of fields) {
 		const hit = range(field, needle);
@@ -1516,7 +1522,7 @@ export function snippetFor(note, query, text) {
 				from: prefix + hit.from - from0, to: prefix + hit.to - from0, picture: true};
 		}
 	}
-	const snippet = copyText(proj.title || proj.body.slice(0, SEARCH_EXCERPT_CHARS));
+	const snippet = copyText(proj.title || shownBody(proj.body).slice(0, SEARCH_EXCERPT_CHARS));
 	return {text: snippet, from: 0, to: 0};
 }
 

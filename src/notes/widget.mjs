@@ -1,4 +1,4 @@
-import {isMarkdownNote as isNoteFile, projectCard, toggleCheck, cutText, cardSource, cardHead} from './model.mjs';
+import {isMarkdownNote as isNoteFile, projectCard, toggleCheck, cutText, cardSource, cardHead, readLine} from './model.mjs';
 import {scanLinks} from './links.mjs';
 import {exactBytes, sha256} from './integrity.mjs';
 
@@ -29,13 +29,8 @@ function widgetBody(text) {
 		if (!line || /^\[(?:\\.|[^\]\\])+\]:[ \t]*<?data:/i.test(line)) continue;
 		if (checkable && /^[-*]\s+\[( |x|X)\](?:\s+(.*))?$/.test(line)) continue;
 		if (/^!\[/.test(line)) { body.push('🖼'); continue; }
-		const source = line.replace(/^#{1,6}\s+/, '').replace(/^[-*>]\s+/, '');
-		let words = '', end = 0;
-		for (const link of scanLinks(source)) {
-			if (link.kind !== 'inline' || link.image || link.start < end) continue;
-			words += source.slice(end, link.start) + link.text; end = link.end;
-		}
-		body.push(cutText((words + source.slice(end)).replace(/[*_`~]/g, ''), 280, 280));
+		const words = readLine(line);
+		if (words) body.push(cutText(words, 280, 280));
 	}
 	return cutText(body.join('\n'), 360, 360);
 }

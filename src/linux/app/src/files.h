@@ -13,6 +13,7 @@ static inline void files_close(int *fd) {
 
 GBytes *files_read(const char *path, char **version, GError **error);
 char *files_version(const char *path);
+gboolean files_same_words(const char *a, const char *b);
 char *files_authority(const char *path);
 gboolean files_write(const char *path, GBytes *bytes, const char *digest, gboolean fresh, char **version, GError **error);
 gboolean files_same(const char *a, const char *b);

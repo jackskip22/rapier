@@ -1,6 +1,6 @@
 async function _rapierInterchangeFonts(snapshot, comparison) {
   const base = comparison && snapshot.comparisonBase && RapierLedgerCarried.readBase(snapshot.comparisonBase);
-  return {...snapshot, canonical: await _rapierDocumentFonts.materialize(snapshot.canonical),
+  return {...snapshot, canonical: snapshot.prepared === true ? snapshot.canonical : await _rapierDocumentFonts.materialize(snapshot.canonical),
     ...(base ? {comparisonBase: await _rapierDocumentFonts.materialize(base, {comparison: true})} : {})};
 }
 

@@ -17,6 +17,7 @@
   "editor/find-controller.js",
   "editor/frontmatter.js",
   "editor/fence-copy.js",
+  "editor/section-link.js",
   "editor/document-rhythm.js",
   "editor/plain-heading.js",
   "editor/selection-typable.js",

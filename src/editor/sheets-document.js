@@ -67,13 +67,32 @@ const _sheetsComments = (() => {
       const result = await globalThis.RapierMcpApp?.invokeComment(name, args, event);
       return result?.structuredContent || result || {outcome: 'refused', reason: 'host_not_connected'};
     }
-    if (host()) return host().invoke(name, args, {actor: 'human', principal: 'local', transport: 'platform', requestId: crypto.randomUUID()});
+    if (host()) return host().invoke(name, args, {actor: 'human', principal: 'local', transport: 'platform', requestId: crypto.randomUUID(), authorName: _rapierLive.author()?.name});
     if (name === 'comments.write') return writeLocal(args, heldRange);
     return {outcome: 'refused', reason: 'host_not_connected'};
   }
 
   async function open(event) {
     if (event?.isTrusted !== true || openSheet) return false;
+    const chosen = rapier.view.mode !== 'source' && !_rapierToolbarRangeStale() ? _rapierToolbarRuntime.range : null, taken = _rangeSelectedWrappers(chosen);
+    const bookmark = chosen && _rangeIntersectsEditor(chosen) ? _rapierSelectionBookmark({range: chosen, wrappers: taken, selection: null}) : null;
+    const left = !_activeBlockEditContext() && rapier.view.caret?.authority === rapier.identity.authority ? rapier.view.caret : null;
+    const strayed = left && (!bookmark || chosen.collapsed && (left.blockId !== bookmark.endId || left.offset !== bookmark.endOffset));
+    if (bookmark && !strayed) _rapierInstallSelectionRange(window.getSelection(), chosen, !chosen.collapsed && _rapierToolbarRuntime.selectionBackward);
+    const wordsOf = id => id != null && _liveBlockEl(_rapierBlockWrapperById(id))?.textContent;
+    const last = strayed || !taken.length ? null : Number(taken.at(-1).dataset.blockId), id = strayed ? left.blockId : last ?? bookmark?.endId, words = wordsOf(id);
+    const offset = strayed ? left.offset : id === bookmark?.endId ? bookmark?.endOffset : words?.length, place = rapier.document.blocks.findIndex(block => block.id === id);
+    const giveBack = () => {
+      const held = _activeBlockEditContext();
+      if (held && held.block !== rapier.document.blocks[place] && leaveBlockEdit(held.block, held.wrapper, held.wrapper.querySelector(':scope > .block-read'), held.editDiv) === false) return;
+      const blockId = rapier.document.blocks[place]?.id;
+      if (!bookmark && !strayed || wordsOf(blockId) !== words) return;
+      _editorHostEl()._rapierLastPress = null;
+      rapier.view.caret = {...strayed && left, blockId, offset, at: _rapierNow(), authority: rapier.identity.authority};
+      if (strayed) return;
+      rapierFocusEditingHost();
+      _rapierRestoreSelectionBookmark({startId: blockId, endId: blockId, startOffset: offset, endOffset: offset, startText: words, endText: words});
+    };
     if (!globalThis.RapierComments && !await _rapierPartReady('review', 'Comments')) return false;
     if (globalThis.RAPIER_APPS_HOST === true && !host() && !await _rapierPartReady('agent', 'Comments')) return false;
     const comments = globalThis.RapierComments, drafts = getDrafts(), useHost = Boolean(host());
@@ -250,7 +269,7 @@ const _sheetsComments = (() => {
     sheet.addEventListener('cancel', e => { if (busy || !keepDraft()) e.preventDefault(); });
     const departing = event => { if ((field.value || recipient.value) && !keepDraft()) { event.preventDefault(); event.returnValue = ''; } };
     window.addEventListener('beforeunload', departing);
-    sheet.addEventListener('close', () => { keepDraft(); keepActiveDraft = () => true; window.removeEventListener('beforeunload', departing); subscription?.(); openSheet = null; sheet.remove(); });
+    sheet.addEventListener('close', () => { keepDraft(); keepActiveDraft = () => true; window.removeEventListener('beforeunload', departing); subscription?.(); openSheet = null; sheet.remove(); if (current()) giveBack(); });
     document.body.append(sheet); openSheet = sheet; sheet.showModal();
     subscription = useHost ? host().subscribe(() => void render()) : null;
     await render(); field.focus(); return true;

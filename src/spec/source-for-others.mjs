@@ -6,6 +6,7 @@ import {pageFrontMatter} from './document-settings.mjs';
 import {parseLayout} from './md-layout.mjs';
 import {willMarkerOf} from '../agent/will.mjs';
 import {WORD_SIDECAR_OPEN, isWordSidecarBlock} from './word-sidecar.mjs';
+import {wordRecordLast} from './word-record.mjs';
 
 const EMPTY = '<!-- -->';
 const own = comment => isPageBreakLine(comment) || isInkClose(comment) || matchInkOpen(comment)?.length === comment.length || !!parseLayout(comment) || !!willMarkerOf(comment) ||
@@ -14,6 +15,7 @@ const emptied = text => text.replace(/<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)
 const quoted = text => new RegExp(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\n/g, '\\r?\\n[ \\t>]*'), 'g');
 
 export function withoutRecords(source) {
+  source = wordRecordLast(source);
   const {record} = parseComments(source);
   if (record) source = source.slice(0, record.start) + source.slice(record.end);
   const at = source.lastIndexOf('\n' + WORD_SIDECAR_OPEN), offset = markdownBodyOffset(source);

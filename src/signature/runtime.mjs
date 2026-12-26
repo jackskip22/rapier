@@ -26,6 +26,7 @@ export {
   formatSignatureFence,
 } from './box.mjs';
 export {drawnMarkdown, numberNotes} from './drawn.mjs';
+export {lookLines} from './looks.mjs';
 export {isFileLine, codeFence, signatureFence, signatureMark, pictureLine} from './lines.mjs';
 export {pictureSources, splitPictures, decodeEntities, pictureName, writtenWords, withoutLook, setPictureReader} from './pictures.mjs';
 

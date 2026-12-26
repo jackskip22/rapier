@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {brotliCompressSync, constants} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {stripperFor} from './strip-comments.mjs';
-import {JXL_HISTORY_BASELINE} from './changelog.mjs';
+import {JXL_LAST_PUBLISHED} from './changelog.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url)), codec = join(repo, 'images/jxl'), vendor = join(repo, 'images/vendor/rapier-jxl');
 export const stillFiles = version => Number(String(version).split('.')[0]) >= 9 ? ['rapier.mjs', 'rapier.browser.mjs'] : ['index.mjs', 'index.browser.mjs'];
@@ -36,8 +36,7 @@ export function sourceDigest() {
 }
 export function checkVendor() {
   const pin = JSON.parse(readFileSync(join(vendor, 'PIN.json'), 'utf8')), problems = [];
-  const published = JXL_HISTORY_BASELINE.ref.replace(/^v/, '');
-  if (pin.version !== published) console.warn(`WARNING: the page carries rapier-jxl ${pin.version}; this tree's release history ends at ${published}`);
+  if (pin.version !== JXL_LAST_PUBLISHED) console.warn(`WARNING: the page carries rapier-jxl ${pin.version}; this tree's release history ends at ${JXL_LAST_PUBLISHED}`);
   for (const name of vendoredFor(pin.version)) {
     let bytes = null; try { bytes = readFileSync(join(vendor, name)); } catch {}
     if (!bytes || sha256(bytes) !== pin.files[name]?.sha256) problems.push(name + ' does not match its pin');

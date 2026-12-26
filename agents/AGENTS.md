@@ -18,8 +18,6 @@ Windows and Linux, phone-first and offline. A person and an agent work in the sa
    regions. [Markdown kit](https://github.com/jackskip22/rapier-plugins/tree/main/npm/rapier-markdown-kit)
 5. **Encode JPEG XL.** Use [rapier-jxl](https://github.com/jackskip22/rapier-jxl) for pixels, photographs and JPEG
    transcoding wherever JavaScript runs, offline.
-6. **Host the door.** Run [rapier-server](https://github.com/jackskip22/rapier/tree/main/server) over your own folder
-   or S3-compatible bucket.
 
 ## Work with the person
 

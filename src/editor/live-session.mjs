@@ -387,7 +387,8 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
   };
   const unproven = (act, placed) => !act.reverts && !act.reapplies && act.authored && (!act.authored.basis.length && state.doorBase > 0 ||
     act.authored.basis.some(id => placed.has(id) ||
-      state.log.some(row => row.actId === id && (row.gen <= state.doorBase || !row.act.authored && corrections.length > 0))));
+      state.log.some(row => row.actId === id && (row.gen <= state.doorBase ||
+        !placedLiveAct(row.act, row.splices).authored && corrections.length > 0))));
   const placePending = () => {
     const placed = new Set();
     for (const row of state.pending) {
@@ -524,7 +525,7 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
     const undo = inverseSplices(state.base, entry.splices);
     const localId = pending.find(row => row.client === entry.client && row.seq === entry.seq)?.localId;
     const witnessed = {...entry, undo, ...(localId ? {localTransactionId: localId} : {})};
-    const result = reconcileQueue(state.base, pending, entry, [...state.log, witnessed]);
+    const result = reconcileQueue(state.base, pending, entry, [...state.log, witnessed], {comments: !!descriptor.private});
     if (result.splices.length) corrections.push({client: entry.client, actId: entry.actId, splices: result.splices, act: witnessed});
     else pendingActs.push(witnessed);
     state.base = result.base; state.text = result.text; state.pending = result.pending;
@@ -562,17 +563,18 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       else throw new Error('live_undo_history_unavailable');
     } else if (target) pending.undoTarget = {client: target.client, seq: target.seq};
     else if (targets.length) pending.undoTargets = targets.map(row => ({client: row.client, seq: row.seq}));
-    let authored = raw;
+    let authored = raw, behind = descriptor.private ? view : null;
     const movedCorrections = [];
     for (const correction of corrections) {
-      const moved = mergeSplices(pending.actId, authored, [correction]);
+      const moved = mergeSplices(pending.actId, authored, [correction], behind);
       authored = moved.splices;
+      if (behind !== null) behind = applySplices(behind, correction.splices);
       if (moved.remote.length) movedCorrections.push({...correction, splices: moved.remote[0].splices});
       else if (correction.act) pendingActs.push(correction.act);
     }
     if ((pending.undoTarget || pending.undoTargets) && view === state.text) {
       const inverse = undoQueue(state.base, state.log, state.pending, state.client, pending.seq,
-        pending.undoTargets || pending.undoTarget, pending.actId);
+        pending.undoTargets || pending.undoTarget, pending.actId, {comments: !!descriptor.private});
       const same = inverse && canonicalJSON(inverse.undoTargets || [inverse.undoTarget]) ===
         canonicalJSON(pending.undoTargets || [pending.undoTarget]);
       if (same && canonicalJSON(inverse.splices) !== canonicalJSON(authored) &&
@@ -1338,10 +1340,10 @@ export function createLiveClient({post, socket: Socket, store, clock, timer, can
       }
       if (value.redo && !target) return emit({type: 'undo', id: value.id, changed: false});
       const id = state.documentId.slice(0, 48) + ':' + crypto.randomUUID();
-      let next = undoQueue(state.base, state.log, state.pending, state.client, state.nextSeq, target, id);
+      let next = undoQueue(state.base, state.log, state.pending, state.client, state.nextSeq, target, id, {comments: !!descriptor.private});
       if (!next) return emit({type: 'undo', id: value.id, changed: false});
       const group = !target && !value.redo ? typingBurst(next.undoTarget, Number.isSafeInteger(value.since) ? value.since : 0) : null;
-      if (group) next = undoQueue(state.base, state.log, state.pending, state.client, state.nextSeq, group, id) || next;
+      if (group) next = undoQueue(state.base, state.log, state.pending, state.client, state.nextSeq, group, id, {comments: !!descriptor.private}) || next;
       const history = [...state.log, ...state.pending];
       const originals = (next.undoTargets || [next.undoTarget]).map(ref => history.find(row => row.client === ref.client && row.seq === ref.seq));
       if (originals.some(row => !row?.actId)) throw new Error('live_undo_history_unavailable');

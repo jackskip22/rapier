@@ -16,6 +16,7 @@
   let resumeCandidate = (() => { try { return !explicitInvitation && addressOwned() ? resumeDescriptor(history.state?.rapierLiveResume) : null; } catch (_) { return null; } })();
   let waitingLink = explicitInvitation && /^#live=/.test(birthHash) && addressOwned() ? birthHash : '';
   let resumeReady = false, resumeOpening = false, resumeGeneration = 0;
+  const bornLive = !!(resumeCandidate || waitingLink);
   const AGENT_WORKING_MS = 4000;
   let agentCallSeen = null, agentSettle = 0;
   async function agentReady() {
@@ -160,7 +161,7 @@
     }
     return value;
   };
-  function restore(place, rows) {
+  function seat(place, rows) {
     if (place.covered) return true;
     if (!rapier.document.blocks.length) return true;
     const capture = place.capture, selected = place.pointer.selection;
@@ -177,6 +178,16 @@
     }
     if (_rapierRestoreCanonicalSelection(start, end, capture)) return true;
     return globalThis.RapierAgentBrowser.livePlace.restore(place, rows);
+  }
+  function restore(place, rows) {
+    if (seat(place, rows)) return;
+    const {capture, blocks, pointer} = place, from = pointer.selection?.start ?? blocks.get(capture?.start?.blockId)?.start;
+    if (from != null) { const at = move(from, rows); if (_rapierRestoreCanonicalSelection(at, at, capture)) return; }
+    if (capture?.kind === 'wysiwyg' && !document.getElementById('editor-blocks')?.contains(getSelection()?.anchorNode)) getSelection()?.removeAllRanges();
+  }
+  function placeWaits(place) {
+    const host = document.getElementById('editor-blocks');
+    if (host) host._rapierPlaceWaits = place?.capture?.activeWasEdit === true;
   }
   async function projectSource(before, text, rows, current, context, options) {
     const currentEpoch = epoch;
@@ -205,7 +216,7 @@
             if (!current() || !_rapierLoadCommitAdmissionCurrent() || _rapierSettlePendingDocumentChange() === false ||
                 !current() || _rapierSourceText() !== before || !_rapierMutationStampIsCurrent(guard)) return false;
             place = globalThis.RapierAgentBrowser.livePlace.capture();
-            applying = true;
+            applying = true; placeWaits(place);
             let admitted = false;
             transaction = _rapierWithCompoundTransaction(context, async owner => {
               loadOptions.mutationOwner = owner;
@@ -214,7 +225,7 @@
                 throw new Error('live_projection_failed');
               await metadata(owner);
               _bumpDocGeneration();
-              if (!restore(place, rows)) throw new Error('live_selection_restore_failed');
+              restore(place, rows);
             }, options);
             return admitted;
           },
@@ -229,12 +240,12 @@
       } else {
         if (!current() || _rapierSourceText() !== before || !_rapierLoadCommitAdmissionCurrent()) return null;
         place = globalThis.RapierAgentBrowser.livePlace.capture();
-        applying = true;
+        applying = true; placeWaits(place);
         transaction = _rapierWithCompoundTransaction(context, async owner => {
           const committed = await _rapierApplyCanonicalSplices(rows, {keepSourceMode: rapier.view.mode === 'source', navigation: false});
           if (!committed || !current() || _rapierSourceText() !== text) throw new Error('live_projection_failed');
           await metadata(owner);
-          if (!restore(place, rows)) throw new Error('live_selection_restore_failed');
+          restore(place, rows);
         }, options);
       }
       const result = await transaction;
@@ -242,6 +253,7 @@
       if (rows.length) _rapierDrawPart?.follow(rows);
       return result;
     } finally {
+      placeWaits(null);
       if (epoch === currentEpoch) {
         preparing = applying = false;
         if (place && !done && current()) {
@@ -251,15 +263,18 @@
       }
     }
   }
+  function projectLater(value) {
+    pendingProjection = value;
+    if (!projectionTimer) projectionTimer = setTimeout(() => {
+      projectionTimer = 0;
+      if (pendingProjection) { const next = pendingProjection; pendingProjection = null; void project(next); }
+    }, 40);
+  }
   async function project(value) {
     if (!own() || !worker) return;
     if (preparing || applying) { pendingProjection = value; return; }
     if (blocked() || !value.splices.length && value.before === value.text && value.ledger && _rapierTypingBurstOpen()) {
-      pendingProjection = value;
-      if (!projectionTimer) projectionTimer = setTimeout(() => {
-        projectionTimer = 0;
-        if (pendingProjection) { const next = pendingProjection; pendingProjection = null; void project(next); }
-      }, 40);
+      projectLater(value);
       return;
     }
     _rapierSettlePendingDocumentChange();
@@ -281,6 +296,7 @@
     const rows = value.splices.slice().reverse().map(row => ({pos: row.at,
       removed: value.before.slice(row.at, row.at + row.remove), inserted: row.insert}));
     const entry = value.acts?.at(-1), author = entry?.author || {kind: 'system', id: 'live'};
+    let later = false;
     try {
       const ctx = {actor: {...author}, transport: 'platform',
         operation: entry?.localRedo ? 'history.redo' : entry?.localUndo ? 'history.undo' : 'document.remote_edit', requestId: entry?.actId || null};
@@ -301,14 +317,16 @@
           journal: receipt(rapier.undo.ledger.find(row => row.transaction.id === result.transaction?.id))})});
       _rapierArmAutosave();
     } catch (error) {
-      if (epoch === currentEpoch) {
+      if (error.code === 'mutation_in_progress' && Date.now() - (value.held ??= Date.now()) < 10000) later = true;
+      else if (epoch === currentEpoch) {
         state = {...state, state: 'stopped', error: error.message};
         send({type: 'projected', id: value.id, ok: false, reason: error.message});
         showToast('Live changes are kept. Sharing stopped.', 'error', null, error);
       }
     } finally {
       if (epoch === currentEpoch && own()) {
-        if (pendingProjection) { const next = pendingProjection; pendingProjection = null; void project(next); }
+        if (later) projectLater(value);
+        else if (pendingProjection) { const next = pendingProjection; pendingProjection = null; void project(next); }
         publish(); presenceSoon();
       }
     }
@@ -317,9 +335,13 @@
     if (epoch !== currentEpoch || !worker) return;
     if (value.type === 'undo-refused') { showToast('Couldn’t undo. Try again.', 'error', null, value.reason); return; }
     if (value.type === 'status') {
+      const was = state.state;
       state = {...state, ...value}; delete state.type;
       if (state.state === 'stopped') {
-        if (state.error === 'sharing_stopped') { clearResume(boundResume()); dropLink(); }
+        if (state.error === 'sharing_stopped') {
+          clearResume(boundResume()); dropLink(); peers = [];
+          if (was !== 'stopped' && !loading && !stopRequests.size) showToast('Live changes are kept. Sharing stopped.', 'info');
+        }
         if (loading) {
           loading = false; rejectJoin?.(new Error(state.error)); resolveJoin = rejectJoin = null; joining = null;
         }
@@ -397,7 +419,8 @@
         if (String(rapier.identity.authority) !== authority || binding.baseline?.documentId !== authority)
           throw new Error('Document changed. Join again.');
       } else if (!same) {
-        if (String(rapier.identity.authority) === authority) throw new Error('Live history unavailable. Your changes are kept.');
+        if (String(rapier.identity.authority) === authority && (binding.resumeAuthority || !binding.handsBack))
+          throw new Error('Live history unavailable. Your changes are kept.');
         const guard = _rapierMutationStamp();
         if (_rapierIsDirty() && !await _rapierSetAsideOutgoing(guard)) throw new Error('Couldn’t back up the document.');
         if (epoch !== currentEpoch) return;
@@ -741,7 +764,7 @@
     frame = 0; ensureUI(); list.hidden = !own(); list.toggleAttribute('data-joined', !!binding?.handsBack); layer.replaceChildren();
     if (!own()) return;
     const other = peers.filter(peer => peer.author && peer.client !== state.client);
-    const count = other.length, label = state.state === 'live' ? 'Live' : state.state === 'syncing' ? 'Syncing' : state.state === 'offline' ? 'Offline' : state.state === 'stopped' ? 'Paused' : 'Connecting';
+    const count = other.length, label = state.state === 'live' ? 'Live' : state.state === 'syncing' ? 'Syncing' : state.state === 'offline' ? 'Offline' : state.state === 'stopped' ? state.error === 'sharing_stopped' ? 'Sharing stopped' : 'Paused' : 'Connecting';
     list.replaceChildren(make('span', 'rapier-live-state', label));
     for (const peer of other.slice(0, 2)) {
       const name = make('span', 'rapier-live-name', peer.author.name || 'Guest');
@@ -753,17 +776,22 @@
     const host = document.getElementById(source ? 'source-textarea' : 'editor-blocks');
     if (!host || document.body.classList.contains('rapier-draw-open')) return;
     const box = host.getBoundingClientRect();
-    let edgeStart = Math.max(box.top + 24, list.getBoundingClientRect().bottom + 4), edgeEnd = box.bottom - 6;
+    let floor = box.bottom;
+    for (const bar of document.querySelectorAll('#format-toolbar-stack, .rapier-image-tools, #restore-notice')) {
+      const rect = bar.getBoundingClientRect();
+      if (rect.height && rect.top > box.top + box.height / 2 && bar.checkVisibility({visibilityProperty: true, opacityProperty: true})) floor = Math.min(floor, rect.top);
+    }
+    let edgeStart = Math.max(box.top + 24, list.getBoundingClientRect().bottom + 4), edgeEnd = floor - 6;
     for (const peer of other) {
       if (!Number.isSafeInteger(peer.head)) continue;
       const rect = pointRect(peer.head);
       let top = rect?.top, left = rect?.left;
       let edge = '';
-      if (!rect || top < box.top || top > box.bottom - 18) {
+      if (!rect || top < box.top || top > floor - 18) {
         const span = _rapierBlockAtSourceOffset(_rapierBodyOffsetOfCanonical(peer.head));
         const wrapper = span && document.querySelector('[data-block-id="' + span.block.id + '"]');
         const above = rect ? top < box.top : wrapper ? wrapper.getBoundingClientRect().top < box.top : peer.head < _rapierSourceText().length / 2;
-        edge = above ? 'up' : 'down'; top = above ? box.top + 40 : box.bottom - 24; left = box.right - 18;
+        edge = above ? 'up' : 'down'; top = above ? box.top + 40 : floor - 24; left = box.right - 18;
       }
       const caret = make('div', 'rapier-live-caret'); caret.dataset.edge = edge;
       caret.style.setProperty('--live-color', color(peer.author));
@@ -813,9 +841,9 @@
       return new URL('/rapier.html', endpoint()).href;
     current.hash = ''; return current.href;
   }
-  function personName(value) {
+  function personName(value, unnamed = 'Person') {
     if (!value) { try { value = localStorage.getItem('rapier:live-name'); } catch (_) {} }
-    value = [...String(value || 'Person').trim()].slice(0, 80).join('');
+    value = [...String(value || unnamed).trim()].slice(0, 80).join('');
     if (!value || /[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(value)) value = 'Person';
     return value;
   }
@@ -943,6 +971,7 @@
   document.addEventListener('selectionchange', presenceSoon, {passive: true});
   document.addEventListener('scroll', onScroll, {capture: true, passive: true});
   window.addEventListener('resize', drawSoon, {passive: true});
+  for (const type of ['transitionend', 'animationend', 'click']) document.addEventListener(type, onScroll, {capture: true, passive: true});
   window.addEventListener('blur', () => { latestInput = 0; heldPresence = null; if (lastPresence) send({type: 'presence', ...lastPresence, composing: false}); });
   window.addEventListener('online', () => send({type: 'reconnect'}));
   document.addEventListener('visibilitychange', () => {
@@ -951,14 +980,22 @@
   });
   window.addEventListener('pagehide', () => { latestInput = 0; heldPresence = null; if (own()) { _rapierSettlePendingDocumentChange(); send({type: 'presence', anchor: 0, head: 0, composing: false}); } });
   for (const type of ['popstate', 'hashchange']) window.addEventListener(type, cancelResume);
-  if (explicitInvitation) queueMicrotask(() => {
+  const openInvitation = fragment => {
     void (async () => {
       const url = fragment.get('live'), privateKey = fragment.get('private');
       if (fragment.has('private') && !privateKey) throw new Error('Use a live document link.');
-      return join({url, key: fragment.get('key'), name: personName(), handsBack: true,
+      return join({url, key: fragment.get('key'), name: personName(undefined, privateKey ? 'Guest' : undefined), handsBack: true,
         ...(privateKey ? {private: {id: /\/live\/([a-f0-9]{32})\/socket$/.exec(new URL(url).pathname)?.[1], key: privateKey}} : {})});
     })().catch(error => { dropLink(); showToast(joinWords(error, 'Couldn’t join the live document.'), 'error'); });
+  };
+  if (explicitInvitation) queueMicrotask(() => openInvitation(fragment));
+  window.addEventListener('hashchange', event => {
+    const hash = new URL(event.newURL).hash, next = new URLSearchParams(hash.slice(1));
+    if (!next.has('live') || !next.has('key') || !addressOwned()) return;
+    waitingLink = hash; openInvitation(next);
   });
+
+
   function check() { if (own() && state.ready) send({type: 'check'}); }
   function ask(text, selection = null) { if (!own() || !state.ready || !binding?.handsBack || typeof text !== 'string' || !text.trim()) return null; const id = crypto.randomUUID(); send({type: 'ask', id, text, selection}); return id; }
   function askPosted(id) { if (own() && state.ready) send({type: 'ask', id, state: 'posted'}); }
@@ -981,7 +1018,7 @@
     });
   }
   globalThis.RapierLiveCustody = Object.freeze({context, sync: custodySync, rules: custodyRules});
-  return Object.freeze({typed: id => typed.has(id), join, leave, restored, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
+  return Object.freeze({typed: id => typed.has(id), join, leave, restored, returning: () => bornLive, observe, canonicalRows, prepareRecord, undo, flush, status: snapshot, copyLink, link, share, stop, rename, color, openJoin,
     check, ask, askPosted, doorContext, saved,
     redo: () => undo(undefined, true),
     active: () => !!own(),

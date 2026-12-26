@@ -7,21 +7,40 @@ export const isFileLine = line => FILE.test(line);
 export const definedAddress = line => new RegExp('^ {0,3}\\[[^\\]]+\\]:[ \\t]*<?([^\\s<>]+)>?' + TITLE).exec(line)?.[1] || '';
 
 export function codeFence(lines, at) {
-	const [, fence, info] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[at] ?? '') || [];
+	const [, lead, fence, info] = FENCE.exec(lines[at] ?? '') || [];
 	if (!fence || fence[0] === '`' && info.includes('`')) return null;
-	const closes = new RegExp('^ {0,3}' + fence[0] + '{' + fence.length + ',}[ \\t]*$');
-	for (let end = at + 1; end < lines.length; end++) if (closes.test(lines[end])) return {info: info.trim(), end, closed: true};
-	return {info: info.trim(), end: lines.length - 1, closed: false};
+	const item = /[-*+.)]/.test(lead), inset = item ? wide(lead) : wide(lead) ? itemInset(lines, at, wide(lead)) : 0;
+	if (wide(lead) - inset > 3) return null;
+	const closes = new RegExp('^\\s*' + fence[0] + '{' + fence.length + ',}[ \\t]*$');
+	let last = at;
+	for (let end = at + 1; end < lines.length; end++) {
+		if (!lines[end].trim()) continue;
+		const from = wide(/^\s*/.exec(lines[end])[0]);
+		if (from < inset) return {info: info.trim(), end: last, closed: false};
+		if (from - inset < 4 && closes.test(lines[end])) return {info: info.trim(), end, closed: true};
+		last = end;
+	}
+	return {info: info.trim(), end: inset ? last : lines.length - 1, closed: false};
+}
+const FENCE = /^(\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*)(`{3,}|~{3,})(.*)$/, wide = text => text.replaceAll('\t', '    ').length;
+function itemInset(lines, at, from) {
+	for (let least = from, up = at - 1; up >= 0 && least > 0; up--) {
+		if (!lines[up].trim()) continue;
+		const words = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)+/.exec(lines[up]);
+		if (words && wide(words[0]) <= least) return wide(words[0]);
+		least = Math.min(least, wide(/^\s*/.exec(lines[up])[0]));
+	}
+	return 0;
 }
 
 const DATE = /^(?:\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?)?$/, number = value => typeof value === 'number';
 const FIELDS = {
-	id: value => /^[\w-]+$/.test(value), label: value => typeof value === 'string', signed: value => typeof value === 'boolean' || DATE.test(value), clear: value => typeof value === 'boolean', date: value => DATE.test(value), width: number, height: number,
+	id: value => /^[\w-]+$/.test(value), label: value => typeof value === 'string', signed: value => typeof value === 'boolean' || DATE.test(value), clear: value => typeof value === 'boolean', unconfirmed: value => typeof value === 'boolean', date: value => DATE.test(value), width: number, height: number,
 	signer: (value, body) => value === '' || typeof value === 'string' && body.signed === true,
 	strokes: value => number(value) || Array.isArray(value) && value.flat(Infinity).every(number), paths: value => Array.isArray(value) && value.every(path => /^[MLHVCSQTAZ\d\s.,+-]*$/i.test(path)),
 };
 export function signatureFence(lines, at) {
-	const fence = codeFence(lines, at), attrs = {};
+	const fence = /^ {0,3}[`~]/.test(lines[at] ?? '') && codeFence(lines, at), attrs = {};
 	if (!fence?.closed || !/^rapier-signature(?=\s|$)/.test(fence.info)) return null;
 	const tail = fence.info.slice(16).replace(/\s+([a-z]+)=("(?:[^"\\]|\\.)*"|[^\s"]+)/g, (whole, name, value) => { if (name in attrs) return whole; attrs[name] = value.startsWith('"') ? value.slice(1, -1) : value; return ''; });
 	if (tail.trim() || !Object.entries(attrs).every(([name, value]) => name === 'alt' ? !('label' in attrs) : ['id', 'label'].includes(name) ? FIELDS[name](value) : ['width', 'height'].includes(name) ? /^\d+$/.test(value) : name === 'signed' && (value === 'false' || DATE.test(value)))) return null;

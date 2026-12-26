@@ -237,7 +237,7 @@
 	});
 
 	var MERMAID_RESOURCES = /* RAPIER_MERMAID_RESOURCES */ null;
-	var MERMAID_FONT_FAMILY = 'Geist, system-ui, sans-serif';
+	var MERMAID_FONT_FAMILY = 'Rapier Sans, system-ui, sans-serif';
 	var MERMAID_FONT_SIZE = 14;
 	var MAX_SOURCE_LENGTH = 32768;
 	var MAX_NODE_COUNT = 240;
@@ -548,7 +548,7 @@
 				document.head.appendChild(_mermaidFontStyle);
 				return {render: source => runtime.call('render', {source, zen: true})};
 			}
-			await _executeDiagramBundle(runtime.document, files.zenuml, 'rapier-zenuml-svg-4.5.0-2.js');
+			await _executeDiagramBundle(runtime.document, files.zenuml, 'rapier-zenuml-svg-4.5.0-3.js');
 			if (generation !== _mermaidGeneration) throw new Error('The diagram renderer was released');
 			if (typeof runtime.RapierZenUML?.render !== 'function') throw new Error('The verified diagram renderer is incomplete');
 			return runtime.RapierZenUML;

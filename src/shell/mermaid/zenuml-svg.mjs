@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 
 export const CLI_PATH = '@zenuml/core/dist/cli/zenuml.mjs';
 export const CLI_SHA256 = '26189ae1b160d54556369d3cfa0acb33dd0d8bd7365fe92945ac4209417b2748';
-export const FONT_FAMILY = 'Geist, system-ui, sans-serif';
+export const FONT_FAMILY = 'Rapier Sans, system-ui, sans-serif';
 
 const ink = 'var(--md-color-text)', page = 'var(--md-color-bg)', line = 'var(--md-mermaid-border)';
 const muted = 'var(--md-mermaid-muted)', tint = 'var(--md-mermaid-grid)';

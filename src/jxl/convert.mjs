@@ -8,7 +8,7 @@ import {classify} from './classify.mjs';
 import {readJXL} from '../images/jxl-native.mjs';
 import {isHeic, heicBitDepth, heicCicp} from '../images/heic.mjs';
 import {jpegWithoutPlace} from './place.mjs';
-import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, unpackedMetadata, encodeRgbaPng, withPngMetadata} from './meta.mjs';
+import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, unpackedMetadata, encodeRgbaPng, pngColors, withPngMetadata} from './meta.mjs';
 import {isDng, toJxlDng, rawOf} from './dng.mjs';
 export {toJxlDng, rawOf, jpegWithoutMetadata, withoutLocation, withPngMetadata, metadataOf, withMetadata, unpackedMetadata, embeddedProfile, isSrgbProfile};
 import {QUALITY, qualityOf, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf} from './choices.mjs';
@@ -23,6 +23,7 @@ export {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recomme
 
 export const CARRY_BYTES = 256 * 1024 * 1024;
 export const bytesWords = bytes => bytes >= 1e6 ? Number((bytes / 1e6).toFixed(2)) + ' MB' : Number((bytes / 1e3).toFixed(1)) + ' KB';
+export const percentSaved = ({size, before}) => { const saved = (1 - size / before) * 100; return saved > 0 ? Math.floor(saved) : Math.round(saved); };
 export const sizeWords = bytes => bytes < 1e3 ? bytes + ' B' : bytes < 1e6 ? (bytes / 1e3).toFixed(bytes < 1e4 ? 1 : 0) + ' KB' : bytes < 1e9 ? (bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1) + ' MB' : (bytes / 1e9).toFixed(2) + ' GB';
 export const ZIP_BYTES = 1024 * 1024 * 1024, ZIP_ENTRIES = 60000;
 
@@ -203,7 +204,17 @@ async function convertBack(bytes, {location = true, strip = false, complete, sig
 	}
 	say('Reading the picture'); progress(0);
 	let rawPng = null, outW = 0, outH = 0;
-	if (!info?.alpha && await globalThis.RapierEmbeddedImages.whenJxlDisplayKnown?.() === true) {
+	if (info?.deep) try {
+		await complete?.();
+		const read = colorSpace => codec('decode', bytes.slice(), {format: 'uint16', colorSpace, unpremultiplyAlpha: true, maxPixels: PIXELS}, {signal, progress});
+		let pixels = await read('original'), colors = await pngColors(pixels);
+		if (!colors) { pixels = null; pixels = await read('srgb'); colors = await pngColors({colorSpace: 'srgb', transferFunction: 'srgb'}); }
+		signal?.throwIfAborted();
+		say('Making the file');
+		outW = pixels.width; outH = pixels.height;
+		rawPng = await encodeRgbaPng(outW, outH, pixels.data, colors);
+	} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
+	if (!rawPng && !info?.alpha && await globalThis.RapierEmbeddedImages.whenJxlDisplayKnown?.() === true) {
 		const canvas = document.createElement('canvas');
 		try {
 			const bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/jxl'}));

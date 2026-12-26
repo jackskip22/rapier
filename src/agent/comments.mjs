@@ -449,7 +449,8 @@ function bodyTransport(source, anchor, splices) {
 }
 
 function writeRestoredComments(source, threads, current, before, change) {
-  if (!change.later?.some(row => !change.selectedIds.has(row.id)) &&
+  const active = row => !change.activeIds || change.activeIds.has(row.id);
+  if (!change.later?.some(row => active(row) && !change.selectedIds.has(row.id)) &&
       current.record && before.record && current.body === before.body &&
       JSON.stringify(threads) === JSON.stringify(before.threads)) {
     const original = commentEnvelope(change.beforeSource, before), live = commentEnvelope(source, current);
@@ -469,8 +470,9 @@ export function commentUndoSplice(source, change, later = []) {
   const changed = commentChanges(beforeSource, afterSource);
   if (!changed?.length || current.reason) return null;
   const threads = commentThreads(source, current);
+  const active = row => !change.activeIds || change.activeIds.has(row.id);
   const restoredBody = before.current && before.body === current.body &&
-    !change.later?.some(row => !change.selectedIds.has(row.id));
+    !change.later?.some(row => active(row) && !change.selectedIds.has(row.id));
   const originalThreads = restoredBody ? commentThreads(beforeSource, before) : [];
   for (const id of changed) {
     const prior = before.threads.find(thread => thread.id === id), authored = after.threads.find(thread => thread.id === id);
@@ -481,7 +483,7 @@ export function commentUndoSplice(source, change, later = []) {
       const previousSource = positioned?.source;
       positioned = positioned && bodyTransport(positioned.source, positioned.anchor, row.splices);
       if (!positioned) return null;
-      if (row.id && !change.selectedIds.has(row.id)) {
+      if (row.id && active(row) && !change.selectedIds.has(row.id)) {
         if (commentChanges(previousSource, positioned.source)?.includes(id)) return null;
         const parsed = parseComments(positioned.source), actual = parsed.threads.find(thread => thread.id === id)?.anchor;
         if (positioned.anchor.status === 'attached' && !objectPresent(positioned.source, positioned.anchor, parsed))

@@ -170,6 +170,13 @@ static void test_read_whole_or_not(void) {
     put_text(path, "changed");
     later = files_version(path);
     g_assert_cmpstr(version, !=, later);
+    g_assert_false(files_same_words(version, later));
+    g_autofree char *again = NULL, *gone = files_version("/nowhere/at/all.md");
+    put_text(path, "other words");
+    put_text(path, "changed");
+    again = files_version(path);
+    g_assert_true(files_same_words(later, again));
+    g_assert_false(files_same_words(again, gone));
 
     g_assert_cmpint(truncate(path, FILES_LIMIT), ==, 0);
     g_autoptr(GBytes) full = files_read(path, NULL, NULL);

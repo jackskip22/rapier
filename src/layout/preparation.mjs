@@ -97,7 +97,8 @@ export function supportsRichStyle(style, contentLanguage = '') {
       !oneOf('whiteSpace', ['normal', 'pre-wrap', 'nowrap']) || !oneOf('wordBreak', ['normal', 'keep-all']) ||
       !oneOf('hyphens', ['manual']) || !oneOf('lineBreak', ['auto', 'after-white-space']) || !oneOf('hangingPunctuation', ['none']) ||
       !oneOf('tabSize', ['8']) || !oneOf('textWrapStyle', ['auto', 'pretty'])) return false;
-  for (const name of ['fontFeatureSettings', 'fontVariationSettings', 'fontVariant', 'fontVariantLigatures',
+  if (style.fontVariationSettings && !/^(?:normal|"GRAD" -?\d+)$/.test(style.fontVariationSettings)) return false;
+  for (const name of ['fontFeatureSettings', 'fontVariant', 'fontVariantLigatures',
     'fontVariantCaps', 'fontVariantNumeric', 'fontVariantEastAsian', 'fontVariantPosition', 'fontVariantAlternates']) {
     if (!oneOf(name, ['normal'])) return false;
   }

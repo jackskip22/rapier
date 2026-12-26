@@ -319,8 +319,21 @@ export function exactMatches(text, query, scope = {start: 0, end: text.length}, 
   for (let at = text.indexOf(query, scope.start); at >= 0 && at + query.length <= scope.end && rows.length < limit; at = text.indexOf(query, at + 1)) rows.push(at);
   return rows;
 }
+function subtractRanges(scope, excluded) {
+  const out = []; let at = scope.start;
+  for (const row of excluded) {
+    if (row.end <= at) continue;
+    if (row.start >= scope.end) break;
+    if (row.start > at) out.push({start: at, end: Math.min(row.start, scope.end)});
+    at = Math.max(at, row.end);
+  }
+  if (at < scope.end) out.push({start: at, end: scope.end});
+  return out;
+}
 export function planTextChanges(text, changes, targets = textTargets(text)) {
   if (!Array.isArray(changes) || !changes.length || changes.length > 32) return {reason: 'changes_required'};
+  let commentBlocks = [];
+  if (text.includes('rapier-comment')) try { commentBlocks = targets.blocks.filter(row => row.kind === 'rapier-comment'); } catch {}
   const planned = [], ranges = [];
   for (let index = 0; index < changes.length; index++) {
     const change = changes[index], whole = Object.hasOwn(change, 'text');
@@ -332,11 +345,38 @@ export function planTextChanges(text, changes, targets = textTargets(text)) {
     const inserting = Object.hasOwn(change, 'after'), needle = inserting ? change.after : change.old;
     const replacement = inserting ? change.insert : change.new;
     if (typeof needle !== 'string' || typeof replacement !== 'string') return {reason: 'change_invalid', index};
-    let matches = needle === '' && text === '' && inserting ? [0] : exactMatches(text, needle, scope, 2), found = needle;
+    const directComment = !commentBlocks.length || Boolean(change.block && commentBlocks.some(row => row.id === change.block)) || needle.includes('rapier-comment');
+    const scopes = directComment ? [scope] : subtractRanges(scope, commentBlocks);
+    let matches = needle === '' && text === '' && inserting ? [0] : [], found = needle;
+    if (!matches.length && needle) for (const part of scopes) {
+      matches.push(...exactMatches(text, needle, part, 2 - matches.length));
+      if (matches.length >= 2) break;
+    }
+    let looseCount = 0;
     if (!matches.length && needle) {
-      const loose = looseMatches(text, needle, scope);
+      const loose = [];
+      for (const part of scopes) {
+        loose.push(...looseMatches(text, needle, part));
+        if (loose.length >= 2) break;
+      }
+      looseCount = loose.length;
       if (loose.length === 1 && !inserting && dropsMarks(text.slice(loose[0].pos, loose[0].end), replacement)) return {reason: 'text_missing', index};
       if (loose.length === 1) { matches = [loose[0].pos]; found = text.slice(loose[0].pos, loose[0].end); (planned.loose ??= []).push({index, found}); }
+    }
+    if (!matches.length && !looseCount && !directComment && needle) {
+      for (const cb of commentBlocks) {
+        const from = Math.max(scope.start, cb.start), to = Math.min(scope.end, cb.end);
+        if (from >= to) continue;
+        const headEnd = text.indexOf('\n', cb.start), head = text.slice(cb.start, headEnd < 0 ? cb.end : headEnd);
+        const onAttr = /\son=((?:"(?:[^"\\]|\\.)*")|[^\s"]+)/.exec(head);
+        const onStart = onAttr ? cb.start + onAttr.index + 1 : -1, onEnd = onAttr ? onStart + onAttr[0].length - 1 : -1;
+        for (const at of exactMatches(text, needle, {start: from, end: to}, 4)) {
+          if (onStart >= 0 && at >= onStart && at + needle.length <= onEnd) continue;
+          matches.push(at);
+          if (matches.length >= 2) break;
+        }
+        if (matches.length >= 2) break;
+      }
     }
     if (matches.length !== 1) return {reason: matches.length ? 'text_ambiguous' : 'text_missing', index};
     ranges.push({pos: matches[0], removed: found, inserted: found});
@@ -346,7 +386,7 @@ export function planTextChanges(text, changes, targets = textTargets(text)) {
   planned.sort((a,b) => a.pos - b.pos || a.removed.length - b.removed.length);
   for (let i = 1; i < planned.length; i++) {
     const a = planned[i - 1], b = planned[i];
-    if (b.pos < a.pos + a.removed.length || a.pos === b.pos) return {reason: 'changes_overlap', index: b.index, other_index: a.index, line: targets.lines.number(b.pos)};
+    if (b.pos < a.pos + a.removed.length || a.pos === b.pos && !b.removed.length) return {reason: 'changes_overlap', index: b.index, other_index: a.index, line: targets.lines.number(b.pos)};
   }
   const dropped = droppedObjectLayout(text, planned); if (dropped != null) return {reason: 'object_layout_dropped', index: dropped};
   let after = text, delta = 0;
@@ -448,7 +488,7 @@ export function expandedChanges(projection, plan) {
       start = Math.min(start, segment.from); end = Math.max(end, segment.to);
     }
     return {start, end, changes: [row]};
-  }).sort((a,b) => a.start - b.start);
+  }).sort((a,b) => a.start - b.start || a.end - b.end);
   const merged = [];
   for (const row of ranges) {
     const last = merged.at(-1);
@@ -459,7 +499,7 @@ export function expandedChanges(projection, plan) {
     const original = projection.text.slice(row.start, row.end);
     let inserted = original, kept = framing.filter(gap => gap.start >= row.start && gap.end <= row.end)
       .map(gap => ({start: gap.start - row.start, end: gap.end - row.start}));
-    for (const change of row.changes.sort((a,b) => b.pos - a.pos)) {
+    for (const change of row.changes.sort((a,b) => b.pos - a.pos || b.removed.length - a.removed.length)) {
       const at = change.pos - row.start; inserted = inserted.slice(0, at) + change.inserted + inserted.slice(at + change.removed.length);
     }
     if (kept.length) {

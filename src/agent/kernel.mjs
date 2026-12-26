@@ -41,7 +41,7 @@ import {waterActionsFault, waterPaperById, waterProFeature} from '../draw/water-
 import {journalOperations} from '../kit/ledger/journal-records.mjs';
 import {enforceWill, lawReason} from './signed.mjs';
 import {imageDeletionSplices, minimalSplice, markerDeletionSplices, safeBoundary, safeInt, semanticMarkers, markerTextOffsets} from './kernel-core.mjs';
-export {enforceWill, signedRefusal, signedStands, paperOf, unsign, lawReason} from './signed.mjs';
+export {enforceWill, signedRefusal, signedStands, underSignature, standsRow, signsStill, unseenBy, paperBefore, asWritten, paperOf, unsign, lawReason} from './signed.mjs';
 export {imageDeletionSplices, inkDeletionSplices, enforceWillReferences, minimalSplice} from './kernel-core.mjs';
 import {clipText as clip, clipCodePoints, graphemeStart, graphemeEnd, wholeGraphemeSpan, findWholeMatches, compareNames} from './kernel-text.mjs';
 export {paintUndoChanges};
@@ -755,7 +755,8 @@ export function drawingRecipeDigest(recipe) {
   return admitted ? admittedDrawingRecipeDigest(admitted) : null;
 }
 export function documentEdit(input) {
-  if (!input.note || input.note === 'new' || input.fields || input.revision === undefined || /^[0-9a-f]{64}$/.test(String(input.revision))) return input;
+  const whole = Array.isArray(input.changes) && input.changes.some(change => typeof change?.old !== 'string' && typeof change?.after !== 'string');
+  if (!input.note || input.note === 'new' || /^note_/.test(input.note) || whole || input.fields || input.revision === undefined || /^[0-9a-f]{64}$/.test(String(input.revision))) return input;
   const {note: _label, ...rest} = input;
   return rest;
 }
@@ -1463,7 +1464,14 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     return entry;
   }
 
-  function reconcile(incoming, context = { actor: 'human', principal: 'local' }) {
+  function reconcile(incoming, context = { actor: 'human', principal: 'local' }, kept = state.journal.slice()) {
+    const before = {documentId: state.documentId, text: state.text, rows: kept};
+    const result = admitSnapshot(incoming, context);
+    if (host.ownHistory === true && before.documentId === state.documentId && kept.length) keepPlaces(before);
+    return result;
+  }
+
+  function admitSnapshot(incoming, context) {
     if (!incoming || typeof incoming.text !== 'string') throw new TypeError('Snapshot text required');
     const invalid = admissibleSnapshotText(incoming.text);
     if (invalid) throw new TypeError(invalid);
@@ -1594,6 +1602,17 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   const documentGuardFailure = context => typeof context.documentGuard === 'function' && context.documentGuard() !== true
     ? failure('document_authority_changed', 'refused') : null;
 
+  function keepPlaces({text, rows}) {
+    const now = new Map(state.journal.map(row => [row.revision, row.id])), handles = Object.values(state.handles);
+    if (!handles.length || !rows.some(row => now.has(row.revision) && now.get(row.revision) !== row.id)) return;
+    const across = diff(text, state.text).edits.slice().reverse().map(row => ({pos: row.before[0], removed: text.slice(...row.before), inserted: state.text.slice(...row.after)}));
+    for (const held of handles) if (safeInt(held.start) && held.revision >= rows[0].baseRevision && held.revision <= rows.at(-1).revision) {
+      let place = {start: held.start, end: held.end};
+      for (const splices of [...rows.filter(row => row.revision > held.revision).map(row => row.splices), across]) place &&= transportInterval(place.start, place.end, splices);
+      if (place) Object.assign(held, place, {revision: state.revision});
+    }
+  }
+
   async function refresh(context, operation) {
     cancelled(context);
     const guarded = documentGuardFailure(context); if (guarded) return guarded;
@@ -1601,7 +1620,14 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const value = await host.snapshot({operation}); cancelled(context);
       const guarded = documentGuardFailure(context); if (guarded) return guarded;
       if (!value || value.ok === false) return failure(value?.reason || 'document_not_settled');
-      reconcile(value, { actor: 'human', principal: 'local' });
+      const who = { actor: 'human', principal: 'local' };
+      try { reconcile(value, who); }
+      catch (error) {
+        if (error?.message !== 'history_invalid' || host.ownHistory !== true) throw error;
+        const rows = state.journal;
+        state.journal = []; state.history.earliestRevision = state.revision;
+        reconcile(value, who, rows);
+      }
     }
     return null;
   }
@@ -1710,6 +1736,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   }
 
   const DRAW_OCCURRENCE = /^!\[((?:\\.|[^\]\\])*)\]\[([^\]\r\n]+)\](?:[ \t]*<!--md-layout:v1[^>]*-->)?$/;
+  const unescapeImageAlt = value => String(value ?? '').replace(/\\([\\[\]*_`~^+$=<&|])/g, '$1');
   function drawingPlacement(source, start, raw, assetLabel, standalone = false) {
     const end = start + raw.length, match = DRAW_OCCURRENCE.exec(raw);
     if (!match || normalizeLabel(match[2]) !== normalizeLabel(assetLabel) || source.slice(start, end) !== raw) return {placed: false, complete: true};
@@ -2849,6 +2876,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (['draw', 'svg', 'image-comment'].includes(held.kind)) return failure('context_handle_wrong_kind', 'invalid', { editIndex: index });
       const range = relocate(held, who);
       if (range.outcome) return { ...range, editIndex: index };
+      if (range.rebased && range.start < range.end) {
+        const read = since(held.revision).reduceRight((text, entry) => text == null ? null : transformSplices(text, entry.splices, true), state.text);
+        if (read == null || standsIn(read, held.start, held.end) !== standsIn(state.text, range.start, range.end))
+          return {...failure('target_changed', 'conflict', currentRange(range, who)), editIndex: index};
+      }
       rebased ||= range.rebased;
       const placement = edit.placement || 'replace';
       const start = placement === 'after' ? range.end : range.start;
@@ -3327,7 +3359,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         if (!before.ok) return failure(before.reason, 'conflict');
         const afterSource = transformSplices(before.source, row.splices);
         if (afterSource == null) return failure('history_invalid', 'conflict');
-        const change = {entry: row, beforeSource: before.source, afterSource, later: since(row.revision), selectedIds};
+        const change = {entry: row, beforeSource: before.source, afterSource, later: since(row.revision), selectedIds,
+          activeIds: new Set([...effects.active].filter(id => !effects.references.get(id)?.length))};
         const discussionChanges = commentChanges(before.source, afterSource);
         if (discussionChanges === null) return failure('change_interleaved', 'conflict');
         if (discussionChanges.length) commentEntries.push(change);
@@ -4168,7 +4201,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const occStart = range.start, oldOccText = held.text;
     let asset, appended, raw, title;
     try {
-      title = _rapierDrawNextAssetName(documentAssets(source).assets.values());
+      const currentAssets = documentAssets(source).assets, priorAsset = currentAssets.get(normalizeLabel(held.assetLabel));
+      const shared = priorAsset && [...source.matchAll(/!\[(?:\\.|[^\]\\])*\]\[([^\]\r\n]+)\]/g)].filter(m => normalizeLabel(m[1]) === priorAsset.id).length > 1;
+      title = !shared && priorAsset?.title ? priorAsset.title : _rapierDrawNextAssetName(currentAssets.values());
       asset = await createAsset(svgBytes, null, {codec: 'image/svg+xml', title});
       cancelled(context);
       const oldAlt = DRAW_OCCURRENCE.exec(oldOccText)?.[1] ?? '';
@@ -4394,7 +4429,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (writesMessage) {
       const recipient = typeof input.recipient === 'string' ? input.recipient.trim() : '';
       message = {id: mintId('message_'), text: input.text,
-        author: {kind: who.actor, name: who.actor === 'human' ? 'You' : who.agent || who.actor},
+        author: {kind: who.actor, name: who.actor === 'human' ? context.authorName || 'You' : who.agent || who.actor},
         createdAt: Math.floor(now()), ...(recipient ? {recipient} : {})};
       thread.messages.push(message);
     } else if (action === 'resolve' || action === 'reopen') {
@@ -4735,7 +4770,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       recipe = live?.recipe || recipe;
       let body = recipe ? disclosedRecipe(recipe) : JSON.parse(svgInspection(asset.label) || '{}');
       if (!recipe && Array.isArray(body.nodes)) body = {nodes: body.nodes.map(({id, element, attributes, text}) => ({id, element, attributes, ...(text !== null ? {text} : {})})), complete: !body.truncated};
-      const attrs = {id, alt: match[1].replace(/\\([\[\]\\])/g, '$1')};
+      const attrs = {id, alt: unescapeImageAlt(match[1])};
       const start = marker ? item.start - marker[0].length : item.start;
       const leading = start && source[start - 1] !== '\n' ? '\n' : '';
       const placed = /^[ \t]*(<!--md-layout:v1[^>\r\n]*-->)[ \t]*(?=\r?\n|$)/.exec(source.slice(item.end)), end = item.end + (placed?.[0].length || 0);
@@ -4859,10 +4894,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         const sigBox = normalizeSignatureFence(block, prior?.signature);
         if (!sigBox) return failure('signature_invalid', 'invalid', {block: block.id});
         if (!sigBox.signed && claimsSignature(block)) return failure('signature_person_only', 'refused', {block: block.id});
-        const caption = sigBox.label || block.attrs.alt || prior && DRAW_OCCURRENCE.exec(prior.raw)?.[1] || 'Signature';
+        const caption = sigBox.label || block.attrs.alt || prior && unescapeImageAlt(DRAW_OCCURRENCE.exec(prior.raw)?.[1]) || 'Signature';
         if (prior?.signature && canonicalJson(sigBox) === canonicalJson(prior.signature)) {
           const occurrence = DRAW_OCCURRENCE.exec(prior.raw);
-          const raw = caption === occurrence?.[1] ? prior.raw : '![' + escapeImageAlt(caption) + prior.raw.slice(2 + (occurrence?.[1]?.length || 0));
+          const raw = escapeImageAlt(caption) === occurrence?.[1] ? prior.raw : '![' + escapeImageAlt(caption) + prior.raw.slice(2 + (occurrence?.[1]?.length || 0));
           prepared.set(block.id, baseSource.slice(prior.start, prior.imageStart) + raw);
           continue;
         }
@@ -4985,7 +5020,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const asset = result.options.drawAssets?.[0];
       if (!asset) {prepared.set(block.id, ''); continue;}
       assets.push(asset);
-      const caption = block.attrs.alt || prior && DRAW_OCCURRENCE.exec(prior.raw)?.[1] || block.id;
+      const caption = block.attrs.alt || prior && unescapeImageAlt(DRAW_OCCURRENCE.exec(prior.raw)?.[1]) || block.id;
       const raw = '![' + escapeImageAlt(caption) + '][' + asset.label + ']';
       prepared.set(block.id, (prior ? baseSource.slice(prior.start, prior.imageStart) : '<!-- rapier-block:' + block.id + ' ' + block.kind + ' -->\n\n') + raw);
       if (result.options.drawingPatch) {
@@ -5027,7 +5062,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         const sentinel = '\n\u0000rapier-definition-' + placed.length + '\u0000';
         replace(at, at, sentinel); placed.push({...row, sentinel});
       }
-      for (const block of fencedBlocks(inserted).filter(row => row.kind !== 'rapier-comment').reverse()) {
+      const liveBlocks = () => { if (!blocks.length) return []; try { return fencedBlocks(inserted); } catch { return []; } };
+      for (const block of liveBlocks().filter(row => row.kind !== 'rapier-comment' && (row.kind === 'html' ? blocks.some(b => b.kind === 'html' && b.body === row.body) : prepared.has(row.id))).reverse()) {
         const kept = block.kind === 'html' ? block.text.trimEnd() : prepared.get(block.id), raw = block.kind === 'html' || !kept ? kept : kept.replace(/[ \t]*<!--md-layout:v1[^>]*-->$/, '') + (block.layout ? ' ' + block.layout : '');
         const prior = previous.get(block.id), leading = prior?.leading || '';
         const from = leading && inserted.slice(block.start - leading.length, block.start) === leading ? block.start - leading.length : block.start;
@@ -5054,7 +5090,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (projection.segments.some(row => row.hidden && row.start >= range.pos && row.end <= range.until)) definitionsTouched = true;
       const removed = baseSource.slice(range.pos, range.until);
       const commentGroups = [];
-      for (const block of fencedBlocks(inserted).filter(row => row.kind === 'rapier-comment')) {
+      for (const block of liveBlocks().filter(row => row.kind === 'rapier-comment' && commentBlocks.some(b => b.id === row.id && b.body === row.body))) {
         const end = block.end - (/(?:\r\n|\r|\n)$/.exec(block.text)?.[0].length || 0), previous = commentGroups.at(-1);
         if (previous && inserted.slice(previous.end, block.start) === '\n\n') {
           previous.end = end; previous.ids.push(block.id);
@@ -5273,6 +5309,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     return failure(reason, 'conflict', {...facts, context: textContext(source, start, end, 1800, offset => lines.number(offset))});
   }
 
+  const RUN = '(?:[^\\s\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]+|[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}])', RUN_BEFORE = new RegExp(RUN + '$', 'u'), RUN_AFTER = new RegExp('^' + RUN, 'u');
+  const standsIn = (text, start, end) => JSON.stringify([/\S/.test(text[start] || '') ? RUN_BEFORE.exec(text.slice(Math.max(0, start - 256), start))?.[0] || '' : '',
+    /\S/.test(text[end - 1] || '') ? RUN_AFTER.exec(text.slice(end, end + 256))?.[0] || '' : '']);
+
   async function rebasedCommentEdit(input, projection, who, context) {
     if (!safeInt(input.revision) || !safeInt(surfaceRevision(projection)) || !Array.isArray(input.changes) ||
         input.changes.some(row => Object.hasOwn(row, 'text'))) return null;
@@ -5292,6 +5332,13 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (block.kind === 'rapier-comment' || block.kind === 'html') continue;
       const prior = pastBlocks.get(block.id);
       if (!prior || prior.fence !== block.text.trimEnd()) return null;
+    }
+    const discussions = fencedBlocks(past.text).filter(row => row.kind === 'rapier-comment');
+    for (const wanted of then.ranges) {
+      if (discussions.some(row => wanted.pos >= row.start && wanted.pos <= row.end)) continue;
+      const [at] = expandedChanges(past, {splices: [wanted]}); let range = {start: at.pos, end: at.until};
+      for (const entry of entries) for (const row of entry.splices) if (range) range = transportInterval(range.start, range.end, [row]);
+      if (!range || standsIn(read, at.pos, at.until) !== standsIn(state.text, range.start, range.end)) return null;
     }
     const pastCompiled = await compileTextPlan(past, then, who, context, read);
     if (pastCompiled.outcome || !pastCompiled.commentsChanged) return null;
@@ -5333,15 +5380,18 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (found.length !== wanted.length) return null;
     const points = new Set(expandedChanges(projection, {splices: plan.ranges.filter((row, index) => Object.hasOwn(input.changes[index], 'after'))}).map(row => row.until));
     for (const [index, current] of found.entries()) {
-      let range = {start: current.pos, end: current.until};
+      let range = {start: current.pos, end: current.until}, stepText = state.text;
       const point = points.has(current.until);
       for (let act = entries.length - 1; act >= 0; act--) for (let splice = entries[act].splices.length - 1; splice >= 0; splice--) {
-        const row = entries[act].splices[splice];
-        if (point && row.pos === range.end && (row.inserted || row.removed)) return null;
+        const row = entries[act].splices[splice], changed = row.inserted || row.removed;
+        if (changed && (row.pos === range.end && (point || /\S/.test(stepText[range.end - 1] || '') && /^\S/.test(changed)) ||
+            row.pos + row.inserted.length === range.start && /\S/.test(stepText[range.start] || '') && /\S$/.test(changed))) return null;
+        stepText = transformSplices(stepText, [row], true);
         range = transportInterval(range.start, range.end, [{pos: row.pos, removed: row.inserted, inserted: row.removed}]);
-        if (!range) return null;
+        if (!range || stepText == null) return null;
       }
-      if (range.start !== wanted[index].pos || range.end !== wanted[index].until) return null;
+      if (range.start !== wanted[index].pos || range.end !== wanted[index].until ||
+          standsIn(read, range.start, range.end) !== standsIn(state.text, current.pos, current.until)) return null;
     }
     return {...plan, others: entries.filter(row => !sameOwner(row, who)).length};
   }
@@ -5673,10 +5723,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     let next = 0;
     return {...input, changes: input.changes.map(row => {
       if (!row || typeof row !== 'object' || Object.hasOwn(row, 'text')) return row;
-      const at = ranges[next++]?.pos ?? 0;
+      const range = ranges[next++], at = range?.pos ?? 0;
       const follow = (value, pos) => value.replace(/\r\n|\r|\n/g, near(pos));
-      if (typeof row.insert === 'string') return {...row, insert: follow(row.insert, at + (row.after?.length || 0))};
+      if (typeof row.insert === 'string') return {...row, insert: follow(row.insert, at + (range?.removed?.length ?? row.after?.length ?? 0))};
       if (typeof row.old !== 'string' || typeof row.new !== 'string') return row;
+      if (range && range.removed !== row.old) return {...row, new: follow(row.new, at)};
       const edits = diff(row.old, row.new, {_unit: 'char', from: [{pos: 0, removed: row.old, inserted: row.new}]}).edits;
       let replacement = row.new;
       for (const edit of edits.toReversed()) if (!edit.coarse)

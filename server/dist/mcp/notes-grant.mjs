@@ -4,7 +4,7 @@ import {sha256} from '../kit/ledger/hash.mjs';
 import {editorSecretUsable, editorSecretKeyMaterial} from './editor-keys.mjs';
 import {DOOR_LIMITS, getKnownDoorRows} from './limits.mjs';
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-const NOTES_CODE = /^[A-HJ-NP-Z]{8}$/;
+export const NOTES_CODE = /^[A-HJ-NP-Z]{8}$/;
 const shownCode = code => code.slice(0, 4) + '-' + code.slice(4);
 import {consistentGrants, browserOwner, oauthOrigin} from './oauth.mjs';
 import {plainStore, plainPlace} from '../notes/plain-stores.mjs';

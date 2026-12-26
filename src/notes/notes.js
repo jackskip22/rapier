@@ -762,7 +762,7 @@ const _rapierNotesStore = {
 	async settle() {
 		let failed;
 		while (this.chains.size || this.folder?.pending) {
-			const work = [...this.chains.values()];
+			const work = [...this.chains].map(([name, job]) => name.startsWith('thumbs/') ? job.catch(() => {}) : job);
 			if (this.folder?.pending) work.push(this.folder.settle());
 			for (const result of await Promise.allSettled(work)) if (result.status === 'rejected') failed ||= result.reason;
 		}
@@ -2426,7 +2426,7 @@ function _rapierNotesDocThumbVariant() {
 	return invert ? 'dark-inv' : 'dark-raw';
 }
 function _rapierNotesDocThumbCacheKey(text) {
-	return 'doc-' + _rapierNotesThumbKey(String(text ?? ''), 360) + '-' + _rapierNotesDocThumbVariant();
+	return 'doc-sans-' + _rapierNotesThumbKey(String(text ?? ''), 360) + '-' + _rapierNotesDocThumbVariant();
 }
 function _rapierNotesStripDocBody(text) {
 	let body = String(text ?? '');
@@ -2462,7 +2462,7 @@ async function _rapierNotesDocThumbMake(file, text, variant) {
 	const padX = Math.round(sheetW * (spec.pageMode ? 0.11 : 0.095)), padY = Math.round(sheetH * (spec.pageMode ? 0.095 : 0.08));
 	Object.assign(inner.style, {position: 'relative', zIndex: '1', width: '100%', height: '100%', overflow: 'hidden', boxSizing: 'border-box', padding: padY + 'px ' + padX + 'px', color: fg});
 	const cleanBody = _rapierNotesStripDocBody(text);
-	const html = typeof rapierRenderPreview === 'function' ? rapierRenderPreview(cleanBody) : '';
+	const html = typeof rapierRenderPreview === 'function' ? rapierRenderPreview(cleanBody, null, 'label') : '';
 	if (html && typeof DOMParser !== 'undefined') { inner.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').body.childNodes); for (const a of inner.querySelectorAll('a[href]')) a.removeAttribute('href'); }
 	else if (cleanBody.trim()) inner.textContent = cleanBody.trim().slice(0, 1200);
 	stage.appendChild(inner);
@@ -2508,11 +2508,11 @@ function _rapierNotesDocThumbEnsure(file, text, img) {
 	if (!job) {
 		job = (async () => {
 			const diskName = key + '.webp';
-			try { const stored = await _rapierNotesStore.readThumb?.(diskName); if (stored && stored.byteLength > 0) { const u = URL.createObjectURL(new Blob([stored], {type: 'image/webp'})); state.thumbs.set(key, u); return u; } } catch (_) {}
+			try { const stored = await _rapierNotesStore.readThumb?.(diskName); if (stored && (stored.size || stored.byteLength) > 0) { const u = URL.createObjectURL(new Blob([stored], {type: 'image/webp'})); state.thumbs.set(key, u); return u; } } catch (_) {}
 			if (_rapierNotesDocThumbVariant() !== variant) return null;
 			const blob = await _rapierNotesDocThumbMake(file, text, variant);
 			if (!blob) return null;
-			try { await _rapierNotesStore.writeThumb?.(diskName, new Uint8Array(await blob.arrayBuffer())); } catch (_) {}
+			try { await _rapierNotesStore.writeThumb?.(diskName, blob); } catch (_) {}
 			const u = URL.createObjectURL(blob); state.thumbs.set(key, u); return u;
 		})().finally(() => { _rapierNotesDocThumbInflight.delete(key); });
 		_rapierNotesDocThumbInflight.set(key, job);
@@ -2706,7 +2706,7 @@ function _rapierNotesCardBody(file, card, title = null, titleOnly = false) {
 	if (!out.some(l => l.trim())) return null;
 	const body = _rapierNotesBody(text);
 	let references = null; try { references = assets.parseAssets(body).references; } catch (_) { references = null; }
-	const preview = out.join('\n'); let markdown = preview, boundary = '';
+	const preview = out.join('\n').replace(/\[\^([^\]\s]+)\](?!:)/g, (mark, name) => out.some(line => line.trimStart().startsWith('[^' + name + ']:')) ? mark : ''); let markdown = preview, boundary = '';
 	if (cutAt < lines.length && preview.includes('<!--')) {
 		const spec = globalThis.RapierMarkdownSpec;
 		if (spec?.hasInkMarker(preview)) {
@@ -2721,7 +2721,7 @@ function _rapierNotesCardBody(file, card, title = null, titleOnly = false) {
 	const el = _rapierNotesEl('div', 'rapier-notes-card-body'); let html;
 	try {
 		for (;;) {
-			html = render(markdown, references); if (html == null) return null;
+			html = render(markdown, references, 'label'); if (html == null) return null;
 			el.innerHTML = html;
 			if (!boundary) break;
 			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let found = false;
@@ -3408,6 +3408,7 @@ function _rapierNotesMode(on) {
 	state.mode = !!on;
 	if (!on && typeof _rapierRecorderClosePlayers === 'function') _rapierRecorderClosePlayers(); if (typeof _rapierAttachmentsClose === 'function') _rapierAttachmentsClose();
 	document.body.classList.toggle('rapier-notes-mode', !!on);
+	_rapierSyncStartersButton();
 	const back = document.getElementById('btn-notes-back'); if (back) back.hidden = !(state.current || _rapierIsNoteDocument());
 	_rapierSyncNoteDocumentChrome();
 	if (on) _rapierNotesMarkupGlyphs();
@@ -4017,6 +4018,7 @@ function _rapierNotesPublishUrl(file) {
 	if (!id || typeof _rapierBootPathAndQuery !== 'function' || globalThis.RAPIER_APPS_HOST === true) return;
 	if (typeof _rapierEmbed !== 'undefined' && (_rapierEmbed.active || _rapierEmbed.local)) return;
 	try { history.replaceState(history.state, '', _rapierBootPathAndQuery() + '#n/' + encodeURIComponent(id)); } catch (_) {}
+	if (typeof _rapierSectionSoon === 'function') _rapierSectionSoon();
 }
 const _rapierNotesRetiredAddress = {
 	proof: null,
@@ -4071,7 +4073,7 @@ const _rapierNotesRetiredAddress = {
 		return true;
 	}
 };
-async function _rapierNotesOpenById(id) {
+async function _rapierNotesOpenById(id, section = '') {
 	const state = _rapierNotes;
 	let opened = false;
 	try {
@@ -4080,7 +4082,9 @@ async function _rapierNotesOpenById(id) {
 		if (state.current || state.mode || state.liftOpen || state.liftBack) return 'yielded';
 		const file = Object.keys(state.index.notes).find(f => state.index.notes[f]?.id === id && !state.index.notes[f]?.trashed);
 		if (!file) { showToast('Note not found.', 'info'); return 'missing'; }
-		return opened = await _rapierNotesOpenNote(file, false, id, null, null, true) === true;
+		opened = await _rapierNotesOpenNote(file, false, id, null, null, true) === true;
+		if (opened && section) { _rapierNotesJumpToAnchor(section); _rapierTravelClear(); }
+		return opened;
 	} finally { _rapierLive.restored(id, opened); }
 }
 async function _rapierNotesOpenNote(...args) {
@@ -4377,7 +4381,7 @@ function _rapierNotesNameByWords(file, text, {settle = false} = {}) {
 	const state = _rapierNotes, M = _rapierNotesModel();
 	if (state.renaming) return state.renaming;
 	if (!_rapierNotesDocumentBound() || state.current !== file || !_rapierNotesBody(text).trim()) return;
-	if (rapier.undo.cursor < rapier.undo.branch.length || !settle &&
+	if (rapier.composition?.block || rapier.composition?.source || rapier.undo.cursor < rapier.undo.branch.length || !settle &&
 			(_activeBlockEditContext() || document.activeElement?.id === 'source-textarea')) return;
 	state.namedAttempt = file + '\0' + text;
 	state.renaming = (async () => {
@@ -4481,6 +4485,8 @@ function _rapierNotesMarkClean(capture, ledger = capture?.ledger?.sha256) {
 		_rapierDirtyMarkOwner.acknowledge(capture.generation, capture.sourceRootId, capture.metadata, capture.sourceContentId);
 		_rapierDirtyMarkOwner.refresh();
 	} catch (_) {}
+	const held = _rapierNotesCatcher;
+	if (held?.stamp && held.record.id === proof.id && _rapierMutationStampSharesDocument(held.stamp) && capture.generation >= held.stamp.docGeneration) _rapierNotesCatchRelease(held, true);
 	return true;
 }
 async function _rapierNotesAdoptStored(file, id, guard, target = file) {
@@ -5351,7 +5357,9 @@ function _rapierNotesOpenSheet(file, mode) {
 		if (typeof _rapierNotesLibraryConnectionsFace === 'function') _rapierNotesLibraryConnectionsFace(sheet, files[0]);
 	} else if (state.compose) {
 		const homePin = typeof globalThis.RapierPlatform?.host?.pinNote === 'function' ? [['home-pin', 'Home screen']] : [];
-		for (const [act, word, icon] of [['copy', 'Duplicate'], ...asDocument, ...homePin, ...lockNote, ['section-face', 'Section'], ['colour', 'Color'], ['find-note', 'Find in note'], ['archive', every('archived') ? 'Unarchive' : 'Archive'], ['connections', 'Connections'], ['tags-face', 'Tags'], ['history-face', 'History']]) sheet.appendChild(button(act, word, undefined, icon));
+		const long = Math.max(document.scrollingElement.scrollHeight, document.getElementById('editor-blocks')?.scrollHeight || 0) > innerHeight * 2, linked = typeof _rapierNotesLibraryLinked !== 'function' || _rapierNotesLibraryLinked(files[0]);
+		const share = asDocument.filter(([act]) => act === 'share'), copy = asDocument.filter(([act]) => act !== 'share');
+		for (const [act, word, icon] of [...share, ['colour', 'Color'], ['section-face', 'Section'], ['tags-face', 'Tags'], ...(linked ? [['connections', 'Connections']] : []), ...(long ? [['find-note', 'Find in note']] : []), ['copy', 'Duplicate'], ...copy, ...homePin, ...lockNote, ['history-face', 'History'], ['archive', every('archived') ? 'Unarchive' : 'Archive']]) sheet.appendChild(button(act, word, undefined, icon));
 		if (typeof _rapierTodoHasChecks === 'function' && _rapierTodoHasChecks()) {
 			sheet.append(button('uncheck-all', 'Uncheck all'), button('delete-checked', 'Delete checked items'));
 		}
@@ -6963,9 +6971,9 @@ function _rapierNotesImportQueued(files, source) {
 	state.capturing = queued;
 	void queued.finally(() => { if (state.capturing === queued) state.capturing = null; });
 }
-function _rapierNotesEmptyLibraryDrop(event) {
+function _rapierNotesLibraryDrop(event) {
 	const state = _rapierNotes;
-	if (event.type !== 'drop' || !state.open || !state.index || state.query || Object.keys(state.index.notes).length) return false;
+	if (event.type !== 'drop' || !state.open || !state.index) return false;
 	const files = [...(event.dataTransfer?.files || [])];
 	if (!files.length) return false;
 	event.preventDefault(); event.stopImmediatePropagation();
@@ -7954,7 +7962,7 @@ function _rapierNotesNoteLift(el) {
 	return _rapierNotesLiftGrow({rect: {left: r.left, top: r.top, width: r.width, height: r.height}, face: _rapierNotesEl('div'), bg: getComputedStyle(document.body).backgroundColor});
 }
 async function _rapierNotesNewDrawing(lift, tool = null, standing = false) {
-  if (typeof _rapierPartAvailable === 'function' && _rapierPartAvailable('drawing') && typeof RapierParts !== 'undefined' && !RapierParts.ready('drawing')) RapierParts.need('drawing').catch(() => {});
+	if (!await _rapierPartReady('drawing')) { lift?.drop(); return false; }
 	const state = _rapierNotes, M = _rapierNotesModel();
 	const names = Object.keys(state.index.notes);
 	let file = null, outcome = null, gone = false;
@@ -7972,7 +7980,7 @@ async function _rapierNotesNewDrawing(lift, tool = null, standing = false) {
 	if (outcome === false) { lift?.drop(); return false; }
 	const notes = {label: 'New note', fresh: true, alt: 'Drawing', ready, closed: () => { gone = true; return outcome === true ? _rapierNotesDrewNothing(file) : null; }};
 	if (standing) return notes;
-	const open = () => void _rapierPartReady('drawing').then(ok => { if (ok) rapierOpenDraw(notes, tool); else void notes.closed(); });
+	const open = () => rapierOpenDraw(notes, tool);
 	if (lift) _rapierNotesDrawOver(lift, open); else open();
 	return ready;
 }
@@ -8027,7 +8035,8 @@ function _rapierNotesCatchBegin(record = null, serial = null) {
 	document.body.appendChild(box);
 	try { box.focus({preventScroll: true}); } catch (_) {}
 	const held = {box, record, key: RAPIER_NOTES_OPENING_PREFIX + record.request, serial, late: '', arrived: false};
-	held.keep = () => _rapierNotesCatchKeep(held); box.addEventListener('input', held.keep);
+	held.keep = () => { held.at = Date.now(); return _rapierNotesCatchKeep(held); }; box.addEventListener('input', held.keep);
+	for (const type of ['compositionstart', 'compositionend']) box.addEventListener(type, () => { held.composing = type === 'compositionstart'; });
 	const owns = () => _rapierNotes.current === record.file && _rapierNotes.currentProof?.id === record.id;
 	held.focus = event => { if (!held.arrived && owns() && event.target instanceof Element && event.target.closest('#editor-blocks')) _rapierNotesCatchEnd(true); };
 	held.input = event => { if (held.arrived && !held.delivering && owns() && event.inputType === 'insertText' && typeof event.data === 'string' && event.target instanceof Element && event.target.closest('#editor-blocks')) { event.preventDefault(); event.stopImmediatePropagation(); held.late += event.data; held.keep(); } };
@@ -8046,25 +8055,25 @@ function _rapierNotesCatchEnd(deliver) {
 	if (_rapierNotes.current !== held.record.file || _rapierNotes.currentProof?.id !== held.record.id) return;
 	document.removeEventListener('focusin', held.focus, true); held.box.remove();
 	held.arrived = true;
-	setTimeout(async () => {
-		if (held.stale) return;
+	held.deliver = async () => {
+		if (held.stale || held.delivering) return;
 		if (_rapierNotes.current !== held.record.file || _rapierNotes.currentProof?.id !== held.record.id) { _rapierNotesCatchRelease(held); return; }
 		held.delivering = true;
 		try {
 			const lines = (text + held.late).replace(/\r\n?/g, '\n').split('\n');
 			lines.forEach((line, i) => {
-				if (i && !document.execCommand('insertParagraph') || line && !document.execCommand('insertText', false, line)) throw new Error('The editor could not receive all the opening words yet.');
+				const enter = new InputEvent('beforeinput', {inputType: 'insertParagraph', bubbles: true, cancelable: true});
+				if (i && document.activeElement.dispatchEvent(enter) && !document.execCommand('insertParagraph') || line && !document.execCommand('insertText', false, line)) throw new Error('The editor could not receive all the opening words yet.');
 			});
 			_rapierNotesPending.keep();
 			held.record.delivered = _rapierNotesPending.text();
 			held.record.deliveredDigest = _rapierNotesPending.digest(JSON.stringify(held.record.delivered)); held.keep();
-			const delivered = _rapierMutationStamp();
-			if (!globalThis.RapierNotesHistory?.recordVersion) throw new Error('The note history is not ready to acknowledge these words.');
-			const saved = await _rapierNotesFlush();
-			if (_rapierMutationStampSharesDocument(delivered) && _rapierMutationStampIsCurrent(saved)) _rapierNotesCatchRelease(held, true);
-		} catch (error) { showToast('Note not saved yet. Keep this page open.', 'error', {outlive: 'save-failed'}, error); }
-		finally { _rapierNotesCatchRelease(held); }
-	}, 0);
+			held.stamp = _rapierMutationStamp();
+			document.removeEventListener('beforeinput', held.input, true);
+		} catch (error) { showToast('Note not saved yet. Keep this page open.', 'error', {outlive: 'save-failed'}, error); _rapierNotesCatchRelease(held); return; }
+		await _rapierNotesAutosave();
+	};
+	setTimeout(held.deliver, 0);
 }
 async function _rapierNotesCatchResume() {
 	const state = _rapierNotes;
@@ -8089,7 +8098,7 @@ async function _rapierNotesCatchResume() {
 						const file = Object.keys(state.index.notes).find(name => state.index.notes[name].id === record.id);
 						if (!file) throw new Error('The note that received these opening words could not be found.');
 						const snapshot = await _rapierNotesStore.folder.readCanonical({file, id: record.id, checkpoint: true});
-						if (snapshot.text !== text) throw new Error('The note changed after these opening words were delivered.');
+						if (!snapshot.text.startsWith(text.trimEnd())) throw new Error('The note changed after these opening words were delivered.');
 						if (_rapierNotesDraftStorage().getItem(key) === serial) _rapierNotesDraftStorage().removeItem(key);
 					} else {
 						if (state.current || state.mode || state.noteOpening || state.liftOpen || state.liftBack) return;
@@ -8155,10 +8164,15 @@ async function _rapierNotesNew(kind, capture = false, lift = null, captured = fa
 	_rapierNotesAdmit(file, text); state.untitled.add(file);
 	const id = state.index.notes[file]?.id; if (captured && id) (state.captured ||= new Set()).add(id);
 	if (!await _rapierNotesOpenNote(file, capture, null, lift, held ? {stamp: held.guard, cards: held.fromCards} : null) || state.current !== file) { _rapierNotesCatchEnd(false); lift?.drop(); return false; }
+	if (held?.composing) {
+		await new Promise(done => { const look = () => held.composing && Date.now() - held.at < 700 ? setTimeout(look, 16) : done(); look(); });
+		if (state.current !== file) { _rapierNotesCatchEnd(false); lift?.drop(); return false; }
+	}
 	if (kind === 'note' && _rapierNotesLeftForDocument()) { await _rapierNotesCatchPlace(); return true; }
 	if (lift && kind !== 'note') { await lift.grown; if (state.current === file) _rapierNotesDrawOver(lift, () => _rapierNotesTrigger(kind, true)); else lift.drop(); return true; }
 	if (kind === 'note' && typeof rapierInsertBlock === 'function') { try { if (rapier.view.mode !== 'edit' && typeof rapierSetMode === 'function') rapierSetMode('edit', { announce: false }); if (held?.box.matches(':focus')) document.getElementById('editor-blocks').focus({ preventScroll: true }); if (!rapier.document.blocks.length) rapierInsertBlock('paragraph', { immediateFocus: true }); } catch (_) {} }
 	if (kind === 'note') _rapierNotesHeadStart();
+	void held?.deliver?.();
 	if (kind === 'list') {
 		if (rapier.view.mode !== 'edit') rapierSetMode('edit', {announce: false});
 		const first = rapier.document.blocks[0];
@@ -8878,6 +8892,7 @@ function _rapierNotesHandleBack(overEditorOnly = false) {
 		_rapierNotesAskOpen(true); return true;
 	}
 	if (!overEditorOnly && state.mode && state.current) {
+		if (_rapierTravelGo(-1)) return true;
 		if (_rapierNotesIsApp()) return (state.captureToken || _rapierNotesIsLocked()) ? false : _rapierLeaveAsk(true);
 		void _rapierNotesBackFromNote(); return true;
 	}
@@ -8920,6 +8935,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 		(typeof _rapierDrawHandleBack === 'function' && _rapierDrawHandleBack()) || _rapierNotesBackOver() ||
 		(!state.open && state.mode && state.current && typeof _rapierUiHandleBack === 'function' && _rapierUiHandleBack()) ||
 		(!state.open && state.mode && state.current && rapier.compare?.active && typeof rapierCompareClose === 'function' && (rapierCompareClose(), true)) ||
+		(!state.open && state.mode && state.current && typeof _rapierTravelGo === 'function' && _rapierTravelGo(-1)) ||
 		(to === 0 && state.open && (_rapierNotesAskOpen(true), true));
 	if (answered) { _rapierNotesHistoryAgain(to, depth); return; }
 	state.historyDepth = to;
@@ -9544,10 +9560,10 @@ function _rapierNotesBindControls() {
 	_rapierNotesControlsBound = true;
 	document.addEventListener('dragover', evt => {
 		const state = _rapierNotes;
-		if (state.open && state.index && !state.query && !Object.keys(state.index.notes).length && evt.target?.closest?.('#rapier-notes-surface') &&
+		if (state.open && state.index && evt.target?.closest?.('#rapier-notes-surface') &&
 			Array.from(evt.dataTransfer?.types || []).includes('Files')) evt.preventDefault();
 	}, true);
-	document.addEventListener('drop', evt => { if (evt.target?.closest?.('#rapier-notes-surface')) _rapierNotesEmptyLibraryDrop(evt); }, true);
+	document.addEventListener('drop', evt => { if (evt.target?.closest?.('#rapier-notes-surface')) _rapierNotesLibraryDrop(evt); }, true);
 	document.addEventListener('click', evt => {
 		if (evt.target.closest?.('[data-action="notes-pin"]')) { void _rapierNotesHeadAct('pin'); return; }
 		if (evt.target.closest?.('[data-action="notes-plus"]')) { if (_rapierNotes.compose && _rapierNotes.sheetMode === 'add') _rapierNotesCloseSheet(); else _rapierNotesNoteSheet('add'); return; }
@@ -9576,7 +9592,7 @@ function _rapierNotesInstall() {
 	try { _rapierNotesShowDoors(); } catch (_) {}
 	try { _rapierNotesSyncBoxWear(); } catch (_) {}
 	try {
-		const born = /^#n\/([^/]+)/.exec(RAPIER_NOTES_URL_AT_BIRTH);
+		const born = /^#n\/([^/]+)(?:\/([^/]+))?/.exec(RAPIER_NOTES_URL_AT_BIRTH);
 		const booted = typeof _rapierBootFactsPublished !== 'undefined' ? _rapierBootFactsPublished : Promise.resolve();
 		const first = () => !_rapierNotes.open && !_rapierNotes.mode;
 		const settleNote = async (refusal = null) => {
@@ -9610,7 +9626,7 @@ function _rapierNotesInstall() {
 			_rapierNotes.bootOpening = opening;
 			opening.catch(() => _rapierNotesStartClass(false));
 		};
-		if (born) { let id = born[1]; try { id = decodeURIComponent(id); } catch (_) {} openAtBoot(() => _rapierNotesOpenById(id), true); }
+		if (born) { let id = born[1]; try { id = decodeURIComponent(id); } catch (_) {} openAtBoot(() => _rapierNotesOpenById(id, born[2]), true); }
 		else if (!globalThis._rapierExternalFileToEditor && (RapierPreferences.read('lastMode') === 'notes' || RAPIER_NOTES_DOOR_AT_BIRTH) && !RAPIER_LIVE_AT_BIRTH && !RAPIER_NOTES_URL_AT_BIRTH.startsWith('#d/')) {
 			_rapierNotesStartClass(first());
 			openAtBoot(() => _rapierNotesOpen());
@@ -9948,6 +9964,8 @@ _rapierNotesPart = Object.freeze({
 	binOpen: _rapierNotesBinOpen, snackPlace: _rapierNotesSnackPlace, headTurn: _rapierNotesHeadTurn, titleLeft: _rapierNotesTitleLeft, sheetTap: _rapierNotesSheetTap,
 	storageAnswer: _rapierNotesStorageAnswer, storageSentence: _rapierNotesStorageSentence, syncPress: _rapierNotesSyncPress,
 	followLink: href => _rapierNotesFollowLink(href), linkChoices: (query, max) => _rapierNotesLinkChoices(query, max),
+	sectionLink: (id, slug) => _rapierNotesPastedSection(id, slug), linkReaches: (link, file) => _rapierNotesLinkReaches(link, file),
+	headingsMoved: moves => _rapierNotesHeadingsMoved(moves),
 	pickerClose: () => { if (typeof _rapierNotesPickerClose === 'function') _rapierNotesPickerClose(); },
 	searchIndex: () => _rapierNotesLibrarySearchIndex(), decorate: wrapper => _rapierTodoDecorateEditing(wrapper),
 	loneBlock: block => _rapierRecorderLoneBlock(block),

@@ -1,7 +1,7 @@
 import {parseFrontMatter, aliasesOf} from './frontmatter.mjs';
-import {noteFileName, noteTitle, projectCard} from './model.mjs';
+import {noteFileName, noteTitle, projectCard, readWords} from './model.mjs';
 import {markdownParser, escapeImageAlt} from '../spec/md-assets.mjs';
-import {_rapierNextHeadingSlug} from '../editor/source-facts.mjs';
+import {_rapierHeadingSlugBase, _rapierNextHeadingSlug} from '../editor/source-facts.mjs';
 
 const ASSET_EXT = /\.(?:png|jpe?g|gif|webp|svg|jxl|bmp|ico|pdf|mp3|mp4|wav|m4a|ogg|webm|json|csv|zip|html?|txt|css|js)$/i;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -639,6 +639,7 @@ export function wikiLink(file, text = '', anchor = '', {files} = {}) {
 	const needAlias = shown && shown !== dest;
 	return '[[' + dest + (needAlias ? '|' + shown : '') + ']]';
 }
+export {wikiWords} from '../kit/wiki.mjs';
 export function headingSlug(s) { return githubSlug(s); }
 
 export function headingAnchors(text) {
@@ -646,8 +647,7 @@ export function headingAnchors(text) {
 	let i = frontMatterEnd(s), prevStart = 0, prevText = '';
 	if (i === 0 && s[0] === '\uFEFF') i = 1;
 	const push = (slugSrc, display, level, start) => {
-		const stripped = String(display).replace(/!?\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g, (_, target, alias) => alias || target)
-			.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`~]/g, '').trim();
+		const stripped = readWords(String(display).replace(/\[\^([^\]\s]+)\]/g, '$1')).trim();
 		const slug = _rapierNextHeadingSlug(githubSlug(stripped), seen);
 		out.push({slug, text: stripped, level, start});
 	};
@@ -1246,6 +1246,35 @@ export function renameFiles(index, texts, moves) {
 
 export function renameLinks(index, texts, oldFile, newFile) {
 	return renameFiles(index, texts, [[oldFile, newFile]]);
+}
+
+export function renameAnchors(text, moves, reaches) {
+	const s = String(text ?? ''), edits = [];
+	const plain = value => value.normalize('NFC').trim().toLowerCase();
+	const named = (part, wiki) => {
+		const want = plain(wiki ? part : decodeDest(part));
+		return moves.find(move => want === move.slug || _rapierHeadingSlugBase(move.text) === move.slug &&
+			(want === githubSlug(move.text) || wiki && want === plain(move.text)));
+	};
+	for (const link of scanLinks(s)) {
+		if (!link.anchor || !s.startsWith('#' + link.anchor, link.destEnd) || !reaches(link)) continue;
+		const wiki = link.kind === 'wikilink' || link.kind === 'embed', parts = wiki ? link.anchor.split('#') : [link.anchor];
+		const found = parts.map(part => named(part, wiki));
+		if (!found.some(Boolean)) continue;
+		const now = parts.map((part, i) => !found[i] ? part : wiki && !/[[\]|#^\r\n]/.test(found[i].toText) ? found[i].toText : found[i].toSlug).join('#');
+		if (now !== link.anchor) edits.push({start: link.destEnd + 1, end: link.destEnd + 1 + link.anchor.length, now});
+		const move = found.at(-1), shown = link.altEnd > link.altStart && (link.kind === 'inline' || link.alias) ? s.slice(link.altStart, link.altEnd) : '';
+		const was = move && '\u00a7 ' + (wiki ? move.text : escapeImageAlt(move.text));
+		if (was && move.text !== move.toText && (shown === was || shown.endsWith(' ' + was)))
+			edits.push({start: link.altEnd - was.length + 2, end: link.altEnd, now: wiki ? move.toText.replace(/[[\]|]/g, '') : escapeImageAlt(move.toText)});
+	}
+	const once = new Map(edits.map(edit => [edit.start, edit]));
+	return [...once.values()].sort((a, b) => a.start - b.start);
+}
+export function applyEdits(text, edits) {
+	let next = text;
+	for (const edit of edits.toReversed()) next = next.slice(0, edit.start) + edit.now + next.slice(edit.end);
+	return next;
 }
 
 export function importLinkPatches(notes, fileMap) {

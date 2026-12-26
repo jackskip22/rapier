@@ -4,13 +4,13 @@ import {openArchive, createImportWork, ARCHIVE_LIMITS, crc32} from '../images/ar
 import {zipStored, zipStoredAsync, zipStoredSize} from '../notes/zip-records.mjs';
 import {finish, finishAsync, cloneTree, encodeUtf8Steps, pause, check, needFrameYield} from '../kit/render-work.mjs';
 import {formatLayout, parseLayout, decodeLayoutAttribute, indentLevel, textStyle as indentStyle, textLayout, wrapColumnFloor} from '../spec/md-layout.mjs';
-import {parseInkBody, normalizeFontFamily, fontFamilyCss, FONT_STACKS, houseFontName, typography, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
+import {parseInkBody, normalizeFontFamily, fontFamilyCss, FONT_STACKS, houseFontName, typography, SANS_FAMILY, isSansFamily, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
 import {readDocumentSettings, normalizeDocumentSpacing, documentSpacing, wordDocumentSettings, documentHeadingSize, DOCUMENT_LEADING, documentLanguage, languageTag} from '../spec/document-settings.mjs';
 import {writeFontAssets, documentFontUsage} from '../spec/document-fonts.mjs';
 import {DOCX_FONT_TYPE, writeDocxFonts, readDocxFontPart, obfuscateDocxFont} from './docx-fonts.mjs';
 import {frontMatterFrame} from '../spec/frontmatter.mjs';
 import {WORD_SIDECAR_OPEN} from '../spec/word-sidecar.mjs';
-import {alignedText, editPairs, encodeWordRecord, wordRange, withoutTakenOut} from '../spec/word-record.mjs';
+import {alignedText, editPairs, encodeWordRecord, wordRange, wordRecordLast, withoutTakenOut} from '../spec/word-record.mjs';
 import {initialRange} from '../layout/initial-range.mjs';
 import {willMarkerOf} from '../agent/will.mjs';
 import {PICTURE_BYTES, ASSET_PIXELS, PLAYBACK_PIXELS} from '../images/limits.mjs';
@@ -1225,9 +1225,10 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         if (seenFonts.has(key)) continue;
         seenFonts.add(key);
         const bytes = await files.read(part.path), fontKey = attr(embedded, 'w', 'fontKey'), type = contentType(part.path);
-        const bundled = DOCX_FONTS.find(face => face.family === family && 'embed' + face.style === kind);
-        const sameBuiltin = !!bundled && type === DOCX_FONT_TYPE && /^\{?[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\}?$/i.test(fontKey || '') &&
-          await sha256(obfuscateDocxFont(bytes, fontKey)) === bundled.sha256;
+        const bundled = DOCX_FONTS.find(face => (face.family === family || face.also === family) && 'embed' + face.style === kind);
+        const digest = bundled && type === DOCX_FONT_TYPE && /^\{?[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\}?$/i.test(fontKey || '') ?
+          await sha256(obfuscateDocxFont(bytes, fontKey)) : null;
+        const sameBuiltin = !!digest && (digest === bundled.sha256 || digest.startsWith(fontKey.replace(/[{}-]/g, '').toLowerCase()));
         builtin &&= sameBuiltin;
         familyParts.push({name: part.path, family, bytes, key: fontKey, type, subsetted: ['1', 'true', 'on'].includes(attr(embedded, 'w', 'subsetted'))});
       }
@@ -3609,6 +3610,7 @@ function admitWordStyle(style) {
   return style;
 }
 function readWordSidecar(source) {
+  source = wordRecordLast(source);
   const at = source.lastIndexOf(WORD_SIDECAR);
   if (at < 0) return {body: source, record: null};
   const offset = markdownBodyOffset(source), line = source.slice(offset, at + 2).split('\n').length - 1;
@@ -3931,9 +3933,9 @@ function restoreWordStyle(currentXml, baselineXml, house) {
 }
 function wordTemplateProjection(xml, source) {
   const settings = readDocumentSettings(source);
-  if (settings.mainfont || settings.defaultfont || [...documentFontUsage(source).keys()].some(name => name.toLowerCase() === 'geist')) return xml;
+  if (settings.mainfont || settings.defaultfont || [...documentFontUsage(source).keys()].some(isSansFamily)) return xml;
   return xml.replace(/<w:rFonts\b[^>]*\/>/g, tag =>
-    ['ascii','hAnsi','eastAsia','cs'].every(name => tag.includes('w:' + name + '="Geist"')) ? '' : tag);
+    ['ascii','hAnsi','eastAsia','cs'].every(name => tag.includes('w:' + name + '="' + SANS_FAMILY + '"')) ? '' : tag);
 }
 function appendWordNumbering(existing, generated) {
   const root = wordPart(existing, 'numbering'), extra = wordPart(generated, 'numbering'), maps = new Map();
@@ -4261,6 +4263,7 @@ const wordFamily = value => {
   const family = normalizeFontFamily(value);
   if (!family) return null;
   if (isMonoFamily(family)) return MONO_FAMILY;
+  if (isSansFamily(family)) return SANS_FAMILY;
   const stack = Object.hasOwn(FONT_STACKS, family.toLowerCase()) ? FONT_STACKS[family.toLowerCase()] : null;
   return stack ? stack.word || 'Calibri' : family;
 };
@@ -5499,7 +5502,7 @@ function documentDefaultsXml(settings, hyphens) {
   if (!settings && !hyphens) return '';
   const type = referenceType(settings), half = integer(Math.max(1, Math.round(type.body * 2)));
   const run = [];
-  const family = wordBodyFace(settings) || 'Geist';
+  const family = wordBodyFace(settings) || SANS_FAMILY;
   if (family) run.push(fontFamilyXml(family));
   run.push('<w:sz w:val="' + half + '"/><w:szCs w:val="' + half + '"/>');
   if (languageTag(settings?.lang)) run.push('<w:lang w:val="' + documentLanguage(settings) + '"/>');
@@ -5593,7 +5596,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   const codeLanguages = new Map();
   const bodyPointSize = referenceType(settings).body;
   const emPoints = Math.max(1, Math.round(bodyPointSize * 2)) / 2;
-  const bodyFace = wordBodyFace(settings) || 'Geist';
+  const bodyFace = wordBodyFace(settings) || SANS_FAMILY;
   const lineTwips = integer(Math.max(1, Math.round(referenceType(settings).line * 20)));
   const blockSpace = referenceSpacing(settings);
   const page = wordPage(settings), contentWidth = page.width - page.margins.left - page.margins.right;
@@ -6320,7 +6323,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   await tick();
 
   const type = referenceType(settings);
-  const headingFace = settings?.sansfont?.word || (bodyFace === 'Geist' ? bodyFace : null);
+  const headingFace = settings?.sansfont?.word || (bodyFace === SANS_FAMILY ? bodyFace : null);
   const headingEmphasis = true;
   const headingStyles = [1, 2, 3, 4, 5, 6].map(level => {
     const size = type ? integer(Math.max(1, Math.round(documentHeadingSize(settings, level) * 2))) : 0;

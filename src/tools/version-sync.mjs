@@ -10,8 +10,8 @@ import {VERSION, CDN_TAG, GALLERY_TAG, PUBLISHED_NPM_VERSIONS} from '../version.
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const VERSIONED_FILES = ['.claude-plugin/plugin.json', 'packages/rapier-embed/package.json', 'skills/rapier-html/package.json', 'kit/package.json', 'server/package.json',
-	'skills/README.md', 'skills/embed-rapier/SKILL.md', 'skills/rapier-agent-door/SKILL.md',
-	'skills/rapier-html/SKILL.md', 'skills/rapier-html/README.md', 'skills/rapier-markdown/SKILL.md',
+	'skills/README.md', 'skills/embed-rapier/SKILL.md', 'skills/rapier-editor/SKILL.md',
+	'skills/rapier-html/SKILL.md', 'skills/rapier-html/README.md', 'skills/self-contained-markdown/SKILL.md', 'skills/free-fonts/SKILL.md',
 	'images/jxl/public/skills/rapier-jxl-photography/SKILL.md', 'images/jxl/public/skills/rapier-jxl-single-file-app/SKILL.md'];
 export const ROUTE_FILES = ['draw/draw.js', 'editor/composer.js', 'shell/parts.js', 'shell/plugin-loader.js', 'interchange/pdf-plugin.js',
 	'shell/font-subset-resources.json', 'shell/mermaid-resources.json', 'images/ocr.mjs'];
@@ -54,7 +54,8 @@ export async function syncVersion({check = false, absent = 'refuse', root = ROOT
 		if (absent === 'skip' && !existsSync(path)) { missing.push(rel); continue; }
 		const text = await read(rel); if (text === null) continue;
 		const next = rel.endsWith('.json') ? text.replace(/("version"\s*:\s*")[^"]*(")/, (all, open, close) => open + VERSION + close)
-			: text.replace(/\b((?:npx(?:[ \t]+--)?|npm[ \t]+install)[ \t]+(rapier-(?:html|embed|markdown-kit)))(?:@[^\s`"']+)?/g, (_, command, name) => command + '@' + PUBLISHED_NPM_VERSIONS[name]);
+			: text.replace(/\b((?:npx(?:[ \t]+--)?|npm[ \t]+install)[ \t]+(rapier-(?:html|embed|markdown-kit)))(?:@[^\s`"']+)?/g, (_, command, name) => command + '@' + PUBLISHED_NPM_VERSIONS[name])
+				.replace(/(cdn\.jsdelivr\.net\/npm\/(rapier-sans|gothic-web)@)[^/]+/g, (_, route, name) => route + PUBLISHED_NPM_VERSIONS[name]);
 		if (rel.endsWith('.json') && !/"version"\s*:/.test(text)) {
 			if (!check) throw new Error(rel + ' has no "version" field to write');
 			problems.push({path: rel, line: 1, message: 'No version field'}); continue;

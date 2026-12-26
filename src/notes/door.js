@@ -204,6 +204,7 @@ var _rapierLive = (() => {
 	const stub = Object.freeze({
 		active: () => false,
 		author: () => null,
+		typed: () => false,
 		canonicalRows: rows => rows,
 		prepareRecord: () => null,
 		observe() {},
@@ -217,6 +218,7 @@ var _rapierLive = (() => {
 			} catch (_) {}
 		},
 		restored() {},
+		returning: () => birthResume || /^#live=/.test(RAPIER_NOTES_URL_AT_BIRTH),
 		status: closed,
 		link: () => null,
 		color: () => '#167d8d',

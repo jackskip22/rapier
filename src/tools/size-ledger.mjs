@@ -55,10 +55,10 @@ export function omitVendor(source, id) {
   const spans = node.arguments[2];
   return edits(source, [[spans.start, spans.end, `id === ${JSON.stringify(id)} ? [{name: ${JSON.stringify(BLANK_SPAN)}, source: ' '}] : ${source.slice(spans.start, spans.end)}`]]);
 }
-export const fontRules = css => [...css.matchAll(/@font-face\{[^}]*\}/g)].filter(m => /font-family:["']?(?:Geist|Gothic Web Mono)["']?;/.test(m[0]));
+export const fontRules = css => [...css.matchAll(/@font-face\{[^}]*\}/g)].filter(m => /font-family:["']?(?:Rapier Sans|Gothic Web Mono)["']?;/.test(m[0]));
 const packedStyles = a => JSON.parse(a.text('rapier-styles.json') || '[]').map(row => row.css).join('\n');
 const factoryFaces = a => a.spans.has('rapier-factory-fonts.js')
-  ? (a.text('rapier-factory-fonts.js').match(/[\"']?family[\"']?\s*:\s*[\"'](?:Geist|Gothic Web Mono)[\"']/g) || []).length
+  ? (a.text('rapier-factory-fonts.js').match(/[\"']?family[\"']?\s*:\s*[\"'](?:Rapier Sans|Gothic Web Mono)[\"']/g) || []).length
   : fontRules(packedStyles(a)).length;
 const styleRecords = a => {
   const paint = JSON.parse(a.text('rapier-styles.json') || '[]');
@@ -96,7 +96,7 @@ export function inspect(html, symbols = {}) {
   for (const [name, map] of Object.entries(symbols)) if (spans.has(name)) restored.set(name, restoreSymbols(spans.get(name).toString('utf8'), map));
   return {html, sha256: hash(html), spans, elements, restored, text: name => spans.get(name)?.toString('utf8') ?? ''};
 }
-export const PAGE_GATE = 1389000;
+export const PAGE_GATE = 1446859;
 export function bytesWithoutCodec(html) {
   const codec = inspect(html).elements.find(element => element.id === 'rapier-jxl-worker');
   assert(codec, 'rapier.html carries the codec element');
@@ -147,10 +147,10 @@ export const GROUPS = [
     inputs: a => element(a, 'rapier-jxl-worker').spans.map(name => 'images/vendor/rapier-jxl/' + name),
     carries: a => a.spans.has('index.mjs'),
     leaves: a => a.spans.has('index.browser.mjs') && !a.spans.has('index.mjs')},
-  {id: 'fonts', name: 'Geist + Gothic Web Mono export fonts (shell/fonts/docx-fonts.mjs, in the codec runtime; native layout shares them)',
-    edits: {'shell/fonts/docx-fonts.mjs': () => 'export const DOCX_FONTS = Object.freeze([]);\n'},
+  {id: 'fonts', name: 'Rapier Sans + Gothic Web Mono export fonts (shell/fonts/docx-fonts.mjs, in the codec runtime; native layout shares them)',
+    edits: {'shell/fonts/docx-fonts.mjs': () => 'export const DOCX_FONTS = Object.freeze([]), SCREEN_FONT = null;\n'},
     inputs: () => ['shell/fonts/docx-fonts.mjs'],
-    carries: a => /["']?family["']?\s*:\s*["']Geist/.test(a.text('rapier-codecs.js'))},
+    carries: a => /["']?family["']?\s*:\s*["']Rapier Sans/.test(a.text('rapier-codecs.js'))},
   {id: 'plugins', name: 'Plug-in loader, math and Mermaid manifests (not the engines it fetches)', edits: {'tools/build.mjs': s => omitLoader(s, 'shell/plugin-loader.js')},
     inputs: () => ['shell/plugin-loader.js'], carries: a => a.spans.has('rapier-plugin-loader.js')},
   {id: 'styles', name: "Styles (core's rows: every editor/styles.json row no part carries; parts carry their own; the boot style stays)", edits: {'tools/build.mjs': omitStyles},

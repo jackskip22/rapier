@@ -10,7 +10,7 @@
 	const ANDROID_APP = 'https://play.google.com/store/apps/details?id=app.rapier&referrer=utm_source%3Djxl-page';
 	let view = null, revision = 0;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
-	const percent = r => { const change = Math.round((1 - r.size / r.before) * 100); return change > 0 ? change + '% smaller' : change < 0 ? -change + '% larger' : 'same size'; };
+	const percent = r => { const change = C.percentSaved(r); return change > 0 ? change + '% smaller' : change < 0 ? -change + '% larger' : 'same size'; };
 
 	const anchor = (label, href) => { const link = make('a', '', label); link.href = href; link.target = '_blank'; link.rel = 'noopener'; return link; };
 	function about() {

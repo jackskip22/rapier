@@ -2019,6 +2019,11 @@
         else if (mine.pos > stop) {
           const moved = local.text.length - before.length;
           text = local.text.slice(0, mine.pos + moved) + mine.inserted + local.text.slice(last + moved);
+        } else {
+          const from = mine.pos && before.lastIndexOf('\n', mine.pos - 1) + 1, to = before.indexOf('\n', last), end = to < 0 ? before.length : to;
+          const lines = '\n' + before.slice(from, end) + '\n', here = ('\n' + local.text + '\n').split(lines);
+          if (lines.trim() && ('\n' + before + '\n').split(lines).length === 2 && here.length === 2)
+            text = (here[0] + '\n' + before.slice(from, mine.pos) + mine.inserted + before.slice(last, end) + '\n' + here[1]).slice(1, -1);
         }
       }
     }
@@ -2691,6 +2696,28 @@
     return count > 0;
   }
 
+  async function signsAnew(value, nextVersion) {
+    const local = await host.snapshot(), {paperOf, unsign} = globalThis.RapierKernel;
+    if (!wordsOwner || !snapshot(value) || nextVersion === null || !snapshot(local) || local.documentId !== base.documentId || value.documentId !== base.documentId ||
+        unsign(base.text, local.text, local.text) === local.text || paperOf(value.text) === paperOf(base.text)) return false;
+    const {documentId, filename, docKind, text} = local, key = wordsOwner + ':' + crypto.randomUUID();
+    const row = {documentId, filename, docKind, text, acts: localSuffix(local, base).map(({id, splices}) => ({id, splices})), keptAt: Date.now(), refused: 0};
+    if (await pairedCopies('readwrite', store => store.put(row, key)) === null) return false;
+    const place = {expectedDocumentId: documentId, expectedRevision: local.revision, expectedText: text, expectedMetadata: documentMetadata(local)};
+    let result = await host.replaceDocument(value, place);
+    if (['snapshot_history_unavailable', 'snapshot_history_invalid'].includes(result?.reason)) result = await host.replaceDocument(value, {...place, anew: true});
+    if (result?.outcome !== 'applied') { await pairedCopies('readwrite', store => store.delete(key)); return false; }
+    flight = incoming = null; base = value; version = nextVersion; failures = 0;
+    keepPairedCopy(); holdBaseLedger();
+    dirty = !acknowledged(await host.snapshot()) || !(await host.acknowledge(base))?.ok;
+    setStatus('ready');
+    void (async () => {
+      while (!closed && !await placeTyped(row)) await new Promise(resolve => setTimeout(resolve, 500));
+      if (!closed) await pairedCopies('readwrite', store => store.delete(key));
+    })().catch(() => {});
+    return true;
+  }
+
   async function commit() {
     if (joinedLive()) {
       if (!await window.Rapier.live.flush()) return;
@@ -2718,7 +2745,7 @@
     }
     if (result?.structuredContent?.code === 'DRAFT_BASE_UNAVAILABLE' && baseAtLine(metadata(result).snapshot, sent.acts)) { flight = null; return commit(); }
     if (result?.isError && ['DRAFT_BASE_UNAVAILABLE', 'INVALID_CANONICAL_ACTS', 'CANONICAL_ACT_REBASE_CONFLICT'].includes(result.structuredContent?.code) &&
-        await handOver(metadata(result).snapshot)) return;
+        (await signsAnew(metadata(result).snapshot, viewVersion(result.structuredContent?.version)) || await handOver(metadata(result).snapshot))) return;
     if (!ensureResult(result)) return;
     const taken = metadata(result).snapshot;
     if (snapshot(taken) && base.journal?.length && (taken.journal?.[0]?.baseRevision ?? 0) > base.journal[0].baseRevision) baseAtLine(taken, sent.acts);
@@ -2739,33 +2766,38 @@
       ...(Object.hasOwn(row, 'authored') ? {authored: row.authored} : {})});
     let initialSource = value.text;
     for (let index = journal.length - 1; index >= 0; index--) initialSource = RapierLedger._rapierTransformSplices(initialSource, journal[index].splices, true);
-    for (const row of later) {
-      const authored = row.authored ?? RapierLedger.authoredPlacement(beforeText, row.splices,
-        RapierLedger.authoredBasis(local.journal.slice(0, local.journal.findIndex(entry => actId(entry) === row.id)).map(entry => ({...entry, transaction: {id: actId(entry)}}))));
-      const submittedIds = local.journal.slice(0, local.journal.findIndex(entry => actId(entry) === row.id)).map(actId),
-        transported = journal.some(entry => !submittedIds.includes(actId(entry)));
-      const proved = RapierLedger.transposeAuthored(initialSource, journal.map(canonical), {...canonical(row), authored}, submittedIds);
-      if (proved.submittedBefore !== beforeText || proved.submitted !== RapierLedger._rapierTransformSplices(beforeText, row.splices))
-        throw new Error('CANONICAL_ACT_REBASE_CONFLICT');
-      const merged = {...proved, remote: proved.against.flatMap(record => record.splices.map(splice => ({client: 'act:' + record.transaction.id,
-        splices: [{at: splice.pos, remove: splice.removed.length, insert: splice.inserted}]})))};
-      nextMetadata = RapierLedger._rapierTransformMetadata(nextMetadata, row.metadata);
-      if (!nextMetadata) throw new Error('DOCUMENT_METADATA_CHANGED');
-      beforeText = RapierLedger._rapierTransformSplices(beforeText, row.splices);
-      text = merged.text; nextRemote = merged.remote;
-      const turnBaseRevision = row.turnId ? journal.find(entry => entry.turnId === row.turnId &&
-        entry.author?.kind === row.author.kind && entry.author?.id === row.author.id)?.turnBaseRevision ?? revision : null;
-      journal.push({...row, actor: row.author.kind, principal: row.author.id, transport: 'platform',
-        baseRevision: revision, revision: ++revision, splices: merged.splices, ...((row.authored || transported) ? {authored} : {}),
-        ...(row.turnId ? {turnBaseRevision} : {})});
+    try {
+      for (const row of later) {
+        const authored = row.authored ?? RapierLedger.authoredPlacement(beforeText, row.splices,
+          RapierLedger.authoredBasis(local.journal.slice(0, local.journal.findIndex(entry => actId(entry) === row.id)).map(entry => ({...entry, transaction: {id: actId(entry)}}))));
+        const submittedIds = local.journal.slice(0, local.journal.findIndex(entry => actId(entry) === row.id)).map(actId),
+          transported = journal.some(entry => !submittedIds.includes(actId(entry)));
+        const proved = RapierLedger.transposeAuthored(initialSource, journal.map(canonical), {...canonical(row), authored}, submittedIds);
+        if (proved.submittedBefore !== beforeText || proved.submitted !== RapierLedger._rapierTransformSplices(beforeText, row.splices))
+          throw new Error('CANONICAL_ACT_REBASE_CONFLICT');
+        const merged = {...proved, remote: proved.against.flatMap(record => record.splices.map(splice => ({client: 'act:' + record.transaction.id,
+          splices: [{at: splice.pos, remove: splice.removed.length, insert: splice.inserted}]})))};
+        nextMetadata = RapierLedger._rapierTransformMetadata(nextMetadata, row.metadata);
+        if (!nextMetadata) throw new Error('DOCUMENT_METADATA_CHANGED');
+        beforeText = RapierLedger._rapierTransformSplices(beforeText, row.splices);
+        text = merged.text; nextRemote = merged.remote;
+        const turnBaseRevision = row.turnId ? journal.find(entry => entry.turnId === row.turnId &&
+          entry.author?.kind === row.author.kind && entry.author?.id === row.author.id)?.turnBaseRevision ?? revision : null;
+        journal.push({...row, actor: row.author.kind, principal: row.author.id, transport: 'platform',
+          baseRevision: revision, revision: ++revision, splices: merged.splices, ...((row.authored || transported) ? {authored} : {}),
+          ...(row.turnId ? {turnBaseRevision} : {})});
+      }
+    } catch (error) {
+      if (error?.message?.toUpperCase() === 'CANONICAL_ACT_REBASE_CONFLICT' && await signsAnew(value, nextVersion)) return;
+      throw error;
     }
     const sentIds = new Set(sent.acts?.map(row => row.id)), since = value.journal.filter(row => row.revision > sent.expectedRevision);
     const stands = later.length ? globalThis.RapierKernel.signedStands({read: sent.text, signed: beforeText, text,
       start: since.reduceRight((source, row) => RapierLedger._rapierTransformSplices(source, row.splices, true), value.text),
-      rows: journal.filter(row => row.revision > sent.expectedRevision), others: since.filter(row => !sentIds.has(actId(row)))}) : null;
+      rows: journal.filter(row => row.revision > sent.expectedRevision), others: since.filter(row => !sentIds.has(actId(row))), still: globalThis.RapierKernel.signsStill(later)}) : null;
     if (stands) {
       journal.push({id: 'change_' + crypto.randomUUID().replaceAll('-', ''), author: {kind: 'human', id: 'local'}, actor: 'human', principal: 'local', transport: 'platform', baseRevision: revision, revision: ++revision,
-        operation: stands.aside ? 'document.signed_aside' : 'document.human_edit', createdAt: Date.now(), label: 'Signed text put back', affectedBlockIds: [], splices: [stands.splice]});
+        createdAt: Date.now(), ...globalThis.RapierKernel.standsRow(stands)});
       text = stands.text;
     }
     const adopted = {...value, text, ...nextMetadata, revision, journal};
@@ -3622,12 +3654,12 @@
     const local = stranded || await host.snapshot();
     const delivered = () => { if (!stranded) givenText = local.text; rememberFileCopy(binding, local); retireStrandedDraft(stranded); };
     if (object(capabilities.downloadFile)) {
-      const sent = await exportFile(new Blob([local.text], {type: 'text/plain;charset=utf-8'}), local.filename);
+      const sent = await exportFile(new Blob([_rapierFileSource(local.text, local)], {type: 'text/plain;charset=utf-8'}), local.filename);
       if (sent) delivered();
       return sent;
     }
     try {
-      await navigator.clipboard.writeText(local.text);
+      await navigator.clipboard.writeText(_rapierFileSource(local.text, local));
       delivered();
     }
     catch (_) {
