@@ -1,0 +1,86 @@
+name: iOS device lab
+on:
+  push:
+    branches:
+      - 'ci/ios-lab-*'
+permissions:
+  contents: write
+jobs:
+  devices:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build the journey for devices and zip it for Test Lab
+        run: |
+          X="$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -n 1)"
+          sudo xcode-select -s "$X/Contents/Developer"
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          (cd ios && xcodegen generate)
+          SCHEME="$(head -n 1 ci-scheme | tr -d '\r')Journey"; PROJECT="$(ls -d ios/*.xcodeproj | head -n 1)"
+          JT_TARGET="OpusConverterUITests/OpusConverterJourneyUITests"; JT_CLASS="${JT_TARGET#*/}"; JT_TARGET="${JT_TARGET%%/*}"
+          mkdir -p ios/build/lab
+          xcodebuild build-for-testing -project "$PROJECT" -scheme "$SCHEME" -configuration Release -only-testing:"OpusConverterUITests/OpusConverterJourneyUITests" \
+            -destination generic/platform=iOS -derivedDataPath ios/build/DD CODE_SIGNING_ALLOWED=NO \
+            > ios/build/lab/xcodebuild-build-devices.log 2>&1 || { grep -E -A6 "error: " ios/build/lab/xcodebuild-build-devices.log | head -200; exit 1; }
+          P=ios/build/DD/Build/Products
+          find "$P/Release-iphoneos" -depth \( -name '*.framework' -o -name '*.appex' -o -name '*.xctest' -o -name '*.dylib' -o -name '*.app' \) -print0 |
+            while IFS= read -r -d '' b; do codesign --force --sign - --timestamp=none "$b"; done
+          for a in "$P"/Release-iphoneos/*.app; do codesign --verify --deep --verbose "$a"; done
+          for r in "$P"/*.xctestrun; do /usr/libexec/PlistBuddy -c "Delete :${JT_TARGET}:OnlyTestIdentifiers" "$r" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :${JT_TARGET}:OnlyTestIdentifiers array" -c "Add :${JT_TARGET}:OnlyTestIdentifiers:0 string ${JT_CLASS}" "$r"
+            /usr/libexec/PlistBuddy -c "Print :${JT_TARGET}:OnlyTestIdentifiers" "$r"; done
+          (cd "$P" && zip -qr "$GITHUB_WORKSPACE/ios/build/lab/journey-devices.zip" Release-iphoneos ./*.xctestrun)
+          ls -la ios/build/lab
+      - name: Run on the newest iPhone and iPad in Firebase Test Lab
+        env:
+          KEY: ${{ secrets.FIREBASE_TEST_LAB_KEY }}
+          PROJECT_ID: ${{ secrets.FIREBASE_TEST_LAB_PROJECT }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$PROJECT_ID" ]; then echo "no Test Lab secrets on this repository: stopping after the zip"; exit 0; fi
+          if ! command -v gcloud >/dev/null 2>&1; then brew install --cask google-cloud-sdk; fi
+          printf '%s' "$KEY" > "$RUNNER_TEMP/lab-key.json"
+          gcloud auth activate-service-account --key-file "$RUNNER_TEMP/lab-key.json" --quiet
+          rm -f "$RUNNER_TEMP/lab-key.json"
+          gcloud config set project "$PROJECT_ID" --quiet
+          gcloud firebase test ios models list --format=json > ios/build/lab/models.json
+          read -r PHONE PAD <<< "$(python3 -c '
+          import json, re
+          v = lambda s: [int(n) for n in re.findall(r"\d+", s)]
+          m = json.load(open("ios/build/lab/models.json"))
+          def newest(kind):
+              c = [(v(ver), x["id"], ver) for x in m if x.get("formFactor") == kind for ver in x.get("supportedVersionIds", [])]
+              if not c: return "none"
+              _, model, ver = max(c)
+              return "model=%s,version=%s" % (model, ver)
+          print(newest("PHONE"), newest("TABLET"))')"
+          echo "devices: $PHONE and $PAD"
+          [ "$PHONE" != none ] || { echo "Test Lab lists no iPhone"; exit 1; }
+          set -- --device "$PHONE"
+          if [ "phone" != phone ] && [ "$PAD" != none ]; then set -- "$@" --device "$PAD"; fi
+          [ "$PAD" != none ] || echo "Test Lab lists no iPad: iPhone only"
+          gcloud firebase test ios run --test ios/build/lab/journey-devices.zip "$@" --timeout 20m 2>&1 | tee ios/build/lab/gcloud-run.log || true
+          GS="$(grep -oE 'storage/browser/[^]]+' ios/build/lab/gcloud-run.log | head -n 1 | sed 's#storage/browser/#gs://#')"
+          if [ -n "$GS" ]; then mkdir -p ios/build/lab/results && gcloud storage cp -r "$GS" ios/build/lab/results/ > ios/build/lab/results-copy.log 2>&1 || echo "could not copy $GS"; fi
+          find ios/build/lab/results -depth -name '*:*' 2>/dev/null | while read -r q; do mv "$q" "$(dirname "$q")/$(basename "$q" | tr ':' '-')"; done
+          find ios/build/lab/results > ios/build/lab/results-listing.txt 2>/dev/null || true
+          find ios/build/lab/results -name '*.xcresult' -type d 2>/dev/null | while read -r x; do
+            o="ios/build/lab/pictures/$(echo "$x" | tr '/ ' '__')"; mkdir -p "$o"; xcrun xcresulttool export attachments --path "$x" --output-path "$o" || true; done
+          grep -qE '│ *Passed *│' ios/build/lab/gcloud-run.log && ! grep -qE '│ *(Failed|Inconclusive|Skipped) *│' ios/build/lab/gcloud-run.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: device-lab-${{ github.run_id }}
+          path: ios/build/lab
+          if-no-files-found: warn
+          retention-days: 3
+  cleanup:
+    needs: devices
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/$GITHUB_REF_NAME" || echo "branch already gone"
