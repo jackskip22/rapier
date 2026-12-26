@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Opus 02 - Optional Backlit Selection Stage</title>
+  <path id="backlit-selection-stage" fill="#082E2A" d="M 206.000 330.000 A 124.000 124.000 0 0 1 330.000 206.000 L 694.000 206.000 A 124.000 124.000 0 0 1 818.000 330.000 L 818.000 694.000 A 124.000 124.000 0 0 1 694.000 818.000 L 330.000 818.000 A 124.000 124.000 0 0 1 206.000 694.000 Z"/>
+</svg>
