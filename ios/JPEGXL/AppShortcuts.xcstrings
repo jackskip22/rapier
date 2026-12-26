@@ -1,0 +1,99 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Convert new pictures in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Convert new pictures in ${applicationName}",
+              "Convert new photos with ${applicationName}"
+            ]
+          }
+        },
+        "ja": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}で新しい画像を変換",
+              "${applicationName}で新しい写真を変換"
+            ]
+          }
+        },
+        "ko": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}로 새 사진 변환",
+              "${applicationName}에서 새 사진 변환"
+            ]
+          }
+        }
+      }
+    },
+    "Convert to JPEG XL in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Convert to JPEG XL in ${applicationName}",
+              "Convert photos to JPEG XL with ${applicationName}",
+              "Compress images with ${applicationName}"
+            ]
+          }
+        },
+        "ja": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}で画像を変換",
+              "${applicationName}で写真を変換",
+              "${applicationName}で画像を圧縮"
+            ]
+          }
+        },
+        "ko": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}로 변환",
+              "${applicationName}로 사진 변환",
+              "${applicationName}로 사진 압축"
+            ]
+          }
+        }
+      }
+    },
+    "Restore original JPEG in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Restore original JPEG in ${applicationName}"
+            ]
+          }
+        },
+        "ja": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}で元のJPEGに戻す"
+            ]
+          }
+        },
+        "ko": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}에서 원본 JPEG 복원"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
