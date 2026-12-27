@@ -82,16 +82,34 @@ const _sheetsComments = (() => {
     const wordsOf = id => id != null && _liveBlockEl(_rapierBlockWrapperById(id))?.textContent;
     const last = strayed || !taken.length ? null : Number(taken.at(-1).dataset.blockId), id = strayed ? left.blockId : last ?? bookmark?.endId, words = wordsOf(id);
     const offset = strayed ? left.offset : id === bookmark?.endId ? bookmark?.endOffset : words?.length, place = rapier.document.blocks.findIndex(block => block.id === id);
+    const wordsAt = at => { const block = rapier.document.blocks[at]; return block && wordsOf(block.id); };
+    const now = (at, text) => wordsAt(at) === text ? at : rapier.document.blocks.map((_, k) => k).filter(k => wordsAt(k) === text).sort((x, y) => Math.abs(x - at) - Math.abs(y - at))[0] ?? -1;
+    const beside = [place - 1, place + 1].map(wordsAt);
+    const placeNow = () => {
+      const at = now(place, words); if (at >= 0) return at;
+      const changed = place ? now(place - 1, beside[0]) + 1 : 0;
+      return place && !changed || wordsAt(changed) == null || (wordsAt(changed + 1) || '') !== (beside[1] || '') ? -1 : changed;
+    };
+    const moved = text => {
+      let head = 0, tail = 0;
+      while (head < offset && words[head] === text[head]) head++;
+      if (head === offset) return offset;
+      while (tail < words.length - offset && words.at(-1 - tail) === text.at(-1 - tail)) tail++;
+      return text.length - tail;
+    };
     const giveBack = () => {
+      if (!bookmark && !strayed || place < 0 || _editorHostEl().closest('[inert]')) return;
+      const at = placeNow(); if (at < 0) return;
       const held = _activeBlockEditContext();
-      if (held && held.block !== rapier.document.blocks[place] && leaveBlockEdit(held.block, held.wrapper, held.wrapper.querySelector(':scope > .block-read'), held.editDiv) === false) return;
-      const blockId = rapier.document.blocks[place]?.id;
-      if (!bookmark && !strayed || wordsOf(blockId) !== words) return;
+      if (held && held.block !== rapier.document.blocks[at] && leaveBlockEdit(held.block, held.wrapper, held.wrapper.querySelector(':scope > .block-read'), held.editDiv) === false) return;
+      const blockId = rapier.document.blocks[at]?.id, text = wordsOf(blockId);
+      if (typeof text !== 'string') return;
+      const to = moved(text), surface = _liveBlockEl(_rapierBlockWrapperById(blockId)), point = strayed && left.tableCell && text !== words && _rapierPointForTextOffset(surface, to);
       _editorHostEl()._rapierLastPress = null;
-      rapier.view.caret = {...strayed && left, blockId, offset, at: _rapierNow(), authority: rapier.identity.authority};
+      rapier.view.caret = {...strayed && left, ...point && {tableCell: _rapierCellUnderCaret(surface, {startContainer: point.node, startOffset: point.offset})}, blockId, offset: to, at: _rapierNow(), authority: rapier.identity.authority};
       if (strayed) return;
       rapierFocusEditingHost();
-      _rapierRestoreSelectionBookmark({startId: blockId, endId: blockId, startOffset: offset, endOffset: offset, startText: words, endText: words});
+      _rapierRestoreSelectionBookmark({startId: blockId, endId: blockId, startOffset: to, endOffset: to, startText: text, endText: text});
     };
     if (!globalThis.RapierComments && !await _rapierPartReady('review', 'Comments')) return false;
     if (globalThis.RAPIER_APPS_HOST === true && !host() && !await _rapierPartReady('agent', 'Comments')) return false;

@@ -168,7 +168,7 @@ export async function importLogseq(entries, options = {}) {
     } catch (error) { skipped.push({name, rootId: source.rootId ?? '', why: 'could not be read: ' + error.message}); }
   }
   let order = typeof options.lastOrder === 'string' ? options.lastOrder : '';
-  for (const note of notes.slice().sort((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity))) {
+  for (const note of notes.toSorted((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity))) {
     order = orderAfter(order); note.entry.order = order;
   }
   return finishImportCharacters({notes, skipped, sections, pictures: []});

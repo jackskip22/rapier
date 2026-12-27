@@ -67,11 +67,11 @@ async function _rapierAttachmentsOpen(path) {
 		d.appendChild(_rapierAttachmentsButton('Save file', () => _rapierAttachmentsDownload(file, name)));
 	} catch (error) { if (d.open) status.textContent = String(error?.message || error); else throw error; }
 }
-async function _rapierAttachmentsEdit(owner, transform) {
+async function _rapierAttachmentsEdit(owner, transform, stood) {
 	await _rapierNotesFlush();
 	if (!owner || owner !== _rapierAttachmentsOwner()) throw new Error('Note closed. Add the file again.');
 	const source = _rapierSourceText(), next = transform(source);
-	if (next !== source && !await _rapierNotesApplyText(next, 'notes.attachment', 'File link')) throw new Error('Note changed. Add the file again.');
+	if (next !== source && !await _rapierNotesApplyText(next, 'notes.attachment', 'File link', {stood})) throw new Error('Note changed. Add the file again.');
 	await _rapierNotesAutosave(); await _rapierNotesFlush(); _rapierAttachmentsInit();
 }
 async function _rapierAttachmentsLink(path, owner) {
@@ -136,7 +136,6 @@ function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false,
 async function _rapierAttachmentsShelf() {
 	try {
 		if (!await _rapierNotesUnlock()) return;
-		await _rapierNotesReady();
 		const owner = _rapierAttachmentsOwner(), d = _rapierAttachmentsDialog('Saved files');
 		if (typeof _rapierRecorderShelfClose === 'function') d.addEventListener('close', () => _rapierRecorderShelfClose(), {once: true});
 		const status = _rapierNotesEl('p', '', 'Reading saved files'); d.appendChild(status);
@@ -204,11 +203,10 @@ async function _rapierAttachmentsNote(file) {
 	const made = await _rapierNotesWriteNew(text, M.noteFileName(file.name.replace(/\.md$/i, ''), Object.keys(notes)), _rapierNotesPlaceFirst());
 	_rapierNotesAdmit(made, text); return made;
 }
-async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttachmentsOwner()} = {}) {
+async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttachmentsOwner(), stood} = {}) {
 	const A = _rapierAttachmentsModel(), decision = A.attachmentIntake(files, {streaming: true});
 	if (decision.refusal) throw new Error(decision.refusal);
 	if (!await _rapierNotesUnlock()) return;
-	await _rapierNotesReady();
 	const kind = await _rapierNotesStorageKind();
 	if (kind === 'fault') throw new Error('Couldn’t open your notes folder.');
 	if (kind === 'memory') throw new Error('This ' + _rapierNotesWords().pane + '’s storage is temporary, so it cannot keep files. Nothing was added.');
@@ -244,7 +242,7 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 			const source = kept.reduce((text, entry) => A.addAttachmentLine(text, entry, note), '');
 			const file = await _rapierNotesWriteNew(source, note, {..._rapierNotesPlaceFirst(), ...(folder ? {files: folder} : {})}); _rapierNotesAdmit(file, source);
 			await _rapierNotesOpenNote(file);
-		} else await _rapierAttachmentsEdit(owner, text => kept.reduce((source, entry) => A.addAttachmentLine(source, entry, note), text));
+		} else await _rapierAttachmentsEdit(owner, text => kept.reduce((source, entry) => A.addAttachmentLine(source, entry, note), text), stood);
 		showToast(kept.length + (kept.length === 1 ? ' file added' : ' files added') + (decision.large ? ' (' + A.attachmentSizeWords(decision.bytes) + ')' : ''), 'success');
 	} catch (error) {
 		if (kept.length && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
@@ -262,7 +260,7 @@ async function _rapierAttachmentsSettle() {
 		await Promise.allSettled([...S.batches].map(batch => batch.work));
 		if (S.failures.size) {
 			const error = S.failures.values().next().value.error;
-			throw Object.assign(new Error(String(error?.message || error)), {code: 'notes_attachment_failed', cause: error, notesAttachmentHeld: true});
+			throw Object.assign(new Error(String(error?.message || error), {cause: error}), {code: 'notes_attachment_failed', notesAttachmentHeld: true});
 		}
 		if (intake === S.intake && !S.batches.size) return _rapierAttachmentsState();
 	}
@@ -273,7 +271,7 @@ function _rapierAttachmentsQueue(files, options) {
 		const refused = Promise.reject(Object.assign(new Error('Note closed. Add the file again.'), {code: 'notes_closing'}));
 		void refused.catch(_rapierAttachmentsError); return refused;
 	}
-	const batch = {files: Array.from(files), options, work: null, error: null};
+	const batch = {files: Array.from(files), options: {...options, stood: _activeBlockEditContext()?.block.id ?? rapier.view.caret?.blockId}, work: null, error: null};
 	const work = batch.work = S.intake.catch(() => {}).then(() => _rapierAttachmentsAdd(batch.files, batch.options));
 	S.batches.add(batch); S.intake = work;
 	const done = error => {
@@ -321,15 +319,18 @@ function _rapierAttachmentsTransferEvent(event) {
 	void _rapierAttachmentsQueue(files, {fresh: _rapierNotes.open, owner: _rapierAttachmentsOwner()});
 }
 function _rapierAttachmentsClose() {
+	_rapierAttachmentsRest();
+	for (const d of _rapierAttachments.dialogs) d.close();
+}
+function _rapierAttachmentsRest() {
 	const S = _rapierAttachments; S.observer?.disconnect();
 	if (S.frame) cancelAnimationFrame(S.frame); S.frame = 0;
 	for (const [link, row] of S.rows) { row.ui.remove(); link.classList.remove('rapier-attachment-link'); }
 	S.rows.clear();
-	for (const d of S.dialogs) d.close();
 }
 function _rapierAttachmentsScan() {
 	const S = _rapierAttachments, A = _rapierAttachmentsModel(), host = document.getElementById('editor-blocks'), owner = _rapierAttachmentsOwner();
-	if (!host || !A || !owner) { _rapierAttachmentsClose(); return; }
+	if (!host || !A || !owner) { _rapierAttachmentsRest(); return; }
 	S.observer?.disconnect();
 	try {
 		const found = new Map(), seen = new Set();

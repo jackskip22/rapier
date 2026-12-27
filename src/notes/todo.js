@@ -71,7 +71,7 @@ function _rapierTodoScheduleScan() {
 	if (_rapierTodo.scheduled) return;
 	_rapierTodo.scheduled = true;
 	const run = () => { _rapierTodo.scheduled = false; try { _rapierTodoScan(); } catch (_) {} };
-	if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+	requestAnimationFrame(run);
 }
 function _rapierTodoStrip(wrapper) {
 	if (!wrapper) return;
@@ -79,7 +79,6 @@ function _rapierTodoStrip(wrapper) {
 	_rapierTodoDropEditingChips(wrapper);
 	const read = wrapper.querySelector(':scope > .block-read');
 	if (!read) return;
-	const head = read.querySelector(':scope > .rapier-todo-head'); if (head) head.remove();
 	const list = read.querySelector(':scope > ul, :scope > ol');
 	if (list) {
 		list.classList.toggle('rapier-todo-list', false); list.classList.toggle('rapier-todo-list--closed', false);
@@ -111,6 +110,18 @@ function _rapierTodoUnwrapLabel(li) {
 			const point = (node, offset) => node === span ? {node: parent, offset: start + offset}
 				: {node, offset: node === parent && offset > start ? offset + count - 1 : offset};
 			held = {anchor: point(selection.anchorNode, selection.anchorOffset), focus: point(selection.focusNode, selection.focusOffset)};
+		}
+		if (li.closest('.block-edit')) {
+			let after = span.nextSibling;
+			while (after && after.nodeType === Node.TEXT_NODE && !after.data) after = after.nextSibling;
+			const atEnd = !after || /^(?:BR|UL|OL)$/.test(after.nodeName), nodes = [];
+			for (let w = document.createTreeWalker(span, NodeFilter.SHOW_TEXT), n; (n = w.nextNode());) if (n.data) nodes.push(n);
+			let word = false;
+			nodes.forEach((n, idx) => {
+				const tail = idx === nodes.length - 1 ? (atEnd ? ' ' : after?.textContent?.[0] || '') : nodes[idx + 1].data[0];
+				const next = n.data.replace(/\S| /g, (ch, i, s) => ch !== ' ' ? (word = true, ch) : word && ((s[i + 1] ?? tail) === ' ') ? '\u00a0' : ' ');
+				if (next !== n.data) n.data = next;
+			});
 		}
 		while (span.firstChild) span.parentNode.insertBefore(span.firstChild, span);
 		span.remove();
@@ -167,9 +178,7 @@ function _rapierTodoScanBody() {
 		_rapierTodoDropEditingChips(wrapper);
 		wrapper._rapierTodoKey = key;
 		if (boxed && range && range.boxed === true) { seen.add(key); _rapierTodoDecorateBoxed(file, key, read, list, range); continue; }
-		if (!boxed && range && range.boxed === false && _rapierTodo.hidden.get(file) && _rapierTodo.hidden.get(file).has(key)) {
-			seen.add(key); _rapierTodoDecoratePlain(key, read, list); continue;
-		}
+		if (!boxed && range && range.boxed === false && _rapierTodo.hidden.get(file)?.has(key)) seen.add(key);
 		_rapierTodoStrip(wrapper);
 	}
 	for (const map of [_rapierTodo.collapsed, _rapierTodo.hidden]) {
@@ -243,8 +252,8 @@ function _rapierTodoEditingTicked(wrapper, edit) {
 	});
 	_rapierTodoPlaceChips(wrapper);
 	_rapierTodoFootAddRow(wrapper);
-	_rapierTodo.sizes ||= typeof ResizeObserver === 'function' ? new ResizeObserver(entries => { for (const entry of entries) _rapierTodoPlaceChips(entry.target.closest('.block-wrapper')); }) : null;
-	if (list && chips.length) _rapierTodo.sizes?.observe(list);
+	_rapierTodo.sizes ||= new ResizeObserver(entries => { for (const entry of entries) _rapierTodoPlaceChips(entry.target.closest('.block-wrapper')); });
+	if (list && chips.length) _rapierTodo.sizes.observe(list);
 }
 function _rapierTodoPlaceChips(wrapper) {
 	if (!wrapper) return;
@@ -429,8 +438,6 @@ function _rapierTodoDecorateBoxed(file, key, read, list, range) {
 		if (!li.querySelector(':scope > .rapier-todo-handle')) li.insertBefore(_rapierTodoBuildHandle(), li.firstChild);
 		_rapierTodoEnsureLabel(li);
 	});
-	read.querySelector(':scope > .rapier-todo-head')?.remove();
-
 	const wrapper = read.closest('.block-wrapper');
 	const stale = read.querySelector(':scope > .rapier-todo-add-row'); if (stale) stale.remove();
 	let addRow = wrapper && wrapper.querySelector(':scope > .rapier-todo-add-row');
@@ -474,19 +481,6 @@ function _rapierTodoToggleCollapsed(file, key) {
 	let set = _rapierTodo.collapsed.get(file);
 	if (!set) { set = new Set(); _rapierTodo.collapsed.set(file, set); }
 	if (set.has(key)) set.delete(key); else set.add(key);
-}
-
-function _rapierTodoDecoratePlain(key, read, list) {
-	read.querySelector(':scope > .rapier-todo-head')?.remove();
-	list.classList.toggle('rapier-todo-list', false); list.classList.toggle('rapier-todo-list--closed', false);
-	const staleRow = list.querySelector(':scope > li.rapier-todo-ticked-row'); if (staleRow) staleRow.remove();
-	for (const li of list.children) {
-		li.classList.toggle('rapier-todo-item', false); li.classList.toggle('rapier-todo-done', false);
-		const h = li.querySelector(':scope > .rapier-todo-handle'); if (h) h.remove();
-		_rapierTodoUnwrapLabel(li);
-	}
-	const staleAdd = read.querySelector(':scope > .rapier-todo-add-row'); if (staleAdd) staleAdd.remove();
-	for (const row of read.closest('.block-wrapper')?.querySelectorAll(':scope > .rapier-todo-add-row') || []) row.remove();
 }
 
 function _rapierTodoFirstList(text) {
@@ -739,7 +733,7 @@ async function _rapierTodoIndentLine(line, indent, caret = true) {
 function _rapierTodoIndentKey(evt) {
 	if (evt.key !== 'Tab' || evt.isComposing || evt.keyCode === 229 || evt.ctrlKey || evt.metaKey || evt.altKey || evt.defaultPrevented || !_rapierNotesCurrentFile()) return;
 	if (!evt.target.isContentEditable || evt.target.closest?.('button, input, select, textarea, a[href], summary, [role="button"]') || typeof rapier !== 'undefined' && rapier.view.tabReleases) return;
-	const selection = window.getSelection?.(), node = selection?.anchorNode;
+	const selection = window.getSelection(), node = selection?.anchorNode;
 	const li = evt.target.closest?.('li.rapier-todo-item') || (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('li.rapier-todo-item');
 	const wrapper = li?.closest('.block-wrapper'); if (!wrapper) return;
 	const surface = li.closest('.block-edit');

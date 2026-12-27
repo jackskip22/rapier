@@ -3,7 +3,7 @@ import {createKernel, documentEdit} from '../agent/kernel.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
 import {oauthGrantCurrent} from './oauth.mjs';
 import {openCustodyKey} from './editor-keys.mjs';
-import {LIVE_LIMITS} from './live-session.mjs';
+import {LIVE_LIMITS, passed} from './live-session.mjs';
 import {relayable, validAck, sourceHash, custodyBytes, CUSTODY_LIMITS} from './custody-wire.mjs';
 import {copyStamp, storedText} from './copy-stamp.mjs';
 import {validHandover} from './page-door.mjs';
@@ -14,6 +14,8 @@ const plain = value => value && typeof value === 'object' && !Array.isArray(valu
 const turnId = () => 'turn_' + crypto.randomUUID().replaceAll('-', '');
 const unavailable = {outcome: 'refused', reason: 'editor_unavailable',
   hint: 'Rapier could not reach the person\'s page, so call open {document}, which shows Rapier\'s view and brings the page back, then read {document} and repeat this call.'};
+export const IN_BROWSER = 'This document is in the person\'s browser and comes back when they open editor_url.';
+const BROWSER_CLOSED_HINT = IN_BROWSER + ' Sooner, open {document, text, filename, revision} with your copy and its stamp brings it back. The two copies then meet.';
 export const OPEN_PAGE_HINT = 'No Rapier page holds this document right now, so call open {document} to show Rapier\'s view in this chat and retry once it reports, or where this chat shows no view call open {document, text, filename, revision} with your stamped copy or open {text, filename} to start a new one.';
 export const NO_VIEW_PAGE_CLOSED_HINT = 'No Rapier page holds this document and this chat shows no view, so call open {document, text, filename, revision} with your stamped copy, or open {text, filename} to start a new one.';
 const pageClosed = {outcome: 'refused', reason: 'page_closed', hint: OPEN_PAGE_HINT};
@@ -22,6 +24,8 @@ const noViewPageClosed = {outcome: 'refused', reason: 'page_closed', hint: NO_VI
 const olderCopyClosed = {outcome: 'refused', reason: 'page_closed', hint: OLDER_COPY_CLOSED_HINT};
 const ZERO_HASH = '0'.repeat(64);
 const ROTATE_WAIT_MS = 1000;
+const pageOf = message => typeof message?.page === 'string' && /^[\w-]{16,64}$/.test(message.page) ? message.page : '';
+const SILENT_MS = 20000, BRINGS_MS = 120000;
 const STATE_FREE = new Set(['document.rotate_capability', 'document.delete']);
 const WORKSPACE_FORMAT = 'rapier-workspace/2';
 
@@ -36,7 +40,7 @@ export function pendingTurnAnswer(operation, args, operationId) {
 }
 
 const lineOfHead = head => typeof head?.line === 'string' ? {line: head.line, lineBase: head.lineBase, lineFrom: head.lineFrom,
-  ...(head.lineOf ? {lineOf: head.lineOf} : {}), ...(head.overAgent ? {overAgent: true} : {}), ...(head.lineVersion ? {lineVersion: head.lineVersion} : {})} : {};
+  ...(head.lineOf ? {lineOf: head.lineOf} : {}), ...(head.lines ? {lines: head.lines} : {}), ...(head.overAgent ? {overAgent: true} : {}), ...(head.lineVersion ? {lineVersion: head.lineVersion} : {})} : {};
 
 export class PageRelay {
   constructor(owner, bind) {
@@ -66,8 +70,13 @@ export class PageRelay {
   head() { return this.owner.ctx.storage.kv.get('head'); }
   attachment(socket) { try { return socket.deserializeAttachment(); } catch { return null; } }
   holder(head = this.head()) {
-    if (!head?.custody) return null;
-    return this.owner.live.sockets().find(socket => this.attachment(socket)?.custody === true && this.owner.live.valid(socket, head)) || null;
+    if (!head?.custody) { this.goneSince = 0; return null; }
+    const socket = this.owner.live.sockets().find(socket => this.attachment(socket)?.custody === true && this.owner.live.valid(socket, head)) || null;
+    this.goneSince = socket ? 0 : this.goneSince || Date.now();
+    return socket;
+  }
+  letGo() {
+    return !!this.goneSince && Date.now() - this.goneSince >= SILENT_MS;
   }
   send(socket, value) {
     if (this.owner.env.ACCESS_PROFILE === true && !this.owner.live.valid(socket, this.head())) {
@@ -82,6 +91,7 @@ export class PageRelay {
       createdAt: head.createdAt || Date.now(), pairEpoch: head.pairEpoch || 0,
       ...(head.rotations ? {rotations: head.rotations} : {}),
       ...(head.pairedAt ? {pairedAt: head.pairedAt} : {}),
+      ...(head.objectAddress ? {objectAddress: head.objectAddress} : {}),
       ...lineOfHead(head), ...(head.notKept ? {notKept: head.notKept} : {}),
       ...(head.notesGrantId ? {notesGrantId: head.notesGrantId, notesGrantHad: true} : head.notesGrantHad ? {notesGrantHad: true} : {}),
       ...(head.syncedNote ? {syncedNote: head.syncedNote} : {}),
@@ -141,6 +151,7 @@ export class PageRelay {
         ownerKey: attached.access ? sha256(attached.access.ownerId) : attached.ownerKey,
         ...(attached.prefix ? {prefix: attached.prefix} : {}),
         ...(attached.bearer ? {bearer: true} : {}),
+        ...(saved.objectAddress ? {objectAddress: saved.objectAddress} : {}),
         filename: saved.filename || 'Untitled.md',
         docKind: saved.docKind || 'markdown',
         revision: saved.revision ?? saved.since ?? 0,
@@ -175,6 +186,7 @@ export class PageRelay {
     if (type === 'ack') { this.acked(socket, raw); return Promise.resolve(); }
     if (type === 'kept') { if (this.granted?.socket === socket) this.granted = null; return Promise.resolve(); }
     if (type === 'source') { this.sourced(socket, raw); return Promise.resolve(); }
+    if (type === 'here') { if (this.silent?.socket === socket) { if (this.recalling) this.dropSilent(socket, BRINGS_MS); else this.answered(socket); } return Promise.resolve(); }
     if (type === 'release') return this.released(socket, raw) || Promise.resolve();
     if (type === 'custody') return this.owner.exclusive(() => this.claim(socket, raw));
     if (type === 'checkpoint') return this.owner.exclusive(() => this.checkpoint(socket));
@@ -227,7 +239,7 @@ export class PageRelay {
     const liveVerdict = await this.owner.live.admit(candidate, attached.liveKey, this.owner.live.binding.bind(this.owner.live), undefined);
     const custodyVerdict = liveVerdict.ok ? await this.owner.live.admit(candidate, opened.baseKey, this.binding.bind(this), undefined) : {ok: false};
     if (!custodyVerdict.ok) return fail('custody_refused');
-    const promoted = {capabilityHash: candidate.capabilityHash, root: attached.root, ownerKey: candidate.ownerKey, prefix: candidate.prefix,
+    const page = pageOf(message), promoted = {...(page ? {page} : {}), capabilityHash: candidate.capabilityHash, root: attached.root, ownerKey: candidate.ownerKey, prefix: candidate.prefix,
       ...(candidate.bearer ? {bearer: true} : {}), expiresAt: custodyVerdict.issuedAt + 86400000, helloBy: attached.helloBy,
       client: null, sentGen: -1, ...(claims.grant && claims.connectionKey ? {grant: claims.grant, grantRow: {connection: claims.connectionKey, at: claims.grantAt}} : {})};
     const validHeld = message.held === true && Number.isSafeInteger(message.rev) && message.rev >= 0 &&
@@ -240,7 +252,7 @@ export class PageRelay {
       this.owner.ctx.storage.transactionSync(() => this.owner.ctx.storage.kv.put('head', resumedHead));
       socket.serializeAttachment({...promoted, client: 'custody', custody: true, custodyHead: this.custodyHeadOf(resumedHead, message.rev, message.hash)});
       this.memory = {rev: message.rev, hash: message.hash};
-      this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(this.keeps() ? {keep: true} : {})});
+      this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(page ? {here: true} : {}), ...(this.keeps() ? {keep: true} : {})});
       return null;
     }
     if (head.ownerKey !== candidate.ownerKey || head.capabilityHash !== candidate.capabilityHash || head.expiresAt <= now ||
@@ -253,7 +265,7 @@ export class PageRelay {
       });
       socket.serializeAttachment({...promoted, client: 'custody', custody: true, custodyHead: this.custodyHeadOf(resumedHead, message.rev, message.hash)});
       this.memory = {rev: message.rev, hash: message.hash};
-      this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(this.keeps() ? {keep: true} : {})});
+      this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(page ? {here: true} : {}), ...(this.keeps() ? {keep: true} : {})});
       return null;
     }
     if (head.documentId !== candidate.documentId) return fail('custody_held', 'custody_held');
@@ -287,6 +299,13 @@ export class PageRelay {
     }
     const verdict = typeof rawKey === 'string' ? await this.owner.live.admit(head, rawKey, this.binding.bind(this), attached.access) : {ok: false};
     if (!verdict.ok) return refuse('custody_refused');
+    const page = pageOf(message);
+    const old = page && this.owner.live.sockets().find(other => other !== socket && this.attachment(other)?.custody === true && this.attachment(other).page === page);
+    if (old) {
+      if (this.granted?.socket === old && message.held === true) this.granted = null;
+      this.owner.live.close(old, 1012, 'custody_resumed'); this.disconnected(old);
+    }
+    if (page) attached.page = page;
     if (this.owner.live.sockets().some(other => other !== socket && this.attachment(other)?.client)) return refuse('custody_shared');
     if (head.custody) {
       if (!this.holder(head) && typeof this.owner.recoverCustody === 'function') {
@@ -302,7 +321,7 @@ export class PageRelay {
       if (this.holder(head)) return refuse('custody_held');
       socket.serializeAttachment({...attached, client: 'custody', custody: true, custodyHead: this.custodyHeadOf(head, message.rev, message.hash)});
       this.memory = {rev: message.rev, hash: message.hash};
-      this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(this.keeps() ? {keep: true} : {})});
+      this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(page ? {here: true} : {}), ...(this.keeps() ? {keep: true} : {})});
       if (waitingIntents(this.owner.ctx.storage.kv).length) void this.replayQueued(socket);
       return;
     }
@@ -322,7 +341,7 @@ export class PageRelay {
         await this.owner.ctx.storage.sync();
         socket.serializeAttachment({...attached, client: 'custody', custody: true, custodyHead: this.custodyHeadOf(next, message.rev, message.hash)});
         this.memory = {rev: message.rev, hash: message.hash};
-        this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(this.keeps() ? {keep: true} : {})});
+        this.send(socket, {type: 'custody', resumed: true, rev: message.rev, ...(page ? {here: true} : {}), ...(this.keeps() ? {keep: true} : {})});
         if (waitingIntents(this.owner.ctx.storage.kv).length) void this.replayQueued(socket);
         return;
       }
@@ -333,7 +352,7 @@ export class PageRelay {
         durabilityPath: this.owner.durabilityPath(head)} : {}),
       inFlight: head.collaboration?.agentPresence?.inFlight || 0}};
     const tells = this.keeps() && message.tellsKept === true;
-    const frame = {type: 'custody', handover, ...(this.keeps() ? {keep: true} : {}), ...(tells ? {tellKept: true} : {})};
+    const frame = {type: 'custody', handover, ...(page ? {here: true} : {}), ...(this.keeps() ? {keep: true} : {}), ...(tells ? {tellKept: true} : {})};
     if (raw.length > LIVE_LIMITS.frameBytes || custodyBytes(frame) > CUSTODY_LIMITS.handbackBytes) return refuse('custody_too_large');
     const hash = sourceHash(state.text);
     const next = {...head, custody: {since: state.revision, at: Date.now()}};
@@ -355,7 +374,8 @@ export class PageRelay {
     if (waitingIntents(this.owner.ctx.storage.kv).length) void this.replayQueued(socket);
   }
 
-  closedOpenValue(input) { return input.appsCall === true ? pageClosed : noViewPageClosed; }
+  closedOpenValue(input) { return this.owner.agentsOff?.inBrowser() ? {...pageClosed, hint: BROWSER_CLOSED_HINT} : input.appsCall === true ? pageClosed : noViewPageClosed; }
+  closedHint() { return this.owner.agentsOff?.inBrowser() ? BROWSER_CLOSED_HINT : OPEN_PAGE_HINT; }
 
   async route(input, signal) {
     this.rehydrate();
@@ -369,7 +389,8 @@ export class PageRelay {
     }
     const rotates = input.operation === 'document.rotate_capability';
     const soon = recalled => rotates ? Promise.race([recalled, new Promise(done => setTimeout(done, ROTATE_WAIT_MS, false))]) : recalled;
-    if (this.recalling) return await soon(this.recalling) || rotates ? null : this.bind.envelope(input.operation, unavailable, head);
+    const restores = this.owner.ctx.keepsNothing === true && input.editorAuthorized === true && input.operation === 'document.restore';
+    if (this.recalling) return await soon(this.recalling) || rotates || restores ? null : this.bind.envelope(input.operation, unavailable, head);
     const args = input.operation === 'edit' && input.args ? documentEdit(input.args) : input.args;
     const notesTurnUndo = this.owner.env.ACCESS_PROFILE !== true && input.operation === 'undo' &&
       typeof args?.turn_id === 'string' && this.owner.notesUndoLog?.some(row => row.turnId === args.turn_id.slice(0, 160));
@@ -384,10 +405,11 @@ export class PageRelay {
     if (workspaceNotes || !handBackOpen && !relayable(input, head)) {
       if (await soon(this.recall())) return null;
       if (workspaceNotes || STATE_FREE.has(input.operation)) return null;
+      if (restores) return null;
       if (this.owner.ctx.keepsNothing === true && input.editorAuthorized === true) {
-        if (input.operation === 'document.restore') return null;
         if (['document.sync', 'document.commit'].includes(input.operation) && this.bind.gone) return this.bind.gone();
       }
+      if (this.owner.ctx.keepsNothing === true && input.operation === 'editor.pair' && !this.holder() && this.bind.gone) return this.bind.gone();
       return this.bind.envelope(input.operation, unavailable, head);
     }
     if (head.agentAccess === false) return null;
@@ -447,7 +469,7 @@ export class PageRelay {
       if (input.appsCall === true && this.bind.reopenClosed) return this.bind.reopenClosed(input, head);
       return this.bind.envelope('open', this.closedOpenValue(input), head);
     }
-    return this.bind.envelope(input.operation, pageClosed, head);
+    return this.bind.envelope(input.operation, {...pageClosed, hint: this.closedHint()}, head);
   }
 
   async replayQueued(socket) {
@@ -486,6 +508,7 @@ export class PageRelay {
       signal?.addEventListener('abort', abort, {once: true});
       this.turns.set(id, {socket, resolve: value => { clearTimeout(timer); signal?.removeEventListener('abort', abort); resolve(value); }});
     });
+    if (this.attachment(socket)?.page && this.silent?.socket !== socket) this.dropSilent(socket, SILENT_MS);
     const {signal: _signal, ...wireCaller} = caller;
     const wireArgs = input.operation === 'open' && input.handBack === true
       ? (typeof input.args?.agent === 'string' ? {agent: input.args.agent} : {}) : input.args;
@@ -607,6 +630,7 @@ export class PageRelay {
     }
     this.recalling = new Promise(resolve => {
       const timer = setTimeout(() => finish(false), CUSTODY_LIMITS.recallMs);
+      if (this.silent?.socket !== socket) this.dropSilent(socket, SILENT_MS);
       const finish = value => { clearTimeout(timer); if (this.recalled === finish) this.recalled = null; resolve(value); };
       this.recalled = finish; this.recallSocket = socket;
       if (!this.send(socket, {type: 'recall'})) finish(false);
@@ -617,12 +641,30 @@ export class PageRelay {
     return this.recalling;
   }
 
+  dropSilent(socket, ms) {
+    const began = this.silent?.socket === socket ? this.silent.began : Date.now();
+    this.answered(this.silent?.socket);
+    this.silent = {socket, began, timer: setTimeout(() => {
+      this.silent = null;
+      if (this.holder() !== socket) return;
+      this.owner.live.close(socket, 1012, 'custody_unanswered'); this.disconnected(socket);
+      this.goneSince = began;
+    }, ms)};
+    this.silent.timer.unref?.();
+  }
+
+  answered(socket) {
+    if (!this.silent || this.silent.socket !== socket) return;
+    clearTimeout(this.silent.timer); this.silent = null;
+  }
+
   refuseJoin(socket) {
     this.send(socket, {type: 'error', reason: 'custody_held'});
     this.owner.live.close(socket, 1008, 'custody_held');
   }
 
   released(socket, raw) {
+    this.answered(socket);
     let message;
     try { message = JSON.parse(raw); } catch { message = null; }
     const custody = validHandover(message?.custody) ? message.custody : null;
@@ -641,13 +683,15 @@ export class PageRelay {
     if (head?.custody && typeof this.owner.recoverCustody === 'function') custody = await this.owner.recoverCustody(head);
     if (!head?.custody || custody.head.capabilityHash !== head.capabilityHash || custody.state.documentId !== head.documentId ||
         custody.state.revision < head.custody.since) return false;
-    const {custody: _held, rehydrated: _rehydrated, ...rest} = head;
+    const {custody: _held, rehydrated: _rehydrated, letIn, ...rest} = head;
+    if (!rest.line && passed(custody.head.lines)) Object.assign(rest, lineOfHead({lineFrom: 'page', ...custody.head}));
+    if (letIn) { rest.version = Math.max(custody.head.version, head.version); custody = {...custody, state: this.owner.asItStands(rest, custody.state) ?? custody.state}; }
     const kernel = createKernel({state: custody.state, host: {retainHistory: true, liveSession: true}, clock: Date.now,
       mintId: prefix => prefix + crypto.randomUUID().replaceAll('-', ''), invocationJournal: custody.journal});
     const collaboration = kernel.collaboration();
     if (unkept) rest.restoredRevision = custody.state.revision;
     rest.pageSeen = true;
-    const next = this.owner.describe(custody.state, rest, Math.max(custody.head.version, head.version), collaboration);
+    const next = this.owner.describe(custody.state, rest, Math.max(custody.head.version, head.version, rest.version ?? 0), collaboration);
     const attached = socket && this.attachment(socket);
     await this.owner.persist(next, custody.state, custody.journal, false, null, undefined,
       attached?.access ? {access: attached.access, ownerKey: head.ownerKey} : null);
@@ -672,6 +716,7 @@ export class PageRelay {
   }
 
   disconnected(socket) {
+    this.answered(socket);
     this.waiting.delete(socket);
     for (const [id, row] of this.turns) if (row.socket === socket) this.settle(id, {pending: true});
     if (socket === this.recallSocket) this.recalled?.(null);

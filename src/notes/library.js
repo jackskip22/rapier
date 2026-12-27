@@ -33,8 +33,9 @@ function _rapierNotesLibraryBegin() {
 	lib.hydrate?.stop();
 	const from = state.texts, gen = state.loadGen, large = plan.total > 200;
 	const task = {plan, cancel: null, stop: null, promise: null};
-	let at = 0, resolve, settled = false;
-	task.promise = new Promise(done => { resolve = done; });
+	let at = 0, settled = false;
+	const {promise, resolve} = Promise.withResolvers();
+	task.promise = promise;
 	const finish = ok => {
 		if (settled) return; settled = true;
 		task.cancel?.(); task.cancel = null;
@@ -105,8 +106,7 @@ function _rapierNotesLibraryFresh() {
 }
 function _rapierNotesLibraryIdle(run) {
 	if (typeof requestIdleCallback === 'function') { const id = requestIdleCallback(run, {timeout: 100}); return () => globalThis.cancelIdleCallback?.(id); }
-	if (typeof setTimeout === 'function') { const id = setTimeout(() => run(null), 0); return () => globalThis.clearTimeout?.(id); }
-	run(null); return null;
+	const id = setTimeout(() => run(null), 0); return () => clearTimeout(id);
 }
 function _rapierNotesLibrarySearchIndex() {
 	const S = _rapierNotesSearchModule(), state = _rapierNotes, lib = _rapierNotesLib;
@@ -119,7 +119,7 @@ function _rapierNotesLibrarySearchIndex() {
 }
 function _rapierNotesLibraryWorker() {
 	const S = _rapierNotesSearchModule();
-	if (typeof Worker !== 'function' || typeof S?.workerSource !== 'function' || !globalThis.RapierWorkerExecution?.createWorkerExecution) throw new Error('Search worker is unavailable');
+	if (typeof S?.workerSource !== 'function' || !globalThis.RapierWorkerExecution?.createWorkerExecution) throw new Error('Search worker is unavailable');
 	return globalThis.RapierWorkerExecution.createWorkerExecution({source: S.workerSource, name: 'rapier-notes-search'});
 }
 function _rapierNotesLibraryRunner() {
@@ -176,7 +176,7 @@ function _rapierNotesLibraryScheduleSlice() {
 			more = runner.step();
 		}
 		if (more) _rapierNotesLibraryScheduleSlice();
-		else if (lib.build.done && large && !state.query && (!state.reading || state.reading.complete) && typeof Worker === 'function' &&
+		else if (lib.build.done && large && !state.query && (!state.reading || state.reading.complete) && globalThis.RapierWorkerExecution?.createWorkerExecution &&
 			typeof _rapierNotesSearchModule().createSearchQueryRunner === 'function') {
 			if (!lib.queryWorker) lib.queryWorker = _rapierNotesSearchModule().createSearchQueryRunner({createWorker: _rapierNotesLibraryWorker});
 			void lib.queryWorker.prepare(lib.build.index).catch(() => {});
@@ -314,7 +314,7 @@ function _rapierNotesLibraryRun() {
 	if (!sidx) { lib.results = null; return null; }
 	const asked = state.searchPictures ? query : 'pictures:off ' + query;
 	const total = lib.total;
-	if (total > 200 && typeof Worker === 'function' && typeof S.createSearchQueryRunner === 'function')
+	if (total > 200 && globalThis.RapierWorkerExecution?.createWorkerExecution && typeof S.createSearchQueryRunner === 'function')
 		return _rapierNotesLibraryQueryWorker(sidx, asked, query, total);
 	const answers = [S.search(sidx, asked, {limit: total, candidateOrder: true, includeArchivedTrash: true})];
 	return _rapierNotesLibraryAnswer(answers, query, total, sidx);
@@ -417,7 +417,7 @@ function _rapierNotesLibraryRanked(files) {
 	const found = _rapierNotesLibraryRun();
 	if (!found || !_rapierNotesLibraryWordy()) return files;
 	if (typeof found.ranked === 'function') return found.ranked(files);
-	return files.slice().sort((a, b) => (found.get(a)?.rank ?? 1e9) - (found.get(b)?.rank ?? 1e9));
+	return files.toSorted((a, b) => (found.get(a)?.rank ?? 1e9) - (found.get(b)?.rank ?? 1e9));
 }
 function _rapierNotesLibraryHit(file) {
 	const found = _rapierNotesLibraryRun();
@@ -759,8 +759,8 @@ function _rapierNotesJumpToAnchor(anchor) {
 			const reInline = new RegExp('(?:^|\\s)\\^' + escapedRe + '\\s*$');
 			const reStandalone = new RegExp('^\\s*\\^' + escapedRe + '\\s*$');
 			const candidates = [...host.querySelectorAll('.block-wrapper li, .block-wrapper')];
-			const cssId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape('^' + id) : '^' + id;
-			let target = host.querySelector('[id="' + cssId + '"]');
+			const byId = document.getElementById('^' + id);
+			let target = byId && host.contains(byId) ? byId : null;
 			if (!target) {
 				for (let i = 0; i < candidates.length; i++) {
 					const el = candidates[i], txt = String(el.textContent || '').trim();
@@ -966,7 +966,7 @@ function _rapierNotesTagChoices(query, max = RAPIER_NOTES_PICKER_MAX) {
 function _rapierNotesPickerCandidates(current) {
 	const state = _rapierNotes, files = Object.keys((state.index && state.index.notes) || {}).filter(f => f !== current && !state.index.notes[f].trashed);
 	const stamp = f => Number(state.index.notes[f].modified || state.index.notes[f].created || 0);
-	const recent = files.slice().sort((a, b) => stamp(b) - stamp(a)).slice(0, RAPIER_NOTES_LIB_RECENT);
+	const recent = files.toSorted((a, b) => stamp(b) - stamp(a)).slice(0, RAPIER_NOTES_LIB_RECENT);
 	_rapierNotesLibraryFresh();
 	return _rapierNotesLinksModule().pickerCandidates({files, aliases: _rapierNotesLib.lidx?.aliases}, state.texts, {current, recent, titles: state.titles});
 }
@@ -1039,7 +1039,7 @@ function _rapierNotesPickerEl() {
 	const lib = _rapierNotesLib;
 	if (lib.picker && lib.picker.el.isConnected) return lib.picker;
 	const el = _rapierNotesEl('div', 'rapier-notes-picker');
-	el.id = 'rapier-notes-picker'; el.popover = 'auto'; el.setAttribute('popover', 'auto');
+	el.id = 'rapier-notes-picker'; el.popover = 'auto';
 	el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', 'link a note');
 	el.addEventListener('toggle', evt => { if (evt.newState === 'closed' && lib.picker?.host) _rapierNotesPickerClose(); });
 	document.body.appendChild(el);
@@ -1263,7 +1263,7 @@ async function _rapierNotesPickerChoose(index) {
 function _rapierNotesPickerKey(evt) {
 	if (evt.isComposing || evt.keyCode === 229) return;
 	const lib = _rapierNotesLib;
-	if (!lib.picker || lib.picker.el.hidden) return;
+	if (!lib.picker || !lib.picker.el.matches(':popover-open')) return;
 	if (evt.target !== lib.picker.host && !lib.picker.el.contains(evt.target)) { _rapierNotesPickerClose(); return; }
 	if (evt.ctrlKey || evt.metaKey || evt.altKey) return;
 	if (!lib.picker.rows.length) { if (evt.key === 'Enter') _rapierNotesPickerClose(); return; }
@@ -1297,7 +1297,7 @@ function _rapierNotesLibraryFacts() {
 		indexed: lib.sidx ? lib.sidx.notes.size : 0,
 		links: lib.lidx ? lib.lidx.files.size : 0,
 		connections: lib.connections,
-		picker: lib.picker && !lib.picker.el.hidden ? lib.picker.rows : null,
+		picker: lib.picker?.el.matches(':popover-open') ? lib.picker.rows : null,
 	};
 }
 async function _rapierNotesHydrateWikiEmbeds() {
@@ -1342,7 +1342,7 @@ async function _rapierNotesHydrateWikiEmbeds() {
 }
 function _rapierNotesWikiEmbedsInstall() {
 	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
-	if (!host || typeof MutationObserver !== 'function') return;
+	if (!host) return;
 	let scheduled = false;
 	const obs = new MutationObserver(() => {
 		if (scheduled || !_rapierNotesCurrentFile()) return;

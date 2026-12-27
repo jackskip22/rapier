@@ -530,7 +530,7 @@ export function planImportUndo(receipt, index, texts, {files, keep = []} = {}) {
 		|| Object.entries(index.notes).some(([file, entry]) => !noteFile(file) || !object(entry) || entry.trashed !== undefined && typeof entry.trashed !== 'boolean')
 		|| index.sections.some(section => !object(section) || typeof section.name !== 'string' || !section.name)
 		|| new Set(index.sections.map(section => section.name.toLowerCase())).size !== index.sections.length
-		|| index.transaction || Object.keys(index.deletions || {}).length) return refuse('the folder must be read and recovered before undo');
+		|| Object.keys(index.deletions || {}).length) return refuse('the folder must be read and recovered before undo');
 	if (pairs(texts).some(([file]) => !own(index.notes, file))) return refuse('the folder changed; read it again before undo');
 	const current = new Map(Object.entries(index.notes).map(([file, entry]) => [file, inheritJSON({...entry}, entry)]));
 	for (const row of receipt.written) {

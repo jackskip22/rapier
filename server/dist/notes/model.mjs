@@ -1,5 +1,6 @@
 import {parseJSON, stringifyJSON, cloneJSON, inheritJSON, inheritJSONField} from './json-custody.mjs';
-import {parseFrontMatter, stripFrontMatter, tagsOf, setTags} from './frontmatter.mjs';
+import {parseFrontMatter, stripFrontMatter, tagsOf, setTags, NOTE_COLOURS, BUILTIN_SECTIONS} from './frontmatter.mjs';
+export {NOTE_COLOURS};
 import {stripInkMarkers} from '../spec/md-marks.mjs';
 import {markdownParser} from '../spec/md-assets.mjs';
 import {wikiWords} from '../kit/wiki.mjs';
@@ -49,7 +50,6 @@ export function attachmentFileName(wanted, existing = [], {ascii = false} = {}) 
 	if (!isAttachmentName(name)) throw new Error('This file needs a portable attachment name.');
 	return name;
 }
-export const NOTE_COLOURS = Object.freeze(['', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'brown']);
 
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const D = DIGITS.length;
@@ -85,8 +85,7 @@ export function orderAfter(last) { return last ? orderStep(last, true) : orderFi
 
 export function emptyIndex() { return {version: NOTES_INDEX_VERSION, notes: {}, sections: [], collapsed: {skills: true, pinned: false, others: false, archive: true, trash: true}}; }
 
-const BUILTIN_SECTION_NAMES = ['skills', 'pinned', 'other', 'others', 'archive', 'archived', 'trash', 'deleted'];
-export function isBuiltinSectionName(name) { return typeof name === 'string' && BUILTIN_SECTION_NAMES.includes(name.trim().toLowerCase()); }
+export function isBuiltinSectionName(name) { return typeof name === 'string' && BUILTIN_SECTIONS.has(name.trim().toLowerCase()); }
 
 const REMIND_REPEATS = ['daily', 'weekly', 'monthly', 'yearly', 'weekdays', 'custom'];
 const REMIND_MAX_DATE = 8_640_000_000_000_000, REMIND_MAX_STEP = 2_147_483_647;
@@ -170,6 +169,7 @@ export function parseIndex(text) {
 	const version = raw.version;
 	if (!Number.isSafeInteger(version) || version < 1) throw Object.assign(new Error('the notes index names no readable version'), {code: 'corrupt'});
 	if (version > NOTES_INDEX_VERSION) throw Object.assign(new Error('the notes index was written by a newer Rapier'), {code: 'newer', version});
+	if (raw.transaction) throw Object.assign(new Error('a folder transaction is pending; the notes index contains an unsupported inline journal'), {code: 'journal'});
 	const index = inheritJSON({...raw, ...emptyIndex()}, raw);
 	if (raw.tombstones !== undefined && (!raw.tombstones || typeof raw.tombstones !== 'object' || Array.isArray(raw.tombstones))) throw Object.assign(new Error('invalid note tombstones'), {code: 'corrupt'});
 	if (raw.conflicts !== undefined && !Array.isArray(raw.conflicts)) throw Object.assign(new Error('invalid note conflicts'), {code: 'corrupt'});
@@ -196,7 +196,7 @@ const ignoredSystemFile = name => typeof name === 'string' && name.length >= 2 &
 function isFlatMarkdownNote(name) { return typeof name === 'string' && !ignoredSystemFile(name) && !name.startsWith('.') && /^[^/\\]+\.md$/i.test(name) && name !== NOTES_INDEX_FILE; }
 const RESERVED_NOTE_DIRS = new Set(['audio', 'attachments', 'thumbs', 'imports', 'history']);
 export function isMarkdownNote(name) {
-	if (typeof name === 'string' && !ignoredSystemFile(name) && /^[^/\\]+\.md$/i.test(name) && name !== NOTES_INDEX_FILE) return true;
+	if (typeof name === 'string' && !ignoredSystemFile(name) && !name.startsWith('.rapier-') && /^[^/\\]+\.md$/i.test(name) && name !== NOTES_INDEX_FILE) return true;
 	if (typeof name !== 'string' || !name.includes('/') || name.includes('\\')) return false;
 	const segs = name.split('/');
 	if (segs.length < 2 || segs.length > 16 || RESERVED_NOTE_DIRS.has(segs[0].toLowerCase())) return false;
@@ -205,7 +205,7 @@ export function isMarkdownNote(name) {
 }
 export function isCodeFile(name) {
 	const m = typeof name === 'string' && !ignoredSystemFile(name) && /^([^/\\.][^/\\]*)\.([A-Za-z0-9]+)$/.exec(name);
-	return !!m && CODE_EXTENSIONS.has(m[2].toLowerCase()) && name !== NOTES_INDEX_FILE && name !== 'rapier-backup.json';
+	return !!m && CODE_EXTENSIONS.has(m[2].toLowerCase()) && name !== NOTES_INDEX_FILE && name !== 'rapier-backup.json' && !/^notes\.damaged-[^/\\\0]+\.json$/.test(name);
 }
 const SIGNED = /signed(?:"|%22|&quot;|%26quot;|&#34;|&#x22;)(?:\s|%20)*(?::|%3a)(?:\s|%20)*true|(?:strokes|paths)(?:"|%22|&quot;|%26quot;|&#34;|&#x22;)(?:\s|%20)*(?::|%3a)(?:\s|%20)*(?:\[|%5b)(?!(?:\s|%20)*(?:\]|%5d))|rapier-signature\b[^\n]*\bsigned=["']?\d|data-signature-ink/i;
 export function isSigned(text) {

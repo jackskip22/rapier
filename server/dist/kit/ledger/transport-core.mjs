@@ -630,8 +630,18 @@ function transposeTextRecord(base, splices, id, records, live = false) {
   return {splices: moved, sourceIndices, against: crossed, text: current, touched};
 }
 
+let proven = {base: null, acts: new Map(), apart: '', orders: new Map(), touching: new Set(), last: new Set()};
+const PROVEN_KEPT = 4e6;
+const keepNewest = () => {
+  let size = 0;
+  for (const [key, view] of [...proven.orders].reverse()) {
+    size += key.length + view.text.length + 100 * view.records.length;
+    if (size > PROVEN_KEPT) proven.orders.delete(key);
+  }
+};
+
 function authoredReplay(base, records, append = null) {
-  const origins = new Map(), byId = new Map(), originalOrder = [], cache = new Map(), frontier = new Set();
+  const origins = new Map(), byId = new Map(), originalOrder = [], frontier = new Set();
   const effects = _rapierHistoryEffects(append ? [...records, append] : records);
   if (!effects.ok) throw new RangeError('canonical_origin_invalid');
   const referenced = new Set();
@@ -737,12 +747,19 @@ function authoredReplay(base, records, append = null) {
     return closure;
   };
   const canonicalOrder = ordered(originalOrder);
+  const apart = [...effects.references].filter(([id, refs]) => refs.length && (sharedInverses || sharesCover(id))).map(([id]) => id);
+  const acts = new Map(originalOrder.map(id => {
+    const {splices: _splices, beforeHash: _before, afterHash: _after, transaction: {baseRevision: _base, revision: _revision, parent: _parent, ...transaction}, ...rest} = byId.get(id);
+    return [id, canonicalJSON([rest, transaction, origins.get(id)])];
+  }));
+  if (proven.base !== base || proven.apart !== canonicalJSON(apart) || [...acts].some(([id, act]) => proven.acts.has(id) && proven.acts.get(id) !== act))
+    proven = {base, acts: new Map(), apart: canonicalJSON(apart), orders: new Map(), touching: new Set(apart), last: new Set()};
+  const {orders: cache, touching, last} = proven; for (const [id, act] of acts) proven.acts.set(id, act);
   const literalKey = order => {
     for (let index = 0; index < order.length; index++)
       if (typeof order[index] !== 'string') return canonicalJSON(order);
     return '[' + Array.from({length: order.length}, (_, index) => canonicalJSON(order[index])).join(',') + ']';
   };
-  const touching = new Set([...effects.references].filter(([id, refs]) => refs.length && (sharedInverses || sharesCover(id))).map(([id]) => id));
   const keepBeside = (original, origin, basis, basisOrder, contextOrder, closure, crossed, moved, sourceIndices) => {
     const id = original.transaction.id, ids = crossed.map(row => row.transaction.id), touched = moved.touched || ids;
     if (touched.length) for (const other of [id, ...touched]) touching.add(other);
@@ -760,10 +777,21 @@ function authoredReplay(base, records, append = null) {
     const past = transposeRecord(before.reduce((text, row) => _rapierTransformSplices(text, row.splices), base), own.splices, id, rest);
     if (own.touched?.length === 0 && past.touched?.length === 0) keep(order, [...before, {...original, splices: own.splices}, ...past.against], past.text);
   };
+  const placedAnew = order => {
+    const at = order.findLastIndex(id => !last.has(id)), id = order[at];
+    if (at < 0 || at === order.length - 1 || touching.has(id) || order.slice(at + 1).some(other => touching.has(other))) return null;
+    try {
+      const without = materialize([...order.slice(0, at), ...order.slice(at + 1)]), here = materialize(order.slice(0, at + 1)), rest = without.records.slice(at);
+      if (without.sourceIndices.size || here.sourceIndices.size || touching.has(id)) return null;
+      const past = transposeRecord(here.records.slice(0, at).reduce((text, row) => _rapierTransformSplices(text, row.splices), base), here.records[at].splices, id, rest);
+      return past.touched?.length === 0 ? {text: past.text, records: [...here.records, ...past.against], sourceIndices: new Map()} : null;
+    } catch { return null; }
+  };
   const materialize = (order, rawSubmitted = false) => materializeKey(order, canonicalJSON(order), rawSubmitted);
   const materializeLiteral = order => materializeKey(order, literalKey(order), false);
   const materializeKey = (order, key, rawSubmitted) => {
-    if (cache.has(key)) return cache.get(key);
+    const kept = cache.get(key);
+    if (kept) { cache.delete(key); cache.set(key, kept); return kept; }
     let prefixEnds = null;
     const prefixKey = length => {
       if (rawSubmitted) return canonicalJSON(order.slice(0, length));
@@ -784,6 +812,7 @@ function authoredReplay(base, records, append = null) {
       }
       return length === prefixEnds.length - 1 ? key : key.slice(0, prefixEnds[length]) + ']';
     };
+    if (!rawSubmitted && last.size) { const view = placedAnew(order); if (view) { cache.set(key, view); return view; } }
     let placed = [], ids = new Set(), sourceIndices = new Map(), text = base;
     if (!order.length) { const empty = {text, records: [], sourceIndices}; cache.set(key, empty); return empty; }
     let prefix = 0;
@@ -844,8 +873,13 @@ function authoredReplay(base, records, append = null) {
   const physicalOrder = append ? originalOrder.slice(0, -1) : originalOrder, physical = materialize(physicalOrder);
   const moved = physical.records.find((row, index) => !same(row.splices, records[index].splices));
   if (physical.text !== source || moved) throw Object.assign(new RangeError('canonical_origin_invalid'), {act: moved?.transaction.id});
-  return {source, origins, originalOrder, materialize, materializeLiteral,
-    materializeSubmitted: order => materialize(order, true), ordered};
+  proven.last = new Set(originalOrder); keepNewest();
+  const out = view => ({...view, records: view.records.map(row => {
+    const own = byId.get(row.transaction.id);
+    return row.splices === own.splices ? own : {...own, splices: row.splices.map(part => ({...part}))};
+  })});
+  return {source, origins, originalOrder, materialize: order => out(materialize(order)), materializeLiteral: order => out(materializeLiteral(order)),
+    materializeSubmitted: order => out(materialize(order, true)), ordered};
 }
 
 export function authoredHistory(base, records, selected = null) {

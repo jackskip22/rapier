@@ -22,6 +22,7 @@ export function routeClass(request) {
 	if (path === '/authorize' || path.startsWith('/oauth/') || path.startsWith('/.well-known/')) return 'oauth';
 	if (path.startsWith('/export/')) return 'export';
 	if (path.startsWith('/return/')) return 'return';
+	if (path === '/file') return 'file';
 	if (path === '/health') return 'health';
 	return 'other';
 }

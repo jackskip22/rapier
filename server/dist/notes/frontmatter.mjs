@@ -169,10 +169,6 @@ export function parseFrontMatter(text) {
 			lastText = null;
 			lastParsed = null;
 		}
-		if (lastText !== null && !memo.has(lastText)) {
-			lastText = null;
-			lastParsed = null;
-		}
 		return parsed;
 	};
 	records.set(parsed, state);
@@ -317,8 +313,8 @@ export function setTags(text, tags) {
 	return serializeFrontMatter(parseFrontMatter(text), new Map([['tags', wanted.length ? wanted : undefined], ['tag', undefined]]));
 }
 
-const CARD_COLORS = new Set(['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'brown']);
-const BUILTIN_SECTIONS = new Set(['skills', 'pinned', 'other', 'others', 'archive', 'archived', 'trash', 'deleted']);
+export const NOTE_COLOURS = Object.freeze(['', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'brown']);
+export const BUILTIN_SECTIONS = new Set(['skills', 'pinned', 'other', 'others', 'archive', 'archived', 'trash', 'deleted']);
 
 export function cardPropertiesOf(text) {
 	const props = propertiesOf(text), out = {hasAny: false};
@@ -328,7 +324,7 @@ export function cardPropertiesOf(text) {
 	if (props.has('color') || props.has('colour')) {
 		const raw = pick('color', 'colour');
 		if (raw === null || raw === '') { out.color = ''; out.hasAny = true; }
-		else if (typeof raw === 'string' && CARD_COLORS.has(raw.trim().toLowerCase())) { out.color = raw.trim().toLowerCase(); out.hasAny = true; }
+		else if (typeof raw === 'string') { const c = raw.trim().toLowerCase(); if (c && NOTE_COLOURS.includes(c)) { out.color = c; out.hasAny = true; } }
 	}
 	if (props.has('section') || props.has('category')) {
 		const raw = pick('section', 'category');
@@ -361,7 +357,7 @@ export function setCardProperties(text, fields = {}) {
 	}
 	if (Object.hasOwn(fields, 'color')) {
 		const c = typeof fields.color === 'string' ? fields.color.trim().toLowerCase() : '';
-		edits.set('color', CARD_COLORS.has(c) ? c : undefined);
+		edits.set('color', c && NOTE_COLOURS.includes(c) ? c : undefined);
 		if (present.has('colour')) edits.set('colour', undefined);
 	}
 	if (Object.hasOwn(fields, 'section')) {

@@ -4,6 +4,8 @@
 
 軽くて速い、キャンバス付きのMarkdownエディタ兼ノートアプリです。すべて端末内で動き、オフラインで使えます。データはあなたのもので、長く残る形式で保存します。文書は1つのMarkdownファイルで、画像も絵もSVGもその中に入ります。無料でオープンソース、広告も追跡もありません。
 
+無料フォント: **[Gothic Web](https://rapier.website/gothic-web)**、**[Rapier Sans](https://rapier.website/rapier-sans)**
+
 # {color:#04917a|Rapierを入手}
 
 - **[Android版Rapier](https://play.google.com/store/apps/details?id=app.rapier)** いちばんのおすすめです。インターネット権限なし、5 MB未満。

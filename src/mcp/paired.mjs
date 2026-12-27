@@ -48,7 +48,8 @@ export async function verifySession(secret, id, value, now = Date.now()) {
   return valid ? {epoch: Number(parts[1]), expiresAt: Number(parts[2]), alone: parts[3].startsWith(ALONE) || Number(parts[2]) > now + PAIR_SESSION_MS + 60000} : null;
 }
 
-export const PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src data:; connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+export const FONT_BASE_FLAG = ' globalThis.RAPIER_FONT_BASE = "https://rapier.website/";';
+export const PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src data: https://rapier.website; connect-src 'self' https://cdn.jsdelivr.net https://rapier.website; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const pageFlagText = ({id, editorKey, fileOrigins}) =>
   ' globalThis.RAPIER_PAIRED_DOCUMENT = ' + JSON.stringify(id) + '; globalThis.RAPIER_DOOR = ' + JSON.stringify('/editor/' + id) + ';'
     + (editorKey ? ' globalThis.RAPIER_EDITOR_KEY = ' + JSON.stringify(editorKey) + '; globalThis.RAPIER_FILE_DOWNLOAD_ORIGINS = ' + JSON.stringify(fileOrigins) + ';' : '');
@@ -62,7 +63,7 @@ export const PAIRED_PREVIEW = '<meta property="og:title" content="Rapier">\n<met
 export function pairedShell(html) {
   const prelude = " (() => { const id = /^\\/d\\/(w[su]_[A-Za-z0-9_-]{43})$/.exec(location.pathname)?.[1]; if (!id) return;" +
     " globalThis.RAPIER_PAIRED_DOCUMENT = id; globalThis.RAPIER_DOOR = '/editor/' + id;" +
-    " globalThis.RAPIER_ASSET_BASE = new URL('/editor-assets/', location.href).href;" +
+    " globalThis.RAPIER_ASSET_BASE = new URL('/editor-assets/', location.href).href;" + FONT_BASE_FLAG +
     " globalThis.RAPIER_EDITOR_ADMISSION = fetch('/editor/' + id + '/admit', {method: 'POST', credentials: 'same-origin', cache: 'no-store'," +
     " headers: {'Content-Type': 'application/json'}, body: '{}'}).then(response => response.ok ? response.json() : {}, () => ({})); })();";
   const hostExpression = " globalThis.RAPIER_APPS_HOST = !(window.parent === window && new URLSearchParams(location.hash.slice(1)).has('live') && new URLSearchParams(location.hash.slice(1)).has('key')); ";

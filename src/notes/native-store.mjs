@@ -179,6 +179,11 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 	};
 	const deletePressure = {
 		async list() { return (await list()).filter(isDeletePrivateName); },
+		async clear(name) {
+			if (!isDeletePrivateName(name)) throw fail('name', 'This is not a deletion custody file.');
+			await remove(name);
+			return true;
+		},
 		async read(name) {
 			if (!isDeletePrivateName(name)) throw fail('name', 'This is not a deletion custody file.');
 			return read(name);
@@ -221,7 +226,7 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 		},
 		async checkpoint(value, baseDigest) { const bytes = pressureBytes(value); pressureDigest(baseDigest); return pressureWrite('notes.json', baseDigest, bytes); },
 	};
-	return {deviceOnly: privateStore, read, readChunks, write, writeBlob, remove, list, stat, statAll, statMany, prepare, recording, deletePressure: privateStore ? null : deletePressure, get streamingAttachments() { return writable === true; }, get writable() { return writable; }, get ascii() { return false; }, get reason() { return reason; }, async removeThumbnails() {}};
+	return {deviceOnly: privateStore, read, readChunks, write, writeBlob, remove, list, stat, statAll, statMany, prepare, recording, deletePressure: privateStore ? null : deletePressure, get streamingAttachments() { return writable === true; }, get writable() { return writable; }, get ascii() { return false; }, get reason() { return reason; }};
 }
 
 export function createNativeNotesLocks({call, token = () => crypto.randomUUID(), webLocks = globalThis.navigator?.locks}) {

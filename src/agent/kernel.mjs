@@ -14,7 +14,8 @@ import {parseWill, willOffsetBefore as markerOffsetBefore, willMarkerOf, willGov
 import { diff } from '../packages/rapier-diff/index.mjs';
 import { summary as summarize } from '../packages/rapier-diff/summary.mjs';
 import { outlineMarkdown, structureMarkdown } from './markdown.mjs';
-import {documentAssets, markdownParser, normalizeLabel, createAsset, appendAsset, appendAssetText, escapeImageAlt, decodeDataImage, inspectSVG, editSVGNodes} from '../images/assets.mjs';
+import {WORD_SIDECAR_OPEN} from '../spec/word-sidecar.mjs';
+import {documentAssets, markdownBodyOffset, markdownParser, normalizeLabel, createAsset, appendAsset, appendAssetText, escapeImageAlt, decodeDataImage, inspectSVG, editSVGNodes} from '../images/assets.mjs';
 import { RAPIER_DRAW_PAPERS, RAPIER_DRAW_NIB_DEFAULT, RAPIER_DRAW_SMOOTH_DEFAULT, _rapierDrawNormalizeAgentRecipe, _rapierDrawRecipeFault, _rapierDrawAdmitRecipe, _rapierDrawAssetGeneration, _rapierDrawMergeAgentRecipe, _rapierDrawUndoRecipe, _rapierDrawRecipeDelta, _rapierDrawBuildSVG, _rapierDrawTextAlternative, _rapierDrawNextAssetName, _rapierDrawApplyShapesPatch, _rapierDrawReadRecipeFromSVGText, _rapierDrawFigureFault } from '../draw/core.mjs';
 import { applyOperations } from '../draw/edit.mjs';
 import {hasRefraction} from '../draw/refraction-rendition.mjs';
@@ -146,6 +147,8 @@ export const HINTS = {
   compare_line_limit: 'Keep the two comparison sources within ' + LIMITS.compareLines + ' combined lines.',
   compare_too_complex: 'Compare fewer unrelated line changes, or show a smaller retained act.',
   compare_change_limit: 'A comparison holds at most ' + LIMITS.compareChanges + ' change regions. Compare fewer differences or a smaller retained act.',
+  return_changed: 'The person sent a newer copy while you were reading. Read return_id again from the start.',
+  return_several: 'More than one page sent this back. Read each by its own return_id, and ask the person which is theirs.',
   return_unavailable: 'Return links belong to hosted workspaces. Here use export to deliver an independent file.',
   pairing_hosted_only: 'Pairing a browser belongs to hosted workspaces. This editor needs no pairing.',
   save_unavailable: 'This host has no bound save destination. Use export for an independent file.',
@@ -173,6 +176,7 @@ export const HINTS = {
   compare_not_open: 'No comparison is open. Use show with target:comparison and text or an act.',
   edits_overlap: 'Two edits cover the same text. Merge them into one edit.',
   changes_overlap: 'Two changes cover the same text. Merge them into one change.',
+  no_difference: 'The document already reads this way, so nothing was changed. Read it, then send what should differ.',
   batch_too_large: 'Send fewer edits in one call.',
   draw_shape_limit: 'A drawing holds 1 to 128 shapes. Send fewer.',
   draw_alt_required: 'Give alt, a short caption of the drawing.',
@@ -209,7 +213,8 @@ export const HINTS = {
   changes_required: 'Pass 1 to 32 changes ({old, new}, {after, insert} or {text}), filename to rename, or note with fields.',
   text_required: 'Pass text as a string.',
   text_control_characters: 'Remove the control characters from text (every one below a space except tab and line breaks, such as a form feed, escape or NUL) and call again.',
-  act_not_agent_authored: 'Agents undo only agent acts. Pass an act or turn_id from your edit or read {history:true}.',
+  act_before_agent: 'This change is from before you came to the document, so you cannot take it back. The person who made it can, with undo on their own page.',
+  act_not_agent_authored: 'An agent takes back a person\'s change to the text. A person\'s rename, drawing, painting or comment is theirs to undo on their page.',
   query_required: 'Pass a nonempty literal query, or omit query to read the document.',
   filename_invalid: 'Use a plain filename without path separators or control characters.',
   filename_extension_change_requires_conversion: 'Rename keeps the current file extension. Export to save in another format.',
@@ -287,6 +292,9 @@ export const HINTS = {
   svg_create_requires_image: 'rapier-svg edits an existing SVG picture. To create a new diagram or drawing, use a rapier-draw fence (read {guide:"draw"}).',
 };
 const FIGURE_KINDS = Object.freeze(['rect', 'ellipse', 'circle', 'triangle', 'diamond', 'hexagon', 'cylinder', 'subroutine', 'asymmetric', 'text', 'line', 'arrow', 'group', 'paint']);
+const SINCE_TOO_FAR = 'What changed since that revision is not known here, because the history in this document starts later. Compare this text with your own copy.';
+const NEWER_WHOLE = 'The document moved to a newer revision, so nothing was changed. This answer carries the whole document at this revision. Make your change to that text and pass this revision.';
+const NEWER_PART = 'The document moved to a newer revision, so nothing was changed. This answer shows only the lines around your change. read {document, limit:32768} returns the whole text. Make your change to that and pass this revision.';
 const failure = (reason, outcome = 'refused', detail = {}) => ({ outcome, reason, ...(HINTS[reason] && !Object.hasOwn(detail, 'hint') ? { hint: HINTS[reason] } : {}), ...detail });
 const recipeInvalid = fault => failure('recipe_invalid', 'invalid', fault ? { field: fault.field, hint: 'The recipe was refused at ' + fault.field + ': keep it as read returned it, or send figures as shown in read {guide:"draw"}.' } : {});
 const accepted = value => ({ outcome: 'ok', ...value });
@@ -759,6 +767,85 @@ export function documentEdit(input) {
   if (!input.note || input.note === 'new' || /^note_/.test(input.note) || whole || input.fields || input.revision === undefined || /^[0-9a-f]{64}$/.test(String(input.revision))) return input;
   const {note: _label, ...rest} = input;
   return rest;
+}
+
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*|[\p{L}\p{N}][\p{L}\p{M}\p{N}]*|\p{Extended_Pictographic}|\p{Regional_Indicator}{2}/gu;
+const PLACED = /!\[[^\]\n]{0,2000}\](?:\(([^)\n]{0,4000})\)|\[([^\]\n]{0,999})\])/g;
+const RAPIER_FENCE = /^ {0,3}(`{3,}|~{3,})rapier-(draw|water|paint|svg|signature)\b(?:.*?\bid=(\S+))?/;
+function contentsOf(text) {
+  const things = new Map(), hold = (kind, name) => { const key = kind + ' ' + name; things.set(key, (things.get(key) || 0) + 1); };
+  const lines = []; let fence = null;
+  for (const line of text.split('\n')) {
+    if (fence) { const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1]; if (close?.[0] === fence[0] && close.length >= fence.length) fence = null; continue; }
+    const open = RAPIER_FENCE.exec(line);
+    if (open) { fence = open[1]; hold(open[2] === 'signature' ? 'signature' : 'drawing', open[3] || ''); continue; }
+    const file = /^ {0,3}\[([^\]]{1,999})\]:\s*<!-- rapier-image:/.exec(line);
+    if (file) { hold('file', file[1]); continue; }
+    lines.push(line.replace(PLACED, (whole, address, label) => { hold('picture', address ?? label); return ' '; })
+      .replace(/<img\b.{0,2000}?\bsrc=(["'])(.{0,4000}?)\1/gi, (whole, quote, address) => { hold('picture', address); return ' <'; })
+      .replace(/\]\(<!-- rapier-image:([0-9a-f]{64}) -->\)/g, (whole, name) => { hold('file', name); return '] '; }));
+  }
+  const body = lines.join('\n'), parts = [];
+  for (let at = 0; ;) {
+    const start = body.indexOf('<!--', at), end = start < 0 ? -1 : body.indexOf('-->', start + 4);
+    parts.push(body.slice(at, end < 0 ? undefined : start)); if (end < 0) break; at = end + 3;
+  }
+  return {words: parts.join(' ').match(WORD) || [], things};
+}
+const tally = words => { const counts = new Map(); for (const word of words) counts.set(word, (counts.get(word) || 0) + 1); return counts; };
+function contentsGone(before, after) {
+  const had = contentsOf(before.toLowerCase()), has = contentsOf(after.toLowerCase()); if (!had.words.length && !had.things.size) return null;
+  const kept = tally(has.words), things = {}; let lost = 0;
+  for (const word of had.words) { const left = kept.get(word) || 0; if (left) kept.set(word, left - 1); else lost++; }
+  for (const [key, count] of had.things) { const missing = count - (has.things.get(key) || 0), kind = key.slice(0, key.indexOf(' ')); if (missing > 0) things[kind] = (things[kind] || 0) + missing; }
+  const parts = [...(had.words.length && (lost || !Object.keys(things).length) ? [lost + ' of its ' + had.words.length + (had.words.length === 1 ? ' word' : ' words')] : []),
+    ...Object.entries(things).map(([kind, count]) => count + ' ' + kind + (count === 1 ? '' : 's'))];
+  return {lost, of: had.words.length, things, any: lost > 0 || Object.keys(things).length > 0,
+    most: Object.keys(things).length > 0 || lost > 0 && lost * 2 >= had.words.length || !after.trim(),
+    said: parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0]};
+}
+function shapeOf(text) {
+  const blocks = [], size = line => (line.match(/[\p{L}\p{N}]/gu) || []).length + (line.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) || []).length;
+  let open = null, gap = true, fence = '';
+  const start = (kind, line) => { blocks.push(open = {kind, count: 0, size: size(line)}); };
+  const lines = text.split(/\r\n|\r|\n/);
+  lines.forEach((line, index) => {
+    const bare = line.trim();
+    if (fence) { if (bare.startsWith(fence) && !bare.replaceAll(fence[0], '')) { fence = ''; open = null; } else { open.count = 0; open.size += size(line); } return; }
+    if (!bare) { gap = true; if (open?.kind !== 'list') open = null; return; }
+    if (!open && /^<!--.*-->$/.test(bare)) return;
+    const fenced = /^(`{3,}|~{3,})\s*([^\s`]*)/.exec(bare), heading = /^(#{1,6})(?:\s|$)/.exec(bare), item = /^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(line);
+    if (fenced) { fence = fenced[1]; start('code ' + fenced[2], ''); }
+    else if (heading) { start('h' + heading[1].length, bare); open = null; }
+    else if (open?.kind === 'p' && /^(=+|-+)$/.test(bare)) { open.kind = bare[0] === '=' ? 'h1' : 'h2'; open = null; }
+    else if (/^([-*_])(\s*\1){2,}$/.test(bare)) { start('rule', ''); open = null; }
+    else if (item) {
+      if (open?.kind !== 'list') start('list', '');
+      open.count++; open.size += size(line);
+    } else if (open?.kind === 'table' && bare.includes('|')) { open.count++; open.size += size(line); }
+    else if (bare.includes('|') && /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/.test((lines[index + 1] || '').trim()) && lines[index + 1].includes('|')) {
+      start('table', line); open.kind = 'table'; open.count = 1000 * lines[index + 1].split('|').filter(cell => cell.trim()).length;
+    } else if (bare[0] === '>') { if (open?.kind === 'quote') open.size += size(line); else start('quote', bare); }
+    else if (open && !(gap && !/^\s/.test(line))) open.size += size(line);
+    else start('p', bare);
+    gap = false;
+  });
+  return blocks;
+}
+const linksOf = text => tally([...text.matchAll(/\]\(\s*<?([^)\s>]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)|<([a-z][a-z0-9+.-]*:[^\s>]+)>|(?<![("'<])\bhttps?:\/\/[!-~]+/gim)]
+  .map(match => match[1] || match[2] || match[3] || match[0].replace(/[)\].,;:!?*_'"]+$/, '')).filter(target => target[0] !== '#'));
+function keepsShape(before, after) {
+  const had = shapeOf(before), has = shapeOf(after), links = linksOf(after);
+  return had.length > 2 && had.length === has.length && had.every((block, index) => {
+    const next = has[index], small = Math.min(block.size, next.size), large = Math.max(block.size, next.size);
+    return next.kind === block.kind && next.count === block.count && (large <= 3 * small || large - small <= 24);
+  }) && [...linksOf(before)].every(([target, count]) => (links.get(target) || 0) >= count);
+}
+function lastPassage(text) {
+  const end = text.trimEnd().length;
+  let start = text.lastIndexOf('\n', end - 1) + 1;
+  while (start && text.indexOf(text.slice(start, end)) !== start) start = text.lastIndexOf('\n', start - 2) + 1;
+  return text.slice(start, end);
 }
 
 export function createKernel({ state: supplied, host = {}, clock, mintId, invocationJournal: suppliedJournal, inFlight: suppliedInFlight = [] } = {}) {
@@ -2196,6 +2283,15 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       document_binding: got.document_binding, document_access: got.document_access || 'unavailable',
       ...(refreshed ? {currentness: 'changed', reason: refreshed.reason} : {})});
   }
+  const noteWords = text => text.includes('data:') ? publicText(text, 'markdown').text : text;
+  async function changedNote(text, changes, agent) {
+    const note = createKernel({state: createState({documentId: 'note-' + sha256(text), filename: 'Note.md', docKind: 'markdown', text}), host: {}, clock, mintId});
+    const {revision} = await note.invoke('read', {limit: 256}, {actor: 'agent', agent});
+    const result = await note.invoke('edit', {revision, changes}, {actor: 'agent', agent});
+    return result.outcome === 'applied' ? {text: note.snapshot().text} : result.outcome === 'unchanged' ? {text}
+      : {failed: failure(result.reason || 'text_changes_ambiguous', result.outcome === 'conflict' ? 'conflict' : 'refused', result.hint ? {hint: result.hint} : {})};
+  }
+
   async function notesRead(input, who, context) {
     const note_ref = typeof input.note_ref === 'string' ? input.note_ref : '';
     if (!note_ref) return failure('notes_reference_required', 'invalid');
@@ -2218,7 +2314,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       remaining: 0, next_cursor: null, reason: 'notes_not_found', message: 'This note is not in Notes. List notes to choose an available note_ref.'});
     if ((got.note_ref !== note_ref && got.resolved !== true) || typeof got.note_ref !== 'string' || !got.note_ref || typeof got.text !== 'string') return failure('notes_folder_unreadable');
     const canonicalRef = got.note_ref;
-    const text = got.text, version = digest(text), controls = selectedVersion === null ? got.controls : null;
+    const text = input.words ? noteWords(got.text) : got.text, version = digest(got.text), controls = selectedVersion === null ? got.controls : null;
     const controlsVersion = controls ? digest(JSON.stringify(controls)) : null;
     const fields = controls?.values;
     const fieldsBytes = fields ? bytes(JSON.stringify(fields)) : 0;
@@ -2244,10 +2340,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     }
     const complete = end >= text.length;
     const whole = offset === 0 || cursor?.whole === true;
-    if (complete && whole && selectedVersion === null) rememberNote(who, canonicalRef, text, controls);
+    if (complete && whole && selectedVersion === null) rememberNote(who, canonicalRef, got.text, controls);
     const next = !complete ? mint('cursors', 'notes_read_', { kind: 'notes-read', note_ref: canonicalRef, requested_ref: note_ref, offset: end, version, controlsVersion, selectedVersion, whole }, who) : null;
     if (input.cursor) delete state.cursors[input.cursor];
-    return accepted({ availability: 'available', found: true, revision: sha256(text), note_ref: canonicalRef, file: got.file, ...(typeof host.notesForeground === 'function' ? {foreground: host.notesForeground()} : {}), ...(selectedVersion === null ? {} : {version: selectedVersion}), text: page, ...(complete && whole && selectedVersion === null && fields ? {fields} : {}), ...(connections && connectionsBytes <= 3600 ? {connections} : {}), start: offset, end, complete, remaining: Math.max(0, text.length - end), next_cursor: next?.id || null });
+    return accepted({ availability: 'available', found: true, revision: sha256(got.text), note_ref: canonicalRef, file: got.file, ...(typeof host.notesForeground === 'function' ? {foreground: host.notesForeground()} : {}), ...(selectedVersion === null ? {} : {version: selectedVersion}), text: page, ...(complete && whole && selectedVersion === null && fields ? {fields} : {}), ...(connections && connectionsBytes <= 3600 ? {connections} : {}), start: offset, end, complete, remaining: Math.max(0, text.length - end), next_cursor: next?.id || null });
   }
 
   async function notesSet(input, who, context) {
@@ -2538,6 +2634,26 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       ...(analysis.reason ? { reason: analysis.reason } : {}) });
   }
 
+  let wordRecordKnown = null;
+  function wordRecordSpan(text) {
+    const start = text.lastIndexOf(WORD_SIDECAR_OPEN);
+    if (start < 0 || start && text[start - 1] !== '\n') return null;
+    const block = /^<!-- rapier-word:v1\r?\n[^\r\n]*\r?\n-->(?=[ \t]*(?:\r?\n|$))/.exec(text.slice(start));
+    if (!block) return null;
+    const span = {start, end: start + block[0].length};
+    if (/^[ \t\r\n]*(?:$|<!-- md-comments:)/.test(text.slice(span.end))) return span;
+    if (wordRecordKnown?.text !== text) {
+      const from = markdownBodyOffset(text), line = text.slice(from, start).split(/\r\n?|\n/).length - 1;
+      wordRecordKnown = {text, own: start >= from && markdownParser().parse(text.slice(from), {}).some(token => token.type === 'html_block' && !token.level && token.map[0] === line)};
+    }
+    return wordRecordKnown.own ? span : null;
+  }
+
+  function passagesOf(words, scope) {
+    const record = state.docKind === 'markdown' ? wordRecordSpan(state.text) : null;
+    return exactMatches(state.text, words, record && scope.start < record.start && record.start < scope.end ? {...scope, end: record.start} : scope, 2);
+  }
+
   async function find(input, who, context) {
     const snapshot = readSnapshot();
     if (!['source', 'comparison'].includes(input.scope)) return failure('search_scope_required', 'invalid');
@@ -2567,7 +2683,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       offset = cursor.offset;
     }
     const record = state.docKind === 'markdown' && state.text.includes('md-comments:') ? parseComments(state.text).record : null;
-    const outsideRecord = row => !record || row.end <= record.start || row.start >= record.end;
+    const looks = state.docKind === 'markdown' ? wordRecordSpan(state.text) : null;
+    const outsideRecord = row => (!record || row.end <= record.start || row.start >= record.end) &&
+      (!looks || row.end <= looks.start || row.start >= looks.end);
     let found = [], complete = true, windowed = false, structuralRemaining = 0, sectionEntries = null;
     const limit = bounded(input.limit, 8, 1, 16);
     if (input.kind) {
@@ -2601,7 +2719,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     }
     if (!sameReadSnapshot(snapshot)) return failure('read_snapshot_changed', 'conflict');
     sectionEntries = (sectionEntries || []).filter(row => safeBoundary(state.text, row.start) && safeBoundary(state.text, row.end));
-    if (record) found = found.filter(outsideRecord);
+    if (record || looks) found = found.filter(outsideRecord);
     const sectionRefs = new Map();
     const localOffset = windowed ? 0 : offset;
     const page = found.slice(localOffset, localOffset + limit), matches = [];
@@ -2784,7 +2902,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (afterMetadata.docKind !== beforeMetadata.docKind && currentDrawing()?.open) return failure('draw_session_open', 'conflict');
     const effectChanged = hasHistoryEffect({splices: [], transaction: {sourceTransactionId: options.sourceTransactionId, sourceTransactionIds: options.sourceTransactionIds}}, journalHistory().records);
     options = {...options, metadataDelta: metadata, metadata: afterMetadata};
-    if (text === beforeText && !metadataChanged && !effectChanged) return {outcome: 'unchanged', sourceChanged: false, changeId: null, editCount: 0};
+    if (text === beforeText && !metadataChanged && !effectChanged) return {outcome: 'unchanged', reason: 'no_difference', hint: HINTS.no_difference, sourceChanged: false, changeId: null, editCount: 0};
     const gate = commitGate(splices, who, options.drawingPatch);
     if (gate) return gate;
     if (state.docKind === 'markdown' && who.actor === 'agent' && operation !== 'comments.write' &&
@@ -3275,9 +3393,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const history = {complete: state.history.complete, earliestRevision: state.history.earliestRevision, retainedChanges: state.journal.length};
     return failure('act_unavailable', 'target_gone', {history, hint: author
       ? 'No ' + kind + ' with this id is recorded for the requested author. Check the id and author with read {history:true}.'
+      : history.complete && history.earliestRevision > 0
+        ? 'This document\'s history starts at revision ' + history.earliestRevision + '. An earlier edit can\'t be undone. You can still edit. The words from before it must be handed back by whoever has them, with edit.'
       : history.complete
         ? 'No ' + kind + ' with this id is recorded in this document\'s complete history. Check the id from edit or read {history:true}.'
-        : 'This ' + kind + ' is not in the retained history, which starts at revision ' + history.earliestRevision + '. It may be older or the id may be mistyped. Check read {history:true}.'});
+        : 'This ' + kind + ' is not in the retained history, which starts at revision ' + history.earliestRevision + '. It may be older or the id may be mistyped. Check read {history:true}. The words from before an older one must be handed back by whoever has them, with edit.'});
   }
 
   function turnChanges(name, changes = state.journal, author = null) {
@@ -3346,7 +3466,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (group?.outcome) return group;
     const entry = input.change_id ? changes.find(row => row.id === input.change_id) : group?.at(-1);
     if (!entry) return unavailableAct();
-    if (who.actor === 'agent' && (group || [entry]).some(row => row.actor !== 'agent')) return failure('act_not_agent_authored', 'refused');
+    const theirs = who.actor === 'agent' ? (group || [entry]).filter(row => row.actor !== 'agent') : [];
+    if (theirs.some(row => row.metadata || row.drawingPatch || row.operation === 'document.draw')) return failure('act_not_agent_authored', 'refused');
+    const cameAt = state.resume[ownerOf(who)]?.since;
+    if (theirs.some(row => !(row.baseRevision >= cameAt))) return failure('act_before_agent', 'refused');
+    const textBefore = state.text;
     const selectedIds = new Set((group || [entry]).map(row => row.id));
     const commentEntries = [], commentRestorations = [];
     if (state.text.includes('<!-- md-comments:v1 ') || (group || [entry]).some(row =>
@@ -3431,6 +3555,23 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     }
     const inversePatch = painting?.drawingPatch || drawingPatch;
     const reversedIds = plan.sourceTransactionIds || (group || [entry]).map(row => row.id);
+    if (theirs.length) {
+      if (plan.metadata || inversePatch || painting || commentEntries.length || commentRestorations.length) return failure('act_not_agent_authored', 'refused');
+      if (!splices.length) return {outcome: 'unchanged', reason: 'nothing_to_undo', act: null, sourceChanged: false, editCount: 0,
+        hint: 'This act\'s changes are no longer in the text: it was already undone, or later work replaced them.'};
+      const result = await commit(splices, who, context, 'document.edit', {label: `Undo ${entry.label || entry.operation}`, editCount: splices.length});
+      if (result.outcome === 'applied') {
+        const back = contentsGone(state.text, textBefore)?.lost || 0, went = contentsGone(textBefore, state.text)?.lost || 0;
+        const names = [...new Set(theirs.map(row => row.actor === 'human' && typeof row.author?.name === 'string' ? row.author.name : ''))];
+        const name = names.length === 1 && names[0] ? clip(names[0], 80) : null, person = theirs.some(row => row.actor === 'human');
+        const count = (words, verb) => words + (words === 1 ? ' word ' : ' words ') + verb;
+        const said = [...(back ? [count(back, 'came back')] : []), ...(went ? [count(went, 'went')] : [])];
+        result.undid = {by: person ? 'person' : 'system', ...(name ? {name} : {}), words_back: back, words_removed: went};
+        result.message = 'This undid ' + (theirs.length === 1 ? 'a change' : theirs.length + ' changes') + ' that ' + (name ? name + ' made' : person ? 'the person made' : 'you did not make') + ': ' +
+          (said.length ? said.join(' and ') : 'the text reads as it did before') + '. If they want it back, undo {document, act:"' + result.act.id + '"} brings it.';
+      }
+      return result;
+    }
     const result = await commit(splices, who, context, 'document.undo', {
       label: `Undo ${entry.label || entry.operation}`, metadataDelta: plan.metadata,
       commentInverses: commentEntries.slice().reverse(), commentRestorations: commentRestorations.slice().reverse(),
@@ -4303,6 +4444,38 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       ...(!retained ? { reason: 'retained_history_limited' } : {}) };
   }
 
+  function newSince(after, who, chars = 4096) {
+    const rows = since(after); if (!rows) return null;
+    const nameOf = row => row.author?.name || row.agent || row.hostAgent || '', note = row => row.operation?.startsWith('comments.') === true;
+    const writer = row => [row.actor, row.owner ?? '', nameOf(row), note(row)].join('\u0000'), runs = [], told = [];
+    for (const row of rows) if (runs.length && writer(runs.at(-1)[0]) === writer(row)) runs.at(-1).push(row); else runs.push([row]);
+    const lines = textTargets(state.text).lines, now = (text, line, later) => {
+      let at = 0; for (let n = 1; n < line; n++) { const next = text.indexOf('\n', at); if (next < 0) break; at = next + 1; }
+      return lines.number(Math.min(transportTouchedInterval(at, at, later).start, state.text.length));
+    };
+    let came = state.text, later = [], omitted = 0;
+    for (const run of runs.toReversed()) {
+      let went = came; for (const row of run.toReversed()) if ((went = transformSplices(went, row.splices, true)) === null) return null;
+      const last = run.at(-1), mine = last.owner === ownerOf(who) && nameOf(last) === (who.author?.name || who.agent || who.hostAgent || '');
+      if (!mine) {
+        const head = {by: last.actor === 'human' && /^person$/i.test(nameOf(last)) ? 'person' : nameOf(last) || (last.actor === 'human' ? 'person' : last.actor), at: publicAct(last).at}, [before, text] = [publicText(went).text, publicText(came).text];
+        if (note(last)) told.unshift({...head, kind: 'comment'});
+        else if (last.metadata && before === text) told.unshift({...head, kind: 'rename', now: state.filename});
+        else if (before !== text) {
+          const result = diff(before, text, {limit: 1e6});
+          if (result.edits.some(row => row.coarse)) told.unshift({...head, kind: 'large'});
+          else {
+            const said = summarize(before, text, result, {chars: Math.max(0, chars)}); omitted += said.omitted; chars -= JSON.stringify(said.changes).length;
+            told.unshift(...said.changes.map(({line, removed, inserted, text: moved}) => ({...head, line: before === went && text === came ? now(came, line, later) : line,
+              ...(removed !== undefined ? {was: removed} : {}), ...(inserted ?? moved) !== undefined ? {now: inserted ?? moved} : {}})));
+          }
+        }
+      }
+      came = went; later = [...run.flatMap(row => row.splices), ...later];
+    }
+    return {changes: told, ...(omitted ? {changes_omitted: omitted} : {})};
+  }
+
   function fitContext(result, budget) {
     const omitted = domain => {
       const rows = result.omissions ||= [];
@@ -4336,7 +4509,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
 
   function publicCommentAnchor(anchor, parsed) {
     const {exact, start, end, reason, ...rest} = anchor;
-    const why = reason?.replace(/(?:^| )near:\S+$/, '');
+    const why = reason?.replace(/(?:^| )(?:cut|near):\S+/g, '');
     return {...rest, ...(why ? {reason: why} : {}), ...(anchor.quote ? {quote: display(anchor.quote, 256)} : {}),
       ...(anchor.status === 'attached' ? commentSourceRange(anchor, parsed) : {})};
   }
@@ -4433,7 +4606,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         createdAt: Math.floor(now()), ...(recipient ? {recipient} : {})};
       thread.messages.push(message);
     } else if (action === 'resolve' || action === 'reopen') {
-      if (thread.resolved === (action === 'resolve')) return {outcome: 'unchanged', threadId: thread.id};
+      if (thread.resolved === (action === 'resolve')) return {outcome: 'unchanged', reason: 'no_difference', hint: HINTS.no_difference, threadId: thread.id};
       thread.resolved = action === 'resolve';
     } else return failure('comment_action_invalid', 'invalid');
     const row = writeComments(state.text, threads, parsed);
@@ -4572,17 +4745,17 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const cursor = lookup('cursors', input.cursor, who);
       if (cursor.outcome) return cursor;
       if (cursor.kind === 'return-read') {
-        target = {kind: 'return', return_id: cursor.returnId, start: cursor.offset};
+        target = {kind: 'return', return_id: cursor.returnId, start: cursor.offset, copy: cursor.copy};
         returnStart = cursor.start;
       }
     }
     if (target?.kind === 'return') {
       if (input.paintSample) return failure('drawing_object_scope', 'invalid');
       if (typeof host.readReturn !== 'function') return failure('return_unavailable');
-      const result = await host.readReturn({return_id: target.return_id, start: target.start ?? 0, limit: input.limit});
-      if (result?.outcome !== 'ok') return result || failure('return_unavailable');
+      const {copy, ...result} = await host.readReturn({return_id: target.return_id, start: target.start ?? 0, limit: input.limit, copy: target.copy}) || {};
+      if (result.outcome !== 'ok') return result.outcome ? result : failure('return_unavailable');
       const start = returnStart ?? target.start ?? 0;
-      const next = result.complete ? null : mint('cursors', 'return_read_', {kind: 'return-read', returnId: target.return_id,
+      const next = result.complete ? null : mint('cursors', 'return_read_', {kind: 'return-read', returnId: target.return_id, copy,
         start, offset: result.end}, who);
       if (input.cursor) delete state.cursors[input.cursor];
       return {...result, kind: 'return', authority: false, next_cursor: next?.id || null,
@@ -4725,12 +4898,21 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     return result;
   }
 
-  function publicText(source = state.text) {
-    if (state.docKind !== 'markdown') return projectSegments(source, imageSpans(source).map(span => ({...span,
+  function wordsStand(text, words, record, limit = Infinity) {
+    const scopes = []; let from = 0;
+    for (const row of [record, wordRecordSpan(text)].filter(Boolean).sort((a, b) => a.start - b.start)) {scopes.push({start: from, end: row.start}); from = row.end;}
+    scopes.push({start: from, end: text.length});
+    return scopes.flatMap(scope => exactMatches(text, words, scope, limit)).slice(0, limit);
+  }
+
+  function publicText(source = state.text, docKind = state.docKind) {
+    if (docKind !== 'markdown') return projectSegments(source, imageSpans(source).map(span => ({...span,
       kind:'asset',text:'<!-- rapier-image:' + sha256(source.slice(span.start,span.end)) + ' -->'})));
     const assets = documentAssets(source), replacements = [];
     const usedIds = new Set([...source.matchAll(/<!-- rapier-block:([A-Za-z0-9_-]+) /g)].map(row => row[1]));
     let imageIndex = 0;
+    const word = wordRecordSpan(source);
+    if (word) { const id = sha256(source.slice(word.start, word.end)); replacements.push({...word, id, kind: 'asset', word: true, text: '<!-- rapier-word:' + id + ' -->'}); }
     for (const row of assets.blocks) {
       const label = /^\[([^\]\r\n]+)\]:/.exec(row.source)?.[1] || row.id;
       replacements.push({...row, definitionStart: row.start, label, kind: 'asset', hidden: true, text: '', marker: '<!-- rapier-asset:' + row.id + ' -->'});
@@ -4781,9 +4963,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     }
     for (const span of imageSpans(source)) if (!replacements.some(row => row.start <= span.start && row.end >= span.end)) replacements.push({...span, id: sha256(source.slice(span.start, span.end)), kind: 'asset', text: '<!-- rapier-image:' + sha256(source.slice(span.start, span.end)) + ' -->'});
     const parsed = parseComments(source);
-    if (parsed.record && !parsed.reason) replacements.push({...parsed.record, kind: 'comments', text: commentThreads(source, parsed).map(thread =>
-      blockText('rapier-comment', {id: thread.id, on: (() => {const range = commentSourceRange(thread.anchor, parsed), id = range && htmlFence(source.slice(range.start, range.end))?.attrs.id; return id ? '#' + id : thread.anchor.quote || '';})(), resolved: String(thread.resolved)},
-        JSON.stringify({messages: thread.messages}, null, 2))).join('\n\n')});
+    if (parsed.record && !parsed.reason) replacements.push({...parsed.record, kind: 'comments', text: commentThreads(source, parsed).map(thread => {
+      const range = commentSourceRange(thread.anchor, parsed), id = range && htmlFence(source.slice(range.start, range.end))?.attrs.id, on = id ? '#' + id : thread.anchor.quote || '';
+      const places = !id && on && range ? wordsStand(source, on, parsed.record) : [], nth = places.length > 1 ? places.indexOf(range.start) + 1 : 0;
+      return blockText('rapier-comment', {id: thread.id, on, ...(nth ? {nth} : {}), resolved: String(thread.resolved)}, JSON.stringify({messages: thread.messages}, null, 2));
+    }).join('\n\n')});
     const ordered = replacements.toSorted((a, b) => a.start - b.start), eol = /\r\n|\r|\n/g;
     ordered.forEach((row, index) => {
       if (!row.hidden) return;
@@ -5064,6 +5248,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       }
       const liveBlocks = () => { if (!blocks.length) return []; try { return fencedBlocks(inserted); } catch { return []; } };
       for (const block of liveBlocks().filter(row => row.kind !== 'rapier-comment' && (row.kind === 'html' ? blocks.some(b => b.kind === 'html' && b.body === row.body) : prepared.has(row.id))).reverse()) {
+        if (block.kind !== 'html' && !prepared.has(block.id)) continue;
         const kept = block.kind === 'html' ? block.text.trimEnd() : prepared.get(block.id), raw = block.kind === 'html' || !kept ? kept : kept.replace(/[ \t]*<!--md-layout:v1[^>]*-->$/, '') + (block.layout ? ' ' + block.layout : '');
         const prior = previous.get(block.id), leading = prior?.leading || '';
         const from = leading && inserted.slice(block.start - leading.length, block.start) === leading ? block.start - leading.length : block.start;
@@ -5072,7 +5257,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       }
       for (const row of projection.segments.filter(row => row.kind === 'asset' && !row.hidden)) {
         const raw = baseSource.slice(row.start, row.end);
-        for (let at = inserted.indexOf(row.text); at >= 0; at = inserted.indexOf(row.text, at + raw.length)) replace(at, at + row.text.length, raw);
+        if (row.word) for (let at = inserted.lastIndexOf(row.text), one = row.start < range.pos || row.end > range.until; at >= 0; at = at ? inserted.lastIndexOf(row.text, at - 1) : -1) { replace(at, at + row.text.length, one ? '' : raw); one = true; }
+        else for (let at = inserted.indexOf(row.text); at >= 0; at = inserted.indexOf(row.text, at + raw.length)) replace(at, at + row.text.length, raw);
       }
       for (const row of inserted.includes('<!-- rapier-asset:') ? hidden : []) {
         for (let at = inserted.indexOf(row.marker); at >= 0; at = inserted.indexOf(row.marker)) {
@@ -5113,6 +5299,20 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       if (ownsComments && !commentOwner) {
         const at = framing.find(gap => gap.start === gap.end).start;
         replace(at, at, parsed.record.raw);
+      }
+      const word = projection.segments.find(row => row.word && row.start >= range.pos && row.end <= range.until);
+      if (word) {
+        const raw = baseSource.slice(word.start, word.end);
+        let at = inserted.lastIndexOf(raw);
+        if (at >= 0) replace(at, at + raw.length, '');
+        const comments = ownsComments ? inserted.indexOf(parsed.record.raw) : -1, end = comments < 0 || comments < at ? inserted.length : comments;
+        if (at < 0 || /\S/.test(inserted.slice(at, Math.max(at, end)))) {
+          const breaks = at < 0 ? 0 : /^(?:\r?\n)*/.exec(inserted.slice(at))[0].length;
+          if (breaks) replace(at, at + breaks, '');
+          at = end - breaks;
+        }
+        const before = (baseSource.slice(0, range.pos) + inserted.slice(0, at)).slice(-2), next = inserted.slice(at) || baseSource.slice(range.until, range.until + 2);
+        replace(at, at, (!before || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + raw + (/^\r?\n/.test(next) ? '' : '\n'));
       }
       if (removed === inserted) continue;
       const patched = options.drawingPatch && projection.segments.find(row => row.asset?.label === options.drawingPatch.asset && range.pos <= row.imageStart && range.until >= row.imageStart + row.raw.length);
@@ -5182,8 +5382,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
           const requested = block.attrs.on || '', id = requested.startsWith('#') ? requested.slice(1) : '';
           const drawn = id && new RegExp('<!-- rapier-block:' + id.replace(/[^A-Za-z0-9_-]/g, '\\$&') + ' rapier-(?:draw|water|paint|svg|signature) -->\\n\\n(!\\[[^\\n]+)').exec(computed.text);
           const linked = id ? fencedBlocks(computed.text, true).find(row => row.id === id) || (drawn && {text: drawn[1]}) : null;
-          const record = current.record, scopes = record ? [{start: 0, end: record.start}, {start: record.end, end: computed.text.length}] : [undefined];
-          const on = linked ? linked.text : requested, positions = on ? scopes.flatMap(scope => exactMatches(computed.text, on, scope, 2)).slice(0, 2) : [];
+          const on = linked ? linked.text : requested, nth = block.attrs.nth === undefined ? 0 : Number(block.attrs.nth);
+          if (block.attrs.nth !== undefined && !(Number.isSafeInteger(nth) && nth > 0)) return failure('comment_anchor_missing', 'conflict', {block: block.id});
+          const places = on ? wordsStand(computed.text, on, current.record, nth || 2) : [], positions = nth ? places.slice(nth - 1) : places;
           if (on && positions.length !== 1) return failure(positions.length ? 'comment_anchor_ambiguous' : 'comment_anchor_missing', 'conflict', {block: block.id});
           thread = {id: block.id, anchor: commentAnchor(on ? 'text' : 'document', positions[0], positions[0] + on.length, computed.text, current), resolved: false, messages: []}; wanted.push(thread);
         }
@@ -5306,6 +5507,11 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         return failure(reason, 'conflict', {...facts, count: loose.length});
       }
     }
+    if (reason === 'revision_changed') {
+      const all = {...facts, hint: facts.hint || NEWER_WHOLE, context: {line: 1, text: source, complete: true}};
+      if (bytes(JSON.stringify(JSON.stringify(all))) <= LIMITS.resultBytes - 2048) return failure(reason, 'conflict', all);
+      facts.hint ||= NEWER_PART;
+    }
     return failure(reason, 'conflict', {...facts, context: textContext(source, start, end, 1800, offset => lines.number(offset))});
   }
 
@@ -5402,7 +5608,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.note) return notesOpen({note_ref: input.note, expected_foreground: typeof host.notesForeground === 'function' ? host.notesForeground() : undefined}, who, context);
     const {projection, targets} = publicSurface(), size = textBytes(projection.text);
     const signing = state.docKind === 'markdown' && markdownHasEmptySignatureBox(state.text) ? {signing_ready: true} : {};
-    const read = await doorRead({}, who, context, context.transport === 'webmcp' ? 0 : 3840);
+    const read = await doorRead({}, who, context, context.transport === 'webmcp' ? 0 : 4224);
     return read.outcome === 'ok' ? {...read, ...signing, lines: targets.lines.number(projection.text.length), bytes: size} : read;
   }
 
@@ -5442,7 +5648,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (input.note || notesCursor) {
       const note_ref = input.note ?? notesCursor.note_ref;
       if (input.versions || notesCursor?.kind === 'notes-history') return notesHistory({note_ref, cursor: input.cursor, limit: input.limit}, who, context);
-      return notesRead({note_ref, version: input.version, cursor: input.cursor, limit: input.limit}, who, context);
+      return notesRead({note_ref, version: input.version, cursor: input.cursor, limit: input.limit, words: true}, who, context);
     }
     const asked = input.cursor ? state.cursors[input.cursor]?.asked
       : Object.fromEntries(['heading', 'block', 'lines'].filter(key => own(input, key)).map(key => [key, input[key]]));
@@ -5516,6 +5722,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         view: observed.view || observed.collaboration?.view || null, collaboration: observed.collaboration, will: observed.law, surface:observed.surface, sourceChanges, observation_cursor:observed.observation_cursor, brief:observed.brief,
         ...(observed.history ? {history: {...observed.history, acts: state.journal.slice(-32).map(publicAct), more: state.journal.length > 32}} : {})};
     })();
+    if (input.after_revision !== undefined && !input.cursor) Object.assign(info, newSince(input.after_revision, who) || {changes_unknown: SINCE_TOO_FAR});
     if (carriesSignature(state.text)) info.signed = HINTS.document_signed;
     if (info.history) while (info.history.acts.length && bytes(JSON.stringify(info.history)) > 3072) {
       info.history.acts.shift(); info.history.more = true;
@@ -5757,7 +5964,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const targetRef = got.resolved === true && typeof got.note_ref === 'string' && got.note_ref ? got.note_ref : input.note;
       const read = noteReads.get(ownerOf(who) + '\u0000' + targetRef) || noteReads.get(ownerOf(who) + '\u0000' + input.note);
       if (!read) return failure('notes_read_required', 'refused');
-      const revision = sha256(got.text), quoted = (failed, plan) => read.source === revision ? surfaceFailure(failed, got.text, input, plan) : failure(failed, 'conflict', plan?.hint ? {hint: plan.hint} : {});
+      const revision = sha256(got.text), quoted = (failed, plan) => read.source === revision ? surfaceFailure(failed, noteWords(got.text), input, plan) : failure(failed, 'conflict', plan?.hint ? {hint: plan.hint} : {});
       if (input.revision !== revision) return {...quoted('revision_changed', {hint: 'The Note changed since that revision. Call read {note} for the current text and revision, then edit again.'}), revision};
       let fieldValues = null;
       if (input.fields) {
@@ -5770,10 +5977,16 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         catch (error) {return failure('note_fields_invalid','invalid',{hint:error.message});}
         if (!input.changes) return notesSet(fieldValues,who,context);
       }
-      input = sameLineEndings(input, got.text);
-      const plan = planTextChanges(got.text, input.changes);
+      const words = noteWords(got.text);
+      input = sameLineEndings(input, words);
+      const plan = planTextChanges(words, input.changes);
       if (plan.reason && ['changes_required', 'whole_document_must_be_alone', 'change_invalid', 'scope_conflict', 'changes_overlap'].includes(plan.reason)) return invalidPlanFailure(plan, revision);
       if (plan.reason) return {...quoted(plan.reason, plan), revision};
+      if (words !== got.text) {
+        const changed = await changedNote(got.text, input.changes, who.agent);
+        if (changed.failed) return {...changed.failed, revision};
+        plan.text = changed.text;
+      }
       const sharedTurn = fieldValues ? (input.turn_id || mintId('turn_')) : input.turn_id;
       const result = await notesWrite({target: {kind: 'note', note_ref: targetRef}, text: plan.text, turn_id: sharedTurn, label: input.label}, who, context);
       if (!result.applied || !fieldValues) return {...result, revision: result.applied ? sha256(plan.text) : revision, ...(result.applied ? {lines: plan.lines} : {})};
@@ -5805,7 +6018,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (empty >= 0) return failure('old_empty', 'invalid', {index: empty,
       hint: 'old must be existing text. To insert, use {after, insert} (after:"" in an empty document). To replace everything, use {text}.'});
     const moved = input.revision !== surfaceRevision(projection);
-    let plan = moved ? untouchedTextPlan(input, projection, targets, who) : planTextChanges(source, input.changes, targets);
+    let plan = moved ? untouchedTextPlan(input, projection, targets, who) : planTextChanges(source, input.changes, targets, {blocks: state.docKind === 'markdown'});
     let precompiled = null;
     if (moved && (!plan || plan.reason === 'text_missing')) {
       const rebased = await rebasedCommentEdit(input, projection, who, context);
@@ -5815,6 +6028,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (!plan) return surfaceFailure('revision_changed', source, input, {}, targets);
     if (plan.reason && ['changes_required', 'whole_document_must_be_alone', 'change_invalid', 'scope_conflict', 'changes_overlap'].includes(plan.reason)) return invalidPlanFailure(plan, surfaceRevision(projection));
     if (plan.reason) return surfaceFailure(plan.reason, source, input, plan, targets);
+    const whole = input.changes.find(row => own(row, 'text')), sent = whole && (/data:/i.test(whole.text) ? publicText(whole.text).text : whole.text), gone = whole ? contentsGone(source, sent) : null;
+    const tookMost = !!(who.actor === 'agent' && gone?.most && whole.replace !== true && (Object.keys(gone.things).length || state.docKind === 'code' || !keepsShape(source, sent)));
+    const addInstead = tookMost && whole.text.trim() ? ' If you meant to add your text and keep the rest, undo it and then call edit with changes:[{"after":' + JSON.stringify(lastPassage(source)) +
+      ',"insert":' + (whole.text.trim().length <= 4096 ? JSON.stringify('\n\n' + whole.text.trim()) : 'the text of this call after a blank line') + '}].' : '';
     const compiled = precompiled || await compileTextPlan(projection, plan, who, context);
     if (compiled.outcome) return compiled;
     const result = await commit(compiled.splices, who, context, compiled.commentsChanged ? (compiled.options.authoredCount ? 'document.edit' : 'comments.write') : input.changes.some(row => Object.hasOwn(row, 'text')) ? 'document.replace' : compiled.options.drawingPatch && !input.filename ? 'document.draw' : 'document.edit', {
@@ -5832,7 +6049,10 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     const passage = written && written === plan.text ? editPassage(written, plan.written) : null;
     const previews = written ? changedDrawingPreviews(projection) : [];
     const signing = ['applied', 'rebased'].includes(result.outcome) && state.docKind === 'markdown' && markdownHasEmptySignatureBox(state.text) ? {signing_ready: true} : {};
-    return {...result, ...signing, revision: surfaceRevision(), ...(removed.length ? {removed} : {}), ...(input.filename && ['applied', 'rebased'].includes(result.outcome) ? {renamed: state.filename} : {}),
+    const replaced = gone?.any && result.outcome === 'applied' && result.act?.id ? {message: 'This replaced the whole document and removed ' + gone.said +
+      '. While Rapier holds this document, undo {document, act:"' + result.act.id + '"} brings that back.' + addInstead + ' Once it is let go, only a copy of the earlier words can, handed back by whoever has it.',
+      ...(tookMost ? {words_removed: gone.lost, words: gone.of, ...(Object.keys(gone.things).length ? {removes: gone.things} : {})} : {})} : {};
+    return {...result, ...signing, ...replaced, revision: surfaceRevision(), ...(removed.length ? {removed} : {}), ...(input.filename && ['applied', 'rebased'].includes(result.outcome) ? {renamed: state.filename} : {}),
       ...(['applied', 'rebased'].includes(result.outcome) && plan.loose ? {matched: plan.loose} : {}),
       ...(['applied', 'rebased', 'unchanged'].includes(result.outcome) ? {lines: plan.lines, ...(spread ? {lines_written: plan.written} : {}), ...(moved ? {others: plan.others} : {}), ...(compiled.options.drawAssets?.length ? {blocks: writtenBlocks(projection)} : {})} : {}),
       ...(written ? {hash: (() => { const s = publicSurface(); return s.digest ??= (written === state.text ? sourceSha256() : sha256(written)); })(), ...(passage ? {passage} : {})} : {}),
@@ -5842,7 +6062,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
   function passageHandle(input, who) {
     const {projection, targets} = publicSurface(), selected = textScope(projection.text, input, targets); if (selected.reason) return selected;
     const scope = {start: sourcePosition(projection, selected.start), end: sourcePosition(projection, selected.end, true)};
-    const matches = input.text !== undefined ? exactMatches(state.text, input.text, scope, 2) : [scope.start];
+    const matches = input.text !== undefined ? passagesOf(input.text, scope) : [scope.start];
     if (matches.length !== 1) return {reason: matches.length ? 'text_ambiguous' : 'text_missing'};
     const end = input.text !== undefined ? matches[0] + input.text.length : scope.end;
     const held = handle(matches[0], end, who);
@@ -5906,7 +6126,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
       const {projection, targets} = publicSurface(), selected = textScope(projection.text, input, targets);
       if (selected.reason) return passageFailure(selected.reason, input);
       const scope = {start: sourcePosition(projection, selected.start), end: sourcePosition(projection, selected.end, true)};
-      const matches = input.text !== undefined ? exactMatches(state.text, input.text, scope, 2) : [scope.start];
+      const matches = input.text !== undefined ? passagesOf(input.text, scope) : [scope.start];
       if (matches.length !== 1) return passageFailure(matches.length ? 'text_ambiguous' : 'text_missing', input);
       const end = input.text !== undefined ? matches[0] + input.text.length : scope.end;
       if (!safeBoundary(state.text, matches[0]) || !safeBoundary(state.text, end) || end < matches[0]) return passageFailure('passage_too_large', input);
@@ -6184,7 +6404,8 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     if (bytes(JSON.stringify(receipt)) <= resultLimit) {
       if (resumed) {
         const observation = state.cursors[output.observation_cursor];
-        remember(state.resume, who, {revision: observation?.revision ?? state.revision,
+        const seen = observation?.revision ?? state.revision;
+        remember(state.resume, who, {revision: seen, since: state.resume[ownerOf(who)]?.since ?? seen,
           ...(observation?.seenChanges ? {seenChanges: observation.seenChanges} : {})});
       }
     } else {

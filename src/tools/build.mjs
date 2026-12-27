@@ -39,6 +39,7 @@ import {seoSection, seoDoorSections} from './seo-page.mjs';
 import {DOORS, PAGES, SITE_PAGES, STANDALONE, doorAssetPath} from '../door-worker.js';
 import {readGuides, writeDoorAssets} from './door-assets.mjs';
 import {firstScreenKey as firstScreenKeyOf} from './first-screen-record.mjs';
+import {HEIC_FILES, hostedHeicFile} from '../images/heic.mjs';
 import {fillMermaidResources} from './mermaid-resources.mjs';
 import {fillFontSubsetResources} from './font-subset-resources.mjs';
 import {builtinPlugins, builtinFilesReuse, fillBuiltinSlot} from './builtin-plugins.mjs';
@@ -1656,7 +1657,9 @@ if (PROFILE === 'full') {
   buildPhase('assembly');
   await mkdir(assetDirectory, {recursive: true});
   appAssets = [];
-  for (const asset of [...partFiles, ...plugins.assets]) {
+  const heicFiles = await Promise.all(HEIC_FILES.map(async file => ({id: 'heic-' + file.name, file: hostedHeicFile(file), body: await readFile(resolve(root, file.path)), sri: 'sha384-' + file.sri})));
+  for (const [at, {body}] of heicFiles.entries()) if (checksum(body) !== HEIC_FILES[at].sha256) throw new Error(HEIC_FILES[at].path + ' is not the pinned file');
+  for (const asset of [...partFiles, ...plugins.assets, ...heicFiles]) {
     await writeFile(resolve(assetDirectory, asset.file), asset.body);
     appAssets.push({id: asset.id, path: 'editor-assets/' + asset.file, bytes: Buffer.byteLength(asset.body), sha256: checksum(asset.body), sri: asset.sri});
   }

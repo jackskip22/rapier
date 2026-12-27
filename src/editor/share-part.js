@@ -297,98 +297,125 @@ function _rapierAnnounceShared(filename, blob) {
 
 async function _rapierSendBack() {
 	if (!_rapierPageReturnCurrent()) return false;
-	const saveOffered = ['expired', 'used'].includes(_rapierPageReturn.state);
 	_rapierRenderPageReturn();
-	if (['expired', 'used'].includes(_rapierPageReturn.state)) return saveOffered ? rapierSave({forceSaveAs: true}) : false;
-	if (_rapierPageReturn.state === 'sending' || _rapierPageReturn.state === 'accepted') return false;
-	_rapierPageReturn.state = 'sending';
-	if (!/\/return\/rpret_[a-f0-9]{64}\.return_[a-f0-9]{32}$/.test(_rapierPageReturn.address)) return _rapierSendBackDirect();
-	_rapierPageReturn.message = 'Sending…';
-	_rapierRenderPageReturn();
-	try {
-		const address = _rapierPageReturn.address, origin = new URL(address).origin;
-		const popup = window.open(address, '_blank', 'popup');
-		if (!popup) throw _rapierReturnSaid('Open the return page to authorize this upload.');
-		const {status, answer} = await new Promise((resolve, reject) => {
-			let started = false, port;
-			const finish = (value, error) => {
-				window.removeEventListener('message', ready); clearTimeout(timeout); clearInterval(closed);
-				port?.close();
-				if (error) { popup.close(); reject(error); } else resolve(value);
-			};
-			const ready = async event => {
-				if (event.source !== popup || event.origin !== origin || started) return;
-				if (event.data?.type === 'rapier-return-unavailable') {
-					started = true; return finish({status: event.data.status, answer: {accepted: false, reason: event.data.reason}});
-				}
-				if (event.data?.type !== 'rapier-return-ready') return;
-				started = true;
-				try {
-					const captured = await _rapierCaptureSettledExternalDocument();
-					if (!captured || !_rapierPageReturnCurrent() || _rapierPageReturn.address !== address ||
-						!_rapierMutationStampSharesDocument(captured.stamp) || _rapierPageReturn.expiresAt <= Date.now())
-						throw _rapierReturnSaid('The document changed or the return expired while settling.');
-					const channel = new MessageChannel(); port = channel.port1;
-					port.onmessage = event => {
-						const data = event.data;
-						if (data?.type === 'rapier-return-result' && Number.isInteger(data.status) && data.status >= 200 && data.status <= 599)
-							finish({status: data.status, answer: data.answer});
-					};
-					popup.postMessage({type: 'rapier-return-document', name: captured.metadata.filename,
-						source: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata)}, origin, [channel.port2]);
-				} catch (error) { finish(null, error); }
-			};
-			window.addEventListener('message', ready);
-			const timeout = setTimeout(() => finish(null, _rapierReturnSaid('Return confirmation timed out.')), 5 * 60 * 1000);
-			const closed = setInterval(() => { if (popup.closed) finish(null, _rapierReturnSaid('Return page closed.')); }, 500);
-		});
-		const accepted = status >= 200 && status < 300 && answer?.accepted === true;
-		_rapierPageReturn.state = accepted ? 'accepted' : status === 410 ? 'expired' : status === 409 ? 'used' : 'ready';
-		_rapierPageReturn.message = accepted ? 'Accepted. Your document was sent back.'
-			: _rapierPageReturn.state === 'expired' ? 'Return expired. Your work is safe on this page.'
-			: _rapierPageReturn.state === 'used' ? 'Return already used. Your work is safe on this page.'
-			: 'Refused: ' + (typeof answer?.reason === 'string' ? answer.reason : 'the worker did not accept this return.');
-		return accepted;
-	} catch (error) {
-		_rapierPageReturn.state = 'ready';
-		_rapierPageReturn.message = error?.said ? error.message : _rapierReturnLost();
-		return false;
-	} finally { _rapierRenderPageReturn(); }
+	const {state} = _rapierPageReturn;
+	if (['expired', 'large', 'refused'].includes(state)) return rapierSave({forceSaveAs: true});
+	if (state === 'waiting' && Date.now() - _rapierPageReturn.since < 1000) return false;
+	if (state === 'waiting') { _rapierPageReturn.line?.stop?.(); _rapierPageReturn.handed.clear(); _rapierReturnKept(false); _rapierReturnIs('ready'); return false; }
+	_rapierPageReturn.since = Date.now(); _rapierPageReturn.has = null; _rapierPageReturn.handed.clear();
+	if (/\/return\/rpret_u?[a-f0-9]{64}\.return_[a-f0-9]{32}$/.test(_rapierPageReturn.address)) return _rapierReturnConfirm();
+	_rapierReturnKept(true);
+	_rapierReturnWait();
+	return true;
+}
+function _rapierReturnConfirm() {
+	const {address} = _rapierPageReturn, {origin} = new URL(address), popup = window.open(address, '_blank', 'popup');
+	if (!popup) { showToast('Open the return page to authorize this upload.', 'error'); return false; }
+	let started = false, port;
+	const finish = state => {
+		window.removeEventListener('message', ready); clearInterval(watch);
+		if (_rapierPageReturn.line !== line) return;
+		_rapierPageReturn.line = null;
+		if (state === 'taken') void _rapierReturnTaken('window'); else _rapierReturnIs(state);
+	};
+	const ready = async event => {
+		if (event.source !== popup || event.origin !== origin || started) return;
+		if (event.data?.type === 'rapier-return-unavailable') { started = true; return finish({410: 'expired', 404: 'refused'}[event.data.status] || 'ready'); }
+		if (event.data?.type !== 'rapier-return-ready') return;
+		started = true;
+		const captured = await _rapierCaptureSettledExternalDocument();
+		_rapierRenderPageReturn();
+		if (!captured || _rapierPageReturn.line !== line || !_rapierPageReturnCurrent() || !_rapierMutationStampSharesDocument(captured.stamp)) { popup.close(); return finish('ready'); }
+		_rapierPageReturn.handed.set('window', RapierLedger.sha256(captured.canonical));
+		const channel = new MessageChannel(); port = channel.port1;
+		port.onmessage = ({data}) => {
+			if (data?.type === 'rapier-return-state' && _rapierPageReturn.line === line) _rapierReturnIs('waiting', data.why === 'waiting' ? '' : data.why);
+			if (data?.type === 'rapier-return-result') finish(data.status === 200 && data.answer?.accepted === true ? 'taken' : {410: 'expired', 413: 'large', 400: 'refused'}[data.status] || 'ready');
+		};
+		popup.postMessage({type: 'rapier-return-document', name: captured.metadata.filename, source: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata)}, origin, [channel.port2]);
+	};
+	const line = {close: () => { setTimeout(() => popup.close(), 300); finish('ready'); }, stop: () => port?.postMessage({type: 'rapier-return-stop'})}, watch = setInterval(() => { if (popup.closed) finish('ready'); }, 500);
+	_rapierPageReturn.line = line;
+	window.addEventListener('message', ready);
+	_rapierReturnIs('waiting');
+	return true;
+}
+function _rapierReturnIs(state, why = '') {
+	if (state === 'large') _rapierPageReturn.has = _rapierSourceText();
+	Object.assign(_rapierPageReturn, {state, why: state === 'waiting' && ['reading', 'offline', 'busy'].includes(why) ? why : ''}); _rapierRenderPageReturn();
+}
+async function _rapierReturnTaken(mark) {
+	const {address, handed} = _rapierPageReturn, now = await _rapierCaptureSettledExternalDocument();
+	if (_rapierPageReturn.address !== address || !_rapierPageReturnCurrent()) return;
+	const whole = !!now && RapierLedger.sha256(now.canonical) === handed.get(mark);
+	handed.clear(); _rapierReturnKept(false);
+	_rapierPageReturn.has = whole ? _rapierSourceText() : null;
+	_rapierReturnIs(whole ? 'taken' : 'changed'); if (whole) showToast(_RAPIER_RETURN_WORDS.taken, 'success');
 }
 
-async function _rapierSendBackDirect() {
-	_rapierPageReturn.message = 'Sending…';
+const _rapierReturnAt = mark => _rapierPageReturn.address + '?from=' + _rapierPageReturn.from + (mark ? '&copy=' + mark : '');
+function _rapierReturnWait(quiet = 1000, why = _rapierPageReturn.why) {
+	_rapierReturnIs('waiting', why);
+	if (_rapierPageReturn.state !== 'waiting') return;
+	const last = [..._rapierPageReturn.handed.keys()].at(-1), line = new WebSocket(_rapierReturnAt(last).replace('https:', 'wss:')), ours = () => _rapierPageReturn.line === line;
+	_rapierPageReturn.line = line;
+	let heard = true, open = false, asked = 0;
+	const say = why => { if (ours()) _rapierReturnIs('waiting', why); };
+	const blocked = event => { if (event.blockedURI?.startsWith('wss:') && ours()) { _rapierReturnKept(false); _rapierReturnIs('refused'); } };
+	const lost = setTimeout(() => { if (!open) say('offline'); }, 10000);
+	const sound = setInterval(() => {
+		if (!open) return;
+		if (!heard && Date.now() - asked < 15000) return ended({code: 1006});
+		heard = false; asked = Date.now(); line.send('{"type":"check"}');
+	}, 10000);
+	const ended = event => {
+		clearTimeout(lost); clearInterval(sound); document.removeEventListener('securitypolicyviolation', blocked); removeEventListener('offline', gone);
+		if (!ours()) return;
+		_rapierPageReturn.line = null;
+		if (event.code === 4001) return void _rapierReturnTaken(event.reason);
+		if (event.code === 1008) { _rapierReturnKept(false); return _rapierReturnIs('expired'); }
+		if (event.code === 4000) { _rapierReturnIs('ready'); return void showToast(_RAPIER_RETURN_WORDS.unsent, 'info'); }
+		const again = () => _rapierPageReturn.state === 'waiting' && !_rapierPageReturn.line && _rapierPageReturnCurrent();
+		const next = event.code === 1013 ? 'busy' : open ? _rapierPageReturn.why : 'offline';
+		if (event.code === 1013) _rapierReturnIs('waiting', 'busy');
+		setTimeout(() => { if (again()) _rapierReturnWait(open ? 1000 : Math.min(quiet * 2, 60000), next); }, open ? 1000 : quiet);
+	};
+	const gone = () => { say('offline'); ended({code: 1006}); };
+	line.stop = () => { if (line.readyState === 1) line.send('{"type":"stop"}'); };
+	document.addEventListener('securitypolicyviolation', blocked); addEventListener('offline', gone);
+	line.addEventListener('message', event => {
+		const {type, copy} = JSON.parse(event.data); heard = open = true;
+		if (type === 'waiting') say({held: 'reading', gone: 'unsure'}[copy] || '');
+		if (type === 'wanted') void _rapierReturnHandOver(line, say);
+	});
+	line.addEventListener('close', ended);
+}
+async function _rapierReturnHandOver(line, say) {
+	const captured = await _rapierCaptureSettledExternalDocument();
 	_rapierRenderPageReturn();
-	try {
-		const captured = await _rapierCaptureSettledExternalDocument();
-		if (!captured || !_rapierPageReturnCurrent() || !_rapierMutationStampSharesDocument(captured.stamp)) {
-			_rapierPageReturn.state = 'ready';
-			_rapierPageReturn.message = 'Not sent. The document changed or is still being edited.';
-			return false;
-		}
-		if (_rapierPageReturn.expiresAt <= Date.now()) {
-			_rapierPageReturn.state = 'expired';
-			_rapierPageReturn.message = 'Return expired. Your work is safe on this page.';
-			return false;
-		}
-		const response = await fetch(_rapierPageReturn.address, {
+	const ours = () => _rapierPageReturn.line === line;
+	if (!captured || !ours() || !_rapierPageReturnCurrent() || !_rapierMutationStampSharesDocument(captured.stamp)) return;
+	const {handed} = _rapierPageReturn, mark = _rapierReturnMark();
+	handed.set(mark, RapierLedger.sha256(captured.canonical)); if (handed.size > 8) handed.delete(handed.keys().next().value);
+	_rapierReturnKept(true);
+	let answer;
+	for (let tries = 0; ours() && tries < 4; tries++) {
+		answer = await fetch(_rapierReturnAt(mark), {
 			method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
 			headers: {'Content-Type': 'text/markdown;charset=utf-8', 'X-Rapier-Name': encodeURIComponent(captured.metadata.filename)},
 			body: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata),
-		});
-		const answer = await response.json().catch(() => null);
-		const accepted = response.ok && answer?.accepted === true;
-		_rapierPageReturn.state = accepted ? 'accepted' : response.status === 410 ? 'expired' : response.status === 409 ? 'used' : 'ready';
-		_rapierPageReturn.message = accepted ? 'Accepted. Your document was sent back.'
-			: _rapierPageReturn.state === 'expired' ? 'Return expired. Your work is safe on this page.'
-			: _rapierPageReturn.state === 'used' ? 'Return already used. Your work is safe on this page.'
-			: 'Refused: ' + (typeof answer?.reason === 'string' ? answer.reason : 'the worker did not accept this return.');
-		return accepted;
-	} catch (_) {
-		_rapierPageReturn.state = 'ready';
-		_rapierPageReturn.message = _rapierReturnLost();
-		return false;
-	} finally { _rapierRenderPageReturn(); }
+		}).catch(() => null);
+		if (answer?.ok) return say('reading');
+		if (answer && ![429, 503].includes(answer.status)) {
+			handed.delete(mark);
+			if (!ours()) return;
+			if (answer.status === 403) return void _rapierReturnKept(true);
+			_rapierReturnKept(false);
+			return _rapierReturnIs({413: 'large', 507: 'large', 404: 'expired', 410: 'expired'}[answer.status] || 'refused');
+		}
+		await new Promise(done => setTimeout(done, 2000));
+	}
+	say(answer ? 'busy' : 'offline');
 }
 
 async function rapierShare(kind) {
@@ -753,10 +780,6 @@ async function _rapierExportSave(blob, filename, exportTo, task, note = '') {
 	else if (saved === true && (place.where || note || window.RapierPlatform?.environment?.native === true)) showToast('Saved ' + (place.name || filename) + (place.where || '') + (note ? ' · ' + note : ''), note ? 'info' : 'success');
 	return saved === true;
 }
-
-function _rapierReturnSaid(message) { return Object.assign(new Error(message), {said: true}); }
-
-function _rapierReturnLost() { return 'Not confirmed. Check your connection. Nothing is retried automatically.'; }
 
 function _rapierAgentMessage(markdown, part) {
 	const fence = text => {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-const TYPING_RECHECK_MS = 500, ANSWER_MARGIN_MS = 500;
+const TYPING_RECHECK_MS = 500, ANSWER_MARGIN_MS = 500, TYPING_PAUSE_MS = 1500;
 
 export function changeSignal() {
   let waiters = new Set();
@@ -41,12 +41,13 @@ export async function waitInObject(owner, input, signal) {
       ...(visual ? {args: {...input.args, as: 'text'}} : {})}));
     const value = result.structuredContent, waited = Date.now() - started;
     if (result.isError || !value) return result;
-    const changed = (value.documentRevision ?? value.revision) > after, editing = value.human?.editing === true;
+    const changed = (value.documentRevision ?? value.revision) > after, editing = value.human?.editing === true || Date.now() - (owner.typedAt ?? -Infinity) < TYPING_PAUSE_MS;
     if (waited + ANSWER_MARGIN_MS > waitMs || value.messagesQueued > 0 || (changed && !editing) ||
         visual && value.human?.active !== true) break;
     await owner.changes.next(changed && editing ? TYPING_RECHECK_MS : waitMs - ANSWER_MARGIN_MS - waited, signal);
   }
-  const result = await owner.answer(copy({}));
+  const apart = ['search', 'note', 'guide', 'cursor', 'return_id', 'version', 'versions'].some(key => input.args[key] !== undefined);
+  const result = await owner.answer(copy(apart ? {} : {args: {...input.args, after_revision: after}}));
   const value = result.structuredContent;
   if (value && !result.isError) result.structuredContent = {...value, waited_ms: Date.now() - started,
     changed: (value.documentRevision ?? value.revision) > after};

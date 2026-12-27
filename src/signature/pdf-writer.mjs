@@ -732,14 +732,15 @@ export async function writeSignedPdf(originalBytes, boxes, info = null, textBoxe
 			if (!rawStr.trim()) continue;
 			ensureSigFont();
 			pageUsedFont = true;
-			const fontSize = Math.max(6, Math.min(72, Number(item.fontSize) || 12));
+			let fontSize = item.lines ? Number(item.fontSize) : Math.max(6, Math.min(72, Number(item.fontSize) || 12));
 			const padX = 2;
 			const padTop = 2;
 			let x = Number(item.x), y = Number(item.y), wrappedLines;
 			const paragraphs = rawStr.split('\n');
+			if (item.lines) fontSize *= Math.min(1, (Number(item.width) - padX * 2) / Math.max(1, ...item.lines.map(line => letters.width(line, fontSize))));
 			const lineHeight = fontSize * 1.25;
 			const wrap = width => { wrappedLines = paragraphs.flatMap(para => para ? letters.wrap(para, fontSize, Math.max(24, width - padX * 2)) : ['']); };
-			wrap(Number(item.width || 180));
+			if (item.lines) wrappedLines = item.lines; else wrap(Number(item.width || 180));
 			const place = item.places?.[Math.min(wrappedLines.length, item.places.length) - 1];
 			if (Array.isArray(place)) {
 				wrap(place[1]);

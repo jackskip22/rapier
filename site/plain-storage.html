@@ -55,7 +55,7 @@
       if (url.origin !== target.origin || url.username || url.password) throw new Error('another host');
       const job = {bytes: 0, reader: null, abort: typeof AbortController === 'function' ? new AbortController() : null};
       running.set(data.id, job);
-      const response = await fetch(url.href, {method: String(data.method || 'GET'), headers: data.headers || {}, body: data.body || undefined,
+      const response = await fetch(url.href, {method: String(data.method || 'GET'), headers: data.headers || {}, body: data.body || undefined, keepalive: document.hidden && data.body?.byteLength < 15e3,
         redirect: data.redirect === 'manual' ? 'manual' : 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
         ...(job.abort ? {signal: job.abort.signal} : {})});
       if (!running.has(data.id)) { void response.body?.cancel?.().catch(() => {}); return; }

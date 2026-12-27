@@ -37,6 +37,8 @@ export function validHandover(value) {
     value.head.documentId === value.state.documentId;
 }
 
+const lineOf = head => head.line ? {line: head.line, lineBase: head.lineBase, ...(head.lines ? {lines: head.lines} : {})} : {};
+
 export class PageDoor {
   constructor({handover, rules, host = {}, clock = Date.now, save = null, oversize = null,
     fetch: fetcher = globalThis.fetch?.bind(globalThis), handbackBytes = CUSTODY_LIMITS.handbackBytes}) {
@@ -66,7 +68,7 @@ export class PageDoor {
     this.state = structuredClone(handover.state);
     this.journal = structuredClone(handover.journal);
     this.head = {documentId: handover.head.documentId, capabilityHash: handover.head.capabilityHash,
-      version: handover.head.version, ...(handover.head.line ? {line: handover.head.line, lineBase: handover.head.lineBase} : {}), revision: this.state.revision, expiresAt: FOREVER, agentAccess: true};
+      version: handover.head.version, ...lineOf(handover.head), revision: this.state.revision, expiresAt: FOREVER, agentAccess: true};
     const sockets = this.localSockets = [];
     const head = () => this.head;
     this.ctx = {
@@ -249,7 +251,7 @@ export class PageDoor {
           ({id, start, end, incomingStart, incomingEnd, removed, inserted}))} : null;
       const snapshot = {documentId: state.documentId, revision: state.revision, text: state.text, filename: state.filename, docKind: state.docKind,
         journal: pageJournal(state.text, state.journal), historyComplete: state.history.complete === true, compare, collaboration, viewIntent: null,
-        ...(head.line ? {line: head.line, lineBase: head.lineBase} : {}),
+        ...lineOf(head),
         ...(this.bearer ? {} : {agentAccess: true})};
       return {structuredContent: {outcome: 'current', unchanged: false, ...agent, documentId: state.documentId, revision: state.revision,
         version: head.version, filename: state.filename, docKind: state.docKind, chars: state.text.length}, _meta: {rapier: {snapshot}}};
@@ -258,7 +260,7 @@ export class PageDoor {
 
   custody(state = this.state, head = this.head, journal = this.journal) {
     return {state: structuredClone(state), journal: structuredClone(journal),
-      head: {documentId: head.documentId, capabilityHash: head.capabilityHash, version: head.version,
+      head: {documentId: head.documentId, capabilityHash: head.capabilityHash, version: head.version, ...lineOf(head),
         ...(this.durable ? {durable: true, durabilityPath: this.durabilityPath} : {}), ...(this.bearer ? {bearer: true} : {})},
       rev: state.revision, hash: this.hashOf(state.text)};
   }

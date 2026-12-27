@@ -33,7 +33,7 @@ export function createBackupWorker({postMessage, root = () => navigator.storage.
 	let active = null, lastId = 0;
 	const run = async (request, job) => {
 		const {id, names, options} = request, signal = job.controller.signal;
-		let access, sink, snapshot, removed = false, closed = false, lastYield = now(), lastProgress = -Infinity, phase;
+		let access, writable, sink, snapshot, removed = false, closed = false, lastYield = now(), lastProgress = -Infinity, phase;
 		const send = (operation, value = {}) => postMessage({id, operation, ...value});
 		const pause = async () => {
 			if (now() - lastYield >= 50) { await yieldTask(); lastYield = now(); }
@@ -45,19 +45,34 @@ export function createBackupWorker({postMessage, root = () => navigator.storage.
 				phase = value.phase; lastProgress = time; send('progress', {value});
 			}
 		};
-		const close = () => { if (access && !closed) { synchronous(access.close(), 'close'); closed = true; } };
+		const close = async () => {
+			if (closed) return;
+			if (writable) { closed = true; await writable.abort?.(); writable = null; }
+			else if (access) { synchronous(access.close(), 'close'); closed = true; }
+		};
 		try {
 			const at = async parts => { let dir = await root(); for (const part of parts) dir = await dir.getDirectoryHandle(part); return dir; };
 			const directory = await at(request.path), staging = await at(request.staging), archive = await staging.getFileHandle('archive.partial');
-			if (typeof archive?.createSyncAccessHandle !== 'function') { send('unavailable'); return; }
+			const hasWritable = typeof archive?.createWritable === 'function';
+			if (!hasWritable && typeof archive?.createSyncAccessHandle !== 'function') { send('unavailable'); return; }
 			if (!Array.isArray(names) || !names.length || names.length > 65533) throw new Error('backup worker needs the complete bounded folder inventory');
 			let inside = null;
 			try { inside = await directory.resolve(archive); } catch (_) {}
 			if (inside?.length) throw new Error('backup staging must be outside the source folder');
-			access = await archive.createSyncAccessHandle();
+			if (hasWritable) writable = await archive.createWritable();
+			else access = await archive.createSyncAccessHandle();
 			const buffer = new Uint8Array(STAGING_WRITE_BYTES);
 			let buffered = 0, written = 0;
 			const flush = async () => {
+				if (writable) {
+					if (buffered > 0) {
+						await pause();
+						try { await writable.write(buffer.subarray(0, buffered).slice()); }
+						catch (error) { throw error?.name === 'QuotaExceededError' ? storageFull(error) : error; }
+						written += buffered; buffered = 0;
+					}
+					return;
+				}
 				for (let at = 0; at < buffered;) {
 					await pause();
 					let count;
@@ -81,13 +96,19 @@ export function createBackupWorker({postMessage, root = () => navigator.storage.
 				async endMember(size) { if (size >= buffer.length) await flush(); },
 				async close() {
 					await flush();
-					synchronous(access.truncate(sink.bytes), 'truncate'); synchronous(access.flush(), 'flush');
+					if (writable) {
+						try { await writable.close(); }
+						catch (error) { throw error?.name === 'QuotaExceededError' ? storageFull(error) : error; }
+						closed = true; writable = null;
+					} else {
+						synchronous(access.truncate(sink.bytes), 'truncate'); synchronous(access.flush(), 'flush');
+					}
 					snapshot = new File([await archive.getFile()], request.name, {type: 'application/zip'});
 					if (snapshot.size !== sink.bytes) throw new Error('backup snapshot size differs from staging');
 				},
-				async file() { return syncFile(access, 0, pause); },
-				async abort() { buffered = 0; close(); },
-				async remove() { close(); await staging.removeEntry(archive.name); removed = true; }
+				async file() { return snapshot || syncFile(access, 0, pause); },
+				async abort() { buffered = 0; await close(); },
+				async remove() { await close(); await staging.removeEntry(archive.name); removed = true; }
 			});
 			async function* source() {
 				const acquire = async name => {
@@ -135,10 +156,10 @@ export function createBackupWorker({postMessage, root = () => navigator.storage.
 			const result = await writeBackupStream(source(), sink, {...options, signal, onProgress: progress, assertCurrent: () => new Promise(resolve => {
 				job.current = resolve; send('check');
 			})});
-			close();
+			await close();
 			send('prepared', {file: snapshot, bytes: result.bytes, files: result.files, payloadBytes: result.payloadBytes, digest: sink.digest});
 		} catch (error) {
-			try { close(); } catch (cleanup) { error = new AggregateError([error, cleanup], 'backup handle release failed'); }
+			try { await close(); } catch (cleanup) { error = new AggregateError([error, cleanup], 'backup handle release failed'); }
 			send('failed', {error: failure(error), disposition: removed ? 'removed' : 'retain'});
 		}
 	};

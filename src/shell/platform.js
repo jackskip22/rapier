@@ -3766,6 +3766,19 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		_rapierKeptAutosave();
 		return { status: 'saved', confirmed: true, verified: true, fileGeneration: kept.digest, destinationName: _rapierKeptName(kept.file), destinationSelected: true };
 	}
+	function _rapierKeptTurn(authority, bound, work) {
+		var live = globalThis.Rapier?.live?.status?.();
+		if (!bound || !live || !(live.state === 'live' || live.state === 'syncing') || live.documentId !== authority || !navigator.locks) return work(bound);
+		return navigator.locks.request('rapier-kept:' + authority, async function () {
+			for (var look = 0; look < 20; look++) {
+				_rapierKeptRuntime.bindings.delete(authority); bound = _rapierKeptBinding(authority) || bound;
+				var there = await _rapierKeep().read(bound.file).catch(function () { return null; });
+				if (there === null || await globalThis.RapierNotesIntegrity.sha256(there) === bound.digest) break;
+				await new Promise(function (done) { setTimeout(done, 50); });
+			}
+			return work(bound);
+		});
+	}
 	function _rapierKeptUnbind(authority) {
 		var id = String(authority || '').trim();
 		if (!id || _rapierKeptRuntime.owner && _rapierKeptRuntime.owner.authority === id) {
@@ -3838,7 +3851,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 	function _rapierKeptAutosaves(authority) {
 		var bound = _rapierKeptBinding(authority);
-		if (bound) return !bound.noteDocument;
+		if (bound) return true;
 		try {
 			var platform = globalThis.RapierPlatform;
 			return platform?.environment?.native === true && typeof platform.files?.hasWritable === 'function' && platform.files.hasWritable(authority) === true;
@@ -3918,8 +3931,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				if (options && options.beforeWrite) await options.beforeWrite;
 				if (options && options.check) options.check();
 				if (options && options.keptPlain) blob = await options.keptPlain() || blob;
-				var saved = await keep.save(bound, await _rapierKeptText(blob));
-				return _rapierKeptBind(authority, bound && bound.noteDocument ? Object.assign({}, saved, { noteDocument: true }) : saved, options?.editablePage);
+				var words = await _rapierKeptText(blob);
+				return _rapierKeptTurn(authority, bound, async function (bound) {
+					var saved = await keep.save(bound, words);
+					return _rapierKeptBind(authority, bound && bound.noteDocument ? Object.assign({}, saved, { noteDocument: true }) : saved, options?.editablePage);
+				});
 			},
 			acceptOpened: function (payload) {
 				var kept = payload && payload.rapierKept, authority = String(payload && payload.documentAuthority || '').trim();
@@ -4087,8 +4103,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 					? _platformDocumentDescriptor(_srState.current?.name, _srState.current?.editablePage) : null;
 				return _platformBoundDocument(authority);
 			}; },
+			get keptNote() { return authority => _rapierKeptBinding(authority); },
 			get noteDocument() { return authority => !!_rapierKeptBinding(authority)?.noteDocument; },
-			get unbindNoteDocument() { return authority => { if (_rapierKeptBinding(authority)?.noteDocument) _rapierKeptUnbind(authority); }; },
+			get keptNotes() { return () => { const all = new Map(_rapierKeptStoredList().map(row => [row.authority, row]));
+				for (const [authority, bound] of _rapierKeptRuntime.bindings) if (bound) all.set(authority, bound); return [...all].map(([authority, {id, file}]) => ({authority, id, file})); }; },
+			get forgetKept() { return authorities => { for (const authority of authorities) _rapierKeptUnbind(authority); }; },
 			get hasWritable() { return kept('hasWritable', 'hasWritableHandle'); },
 			get openedReadOnly() { return authority => _platformBindingRuntime.readOnly.has(String(authority || '')); },
 			get currentAuthority() { return method('currentFileAuthority'); },

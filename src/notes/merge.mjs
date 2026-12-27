@@ -14,11 +14,7 @@ const ixPut = (value, key, field) => { if (field !== IX_MISSING) Object.definePr
 const ixCompare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
 function ixString(value) {
-	for (let i = 0; i < value.length; i++) {
-		const c = value.charCodeAt(i);
-		if (c >= 0xD800 && c <= 0xDBFF) { const d = value.charCodeAt(++i); if (!(d >= 0xDC00 && d <= 0xDFFF)) ixFail('unpaired surrogate'); }
-		else if (c >= 0xDC00 && c <= 0xDFFF) ixFail('unpaired surrogate');
-	}
+	if (!value.isWellFormed()) ixFail('unpaired surrogate');
 	return JSON.stringify(value);
 }
 
@@ -320,7 +316,7 @@ function ixSafeName(file, id, occupied) {
 
 export function assignNoteFilenames(notes, reservedNames = []) {
 	const reserved = new Set([...notes.map(note => ixFileKey(note.file)), ...reservedNames.map(ixFileKey)]), occupied = new Set(reservedNames.map(ixFileKey));
-	return notes.slice().sort((a, b) => ixCompare(a.entry.id, b.entry.id)).map(note => {
+	return notes.toSorted((a, b) => ixCompare(a.entry.id, b.entry.id)).map(note => {
 		const file = occupied.has(ixFileKey(note.file)) ? ixSafeName(note.file, note.entry.id, new Set([...reserved, ...occupied])) : note.file;
 		occupied.add(ixFileKey(file)); return {...note, file, requested: note.file};
 	});

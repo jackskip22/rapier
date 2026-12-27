@@ -171,6 +171,11 @@ export function createByteStore({directory, path = ['notes'], memory = null, tok
 	};
 	const deletePressure = memory ? null : {
 		async list() { return (await list()).filter(isDeletePrivateName); },
+		async clear(name) {
+			if (!isDeletePrivateName(name)) throw fail('name', 'This is not a deletion custody file.');
+			await remove(name);
+			return true;
+		},
 		async read(name) {
 			if (!isDeletePrivateName(name)) throw fail('name', 'This is not a deletion custody file.');
 			return read(name);
@@ -191,8 +196,7 @@ export function createByteStore({directory, path = ['notes'], memory = null, tok
 		removeOwned: (name, digest) => request('deleteRemove', {name, digest}),
 		checkpoint: async (bytes, baseDigest) => request('deleteCheckpoint', {bytes: pressureBytes(bytes), baseDigest, token: token()}),
 	};
-	return {close: () => request?.close(), read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll, prepare, recording, deletePressure, get streamingAttachments() { return !memory && writable === true; }, get writable() { return writable; }, get ascii() { return ascii; }, get reason() { return reason; },
-		async removeThumbnails() {}};
+	return {close: () => request?.close(), read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll, prepare, recording, deletePressure, get streamingAttachments() { return !memory && writable === true; }, get writable() { return writable; }, get ascii() { return ascii; }, get reason() { return reason; }};
 }
 
 const isVaultPrivatePath = name => name === 'notes.json' || name === '.rapier-owner.json' ||
@@ -228,6 +232,15 @@ export function createDirectoryByteStore({handle, privateStore}) {
 			if (!empty) break;
 			try { await dirs[i].removeEntry(segs[i]); } catch (_) { break; }
 		}
+	};
+	const spelled = async name => {
+		const segs = parts(name); let dir = handle;
+		for (let at = 0; dir && at < segs.length - 1; at++) {
+			const alike = []; for await (const [name, found] of dir) if (found.kind === 'directory' && name.normalize('NFC').toLowerCase() === segs[at].normalize('NFC').toLowerCase()) alike.push([name, found]);
+			const [name, found] = alike.find(([name]) => name === segs[at]) || alike[0] || [segs[at], null];
+			segs[at] = name; dir = found;
+		}
+		return segs.join('/');
 	};
 	const writeToVault = async (name, bytes) => {
 		const {dir, leaf} = await locateInVault(name, true);
@@ -365,7 +378,7 @@ export function createDirectoryByteStore({handle, privateStore}) {
 	};
 	return {
 		externalVault: true,
-		read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll,
+		read, readBlob, readChunks, write, writeBlob, remove, list, stat, statAll, spelled,
 		prepare: async () => {
 			await privateStore.prepare?.();
 			const existing = await privateStore.read('notes.json');
@@ -383,6 +396,5 @@ export function createDirectoryByteStore({handle, privateStore}) {
 		get writable() { return true; },
 		get ascii() { return false; },
 		get reason() { return ''; },
-		async removeThumbnails() {},
 	};
 }

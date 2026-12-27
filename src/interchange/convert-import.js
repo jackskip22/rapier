@@ -255,7 +255,9 @@ async function _rapierOpenImportedFile(file, name = file?.name || '', options = 
     if (opened) _rapierAcceptDocumentImport(result);
     return !!opened;
   } catch (error) {
-    if (error.name !== 'AbortError') showToast(_rapierErrorWords(error, 'Couldn’t import.'), 'error');
+    const fault = /^(?:Type|Range|Reference|Syntax)Error$/.test(error?.name);
+    if (fault) console.error(error);
+    if (error.name !== 'AbortError') showToast(fault ? 'Couldn’t import.' : _rapierErrorWords(error, 'Couldn’t import.'), 'error');
     return false;
   }
 }

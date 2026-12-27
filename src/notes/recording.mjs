@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {exactBytes, sha256} from './integrity.mjs';
+import {exactBytes, sameBytes as same, sha256} from './integrity.mjs';
 import {isMarkdownNote as isNoteFile} from './model.mjs';
 import {streamingRecordingType, inspectRecording} from './audio.mjs';
 import {isFilePath, filePaths} from './note-files.mjs';
 import {recordingStem, recordingPaths, recordingStorageError} from './recording-files.mjs';
 const enc = new TextEncoder(), dec = new TextDecoder('utf-8', {fatal: true});
 const fail = (code, text) => Object.assign(new Error(text), {code});
-const same = (a, b) => a != null && b != null && a.length === b.length && a.every((n, i) => n === b[i]);
 const hash = bytes => bytes == null ? null : sha256(bytes);
 const durationOf = value => value == null ? null : typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : (() => { throw fail('recording-duration', 'The recording’s length is not known; nothing was lost.'); })();
 
@@ -39,8 +38,8 @@ export function createRecordings({store, owned, underLease, locks, scope, shared
 	};
 	const look = async id => {
 		if (looks.has(id)) return null;
-		let done;
-		looks.set(id, new Promise(resolve => { done = resolve; }));
+		const {promise, resolve: done} = Promise.withResolvers();
+		looks.set(id, promise);
 		const over = () => { looks.delete(id); done(); };
 		let release;
 		try { release = await acquire(id); } catch (error) { over(); throw error; }

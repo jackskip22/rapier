@@ -14,6 +14,19 @@ export function initialLiveLedger({documentId, source, filename, docKind = 'mark
     records: [], revision, root: textRoot(source), complete: revision === 0});
 }
 
+export const placeless = ({authored: _, ...rest}) => rest;
+export function historiesFrom(ledger, revision) {
+  const at = revision - ledger.start.revision;
+  if (at < 0 || at > ledger.records.length) return null;
+  const records = ledger.records.slice(0, at), metadata = replayMetadata(ledger.start.metadata, records);
+  const text = records.reduce((text, row) => text === null ? null : transformSplices(text, row.splices), ledger.start.text);
+  if (text === null || !metadata) return null;
+  const {documentAuthority, complete} = ledger, before = exportLedger({documentAuthority, text, metadata, records, revision, root: records.at(-1)?.afterHash ?? ledger.start.root, complete});
+  if (!at) return {before, own: ledger};
+  const checked = readLedger(ledger);
+  return {before, own: exportLedger({documentAuthority, text: checked.text, metadata: ledger.head.metadata, records: [...records, ...ledger.records.slice(at).map(placeless)], revision: checked.revision, root: checked.root, complete})};
+}
+
 export function liveRows(source, splices) {
   const rows = splices.slice().reverse().map(row => ({pos: row.at,
     removed: source.slice(row.at, row.at + row.remove), inserted: row.insert}));

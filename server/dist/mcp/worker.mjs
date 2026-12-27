@@ -9,12 +9,12 @@ import {sha256} from '../kit/ledger/hash.mjs';
 import {agentActorId} from '../kit/ledger/format.mjs';
 import {_rapierValidAuthored, _rapierValidMetadata, _rapierValidMetadataEffect, _rapierMetadataDelta, _rapierTransformMetadata,
   _rapierReplayMetadata, _rapierHasHistoryEffect} from '../kit/ledger/journal-records.mjs';
-import { createKernel, createState, documentEdit, canonicalJson, serializeJson, admissibleText, minimalSplice, signedRefusal, signedStands, underSignature, standsRow, signsStill, transformSplices, waitTimeout, exportFilename, exportFidelity, admitExportArtifact, showTarget, LIMITS, HINTS } from '../agent/kernel.mjs';
+import { createKernel, createState, documentEdit, canonicalJson, serializeJson, admissibleText, minimalSplice, signedRefusal, signedStands, underSignature, standsRow, signsStill, unseenBy, paperBefore, asWritten, unsign, transformSplices, waitTimeout, exportFilename, exportFidelity, admitExportArtifact, showTarget, LIMITS, HINTS } from '../agent/kernel.mjs';
 import {fencedBlocks} from '../agent/text-surface.mjs';
 import {prepareDoorLetters} from './letters.mjs';
 import {inputErrorResult, modelReply, parseReply} from '../agent/page-result.mjs';
 import {normalizeLabel, encodeBase64, svgDataPrefix} from '../images/assets.mjs';
-import { sourceEdits, mergeSource, replay, pageJournal } from '../kernel/live-merge.mjs';
+import { sourceEdits, mergeSource, liveOrder, replay, pageJournal } from '../kernel/live-merge.mjs';
 import { paintAgentStrokes, agentPaintSheetHolds, agentPaintBrushRegistry, agentStrokesFault, replayAgentPainting, sampleAgentPainting, validatePaintRaster } from '../draw/agent-paint.mjs';
 import { VERSION } from '../version.mjs';
 import { mcpServer, CURRENT_DOOR } from '../tools/discovery.mjs';
@@ -39,6 +39,7 @@ import { visualResult, sameVisualDrawing, DRAWING_PREVIEW_CHARS, DRAWING_PREVIEW
 import {openaiResourceMeta} from '../agent/openai-host.mjs';
 import {editorResult, editorFailure, editorHoldable, editorPreferences, EDITOR_LIMITS, EDITOR_TOOL_ACTIONS} from '../agent/editor.mjs';
 import { createRequestWait, createRequestLifetime, responsiveJson, REQUEST_CANCELLED } from './request-lifetime.mjs';
+import { sealReturn, openReturn, ownedReturn, returnIsOf, senderOf, isReturnLine, closedLine, ReturnLines, RETURN_WAIT_MS } from './returns.mjs';
 import {TaskLifetime, TASK_EXTENSION, TASK_TTL_MS} from './task-lifetime.mjs';
 import {keepingNothing} from './memory-storage.mjs';
 import {AgentsOff} from './agents-off.mjs';
@@ -52,7 +53,7 @@ import {createDoorNotesHost} from './notes-door.mjs';
 import {changeSignal, validWait, waitInObject} from './waited-read.mjs';
 import {oauthStoreRequest} from './oauth-store.mjs';
 import {GrantVerdicts, watchGrant, tellRevoked} from './grant-watch.mjs';
-import { PAIRED_PATH, PAIRED_PREVIEW, PAIR_CODE, PAIR_CODE_MS, PAIR_SESSION_MS, PAIR_ALONE_MS, PAGE_CSP, sessionCookie, pendingCookie, readCookie, setCookies, newCode, newSecret, mintSession, verifySession, pageFlagText } from './paired.mjs';
+import { PAIRED_PATH, PAIRED_PREVIEW, PAIR_CODE, PAIR_CODE_MS, PAIR_SESSION_MS, PAIR_ALONE_MS, PAGE_CSP, FONT_BASE_FLAG, sessionCookie, pendingCookie, readCookie, setCookies, newCode, newSecret, mintSession, verifySession, pageFlagText } from './paired.mjs';
 import {PairingStore} from './pairing-store.mjs';
 import {DOOR_LIMITS, MAX_RPC_BODY_BYTES, MAX_RPC_DEPTH, RPC_BODY_TIMEOUT_MS, getKnownDoorRows, setKnownDoorRows, peekDoorRows, takeIsolateToolCall, scheduleToolCallWrites} from './limits.mjs';
 export {MAX_RPC_BODY_BYTES} from './limits.mjs';
@@ -60,8 +61,10 @@ import {WritePace, PACED_OPERATIONS, PACE_WORDS} from './write-pace.mjs';
 import {LiveSessions, LIVE_PROTOCOL, LIVE_LIMITS} from './live-session.mjs';
 import {createCommitFence} from '../agent/commit-fence.mjs';
 import {viewChanged, sourceHash} from './custody-wire.mjs';
-import {PageRelay, OPEN_PAGE_HINT} from './page-relay.mjs';
-import {copyStamp, handedBack, storedText} from './copy-stamp.mjs';
+import {PageRelay, IN_BROWSER} from './page-relay.mjs';
+import {copyStamp, handedBack, stampedCopy, storedText, stampNames} from './copy-stamp.mjs';
+import {names, open as openStamp, fingerprintOf} from './stamp.mjs';
+import {FILE_ROUTE, fileAddress, openFileAddress, fileRequest} from './file-door.mjs';
 import {queuedConflict} from './page-queue.mjs';
 import {PRIVATE_LIVE_PROTOCOL, PRIVATE_LIVE_LIMITS, privateSecret} from '../kernel/live-private-wire.mjs';
 import {MATERIAL_LIMITS, materialDescription, materialMatches, admitMaterialResult} from '../agent/material.mjs';
@@ -120,16 +123,15 @@ export function deployment(env, {authentication = env.ACCESS_PROFILE === true ? 
   return { ready: !missing.length && !invalid.length && !development, development, missing, invalid, documents: !missing.includes('DOCUMENTS'), assets: !missing.includes('ASSETS'), budget, editorKey: secret.usable, editorSecret: secret.usable ? secret.form : null, unmeteredCreate: development };
 }
 const WORKSPACE_HANDLE = /^rpr_[A-Za-z0-9_-]{43}(?:[A-Za-z0-9_-]{43})?$/;
-const RETURN_HANDLE = /^rpret_(u?[a-f0-9]{64})\.(return_[a-f0-9]{32})$/;
 const EXPORT_HANDLE = /^rpexp_(u?[a-f0-9]{64})\.(export_[a-f0-9]{32})$/;
-const RETURN_CAPABILITY = /^rpret_(u?[a-f0-9]{64})\.([A-Za-z0-9_-]{43})$/;
 const EXPORT_CAPABILITY = /^rpexp_(u?[a-f0-9]{64})\.([A-Za-z0-9_-]{43})$/;
-const BEARER_RETURN_CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Rapier-Name' };
+const RETURN_CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Rapier-Name' };
 const MAX_RETURNS = 16;
 const returnReply = (value, status = 200) => json(value, status);
 const returnRefused = (reason, status) => returnReply({ accepted: false, reason }, status);
-const receivedReturns = head => (head.returns || []).filter(row => row.receivedAt).sort((a, b) => a.sequence - b.sequence);
-const returnMetadata = row => ({ return_id: row.id, name: row.name, receivedAt: row.receivedAt, bytes: row.bytes, chars: row.chars });
+const CANNOT_SEND = 'Can’t send. Save the file and give it to your agent.';
+const RETURN_BODY_MS = 120000;
+const NO_RETURN = 'No copy is here. Ask the person to press Send back and keep that page open, then read return_id again.';
 const CHUNK_CHARS = 32768;
 const HISTORY_PART_CHARS = 4096;
 const JOURNAL_PART_CHARS = 32768;
@@ -830,7 +832,7 @@ function envelope(value, head, meta = {}, { modelFacing = false, fallbackCollabo
   if (head) meta = {...meta, editorIssuedAt: head.editorIssuedAt ?? head.createdAt,
     ...(head.fileHydration ? {fileHydration: {id: head.fileHydration.id, baseRevision: head.fileHydration.baseRevision,
       status: head.fileHydration.status === 'pending' && head.revision !== head.fileHydration.baseRevision ? 'superseded' : head.fileHydration.status}} : {})};
-  if (head?.line && meta.snapshot) meta = {...meta, snapshot: {...meta.snapshot, line: head.line, lineBase: head.lineBase}};
+  if (head?.line && meta.snapshot) meta = {...meta, snapshot: {...meta.snapshot, line: head.line, lineBase: head.lineBase, ...(head.lines ? {lines: head.lines} : {})}};
   const isError = value.isError || ['refused', 'invalid', 'conflict', 'yielded', 'target_gone'].includes(value.outcome);
   let collaboration = value.collaboration ?? (fallbackCollaboration ? modelFacing ? head?.collaborationContext : head?.collaboration : undefined);
   if (modelFacing && collaboration?.drawingIntent) collaboration = {...collaboration, drawingIntent: drawingTurn(collaboration.drawingIntent)};
@@ -1021,28 +1023,31 @@ function unknownToolMessage(rawName, args) {
 const AGENTS_OFF = 'This call did not read or change the document because the person turned off agent access to it, so it cannot be read or changed from this chat: answer from what you already have here.';
 const DISCONNECTED_AFTER_EDIT = ' The person has disconnected agents from this document, and a change you made just before may not be in it, so do not tell them it is done.';
 const NOT_PAIRED = 'This browser is not paired with this workspace. Open its editor link and give the assistant the code the page shows.';
-const DOCUMENT_GONE = 'This document is no longer on Rapier, which keeps no copy.';
+const DOCUMENT_GONE = 'This document is no longer on Rapier, which keeps no copy.', LET_GO = DOCUMENT_GONE + ' Send the file again with its stamp.';
+const LIVES = Object.freeze({notes: 'In the person\'s own storage, as the note last synced.', library: 'In the person\'s ChatGPT library.',
+  browser: 'In the person\'s browser. It comes back when they open editor_url.', view: 'In the Rapier view the person has open.',
+  file: 'In your file. Rapier keeps no copy.', copy: 'Only in your copy. Rapier keeps none.'}), LIVES_HEADER = 'X-Rapier-Lives';
 const heldOtherText = ignored => 'The document is open. Your ' + ignored.join(' and ') + ' was not applied: Rapier holds this document, and this answer carries its text now. '
   + 'If a call just said it was gone, the person\'s own page has handed it back since, and its text may lack a change of yours. To change it call edit {document, revision, changes} with this revision.';
 const DOWNLOAD_NOW = 'Download it now: the link ends when Rapier lets the document go.';
-const SAVE_YOUR_WORK = 'Save your work to your own storage with its stamp: Rapier lets a document go after about ten seconds with no call.', HELD_ONLY_HEADER = 'X-Rapier-Held-Only';
-const handBackCall = tool => 'call open {document, text, filename, revision} with your own copy of the text and the stamp that came with it, which brings it back under the same document value, then '
-  + (tool === 'edit' || tool === 'undo' ? 'read {document} and make the change again' : 'repeat this call') + '. With no copy, ask the person to share the file again.';
+const HELD_ONLY_HEADER = 'X-Rapier-Held-Only';
+const handBackCall = tool => 'open {document, text, filename, revision} with your copy and its stamp brings it back.' + (tool === 'undo' ? ' Undo ended with it: edit puts the earlier words back.' : '');
 
-const PAGE_NOT_OPEN = 'This change is not saved in the person\'s Rapier yet. Keep the text and its stamp: Rapier holds the document only a short while. If it is gone at your next call, open it again with them. Go on with your work, and at its end ask the person to open Rapier.';
-const PAGE_AHEAD = 'The person has newer words on their page that have not reached Rapier, so this text is older. Read again in a few seconds. If this stays, ask them to press Retry or to reload the page.';
-const PAGE_BEHIND = 'The person\'s page does not hold this change yet. Until it does, the copy this answer proves is the only one, so keep it.';
+const PAGE_NOT_OPEN = 'The person\'s page is away and does not have this change yet. open {document, text, filename, revision} with the whole text and its stamp brings it back once Rapier has let it go.';
+const PAGE_AHEAD = 'The person has newer words on their page that have not reached Rapier, so this text is older. Their page tries again by itself, so read again in a few seconds.';
+const PAGE_BEHIND = 'The person\'s page has not confirmed this change yet, so keep the text and its stamp.';
 const EDIT_WHOLE_CHARS = 16384;
-const EDIT_WHOLE = 'The text below is the whole document at this revision, the text its stamp proves.';
-const EDIT_PART = 'This answer shows only the changed lines. Its stamp proves the whole text at this revision, which read {document, limit:32768} returns, in parts when it is longer.';
-const revisionAhead = revision => 'This document is at revision ' + revision + ', earlier than the revision you passed. If an answer gave you that later revision, the copy that came back did not hold your change: call open {document, text, filename, revision} with that answer\'s text and stamp, which brings it back, then repeat this call. Otherwise pass revision as your latest read or open returned it.';
-const notKeptLine = ({changes, after}) => after !== undefined ? 'This document came back from the person\'s page at revision ' + after + '. Your change may be missing. Make it again only if it is not there.' : 'The person\'s page came back with later words than the copy you handed back, so ' + (changes === 1 ? 'the change you made on that copy is' : 'the ' + changes + ' changes you made on that copy are') + ' not in this document. Read it, then make ' + (changes === 1 ? 'it' : 'them') + ' again where ' + (changes === 1 ? 'it still fits' : 'they still fit') + '.';
+const EDIT_WHOLE = 'Below is the whole document its stamp proves.', COPY_IS_ALL = 'Rapier keeps no copy, so keep it with the stamp.';
+const EDIT_PART = 'Below are only the changed lines. read {document, limit:32768} returns the whole text the stamp proves.';
+const EDIT_FILE = 'Below are only the changed lines. The file address gives the whole document the stamp proves.';
+const revisionAhead = revision => 'This document is at revision ' + revision + ', before the one you passed. open {document, text, filename, revision} with your later text and its stamp brings that one back. read gives this one.';
+const notKeptLine = ({changes, after}) => after !== undefined ? 'The person\'s page came back at revision ' + after + ', before your change. Make it again if the text lacks it.' : 'The person\'s page came back with later words than the copy you handed back, so ' + (changes === 1 ? 'the change you made on that copy is' : 'the ' + changes + ' changes you made on that copy are') + ' not in this document. Read it, then make ' + (changes === 1 ? 'it' : 'them') + ' again where ' + (changes === 1 ? 'it still fits' : 'they still fit') + '.';
 const pageSeen = head => !!(head.pairedAt || head.pageSeen || head.custody);
-const HANDED_BACK = 'Rapier holds this document again, from the text you sent, under the same document value.';
-const HELD_AGAIN = 'Rapier still holds this document, so the text was not used: read it, then edit {document, revision, changes} to change it.';
-const NO_VIEW_OPEN = 'The document is open. This chat shows no Rapier view, so the person sees it only in a browser at editor_url. That page shows a code for the person to tell you, and show {target:"pair", code} pairs it.';
-const LINK_WHILE_HELD = 'The link opens while Rapier holds the document: if the person finds it gone, call open {document, text, filename, revision} with your copy and its stamp, and ask them to reload the page.';
-const COPY_IN_PART = 'This copy shows a picture, signature or comment without everything the document holds of it, so bringing it back would lose some of it. If an answer gave you the whole text with a stamp, call open {document, text, filename, revision} with exactly those, then edit. Otherwise ask the person to open the document in their browser, which may hold it whole, or call open {text, filename} to start a new document.';
+const HANDED_BACK = 'The document is open again, from your copy.';
+const noViewOpen = held => 'The document is open. The person sees it at editor_url' + (held ? ' for about ten seconds after a call, and again after open {document, text, filename, revision} with your copy and its stamp' : '') + '. show {target:"pair", code} lets that page in.';
+const fileLine = name => 'Shell: curl -sfF file=@' + (/^[\w.-]+$/.test(name || '') ? name : 'plan.md') + ' -F stamp=STAMP FILE_URL -o new.md -w "%header{x-rapier}" swaps your file for the document as it stands and prints its new stamp. -F changes=JSON edits on the way, no -F only gets it.';
+
+const COPY_IN_PART = 'This copy shows a picture, signature or comment without everything the document holds of it, so bringing it back would lose some of it. If an answer gave you the whole text with a stamp, call open {document, text, filename, revision} with exactly those, then edit. Otherwise ask the person to open the document in their browser, which may hold it whole, or call open {text, filename} to start a new document and ask them to add that picture, signature or comment there again.';
 const STAMP_UNMATCHED = 'The stamp did not match this text, so it came back as a new copy at revision 0, not at the revision the stamp names. Use the stamp in this answer from now on.';
 const savedCopyLine = (name, copies) => `Rapier no longer holds "${name}". ` + (copies.length === 1
   ? `The person's saved copy is ChatGPT file ${copies[0].fileId} (revision ${copies[0].revision}), and open {chat_file:"${copies[0].fileId}"} opens it.`
@@ -1054,25 +1059,25 @@ const PAGE_AWAY = PAGE_AWAY_PLAIN.slice(0, -1) + ', or, if this chat named a Cha
 const PDF_RECOVERY = 'No PDF was made because this Door writes no PDF itself and no editor is open, so call open {document} to open the editor, then export the PDF again.';
 const DOCUMENT_UNAVAILABLE_RECOVERY = DOCUMENT_GONE, SIGNED_OUT_RECOVERY = DOCUMENT_GONE;
 const CHAT_FILE_UNREAD = 'Read the file yourself and call open {text, filename}, or pass the chat\'s own file as chat_file, because Rapier cannot reach a sandbox path.';
-const GONE_WITH_LIBRARY = 'This document is no longer on Rapier, which keeps no copy, so if this chat names a ChatGPT file for it, call open {chat_file} with its file_id and use the document value it returns.';
+const TWO_COPIES = ' The two copies then meet.';
+const FROM_LIBRARY = ' If this chat names a ChatGPT file for it, open {chat_file} with its file_id opens it.';
 const FILE_WAITS = new Set(['read', 'edit', 'undo', 'export']), FILE_FAIR_MS = 60000;
 const FILE_COMES = 'The file is not here yet. Rapier\'s view on the person\'s side is bringing it. Ask again in a few seconds.';
 const FILE_COMES_AFTER = 'The file is not here yet. Rapier\'s view brings it, and ChatGPT shows that view when this reply ends. End the reply and read the document in the next one.';
-const FILE_MISSED = 'The file has not come. No view on the person\'s side has brought it. Ask the person to open Rapier\'s view in this chat, or read the file yourself and call open {text, filename}.';
+const FILE_MISSED = 'The file has not come. No view on the person\'s side has brought it. Read the file yourself and call open {text, filename}. Rapier\'s view in this chat also brings it once it shows.';
 const FILE_PICTURE = 'This file is a picture, so it has no text to read or change. Rapier\'s view opens it for the person.';
 const pictureFile = name => /\.(?:jxl|png|jpe?g|gif|webp|avif|heic|heif|tiff?|bmp)$/i.test(name || '');
 const fileComes = head => head?.fileHydration?.status === 'pending' && head.revision === head.fileHydration.baseRevision && !head.custody;
 const inChatGPT = request => (request.headers.get('X-Rapier-Agent-Family') || agentFamily(request.headers.get('User-Agent'))) === 'openai';
-function libraryFirst(result, env, chatgpt, tool) {
+function libraryFirst(result, env, chatgpt, tool, link) {
   const library = env.DOOR_CHATGPT_LIBRARY !== '0' && chatgpt, handBack = env.DOOR_KEEPS_NOTHING === '1';
   if (!result?.structuredContent) return result;
-  const call = handBack ? handBackCall(tool) : '';
-  const gone = library ? GONE_WITH_LIBRARY + (call ? ' Otherwise, ' + call : '') : DOCUMENT_GONE + (call ? ' ' + call[0].toUpperCase() + call.slice(1) : '');
+  const gone = (link ? IN_BROWSER : DOCUMENT_GONE) + (library ? FROM_LIBRARY : '') + (handBack ? (link ? ' Sooner, ' : ' ') + handBackCall(tool) + (link ? TWO_COPIES : '') : '');
   const away = library ? PAGE_AWAY : PAGE_AWAY_PLAIN;
   const value = result.structuredContent, add = text => text === DOCUMENT_GONE ? gone : text === PAGE_AWAY ? away : text;
   const hint = add(value.hint), message = add(value.message);
-  if (hint === value.hint && message === value.message) return result;
-  const next = {...value, ...(hint !== value.hint ? {hint} : {}), ...(message !== value.message ? {message} : {})};
+  if (hint === value.hint && message === value.message) return link && value.reason === 'page_closed' ? {...result, structuredContent: Object.assign(value, {editor_url: link})} : result;
+  const next = {...value, ...(hint !== value.hint ? {hint} : {}), ...(message !== value.message ? {message} : {}), ...(link && [hint, message].some(text => text?.startsWith(IN_BROWSER)) ? {editor_url: link} : {})};
   if (Array.isArray(result.content)) result.content = result.content.map(part => part?.type === 'text' && typeof part.text === 'string'
     ? {...part, text: part.text.split(DOCUMENT_GONE).join(gone).split(PAGE_AWAY).join(away)} : part);
   result.structuredContent = next;
@@ -1502,7 +1507,7 @@ function observeToolOutcome(observation, result) {
     }
     observation.outcome('tool_error', errorClass); return;
   }
-  observation.outcome(['ok', 'applied', 'rebased', 'exported', 'saved', 'created', 'resumed', 'multiple_matches', 'current', 'unchanged', 'shown', 'message', 'converter', 'received'].includes(value.outcome) ? 'succeeded' : 'unknown');
+  observation.outcome(['ok', 'applied', 'rebased', 'exported', 'saved', 'created', 'resumed', 'restored', 'not_held', 'paired', 'multiple_matches', 'current', 'unchanged', 'shown', 'message', 'converter', 'received'].includes(value.outcome) ? 'succeeded' : 'unknown');
 }
 
 const FEEDBACK_HINT = 'If Rapier failed the request, tell us with feedback.';
@@ -1554,6 +1559,10 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
     const {text: asked, ...rest} = args;
     args = {...rest, question: asked};
   }
+  if (name === 'read' && plain(args) && typeof args.since === 'string' && args.after_revision === undefined && authority?.source !== 'page') {
+    const {since, ...rest} = args, held = /^\d{1,12}$/.test(since) ? Number(since) : stampNames(since)?.revision;
+    if (held !== undefined) args = {...rest, after_revision: held};
+  }
   if (name === 'read' && plain(args) && (args.wait_ms !== undefined || args.after_revision !== undefined) && authority?.source !== 'page') {
     const descriptor = TOOL_BY_NAME.get(name);
     try { validateInput(toolInputShape(descriptor), args, 'arguments', true); } catch (error) { if (error.code === 'invalid_arguments') return invalidInput(error); throw error; }
@@ -1589,6 +1598,11 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
       const named = [given.file_name, args.filename].map(value => typeof value === 'string' ? value.trim().split(/[\\/]/).pop() : '').find(value => value && !/[\u0000-\u001f\u007f]/.test(value));
       args = {...rest, file: {name: (named || 'document.md').slice(0, 256), resourceUri: 'openai-file:' + id}};
     } else if (chat != null || typeof given === 'string') return toolError(failure('INVALID_DOCUMENT_INPUT', CHAT_FILE_UNREAD));
+  }
+  let revisionStamp = '';
+  if (['edit', 'show'].includes(name) && plain(args) && authority?.source !== 'page') {
+    const stamped = stampNames(args.revision);
+    if (stamped) { revisionStamp = args.revision; args = {...args, revision: stamped.revision}; }
   }
   if (plain(args) && typeof args.document === 'string' && !WORKSPACE_HANDLE.test(args.document) && authority.source !== 'page') {
     const raw = args.document.trim(), held = [...new Set(raw.match(/(?<![A-Za-z0-9_-])rpr_(?:[A-Za-z0-9_-]{86}|[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g) || [])];
@@ -1854,11 +1868,12 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
   const successor = name === ROTATE ? (document ? await rotatedCapability(document, env) : pageRotation?.capability) : null;
   if (name === ROTATE && !successor) return toolError(failure('PAIRING_REQUIRED', NOT_PAIRED));
   const requestKey = mintId('request_'), requestExpiresAt = Date.now() + REQUEST_LEASE_MS;
-  const payload = { operation: name === 'show' && args.target === 'pair' ? PAIR_BROWSER : name, args: name === 'show' && args.target === 'pair' ? {code: input.code} : input, create, ...(name === 'show' && args.target === 'ask' ? {waitBound: door === '/muse' ? MUSE_WAIT_MS : 120000} : {}), ...(door === '/muse' && ['edit', 'undo'].includes(name) ? {holdBound: MUSE_WAIT_MS} : {}), ...(file ? {hostFileBinding: await digest(JSON.stringify(file))} : {}), ...(page ? {page: {...page.authority, ...(pageRotation ? {rotationEpoch: pageRotation.epoch, rotationRetry: pageRotation.retry} : {})}} : {ownerKey, capabilityHash, ...(connectionKey ? {connectionKey, oauthGrant: authority.grant} : {})}), ...(create || handBack || name === 'document.restore' && !page ? {prefix: document.slice(0, ADDRESS_CHARS), ...(anonymous ? {bearer: true} : {})} : {}), ...(handBack ? {handBack: true, copyStamp: stamp} : {}), ...(hostAgent ? {hostAgent} : {}), ...(hostAgent && hostGiven ? {hostGiven: true} : {}), ...(humanTool ? {humanTool: true} : {}), ...(EDITOR_ONLY_TOOLS.has(name) || humanTool ? {editorAuthorized: true} : {}), ...(editorSource === 'page' && editorActivity === true && ['document.commit', 'document.human_context'].includes(name) ? {editorActivity: true} : {}), ...(name === 'show' && args.target === 'return' ? { returnAddress: documentAddress } : {}), ...(name === 'export' ? { exportAddress: documentAddress, exportOrigin: new URL(request.url).origin } : {}), ...(createBudget ? { createBudget } : {}), ...(successor ? { rotateToHash: await digest(successor) } : {}), ...(operationName !== undefined ? { operationId: operationName } : {}), requestKey, requestExpiresAt, ...(task ? {task} : {}), ...(authority.kept && /^[a-f0-9]{64}$/.test(authority.keeper || '') ? {keeper: authority.keeper} : {}), ...(peek ? {peek: true} : {}), ...(wait ? {waitFor: wait} : {}), ...(ownerLink ? {ownerLink: true} : {}), ...(connectionKey ? {workspaceAddress: documentAddress} : {}) };
+  const payload = { operation: name === 'show' && args.target === 'pair' ? PAIR_BROWSER : name, args: name === 'show' && args.target === 'pair' ? {code: input.code} : input, create, ...(name === 'show' && args.target === 'ask' ? {waitBound: door === '/muse' ? MUSE_WAIT_MS : 120000} : {}), ...(door === '/muse' && ['edit', 'undo'].includes(name) ? {holdBound: MUSE_WAIT_MS} : {}), ...(file ? {hostFileBinding: await digest(JSON.stringify(file))} : {}), ...(page ? {page: {...page.authority, ...(pageRotation ? {rotationEpoch: pageRotation.epoch, rotationRetry: pageRotation.retry} : {})}} : {ownerKey, capabilityHash, ...(connectionKey ? {connectionKey, oauthGrant: authority.grant} : {})}), ...(create || handBack || name === 'document.restore' && !page ? {prefix: document.slice(0, ADDRESS_CHARS), ...(anonymous ? {bearer: true} : {})} : {}), ...(handBack ? {handBack: true, copyStamp: stamp} : {}), ...(authority.file ? {file: true} : {}), ...(hostAgent ? {hostAgent} : {}), ...(hostAgent && hostGiven ? {hostGiven: true} : {}), ...(humanTool ? {humanTool: true} : {}), ...(EDITOR_ONLY_TOOLS.has(name) || humanTool ? {editorAuthorized: true} : {}), ...(editorSource === 'page' && editorActivity === true && ['document.commit', 'document.human_context'].includes(name) ? {editorActivity: true} : {}), ...(name === 'show' && args.target === 'return' ? { returnAddress: documentAddress } : {}), ...(name === 'export' ? { exportAddress: documentAddress, exportOrigin: new URL(request.url).origin } : {}), ...(createBudget ? { createBudget } : {}), ...(successor ? { rotateToHash: await digest(successor) } : {}), ...(operationName !== undefined ? { operationId: operationName } : {}), requestKey, requestExpiresAt, ...(task ? {task} : {}), ...(authority.kept && /^[a-f0-9]{64}$/.test(authority.keeper || '') ? {keeper: authority.keeper} : {}), ...(peek ? {peek: true} : {}), ...(wait ? {waitFor: wait} : {}), ...(ownerLink ? {ownerLink: true} : {}), ...(connectionKey ? {workspaceAddress: documentAddress} : {}) };
   if (payload.operation === PAIR_BROWSER) payload.pairCaller = pairCaller(request, authority);
   if (page && ![PAIR_STATUS, ROTATE].includes(name))
     payload.pageBudgetAddress = request.headers.get('CF-Connecting-IP') || 'unknown';
   if (UNIQUE_ADDRESS.test(documentAddress)) payload.objectAddress = documentAddress;
+  if (revisionStamp) payload.revisionStamp = revisionStamp;
   if (appsCall && !page && !payload.editorAuthorized && env.ACCESS_PROFILE !== true) {
     payload.appsCall = true;
     if (inChatGPT(request)) payload.afterReply = true;
@@ -1925,10 +1940,12 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
       return toolError(failure('DOCUMENT_UNAVAILABLE', line, {saved_copy: savedCopyField(copy), name: row.name}));
     }
   }
-  const heldOnly = response.headers.get(HELD_ONLY_HEADER) === '1';
+  const heldOnly = response.headers.get(HELD_ONLY_HEADER) === '1', where = response.headers.get(LIVES_HEADER) || '';
+  const lives = !where.startsWith('file:') ? where : where === 'file:' + encodeURIComponent(hostAgent || '') && !appsCall ? 'file' : 'copy';
+  const browserLink = lives === 'browser' ? new URL('/d/' + pageId(documentAddress), request.url).href : '';
   if (heldOnly && plain(result.structuredContent)) delete result.structuredContent.expiresAt;
   if (anonymous && !create && result.isError && result.structuredContent?.code === 'DOCUMENT_UNAVAILABLE' && result.structuredContent.message === DOCUMENT_UNAVAILABLE_RECOVERY)
-    return connectable(libraryFirst(toolError(failure('DOCUMENT_UNAVAILABLE', SIGNED_OUT_RECOVERY)), env, appsCall && inChatGPT(request), name), request, env, door, authority);
+    return connectable(libraryFirst(toolError(failure('DOCUMENT_UNAVAILABLE', SIGNED_OUT_RECOVERY)), env, appsCall && inChatGPT(request), name, browserLink), request, env, door, authority);
   if (!page && authority.source !== 'server' && ['show', 'export', 'read'].includes(name) && ['editor_unavailable', 'editor_not_present'].includes(result.structuredContent?.reason)) {
     const editor_url = new URL('/d/' + pageId(documentAddress), request.url).href, pairing = result.structuredContent.pairing;
     result.structuredContent = {...result.structuredContent, reason: 'editor_unavailable', recovery: 'editor_not_ready', editor_url,
@@ -1943,7 +1960,7 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
     const note = 'The document is open. Your ' + ignoredOpen.join(' and ') + ' was not applied: to replace the text call edit {document, revision, changes:[{text}]} with this revision, or open {text, filename} without document to create a new one.';
     result.structuredContent = {...result.structuredContent, ignored: ignoredOpen, hint: result.structuredContent.hint ? note + ' ' + result.structuredContent.hint : note};
   }
-  libraryFirst(result, env, appsCall && inChatGPT(request), name);
+  libraryFirst(result, env, appsCall && inChatGPT(request), name, browserLink);
   if (heldOnly && !page && result.isError && result.structuredContent?.reason === 'revision_unknown' && Number.isSafeInteger(result.structuredContent.revision)) {
     const ahead = revisionAhead(result.structuredContent.revision);
     if (Array.isArray(result.content)) result.content = result.content.map(part => part?.type === 'text' && typeof part.text === 'string'
@@ -1990,7 +2007,7 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
     result.structuredContent = {...value, message: 'The document is open. ' + (pictureFile(result.structuredContent.filename ?? file?.name) ? FILE_PICTURE : appsCall && inChatGPT(request) ? FILE_COMES_AFTER : FILE_COMES)};
   }
   if (name === 'open' && result.structuredContent) result.structuredContent = {...result.structuredContent,
-    message: result.structuredContent.message || (noView ? NO_VIEW_OPEN : 'The document is open. Check a current editor report before relying on its pixels or selection.'),
+    message: result.structuredContent.message || (noView ? noViewOpen(heldOnly) : 'The document is open. Check a current editor report before relying on its pixels or selection.'),
     editor_open: result.structuredContent.human?.active === true,
     ...(file ? {hydration: {status: result._meta?.rapier?.fileHydration?.status || 'unavailable', destination: 'host_file'}} : {}),
     presentation: {status: door === '/muse' || noView ? 'link_available' : 'requested', acknowledged: false}};
@@ -2008,9 +2025,12 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
   }
   if (stamp && result.structuredContent?.outcome === 'restored' && !stamp.startsWith(result.structuredContent.documentId + '.', 4))
     result.structuredContent = {...result.structuredContent, message: (typeof result.structuredContent.message === 'string' ? result.structuredContent.message + ' ' : '') + STAMP_UNMATCHED};
-  if (heldOnly && !page && !comes && ['open', 'edit'].includes(name) && result.structuredContent)
-    result.structuredContent = {...result.structuredContent, message: (typeof result.structuredContent.message === 'string' ? result.structuredContent.message + ' ' : '') + SAVE_YOUR_WORK +
-      (name === 'open' && noView ? ' ' + LINK_WHILE_HELD : '')};
+  if (heldOnly && !page && !comes && name === 'open' && result.structuredContent) {
+    const file_url = !appsCall && door === '/mcp' && ['anonymous', 'oauth'].includes(authority.source) && typeof result.structuredContent.documentId === 'string'
+      ? await fileAddress(editorSecret(env), new URL(request.url).origin, {document, documentId: result.structuredContent.documentId, authority, hostAgent}) : null;
+    result.structuredContent = {...result.structuredContent, ...(LIVES[lives] ? {lives: LIVES[lives]} : {}),
+      ...(file_url ? {file_url, ...(result.structuredContent.outcome === 'resumed' ? {} : {message: result.structuredContent.message + ' ' + fileLine(result.structuredContent.filename)})} : {})};
+  }
   if (page) { if (result.structuredContent) delete result.structuredContent.pairing; return result; }
   const editorUrl = authority.source === 'server' && env.LOCAL_EDITOR_PAGE !== true ? null : new URL('/d/' + pageId(documentAddress), request.url).href;
   result.structuredContent = { ...result.structuredContent, document, revision: result.structuredContent.revision ?? result.structuredContent.documentRevision, ...(editorUrl ? {editor_url: editorUrl} : {}) };
@@ -2280,7 +2300,29 @@ function handleMcpRequest(request, env, ctx, observation) {
       if (!ticket || ticket.authority.grant && !await oauthGrantCurrent(ticket.authority.grant, env)) return rpcError(null, -32000, 'Editor authority is required.', 401);
       return handleRequest(request, env, {...ticket.authority, editorDocument: ticket.document}, observation, ctx);
     }
+    if (path === FILE_ROUTE) return fileRoute(request, env);
     return handleOAuth(request, env, ctx, (incoming, authority) => handleRequest(incoming, env, authority, observation, ctx));
+  });
+}
+
+async function fileRoute(request, env) {
+  if (typeof env.EDITOR_CALLS?.limit === 'function' && (await env.EDITOR_CALLS.limit({key: 'file:' + sha256(request.headers.get('CF-Connecting-IP') || 'anonymous')})).success !== true)
+    return new Response('Try again in a minute.\n', {status: 429, headers: {'Retry-After': '60', 'Cache-Control': 'no-store'}});
+  let told = env.DOOR_KEEPS_NOTHING === '1' ? await openFileAddress(editorSecret(env), request, ANONYMOUS) : null;
+  if (told?.authority.grant && !await oauthGrantCurrent(told.authority.grant, env)) told = null;
+  const {document, authority, hostAgent} = told || {};
+  return fileRequest(request, editorSecret(env), told, {
+    read: async () => {
+      const ownerKey = authority.source === 'anonymous' ? await anonymousOwner(document) : await digest(authority.ownerId);
+      const input = {operation: 'read', ownerKey, capabilityHash: await digest(document), hostAgent: hostAgent || '',
+        ...(authority.grant ? {connectionKey: await digest(authority.connectionId), oauthGrant: authority.grant} : {})};
+      const response = await documentObject(env, await workspaceAddress(document, ownerKey)).fetch(new Request('https://rapier.internal/file', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(input)}));
+      const stamp = response.headers.get('X-Rapier');
+      return stamp ? {text: new TextDecoder('utf-8', {ignoreBOM: true}).decode(await response.arrayBuffer()), stamp} : {status: response.status, ...await response.json()};
+    },
+    call: async (name, args) => (await callTool(name, {document, ...args}, env, new Request(new URL('/mcp', request.url), {method: 'POST', signal: request.signal}),
+      {...authority, file: true}, hostAgent)).structuredContent,
   });
 }
 
@@ -2327,8 +2369,7 @@ export async function handleAccessMcp(request, env, authority, ctx = {}) {
 
 async function withOrigin(request, env, dispatch) {
   const path = new URL(request.url).pathname;
-  if (path.startsWith('/return/') && RETURN_CAPABILITY.test(path.slice('/return/'.length))) return dispatch();
-  if (!DOORS.has(path) && !path.startsWith('/return/')) return dispatch();
+  if (!DOORS.has(path) && !(path.startsWith('/return/') && ownedReturn(path.slice('/return/'.length)))) return dispatch();
   if (path !== '/editor' && !allowedOrigin(request, env)) return rpcError(null, -32000, 'Origin is not allowed.', 403);
   const origin = request.headers.get('Origin');
   const response = request.method === 'OPTIONS'
@@ -2336,7 +2377,7 @@ async function withOrigin(request, env, dispatch) {
       'Access-Control-Allow-Methods': DOORS.has(path) ? 'POST' : 'GET, POST',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, X-Rapier-Name'}})
     : await dispatch();
-  if (!origin) return response;
+  if (!origin || response.status === 101) return response;
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Access-Control-Expose-Headers', 'Mcp-Session-Id, WWW-Authenticate');
@@ -2358,7 +2399,7 @@ function returnPage(status = 200, reason = '') {
 <script nonce="${nonce}">
 const initial=${initial}, status=document.getElementById('status'), button=document.getElementById('send');
 const sourceWindow=window.opener;
-let pending=null, port=null, sending=false;
+let pending=null, port=null, waiting=false, quiet=1000, current=null;
 function reply(code,answer){port?.postMessage({type:'rapier-return-result',status:code,answer});}
 if(initial.status!==200){
   status.textContent=initial.reason;
@@ -2373,24 +2414,53 @@ if(initial.status!==200){
     const bytes=new TextEncoder().encode(data.source).byteLength;
     if(bytes>${MAX_TEXT_BYTES})return;
     pending={source:data.source,name:data.name};port=event.ports[0];
+    port.onmessage=event=>{if(event.data?.type==='rapier-return-stop'&&waiting){waiting=false;if(current?.readyState===1)current.send('{"type":"stop"}');}};
     document.getElementById('name').textContent=data.name+' · '+bytes.toLocaleString()+' bytes';
     const preview=document.getElementById('preview');preview.textContent=data.source.slice(0,4000);preview.hidden=false;
     status.textContent='Check the document preview, then confirm the upload.';button.disabled=false;
   });
   sourceWindow.postMessage({type:'rapier-return-ready'},'*');
 }
-button.addEventListener('click',async event=>{
-  if(!event.isTrusted||!pending||sending)return;
-  sending=true;button.disabled=true;status.textContent='Sending…';
-  try{
-    const response=await fetch(location.pathname,{method:'POST',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',
-      headers:{'Content-Type':'text/markdown;charset=utf-8','X-Rapier-Name':encodeURIComponent(pending.name)},body:pending.source});
-    const answer=await response.json();reply(response.status,answer);
-    if(response.ok&&answer.accepted===true){status.textContent='Accepted. You can close this page.';pending=null;}
-    else{status.textContent=answer.reason||answer.message||'The return was not accepted.';}
-  }catch{status.textContent='The receipt could not be confirmed. Ask the agent whether it arrived.';reply(503,{accepted:false,reason:status.textContent});}
-  finally{sending=false;button.disabled=true;}
+const mark=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+let sent=false, lost=0, heard=true, asked=0;
+const words={waiting:'Keep this page open and tell your agent it’s ready.',reading:'Your agent is reading it. Keep this page open.',offline:'No connection. Keep this page open.',busy:'${CANNOT_SEND}'};
+function say(why){if(!waiting)return;status.textContent=words[why];port?.postMessage({type:'rapier-return-state',why});}
+function end(code,reason){waiting=false;clearTimeout(lost);status.textContent=reason;reply(code,code===200?{accepted:true}:{accepted:false,reason});current?.close();}
+function silent(){if(!lost)lost=setTimeout(()=>say('offline'),10000);}
+function wait(){
+  const line=current=new WebSocket(location.href.replace(/^http/,'ws')+'?copy='+mark);
+  const sound=setInterval(()=>{if(line.readyState!==1)return;if(!heard&&Date.now()-asked<15000)return gone({code:1006});heard=false;asked=Date.now();line.send('{"type":"check"}');},10000);
+  silent();
+  line.addEventListener('message',event=>{
+    const told=JSON.parse(event.data);heard=true;clearTimeout(lost);lost=0;quiet=1000;
+    if(told.type==='waiting')say(sent&&told.copy==='held'?'reading':'waiting');
+    if(told.type==='wanted')send(0);
+  });
+  function gone(event){
+    clearInterval(sound);if(current!==line||!waiting)return;current=null;heard=true;
+    if(event.code===4001)end(200,'Your agent has it.');
+    else if(event.code===1008||event.code===4000)end(event.code===4000?409:event.reason==='sign_in'?401:410,'${CANNOT_SEND}');
+    else{if(event.code===1013){clearTimeout(lost);lost=1;say('busy');}else silent();setTimeout(()=>{if(waiting)wait();},quiet=Math.min(quiet*2,60000));}
+  }
+  line.addEventListener('close',gone);
+}
+async function send(tries){
+  sent=true;
+  const answer=await fetch(location.pathname+'?copy='+mark,{method:'POST',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',
+    headers:{'Content-Type':'text/markdown;charset=utf-8','X-Rapier-Name':encodeURIComponent(pending.name)},body:pending.source}).catch(()=>null);
+  if(!waiting)return;
+  const code=answer?.status;
+  if(answer?.ok)say('reading');
+  else if(!code||code===429||code===503){if(tries<3)setTimeout(()=>{if(waiting)send(tries+1);},2000);else say(code?'busy':'offline');}
+  else if(code===403)sent=false;
+  else end(code===413||code===507?413:code===401?401:code===404||code===410?410:400,'${CANNOT_SEND}');
+}
+button.addEventListener('click',event=>{
+  if(!event.isTrusted||!pending||waiting)return;
+  waiting=true;button.disabled=true;say('waiting');wait();
 });
+window.addEventListener('offline',()=>say('offline'));
+window.addEventListener('beforeunload',event=>{if(waiting)event.preventDefault();});
 </script></html>`;
   return new Response(html, {status, headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
     'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
@@ -2447,6 +2517,15 @@ async function handleRequest(request, env, authority, observation = null, ctx = 
   };
   const url = new URL(request.url);
   const privateLive = /^\/live\/([a-f0-9]{32})\/(create|socket|stop)$/.exec(url.pathname);
+  if (url.pathname === '/live/stamp') {
+    const headers = {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'};
+    if (request.method !== 'POST' || url.search) return json({reason: 'route_unavailable'}, 404, headers);
+    if (typeof env.EDITOR_CALLS?.limit === 'function' &&
+        (await env.EDITOR_CALLS.limit({key: 'live-ingress:' + sha256(request.headers.get('CF-Connecting-IP') || 'anonymous')})).success !== true) return json({reason: 'session_busy'}, 429, headers);
+    const [stamp, hash] = (await readTextBody(request, 1024, 'stamp')).split('\n');
+    const said = /^[a-f0-9]{64}$/.test(hash || '') ? await openStamp(editorSecret(env), stamp) : null;
+    return json({given: !!said && said.fingerprint === fingerprintOf(hash)}, 200, headers);
+  }
   const liveStop = /^\/live\/(w[su]_[A-Za-z0-9_-]{43})\/stop$/.exec(url.pathname);
   if (privateLive || liveStop) {
     const headers = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST',
@@ -2522,36 +2601,34 @@ async function handleRequest(request, env, authority, observation = null, ctx = 
   }
   if (url.pathname.startsWith('/export/')) return exportResponse(request, env, authority);
   if (url.pathname.startsWith('/return/')) {
-    const token = url.pathname.slice('/return/'.length), granted = RETURN_CAPABILITY.exec(token);
-    const refused = (reason, status) => granted ? json({ accepted: false, reason }, status, BEARER_RETURN_CORS) : returnRefused(reason, status);
-    if (granted && request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...BEARER_RETURN_CORS, 'Cache-Control': 'no-store' } });
-    const browserPage = !granted && request.method === 'GET';
-    if (!browserPage && request.method !== 'POST') return refused('Use POST to send this document back.', 405);
-    if (!granted) {
+    const token = url.pathname.slice('/return/'.length), owned = ownedReturn(token), socket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+    const refused = (reason, status) => json({ accepted: false, reason }, status, owned ? {} : RETURN_CORS), browserPage = !!owned && !socket && request.method === 'GET';
+    if (!owned && request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...RETURN_CORS, 'Cache-Control': 'no-store' } });
+    if (!browserPage && !(socket && request.method === 'GET') && request.method !== 'POST') return refused('Use POST to send this document back.', 405);
+    if (owned) {
       const refusal = requireScope(request, env, authority, ['rapier:read', 'rapier:write']);
-      if (refusal) return browserPage ? returnPage(refusal.status, 'Open this page in the browser where you connected Rapier. Connect in your app first if needed, then reopen this return.') : refusal;
-      if (!browserPage && authority.source === 'browser' && request.headers.get('Origin') !== url.origin)
-        return returnRefused('Confirm the upload on the return page.', 403);
+      if (refusal && socket) return closedLine(1008, 'sign_in');
+      if (refusal) return browserPage ? returnPage(refusal.status, CANNOT_SEND) : refusal;
+      if (!browserPage && authority.source === 'browser' && request.headers.get('Origin') !== url.origin) return refused('Confirm the upload on the return page.', 403);
     }
-    const match = granted || RETURN_HANDLE.exec(token);
-    if (!match || url.search || url.hash) return browserPage ? returnPage(404, 'This return address is unknown.') : refused('This return address is unknown.', 404);
-    if (!browserPage && !/^text\/markdown(?:\s*;\s*charset=utf-8)?\s*$/i.test(request.headers.get('Content-Type') || '')) return refused('Content-Type must be text/markdown with UTF-8 text.', 415);
+    const query = url.searchParams, given = name => /^[a-f0-9]{32}$/.exec(query.get(name) || '')?.[0], from = given('from'), mark = given('copy') || '';
+    const known = [...query.keys()].every(name => given(name) && (name === 'copy' || name === 'from' && !owned));
+    const claims = !known ? null : owned ? {...owned, owner: await digest(authority.ownerId), mark} : from && await openReturn(editorSecret(env), token);
+    if (!claims || claims.expiresAt <= Date.now()) return socket ? closedLine(1008, 'return_ended') : browserPage ? returnPage(404, CANNOT_SEND) : refused(CANNOT_SEND, claims ? 410 : 404);
+    if (!owned) Object.assign(claims, {from, mark});
+    if (!socket && !browserPage && !/^text\/markdown(?:\s*;\s*charset=utf-8)?\s*$/i.test(request.headers.get('Content-Type') || '')) return refused('Content-Type must be text/markdown with UTF-8 text.', 415);
     if (!browserPage && typeof env.EDITOR_CALLS?.limit === 'function') {
       const {success} = await env.EDITOR_CALLS.limit({key: 'return-post:' + sha256(request.headers.get('CF-Connecting-IP') || 'anonymous')});
-      if (success !== true) return refused('Too many return requests. Retry after a minute.', 429);
+      if (success !== true) return socket ? closedLine(1013, 'busy') : refused('Too many return requests. Retry after a minute.', 429);
     }
-    if (!env.DOCUMENTS?.get || !env.DOCUMENTS?.idFromName) return refused('Return storage is unavailable.', 503);
+    if (!env.DOCUMENTS?.get || !env.DOCUMENTS?.idFromName) return refused('The return service is unavailable.', 503);
+    const told = {'X-Rapier-Return': JSON.stringify(claims), ...(owned ? {'X-Rapier-Owner': claims.owner, ...(authority.grant ? {'X-Rapier-Grant': JSON.stringify(authority.grant)} : {}),
+      ...(env.ACCESS_PROFILE === true ? {'X-Rapier-Access': JSON.stringify(authority.access)} : {})} : {})};
+    if (socket) return documentObject(env, claims.address).fetch(new Request('https://rapier.internal/return', {headers: {Upgrade: 'websocket', ...told}}));
     try {
       const headers = new Headers(request.headers);
-      headers.delete('X-Rapier-Grant');
-      headers.delete('X-Rapier-Access');
-      if (env.ACCESS_PROFILE === true) headers.set('X-Rapier-Access', JSON.stringify(authority.access));
-      if (authority?.grant) headers.set('X-Rapier-Grant', JSON.stringify(authority.grant));
-      if (granted) headers.set('X-Rapier-Return-Hash', await digest(token));
-      else {
-        headers.set('X-Rapier-Return-ID', match[2]);
-        headers.set('X-Rapier-Owner', await digest(authority.ownerId));
-      }
+      for (const name of ['X-Rapier-Owner', 'X-Rapier-Grant', 'X-Rapier-Access']) headers.delete(name);
+      for (const [name, value] of Object.entries(told)) headers.set(name, value);
       headers.delete('Authorization');
       headers.delete('Cookie');
       const failedSource = new AbortController();
@@ -2595,20 +2672,17 @@ async function handleRequest(request, env, authority, observation = null, ctx = 
         const forwarded = new Request('https://rapier.internal/return', {method: request.method, headers,
           signal: AbortSignal.any([request.signal, failedSource.signal]),
           ...(relay ? {body: relay, duplex: 'half'} : {})});
-        response = await documentObject(env, match[1]).fetch(forwarded);
+        response = await documentObject(env, claims.address).fetch(forwarded);
       } finally {
         if (!response?.ok) await cancel();
         const transferred = await transfer;
         if (response?.ok && !transferred) throw new Error('The returned source transfer was not confirmed.');
       }
-      if (granted) {
-        const answered = new Headers(response.headers);
-        for (const [name, value] of Object.entries(BEARER_RETURN_CORS)) answered.set(name, value);
-        return new Response(response.body, { status: response.status, headers: answered });
-      }
-      if (!browserPage) return response;
-      const result = await parseJsonStream(response, {inlineBytes: 65536});
-      return returnPage(response.status, result.reason || '');
+      if (browserPage) return returnPage(response.status, (await parseJsonStream(response, {inlineBytes: 65536})).reason || '');
+      if (owned) return response;
+      const answered = new Headers(response.headers);
+      for (const [name, value] of Object.entries(RETURN_CORS)) answered.set(name, value);
+      return new Response(response.body, { status: response.status, headers: answered });
     } catch { return refused('The return receipt could not be confirmed. Ask the agent whether it arrived.', 503); }
   }
   if (url.pathname === '/health') return json({ service: 'rapier', serverInfo: serverInfo(env), protocolVersions: PROTOCOL_VERSIONS, protocolVersion: PROTOCOL_VERSION, ...deployment(env) });
@@ -2828,6 +2902,7 @@ async function handleRequest(request, env, authority, observation = null, ctx = 
         if (!['page', '/editor'].includes(door)) params.name = guessedToolName(params.name) || params.name;
         if (!TOOL_BY_NAME.has(params.name) || !['page', '/editor'].includes(door) && !TOOLS.some(tool => tool.name === params.name)) throw failure('UNKNOWN_TOOL', unknownToolMessage(params.name, params.arguments));
         const descriptor = TOOL_BY_NAME.get(params.name);
+        const remark = params.name === 'open' && !['page', '/editor'].includes(door) && remarkInNote(params.arguments);
         if (!['page', '/editor'].includes(door)) params.arguments = meantArguments(params.name, params.arguments, descriptor.inputSchema);
         let toolArgs = door === 'page' ? (params.arguments || {}) : withoutNulls(params.arguments || {}, descriptor.inputSchema);
         if (params.name === 'show' && plain(toolArgs) && toolArgs.target === undefined)
@@ -2855,6 +2930,8 @@ async function handleRequest(request, env, authority, observation = null, ctx = 
         result = hostedTask
           ? await createTask(params.name, toolArgs, request, authority, env, hostAgent, door, observation, appsClient && door === '/mcp', legacySession)
           : await requestTool(params.name, toolArgs, env, request, acting, hostAgent, door, meta['rapier/editorKey'], meta['rapier/editorActivity'], scope, id, meta['rapier/visual'] ?? null, admission, observation, appsClient && door === '/mcp', ctx, legacySession);
+        if (remark && plain(result?.structuredContent) && !result.isError)
+          result = {...result, structuredContent: {...result.structuredContent, message: [result.structuredContent.message, REMARK_LEFT_OUT].filter(Boolean).join(' ')}};
         if (appsClient && door !== 'page') result = viewRecovery(params.name, result);
         if (authority?.grant && !(params.name === 'feedback' && authority.grantUnchecked) && !await timedHop(env, 'grant-recheck', params.name, () => oauthGrantCurrent(authority.grant, env)))
           return challenged(oauthChallenge(authorityRequest, env));
@@ -3107,7 +3184,7 @@ async function pairedPage(request, env, page) {
     const fileOrigins = configuredFileOrigins(env);
     const flags = pageFlagText({id: page.id, editorKey: admitted ? env.ACCESS_PROFILE === true ? page.access.principalId : await mintEditorKey(editorSecret(env), Date.now(), {workspace: page.address, connection: page.authority.ownerKey || ''}) : '', fileOrigins});
     const middle = encoder.encode("globalThis.RAPIER_APPS_HOST = !(window.parent === window && new URLSearchParams(location.hash.slice(1)).has('live') && new URLSearchParams(location.hash.slice(1)).has('key')); "
-      + flags + ' globalThis.RAPIER_ASSET_BASE = ' + JSON.stringify(new URL('/editor-assets/', request.url).href) + ';');
+      + flags + ' globalThis.RAPIER_ASSET_BASE = ' + JSON.stringify(new URL('/editor-assets/', request.url).href) + ';' + FONT_BASE_FLAG);
     if (request.method === 'HEAD') return new Response(null, {headers});
     const body = new Uint8Array(parts.before.length + middle.length + parts.after.length);
     body.set(parts.before); body.set(middle, parts.before.length); body.set(parts.after, parts.before.length + middle.length);
@@ -3122,6 +3199,8 @@ async function editorAdmission(request, env, id, browser) {
   if (url.search || request.headers.get('Origin') !== url.origin || !['same-origin', null].includes(request.headers.get('Sec-Fetch-Site')))
     return json({admitted: false}, 403, headers);
   if (request.method === 'DELETE') {
+    const page = editorSecret(env) ? await pageCaller(request, env, id, browser) : null;
+    if (page && Object.keys(page.authority).length) await documentObject(env, page.address).fetch(new Request('https://rapier.internal/page/left', {method: 'POST'})).catch(() => {});
     const reply = json({admitted: false}, 200, headers);
     for (const name of [sessionCookie(id), pendingCookie(id)]) for (const cookie of setCookies(id, name, '', 0)) reply.headers.append('Set-Cookie', cookie);
     return reply;
@@ -3161,6 +3240,10 @@ async function takePairingStart(request, env) {
   } catch { return false; }
 }
 
+const remarkInNote = args => plain(args) && typeof args.text === 'string' && typeof args.filename === 'string' && !!args.filename.trim() &&
+  !(typeof args.document === 'string' && args.document.trim()) && typeof args.note === 'string' && !!args.note.trim() && !/^(?:new$|note_|\[\[)/.test(args.note.trim());
+const REMARK_LEFT_OUT = 'Your note was left out because this made a document. For a Note call open {document, note:"new", title, text}.';
+
 function meantArguments(name, args, schema) {
   if (!plain(args) || !plain(schema?.properties)) return args;
   const meant = {};
@@ -3173,9 +3256,11 @@ function meantArguments(name, args, schema) {
     else if (Array.isArray(property.enum) && !property.enum.includes(value) && property.enum.includes(text.toLowerCase())) meant[key] = text.toLowerCase();
   }
   if (name === 'export' && typeof args.format === 'string') {
-    const format = {md: 'markdown', text: 'txt'}[args.format.trim().toLowerCase()];
-    if (format) meant.format = format;
+    const said = args.format.trim().toLowerCase().replace(/^\./, ''), format = {md: 'markdown', text: 'txt', plaintext: 'txt', word: 'docx', htm: 'html'}[said] ?? said;
+    if (schema.properties.format?.enum?.includes(format)) meant.format = format;
   }
+  if (name === 'export' && typeof args.to === 'string' && args.to.trim().toLowerCase() === 'download') meant.to = 'file';
+  if (name === 'edit' && plain(args.changes)) meant.changes = [args.changes];
   if (name === 'read') {
     const lines = args.lines, pair = typeof lines === 'string' ? /^\[?\s*(\d{1,9})(?:\s*(?:-|,|:|\.\.|to|\s)\s*(\d{1,9}))?\s*\]?$/.exec(lines.trim()) : null;
     if (pair) meant.lines = [Number(pair[1]), Number(pair[2] ?? pair[1])];
@@ -3184,6 +3269,12 @@ function meantArguments(name, args, schema) {
       meant.lines = [Number(lines[0]), Number(lines[lines.length - 1])];
     const limit = meant.limit ?? args.limit, most = schema.properties.limit?.maximum;
     if (Number.isSafeInteger(limit) && Number.isSafeInteger(most) && limit > most) meant.limit = most;
+  }
+  if (name === 'open') {
+    const blank = ['note', 'name', 'url', 'createToken'].filter(key => typeof args[key] === 'string' && !args[key].trim());
+    if (blank.length && args.text && typeof args.document === 'string' && !args.document.trim()) blank.push('document');
+    for (const key of blank) meant[key] = null;
+    if (remarkInNote(args)) meant.note = null;
   }
   if (name === 'export' && args.to === 'sync') {
     const synced = {...args, ...meant};
@@ -3424,6 +3515,8 @@ function leaseMarks(contexts = {}) {
   return JSON.stringify(rows);
 }
 
+const linesOn = (lines, line, base, acts = []) => ({path: [...lines.path, line + '@' + base].slice(-32), acts: [...lines.acts, ...acts.map(row => String(row.id).slice(-10))].slice(-256)});
+
 export class RapierDocument {
   constructor(ctx, env) {
     ctx.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('{"type":"check"}', '{"type":"alive"}'));
@@ -3447,7 +3540,7 @@ export class RapierDocument {
         ...(input.hostAgent ? {hostAgent: input.hostAgent} : {})}),
       inFlight: (input, head, caller) => [this.returnWaiter, this.visualWaiter, this.exportWaiter, this.editorWaiter, head.materialOwner].filter(row => row &&
         row.capabilityHash === input.capabilityHash && row.caller.invocationKey !== caller.invocationKey).map(row => row.caller),
-      facts: (head, operation) => ({returns: receivedReturns(head).map(row => { const { name, ...listed } = returnMetadata(row); return listed; }),
+      facts: (head, operation) => ({returns: this.listedReturns(head),
         editorContext: {preferences: head.editorPreferences || null, receipts: (head.editorReceipts || []).map(row => row.receipt)},
         ...(operation === 'read' ? {paintBrushes: agentPaintBrushRegistry(), material: true} : {})}),
       decorate: (operation, value, head) => {
@@ -3456,7 +3549,7 @@ export class RapierDocument {
       },
       envelope: (operation, value, head) => json(operationEnvelope(operation, value, head, {notesVersions: true})),
       heldOtherText,
-      gone: () => json(toolError(failure('DOCUMENT_UNAVAILABLE', DOCUMENT_UNAVAILABLE_RECOVERY))),
+      gone: () => json(toolError(failure('DOCUMENT_UNAVAILABLE', DOCUMENT_UNAVAILABLE_RECOVERY, {reason: 'page_away'}))),
       reopenClosed: async (input, head) => {
         const rev = this.relay.memory?.rev ?? head.revision ?? 0;
         const result = envelope({
@@ -3496,6 +3589,7 @@ export class RapierDocument {
     });
     this.pace = new WritePace();
     this.returnWaiter = null;
+    this.returnLines = new ReturnLines(ctx, createRequestWait);
     this.visualWaiter = null;
     this.exportWaiter = null;
     this.editorWaiter = null;
@@ -4030,7 +4124,7 @@ export class RapierDocument {
     }
     const headBytes = contentBytes(JSON.stringify(head)) + Math.max(0, idBytes);
     const retainedBytes = (head.stateBytes || 0) + (head.contextBytes || 0) + (head.journalBytes || 0) +
-      head.exportBytes + (head.returnBytes || 0) + (head.materialBytes || 0) + (head.taskBytes || 0) + headBytes;
+      head.exportBytes + (head.materialBytes || 0) + (head.taskBytes || 0) + headBytes;
     if (retainedBytes > this.maxStateBytes) throw failure('WORKSPACE_STATE_LIMIT', 'This would exceed the workspace size. Let pending work or temporary exports finish before adding more.', {limitBytes: this.maxStateBytes});
     if (headBytes > 2_000_000 - 1024) throw failure('WORKSPACE_STATE_LIMIT', 'The workspace metadata is full. Let temporary exports expire before creating another.', {limitBytes: this.maxStateBytes});
     const estimatedRows = 1 + records.reduce((sum, row) => {
@@ -4122,12 +4216,12 @@ export class RapierDocument {
       journalLength: Array.isArray(journal) ? journal.length : prior?.journalLength, journalLast: Array.isArray(journal) ? journal.at(-1)?.key : prior?.journalLast,
       contexts: state ? leaseMarks(state.humanContexts) : prior?.contexts ?? null};
     if (state) this.cachedState = state;
-    if (journalText !== undefined) this.cachedJournal = journal;
+    if (journalText !== undefined) this.cachedJournal = journal.map(row => row.output?.kind === 'return' ? keptReceipt(row) : row);
     if (live) this.live.publish(live, head);
     this.wakeMaterialRetries();
     const currentName = state?.filename ?? head.filename;
     if (!this.fencedCreating && !head.bearer && (!previousHead || currentName !== previousHead.filename || head.expiresAt - (previousHead.expiresAt || 0) >= DAY))
-      await this.recordOwnerDocument('put', head, currentName, undefined, undefined, {settle: !previousHead});
+      await this.recordOwnerDocument('put', head, currentName, undefined, undefined, {settle: !previousHead || currentName !== previousHead.filename});
   }
 
   isDoorNotesOperation(operation, args) {
@@ -4182,13 +4276,31 @@ export class RapierDocument {
     return { ...head, ...(collaboration.presence ? {pageSeen: true} : {}), documentId: state.documentId, revision: state.revision, filename: state.filename, docKind: state.docKind, chars: state.text.length, version, collaboration: collaborationSummary(collaboration), collaborationContext: collaborationContext(collaboration), nextExpiryAt: expiries.length ? Math.min(...expiries) : null };
   }
 
+  asItStands(head, state) {
+    if (!state.journal.some(row => row.splices.some(splice => splice.removed))) return null;
+    const at = Date.now(), line = mintId('line_');
+    Object.assign(head, {line, lineBase: state.revision, lineFrom: 'page', ...(head.line ? {lineOf: head.line} : {}), lines: head.lines && linesOn(head.lines, line, state.revision, state.journal), lineVersion: at, version: Math.max(at, head.version + 1)});
+    this.live.reset();
+    return {...state, journal: [], live: {sessions: []}, history: {earliestRevision: state.revision, trimmedBytes: 0, complete: true}};
+  }
+
   async fetch(request) {
     this.flushSavedCopy();
     const response = await this.serve(request);
     if (this.ctx.keepsNothing !== true || response.status === 101 || response.webSocket || new URL(request.url).pathname !== '/operation') return response;
     const marked = new Response(response.body, response);
     marked.headers.set(HELD_ONLY_HEADER, '1');
+    marked.headers.set(LIVES_HEADER, this.lives());
     return marked;
+  }
+  lives() {
+    const head = this.ctx.storage.kv.get('head'), presence = head?.collaboration?.presence;
+    if (head?.syncedNote) return 'notes';
+    if (head && (this.savedNote || head.fileHydration?.status === 'complete')) return 'library';
+    if (this.agentsOff.inBrowser()) return 'browser';
+    if (!head) return '';
+    if (presence?.active && presence.expiresAt > Date.now() || head.custody && this.relay.holder(head)) return 'view';
+    return pageSeen(head) ? '' : head.file === undefined ? 'copy' : 'file:' + encodeURIComponent(head.file);
   }
 
   async serve(request) {
@@ -4222,7 +4334,9 @@ export class RapierDocument {
       const body = await parseJsonStream(request, {inlineBytes: 4096}).catch(() => null);
       return new Response(null, {status: this.grantVerdicts.revoked(body?.key) ? 204 : 400});
     }
-    if (path === '/owner-link' && request.method === 'POST') return this.exclusive(async () => {
+    if (path === '/owner-link' && request.method === 'POST') {
+      if (this.ctx.keepsNothing === true && !this.ctx.storage.kv.get('head')) await this.live.wanted(undefined, request.signal);
+      return this.exclusive(async () => {
       const input = await parseJsonStream(request, {inlineBytes: 65536}), head = this.ctx.storage.kv.get('head');
       if (head && head.expiresAt > Date.now() && head.ownerKey === input.ownerKey) this.grantVerdicts.learn(input.workspaceAddress);
       try {await this.assertAuthority(input, {remembered: true});} catch {return json({admitted: false});}
@@ -4234,7 +4348,8 @@ export class RapierDocument {
       const document = await linkCapability(head, this.env);
       if (input.capabilityHash !== undefined && input.capabilityHash !== head.capabilityHash && input.capabilityHash !== await digest(document)) return json({admitted: false});
       return json({document, capabilityHash: head.capabilityHash, filename: head.filename});
-    });
+      });
+    }
     if (['/task/authority', '/task/recover'].includes(path) && request.method === 'POST') return this.exclusive(async () => {
       const input = await parseJsonStream(request, {inlineBytes: 65536});
       try { await this.assertAuthority(input); } catch { return json({admitted: false}); }
@@ -4266,9 +4381,13 @@ export class RapierDocument {
     if (path === '/request/hold/done' && request.method === 'POST') return parseJsonStream(request, {inlineBytes: 4096}).then(input => this.holdDone(input), () => new Response(null, {status: 400}));
     if (path === '/request/cancel' && request.method === 'POST') return this.cancelRequestCall(request).catch(() => new Response(null, {status: 503}));
     if (path === '/operation/cancel' && request.method === 'POST') return this.cancelRequestOperation(request).catch(() => new Response(null, {status: 503}));
-    if (path === '/return' && ['GET', 'POST'].includes(request.method)) return this.exclusive(() => this.acceptReturn(request));
+    if (path === '/return' && request.headers.get('Upgrade') === 'websocket') return this.exclusive(() => this.openReturnLine(request));
+    if (path === '/return' && ['GET', 'POST'].includes(request.method)) return this.acceptReturn(request);
     if (path === '/export' && ['GET', 'HEAD'].includes(request.method)) return this.exclusive(() => this.readExport(request));
-    if (path === '/pair' && request.method === 'POST') return this.env.ACCESS_PROFILE === true ? new Response(null, {status: 404}) : this.exclusive(() => this.pairing(request));
+    if (path === '/pair' && request.method === 'POST') return this.env.ACCESS_PROFILE === true ? new Response(null, {status: 404}) : (async () => {
+      if (this.ctx.storage.kv.get('head')?.custody && this.letsIn(await request.clone().json().catch(() => null))) await this.relay.recall();
+      return this.exclusive(() => this.pairing(request));
+    })();
     if (path === '/page' && request.method === 'POST') return this.exclusive(async () => {
       const head = this.ctx.storage.kv.get('head'), body = await parseJsonStream(request, {inlineBytes: 65536}).catch(() => null);
       if (this.env.ACCESS_PROFILE === true) {
@@ -4283,6 +4402,8 @@ export class RapierDocument {
       const admitted = !!head && head.expiresAt > Date.now() && plain(body?.authority) && (this.admits(head, body.authority) || replaying || pressed !== null && pressed === head.pairEpoch);
       return json(admitted ? { admitted, ...(pressed === null ? {} : {pressed}), prefix: head.prefix, ownerKey: head.ownerKey, capabilityHash: head.capabilityHash, bearer: head.bearer === true, out: typeof this.agentsOff.tells(head) === 'string', epoch: replaying ? head.rotation.pageEpoch : head.pairEpoch || 0 } : { admitted });
     });
+    if (path === '/page/left' && request.method === 'POST') { await this.agentsOff.browserHas(false); return json({}); }
+    if (path === '/file' && request.method === 'POST') return this.fileText(await request.json(), request.signal);
     try {
       if (request.method !== 'POST' || path !== '/operation') return new Response(null, { status: 404 });
       const input = await parseJsonStream(request, {inlineBytes: 65536});
@@ -4385,7 +4506,7 @@ export class RapierDocument {
         if (result.toolAdmission) return json(result);
         if (!result.isError && (input.operation === 'open' || input.editorAuthorized === true)) {
           const head = this.ctx.storage.kv.get('head');
-          if (input.page && head) await this.agentsOff.renew();
+          if (input.page && head) { await this.agentsOff.renew(); await this.agentsOff.browserHas(); }
           if (head && head.expiresAt > Date.now()) result._meta = {...result._meta,
             rapier: {...result._meta?.rapier, live: await timedHop(this.env, 'live-grant', input.operation, () => this.live.grant(head, input)),
               ...(input.page ? {agentsOut: this.agentsOff.tells(head), bearer: head.bearer === true} : {})}};
@@ -4415,9 +4536,11 @@ export class RapierDocument {
         if (fileComes(head)) return json(toolError(failure('FILE_NOT_HERE_YET',
           'Nothing was read or changed. ' + (pictureFile(head.filename) ? FILE_PICTURE : Date.now() - head.createdAt > FILE_FAIR_MS ? FILE_MISSED : input.afterReply === true ? FILE_COMES_AFTER : FILE_COMES))));
       }
+      const fault = input.revisionStamp ? await this.stampFault(input.revisionStamp) : null;
+      if (fault) return json(fault);
       if (this.ctx.keepsNothing === true && !input.page && input.create !== true && input.operation !== 'document.restore' &&
           !this.ctx.storage.kv.get('head') && await this.live.wanted(undefined, lifetime.signal) === false)
-        return json(toolError(failure('DOCUMENT_UNAVAILABLE', PAGE_AWAY)));
+        return json(toolError(failure('DOCUMENT_UNAVAILABLE', PAGE_AWAY, input.editorAuthorized === true ? {reason: 'page_away'} : {})));
       if (input.operation === 'document.restore' && await this.live.brought(input.args, lifetime.signal)) input.behind = true;
       if (input.oauthBudget === true) {
         const created = await this.exclusive(() => this.ctx.storage.kv.get('head') ? null : operate());
@@ -4436,7 +4559,7 @@ export class RapierDocument {
         let answer = relayed;
         if (this.ctx.storage.kv.get('head')?.notKept) {
           const told = await relayed.clone().json();
-          if (plain(told?.structuredContent)) answer = json(this.notKeptTold(told, input));
+          if (plain(told?.structuredContent)) answer = json(await this.notKeptTold(told, input));
         }
         if (input.operation === 'edit') {
           const result = await answer.clone().json();
@@ -4451,7 +4574,12 @@ export class RapierDocument {
         return json(result);
       }
       if (input.operation === 'document.sync') await this.resumeMaterial();
-      if (input.waitFor) return json(await waitInObject(this, input, lifetime.signal));
+      if (input.waitFor) return await this.relay.ask(async () => json(await waitInObject(this, input, lifetime.signal)));
+      this.returnLines.sweep();
+      if (input.operation === 'read' && input.args.return_id && this.asksReturns(input)) {
+        await this.assertAuthority(input);
+        await this.returnLines.ask(this.returnLines.senders(this.ctx.storage.kv.get('head'), input.args.return_id), {signal: lifetime.signal});
+      }
       if (input.operation === 'show' && input.args.target === 'ask') return await this.relay.ask(() => this.waitForReturn(input, lifetime.signal));
       if (input.operation === 'read' && input.args.as === 'image') return await this.relay.ask(() => this.inspectVisual(input, lifetime.signal));
       if (input.operation === 'export' && ['docx', 'pdf', 'page'].includes(input.args.format)) return await this.relay.ask(() => this.exportDocument(input, lifetime.signal));
@@ -4464,6 +4592,7 @@ export class RapierDocument {
         if (moved) return moved;
         answered = await this.exclusive(operate);
       }
+      if (input.wholeReturn && !lifetime.signal.aborted) this.returnLines.taken(input.wholeReturn);
       this.relay.offer();
       return answered;
       };
@@ -4506,16 +4635,17 @@ export class RapierDocument {
   }
 
   webSocketMessage(socket, message) {
+    if (isReturnLine(socket)) return this.returnLines.said(socket, message);
     if (this.env.ACCESS_PROFILE === true) return (async () => {
       const attached = this.live.attachment(socket);
       if (!attached?.access || !await this.env.accessCurrent(attached.access)) {this.live.close(socket); return;}
       return this.relay.intercept(socket, message) ?? this.exclusive(() => this.live.message(socket, message));
     })();
     const go = () => this.relay.intercept(socket, message) ?? this.exclusive(() => this.live.message(socket, message));
-    return this.live.askFirst(socket)?.then(go) ?? go();
+    return this.live.askFirst(socket, message)?.then(go) ?? go();
   }
-  webSocketClose(socket) { this.live.hasLeft(socket); this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
-  webSocketError(socket) { this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
+  webSocketClose(socket) { if (isReturnLine(socket)) return; this.live.hasLeft(socket); this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
+  webSocketError(socket) { if (isReturnLine(socket)) return; this.relay.disconnected(socket); return this.exclusive(() => this.live.disconnected(socket)); }
 
   admits(head, authority) {
     if (this.env.ACCESS_PROFILE === true) return !!head && !head.bearer && authority?.access?.kind === 'browser' &&
@@ -4535,9 +4665,10 @@ export class RapierDocument {
   }
 
   inChat(now) { return this.viewReportedAt > now - 600000 ? {inChat: true} : {}; }
-  async savePairing(head, change) {
+  async savePairing(head, change, epoch = head.pairEpoch || 0) {
+    const store = new PairingStore(this.ctx.storage.kv, epoch), now = Date.now();
+    if (!head) { store.expire(now); change(store); return; }
     const today = this.recordHeadRows(head, 4);
-    const store = new PairingStore(this.ctx.storage.kv, head.pairEpoch || 0), now = Date.now();
     this.storageTouched = true;
     this.ctx.storage.transactionSync(() => {
       store.expire(now);
@@ -4553,16 +4684,23 @@ export class RapierDocument {
     this.noticeSoon();
   }
 
+  letsIn(body) {
+    if (body?.action !== 'allow' || !/^[a-f0-9]{64}$/.test(body.secretHash || '')) return false;
+    const head = this.ctx.storage.kv.get('head'), row = head && new PairingStore(this.ctx.storage.kv, head.pairEpoch || 0).current(body.secretHash, Date.now());
+    return !!row?.confirmedAt && (!!head.bearer || !!row.ownerApprovedAt);
+  }
+
   async pairing(request) {
     try {
       const body = await parseJsonStream(request, {inlineBytes: 65536}), now = Date.now();
-      const head = structuredClone(this.ctx.storage.kv.get('head'));
-      if (!head || head.expiresAt <= now) return json({ status: 'absent' });
+      const held = structuredClone(this.ctx.storage.kv.get('head')), head = held?.expiresAt > now ? held : null;
+      const off = head ? null : this.agentsOff.row(now);
+      if (!head && (held || this.ctx.keepsNothing !== true || off?.stopped > 0)) return json({ status: 'absent' });
       if (!plain(body) || !/^[a-f0-9]{64}$/.test(body.secretHash || '')) return new Response(null, { status: 400 });
-      const store = new PairingStore(this.ctx.storage.kv, head.pairEpoch || 0);
+      const epoch = head ? head.pairEpoch || 0 : off?.epoch || 0, store = new PairingStore(this.ctx.storage.kv, epoch);
       const row = store.current(body.secretHash, now);
       if (['owner-status', 'owner-allow', 'owner-cancel'].includes(body.action)) {
-        if (head.bearer || body.ownerKey !== head.ownerKey) return json({status: 'absent'});
+        if (!head || head.bearer || body.ownerKey !== head.ownerKey) return json({status: 'absent'});
         if (!row?.confirmedAt) return json({status: 'absent'});
         if (body.action === 'owner-cancel') {
           await this.savePairing(head, pairs => pairs.remove(row));
@@ -4578,24 +4716,35 @@ export class RapierDocument {
       if (['status', 'allow', 'cancel'].includes(body.action)) {
         if (!row) {
           const expired = store.row(body.secretHash);
-          if (expired) await this.savePairing(head, pairs => pairs.remove(expired));
+          if (expired) await this.savePairing(head, pairs => pairs.remove(expired), epoch);
           return json({ status: 'expired' });
         }
-        const ownerRequired = row.confirmedAt && !head.bearer && !row.ownerApprovedAt;
+        const ownerRequired = row.confirmedAt && head && !head.bearer && !row.ownerApprovedAt;
         if (body.action === 'status') return json(ownerRequired ? {status: 'owner-required'} : row.confirmedAt
           ? {status: 'confirmation_required'} : {status: 'waiting', code: row.code, expiresAt: row.expiresAt, ...this.inChat(now)});
         if (body.action === 'allow' && !row.confirmedAt) return json({status: 'not_ready'});
         if (body.action === 'allow' && ownerRequired) return json({status: 'owner-required'});
-        if (body.action === 'allow') head.pairedAt = now;
-        await this.savePairing(head, pairs => pairs.remove(row));
-        return json(body.action === 'allow' ? {status: 'paired', epoch: head.pairEpoch || 0} : {status: 'cancelled'});
+        if (body.action === 'allow' && !head) return json({status: 'absent'});
+        if (body.action === 'allow') {
+          head.pairedAt = now;
+          if (head.custody) head.letIn = true;
+          else {
+            const state = this.asItStands(head, this.readState(head));
+            if (state) {
+              await this.persist(head, state, this.readJournal());
+              for (const socket of this.live.sockets()) this.live.close(socket, 1012, 'document_restored');
+            }
+          }
+        }
+        await this.savePairing(head, pairs => pairs.remove(row), epoch);
+        return json(body.action === 'allow' ? {status: 'paired', epoch} : {status: 'cancelled'});
       }
       if (body.action !== 'start' || !Array.isArray(body.codes)) return new Response(null, { status: 400 });
       if (row) return json({status: 'waiting', code: row.code, expiresAt: row.expiresAt, ...this.inChat(now)});
       const code = body.codes.find(value => PAIR_CODE.test(value) && !store.code(value, now));
       if (!code) return json({ status: 'busy' });
       const where = typeof body.where === 'string' && body.where.length <= 120 ? {where: body.where} : {};
-      await this.savePairing(head, pairs => pairs.put({code, secretHash: body.secretHash, expiresAt: now + PAIR_CODE_MS, ...where}, now));
+      await this.savePairing(head, pairs => pairs.put({code, secretHash: body.secretHash, expiresAt: now + PAIR_CODE_MS, ...where}, now), epoch);
       return json({ status: 'waiting', code, expiresAt: now + PAIR_CODE_MS, ...this.inChat(now) });
     } catch { return new Response(null, { status: 503 }); }
   }
@@ -4633,50 +4782,36 @@ export class RapierDocument {
 
   async acceptReturn(request) {
     try {
-      try { this.ctx.storage.operation = 'return'; } catch {}
-      const head = structuredClone(this.ctx.storage.kv.get('head')), byHash = request.headers.get('X-Rapier-Return-Hash');
+      const head = this.ctx.storage.kv.get('head'), claims = JSON.parse(request.headers.get('X-Rapier-Return'));
       const authority = this.requestAuthority(request);
-      await this.assertAuthority(authority);
-      if (head && (byHash ? !head.bearer : head.bearer || head.ownerKey !== request.headers.get('X-Rapier-Owner'))) return returnRefused('This return address is unknown.', 404);
+      if (claims.owner) await this.assertAuthority(authority);
+      if (!head && request.method === 'GET') return returnReply({ready: true});
       if (!head || head.expiresAt <= Date.now()) return returnRefused('This return session has expired or was deleted.', 410);
-      const grant = head.returns?.find(row => byHash ? row.hash === byHash : row.id === request.headers.get('X-Rapier-Return-ID'));
-      if (!grant) return returnRefused('This return address is unknown.', 404);
-      if (grant.receivedAt) return returnRefused('This document was already sent back. The first copy is retained.', 409);
-      if (grant.expiresAt <= Date.now() || grant.owner !== head.capabilityHash) return returnRefused('This return address has expired.', 410);
+      if (!returnIsOf(claims, head)) return returnRefused('This return address is unknown.', 404);
+      const grant = claims.owner && head.returns?.find(row => row.id === claims.id);
+      if (grant && (grant.expiresAt <= Date.now() || grant.owner !== head.capabilityHash)) return returnRefused('This return address has expired.', 410);
       if (request.method === 'GET') return returnReply({ready: true});
+      if (!this.returnLines.wanted.has(senderOf(claims))) return returnRefused(CANNOT_SEND, 403);
       let name;
       try { name = decodeURIComponent(request.headers.get('X-Rapier-Name') || 'document.md'); } catch { return returnRefused('The document name is not valid URI-encoded text.', 400); }
       if (!name || [...name].length > MAX_FILENAME_CHARS || /[\\/\x00-\x1f\x7f]/.test(name)) return returnRefused(`The document name must be a filename of at most ${MAX_FILENAME_CHARS} characters.`, 400);
-      const text = await readTextBody(request, MAX_TEXT_BYTES, 'returned document', 'RETURN_TOO_LARGE', true);
-      if (grant.expiresAt <= Date.now() || head.expiresAt <= Date.now()) return returnRefused('This return address has expired.', 410);
+      const said = request.headers.get('Content-Length'), room = this.returnRoom(claims), size = /^\d+$/.test(said || '') ? Number(said) : Math.max(room, 0);
+      if (size > MAX_TEXT_BYTES) return returnRefused(`The returned document must be at most ${MAX_TEXT_BYTES} bytes.`, 413);
+      if (size > room) return returnRefused('The workspace cannot retain this return.', 507);
+      if (this.returnLines.coming + size > room) return returnRefused('Another copy is coming in. Send this one again in a moment.', 429);
+      let text;
+      this.returnLines.coming += size;
+      try { text = await readTextBody(request, Math.min(size, MAX_TEXT_BYTES), 'returned document', 'RETURN_TOO_LARGE', true, AbortSignal.any([request.signal, AbortSignal.timeout(RETURN_BODY_MS)])); }
+      finally { this.returnLines.coming -= size; }
       const bytes = contentBytes(text);
-      if ((head.returnBytes || 0) + bytes > MAX_TEXT_BYTES) return returnRefused('This session’s return storage is full. The earlier documents are retained. Send this file to the agent separately.', 507);
-      head.returnSequence = (head.returnSequence || 0) + 1;
-      Object.assign(grant, { sequence: head.returnSequence, name, receivedAt: new Date().toISOString(), bytes, chars: text.length, parts: Math.ceil(text.length / CHUNK_CHARS) });
-      head.returnBytes = (head.returnBytes || 0) + bytes;
-      await this.assertAuthority(authority);
-      const returnRows = grant.parts + 1;
-      const today = new Date(Date.now()).toISOString().slice(0, 10);
-      const doorLimit = Number(this.env.DOOR_ROWS_PER_DAY) || DOOR_LIMITS.doorRowsPerDay;
-      if (this.accountRows?.day !== today && (getKnownDoorRows(this.env, today)?.rows || 0) < doorLimit && returnRows > 16) {
-        const peeked = await peekDoorRows(this.env, today);
-        if (peeked) this.accountRows = peeked;
-      }
-      let writeDay;
-      try { writeDay = this.recordHeadRows(head, returnRows); }
-      catch (budgetErr) { return returnRefused(budgetErr.message || DOOR_WRITE_BUDGET_WORDS, 429); }
-      if ((head.stateBytes || 0) + (head.contextBytes || 0) + (head.journalBytes || 0) + (head.materialBytes || 0) +
-          (head.exportBytes || 0) + head.returnBytes + (head.taskBytes || 0) + contentBytes(JSON.stringify(head)) > this.maxStateBytes)
-        return returnRefused('The workspace cannot retain this return.', 507);
-      this.storageTouched = true;
-      this.ctx.storage.transactionSync(() => {
-        for (let index = 0; index < grant.parts; index++) this.ctx.storage.kv.put('return:' + grant.id + ':' + index, text.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS));
-        this.ctx.storage.kv.put('head', head);
-      });
-      await this.ctx.storage.sync();
-      await this.reportRows(writeDay, returnRows);
-      if (this.returnWaiter?.mode === 'message') this.returnWaiter.finish({ outcome: 'ok', returned: returnMetadata(grant) });
-      return returnReply({ accepted: true, ...returnMetadata(grant) });
+      if (claims.owner) await this.assertAuthority(authority);
+      const now = this.ctx.storage.kv.get('head');
+      if (!now || now.capabilityHash !== head.capabilityHash) return returnRefused('This return session has expired or was deleted.', 410);
+      if (bytes > this.returnRoom(claims)) return returnRefused('The workspace cannot retain this return.', 507);
+      const sender = this.returnLines.arrived(claims, {name, receivedAt: new Date().toISOString(), bytes, chars: text.length, text});
+      const [row] = this.returnLines.senders(now, sender), {confirmed: _confirmed, ...receipt} = this.returnLines.facts(row);
+      if (this.returnWaiter?.mode === 'message') this.returnWaiter.finish(this.heardReturn(now, row));
+      return returnReply({accepted: true, ...receipt});
     } catch (error) {
       if (error?.[PUBLIC_FAILURE] && error.code === 'RETURN_TOO_LARGE') return returnRefused(error.message, 413);
       if (error instanceof TypeError) return returnRefused('The document is not valid UTF-8 text.', 400);
@@ -4686,24 +4821,60 @@ export class RapierDocument {
     }
   }
 
-  readReturn(head, input) {
-    const row = head.returns?.find(row => row.id === input.return_id && row.receivedAt);
-    if (!row) return { outcome: 'refused', reason: 'return_unavailable' };
-    if (['ref', 'context_handle', 'cursor', 'end'].some(key => input[key] !== undefined)) return { outcome: 'refused', reason: 'return_read_uses_start_and_limit' };
-    const start = Math.min(input.start ?? 0, row.chars);
-    const limit = bounded(input.limit, LIMITS.readChars, 256, LIMITS.readChars), first = Math.floor(start / CHUNK_CHARS);
-    let source = '';
-    for (let index = first; index < Math.min(row.parts, Math.ceil((start + limit + 1) / CHUNK_CHARS)); index++) {
-      const part = this.ctx.storage.kv.get('return:' + row.id + ':' + index);
-      if (typeof part !== 'string') throw failure('CORRUPT_WORKSPACE', 'The stored return is incomplete.');
-      source += part;
+  returnRoom(claims) {
+    const head = this.ctx.storage.kv.get('head');
+    return this.maxStateBytes - ['stateBytes', 'contextBytes', 'journalBytes', 'materialBytes', 'exportBytes', 'taskBytes'].reduce((sum, field) => sum + (head[field] || 0), contentBytes(JSON.stringify(head))) -
+      this.returnLines.bytes(senderOf(claims));
+  }
+
+  asksReturns(input) {
+    const head = this.ctx.storage.kv.get('head');
+    return !!head && head.ownerKey === input.ownerKey && head.capabilityHash === input.capabilityHash && head.agentAccess !== false && head.expiresAt > Date.now();
+  }
+
+  heardReturn(head, row) {
+    const rows = this.returnLines.senders(head, row.id);
+    if (rows.length > 1) return {outcome: 'refused', reason: 'return_several', hint: HINTS.return_several, returns: rows.map(row => this.returnLines.facts(row))};
+    if (row.copy) row.copy.told = true;
+    return {outcome: 'ok', returned: this.returnLines.facts(row), ...this.returnHint(row)};
+  }
+  returnHint(row) { return this.returnLines.several.has(row.id) ? {hint: HINTS.return_several} : {}; }
+
+  listedReturns(head) { return this.returnLines.senders(head).map(row => { const {name, ...listed} = this.returnLines.facts(row); return listed; }); }
+
+  async openReturnLine(request) {
+    const claims = JSON.parse(request.headers.get('X-Rapier-Return')), head = this.ctx.storage.kv.get('head');
+    let ended = !!head && !returnIsOf(claims, head);
+    if (claims.owner) {
+      try { await this.assertAuthority(this.requestAuthority(request)); } catch { ended = true; }
+      const grant = head?.returns?.find(row => row.id === claims.id);
+      if (grant && grant.owner !== head.capabilityHash) ended = true;
+      claims.expiresAt = grant?.expiresAt || Date.now() + DAY;
     }
-    const offset = start - first * CHUNK_CHARS;
-    if (/[\udc00-\udfff]/.test(source.charAt(offset))) return { outcome: 'refused', reason: 'range_splits_character' };
-    let text = source.slice(offset, offset + limit);
+    if (ended) return closedLine(1008, 'return_ended');
+    const answer = this.returnLines.accept(claims);
+    if (this.returnWaiter?.mode === 'message') void this.returnLines.ask(this.returnLines.senders(head, senderOf(claims)));
+    return answer;
+  }
+
+  readReturn(head, input, call) {
+    const [sender] = input.copy === undefined ? [] : this.returnLines.byStamp(input.copy) || [], rows = this.returnLines.senders(head, sender || input.return_id);
+    if (rows.length > 1) return {outcome: 'refused', reason: 'return_several', hint: HINTS.return_several, returns: rows.map(row => this.returnLines.facts(row))};
+    const [row] = rows, copy = row?.copy;
+    if (!copy) return {outcome: 'refused', reason: 'return_unavailable', hint: NO_RETURN};
+    if (input.copy !== undefined && !sender) return {outcome: 'refused', reason: 'return_changed', hint: HINTS.return_changed};
+    if (['ref', 'context_handle', 'cursor', 'end'].some(key => input[key] !== undefined)) return { outcome: 'refused', reason: 'return_read_uses_start_and_limit' };
+    const start = Math.min(input.start ?? 0, copy.chars), limit = bounded(input.limit, LIMITS.readChars, 256, LIMITS.readChars);
+    if (/[\udc00-\udfff]/.test(copy.text.charAt(start)) && /[\ud800-\udbff]/.test(copy.text.charAt(start - 1))) return { outcome: 'refused', reason: 'range_splits_character' };
+    let text = copy.text.slice(start, start + limit);
     while (text.length && (/[\ud800-\udbff]/.test(text.at(-1)) || contentBytes(JSON.stringify(text)) > LIMITS.resultBytes - 2000)) text = text.slice(0, -1);
-    const end = start + text.length;
-    return { outcome: 'ok', ...returnMetadata(row), text, start, end, complete: end === row.chars, remaining: row.chars - end };
+    const end = start + text.length, complete = end === copy.chars;
+    copy.told = true; copy.at = Date.now();
+    const on = input.copy === undefined ? -1 : copy.reading.indexOf(start);
+    if (on >= 0) copy.reading.splice(on, 1);
+    if (!complete) copy.reading.push(end);
+    if (complete && call) call.wholeReturn = copy.stamp;
+    return { outcome: 'ok', ...this.returnLines.facts(row), text, start, end, complete, remaining: copy.chars - end, copy: copy.stamp, ...(start === 0 ? this.returnHint(row) : {}) };
   }
 
   async waitForReturn(input, signal) {
@@ -4714,15 +4885,16 @@ export class RapierDocument {
       await this.assertAuthority(input);
       const head = this.ctx.storage.kv.get('head'), mode = input.args.wait || 'message';
       const refused = reason => ({ value: { outcome: 'refused', reason } });
-      if (!head || head.ownerKey !== input.ownerKey || head.capabilityHash !== input.capabilityHash || head.agentAccess === false || head.expiresAt <= Date.now()) return refused('return_unavailable');
+      if (!this.asksReturns(input)) return refused('return_unavailable');
       const key = resolveCaller({ actor: 'agent', principal: remotePrincipal(input), requestId: input.operationId }, { transport: 'mcp' }).invocationKey;
       if (this.readJournal().some(row => row.key === key || row.spent?.some(([heldKey]) => heldKey === key))) return { value: null };
       if (this.returnWaiter) return refused('wait_already_pending');
       if (mode === 'selection' && input.args.after_return_id !== undefined) return refused('return_cursor_needs_message_mode');
-      const received = receivedReturns(head), after = input.args.after_return_id;
-      if (after && !received.some(row => row.id === after)) return refused('return_unavailable');
-      const latest = received.at(-1);
-      if (mode === 'message' && latest && latest.id !== after) return { value: { outcome: 'ok', returned: returnMetadata(latest) } };
+      const after = input.args.after_return_id, senders = mode === 'message' ? this.returnLines.senders(head) : [], latest = senders.findLast(row => row.copy);
+      if (after && !/^return_[a-f0-9]{32}$/.test(after)) return refused('return_unavailable');
+      const several = senders.find(row => senders.some(other => other !== row && other.id === row.id) && !senders.some(other => other.id === row.id && [other.id, other.sender].includes(after)));
+      if (several) return { value: this.heardReturn(head, several) };
+      if (latest && !(latest.copy.told && [latest.id, latest.sender].includes(after))) return { value: this.heardReturn(head, latest) };
       if (mode === 'message' && head.humanMessages?.length) {
         const words = head.humanMessages;
         const dropped = head.humanMessagesDropped || 0;
@@ -4741,7 +4913,7 @@ export class RapierDocument {
         } };
       }
       const now = Date.now(), present = head.collaboration?.presence?.active && head.collaboration.presence.expiresAt > now;
-      const returnOpen = (head.returns || []).some(row => !row.receivedAt && !(row.expiresAt <= now));
+      const returnOpen = senders.length > 0 || (head.returns || []).some(row => row.expiresAt > now);
       if (!present && (mode === 'selection' || !returnOpen)) return refused('editor_unavailable');
       const waiter = createRequestWait({signal, timeoutMs: input.task ? Math.max(0, input.task.deadline - Date.now()) : waitTimeout(input.args.timeout_ms, input.waitBound),
         onFinish: settled => { if (this.returnWaiter === settled) this.returnWaiter = null; }});
@@ -4764,6 +4936,7 @@ export class RapierDocument {
           await this.reportRows(settleDay, 1);
         });
         waiter.promise.then(settle, () => settle(null));
+        void this.returnLines.ask(senders.filter(row => !row.fresh), {signal, timeoutMs: Math.max(RETURN_WAIT_MS, waitTimeout(input.args.timeout_ms, input.waitBound))});
       }
       waiter.operationId = input.operationId;
       waiter.caller = {...resolveCaller({actor: 'agent', principal: remotePrincipal(input),
@@ -4793,7 +4966,7 @@ export class RapierDocument {
     }
     const source = await this.relay.source(head, signal);
     if (!source) return this.relay.holder(this.ctx.storage.kv.get('head')) ? null
-      : json(operationEnvelope('export', {outcome: 'refused', reason: 'page_closed', hint: OPEN_PAGE_HINT}, head, {notesVersions: true}));
+      : json(operationEnvelope('export', {outcome: 'refused', reason: 'page_closed', hint: this.relay.closedHint()}, head, {notesVersions: true}));
     if (notesSync) {
       const override = {
         state: createState({documentId: head.documentId, revision: source.revision, filename: source.filename || head.filename, text: source.text, docKind: source.docKind || head.docKind}),
@@ -5003,9 +5176,44 @@ export class RapierDocument {
     });
   }
 
+  async stampFault(stamp) {
+    const head = this.ctx.storage.kv.get('head'), named = stampNames(stamp);
+    if (!head || !named) return null;
+    if (named.documentId !== head.documentId) return toolError(failure('STAMP_OTHER_DOCUMENT', 'This stamp is another document\'s, so nothing was changed. Read this document and use the stamp that comes with it.'));
+    const broken = () => toolError(failure('STAMP_BROKEN', 'This stamp does not fit the document as it was at that revision, so nothing was changed. Copy the stamp again exactly, or read the document and use the stamp that comes with it.'));
+    if (names(stamp) && !await openStamp(editorSecret(this.env), stamp)) return broken();
+    if (head.custody || !head.parts) return null;
+    const state = this.readState(head);
+    let text = state.text, revision = state.revision;
+    for (const row of state.journal.toReversed()) {
+      if (revision <= named.revision) break;
+      if (row.revision !== revision || (text = transformSplices(text, row.splices, true)) === null) return null;
+      revision = row.baseRevision;
+    }
+    if (revision !== named.revision || await stampedCopy(editorSecret(this.env), stamp, text)) return null;
+    return broken();
+  }
+
+  async fileText(input, signal) {
+    await this.assertAuthority(input);
+    if (this.shutOut(input)) return json({why: AGENTS_OFF}, 410);
+    if (!this.ctx.storage.kv.get('head') && await this.live.wanted(undefined, signal) === false) return json({why: PAGE_AWAY_PLAIN}, 503);
+    const head = this.ctx.storage.kv.get('head');
+    if (!head) return this.agentsOff.inBrowser() ? json({why: IN_BROWSER}, 409) : json({why: LET_GO, gone: true}, 404);
+    if (head.capabilityHash !== input.capabilityHash || head.ownerKey !== input.ownerKey || head.agentAccess === false) return json({why: AGENTS_OFF}, 410);
+    if (fileComes(head)) return json({why: FILE_COMES}, 409);
+    const held = head.custody ? await this.relay.source(head, signal) : await this.exclusive(() => this.readState(this.ctx.storage.kv.get('head')), true);
+    if (!held) return json({why: this.agentsOff.inBrowser() ? IN_BROWSER : PAGE_AWAY_PLAIN}, 409);
+    const now = this.ctx.storage.kv.get('head');
+    if (now.file !== input.hostAgent) this.ctx.storage.kv.put('head', {...now, file: input.hostAgent});
+    return new Response(held.text, {headers: {'X-Rapier': await copyStamp(editorSecret(this.env), head.documentId, held.revision, sourceHash(held.text), pageSeen(now))}});
+  }
+
   async takeCopy(input) {
     const back = await handedBack(editorSecret(this.env), input.copyStamp, input.args.text, input.args.filename);
     input.args.text = back.text; input.copyInPart = back.inPart === true;
+    const from = !back.proven && input.file === true ? await openStamp(editorSecret(this.env), input.copyStamp) : null;
+    if (from) { Object.assign(input.args, {documentId: from.documentId, revision: from.revision + 1}); input.copyPaged = from.paged; input.copyChanged = true; }
     if (!back.proven) return;
     const {paged, ...copy} = back.proven;
     Object.assign(input.args, copy); input.copyPaged = paged;
@@ -5294,12 +5502,13 @@ export class RapierDocument {
     return admission;
   }
 
-  notKeptTold(result, input) {
+  async notKeptTold(result, input) {
     if (input.page || input.editorAuthorized === true || !['open', 'read', 'edit', 'undo', 'show', 'export'].includes(input.operation) || !plain(result?.structuredContent)) return result;
     const head = this.ctx.storage.kv.get('head');
     if (!head?.notKept || head.agentAccess === false || head.capabilityHash !== input.capabilityHash) return result;
     const {notKept, ...rest} = head;
     this.ctx.storage.kv.put('head', rest);
+    await this.agentsOff.told();
     this.relay.forgetNotKept?.();
     const value = result.structuredContent, key = result.isError ? 'hint' : 'message';
     if (value.reason === 'revision_unknown') { result.structuredContent = {...value, not_kept: notKept}; return result; }
@@ -5308,29 +5517,45 @@ export class RapierDocument {
     return result;
   }
 
+  async viewStamped(result) {
+    const kept = result?._meta?.rapier?.snapshot;
+    if (this.ctx.keepsNothing !== true || typeof kept?.text !== 'string') return result;
+    const stamp = await copyStamp(editorSecret(this.env), kept.documentId, kept.revision, sourceHash(kept.text), pageSeen(this.ctx.storage.kv.get('head')));
+    return stamp ? {...result, _meta: {...result._meta, rapier: {...result._meta.rapier, snapshot: {...kept, stamp}}}} : result;
+  }
+
   async operate(...call) {
-    const answered = this.notKeptTold(await this.carryOut(...call), call[0]), input = call[0], ahead = !input.page && input.editorAuthorized !== true &&
+    const answered = await this.viewStamped(await this.notKeptTold(await this.carryOut(...call), call[0])), input = call[0], ahead = !input.page && input.editorAuthorized !== true &&
       ['open', 'read', 'edit', 'undo'].includes(input.operation) && Date.now() - this.aheadAt < VIEW_LEASE_MS && plain(answered?.structuredContent);
     const result = ahead ? {...answered, structuredContent: {...answered.structuredContent, page_ahead: true,
       message: (typeof answered.structuredContent.message === 'string' ? answered.structuredContent.message + ' ' : '') + PAGE_AHEAD}} : answered;
     const value = result?.structuredContent;
-    const edited = ['edit', 'undo'].includes(input.operation) && ['applied', 'rebased'].includes(value?.outcome);
-    if (this.ctx.keepsNothing !== true || input.page || result.isError || !edited && (!['open', 'read'].includes(input.operation) || typeof value?.text !== 'string')) return result;
+    const edited = !this.fencedCreating && ['edit', 'undo'].includes(input.operation) && ['applied', 'rebased'].includes(value?.outcome);
+    const newer = input.operation === 'edit' && value?.reason === 'revision_changed' && value.context?.complete === true;
+    if (this.ctx.keepsNothing !== true || input.page || result.isError && !newer || !edited && !newer && (!['open', 'read'].includes(input.operation) || typeof value?.text !== 'string')) return result;
     const head = this.ctx.storage.kv.get('head');
     const state = head?.parts ? this.readState(head) : null;
     const sent = input.operation === 'open' && ['created', 'restored'].includes(value.outcome) && state?.text === input.args?.text;
-    const proves = state && state.revision === value.revision && (edited || sent || state.text === value.text ||
-      value.complete === true && await storedText(value.text, state.filename) === state.text);
+    const shown = newer ? value.context : value;
+    const proves = state && state.revision === value.revision && (edited || sent || state.text === shown.text ||
+      shown.complete === true && await storedText(shown.text, state.filename) === state.text);
     const stamp = proves
       ? await copyStamp(editorSecret(this.env), state.documentId, state.revision, sourceHash(state.text), pageSeen(head)) : null;
     if (!stamp) return result;
-    const whole = edited && !(head.custody && this.relay.holder(head))
-      ? state.text.length <= EDIT_WHOLE_CHARS ? {text: state.text, complete: true, message: EDIT_WHOLE} : {message: EDIT_PART} : null;
+    const alone = edited && !(head.custody && this.relay.holder(head)); let text = state.text;
+    if (alone && /<!-- (?:rapier-block:|md-comments:v1 )|data:image\/svg\+xml/i.test(text)) {
+      const view = await createKernel({state: {...state, journal: [], handles: {}, cursors: {}, refs: {}}, host: {retainHistory: true, liveSession: true}, clock: Date.now, mintId})
+        .invoke('read', {limit: 32768}, {actor: 'agent', principal: 'copy', transport: 'mcp'});
+      if (view.outcome === 'ok' && view.complete === true && await storedText(view.text, state.filename) === text) text = view.text;
+    }
+    const whole = !alone ? null : input.file === true ? {} : head.file === (input.hostAgent || '') && input.appsCall !== true ? {message: EDIT_FILE} : text.length <= EDIT_WHOLE_CHARS ? {text, complete: true, message: EDIT_WHOLE} : {message: EDIT_PART};
     const now = Date.now(), presence = head.collaboration?.presence;
     const away = !(presence?.active && presence.expiresAt > now || now - this.pageAt < VIEW_LEASE_MS);
     const behind = whole && pageSeen(head) ? {...(away ? {outcome: 'pending', reason: 'page_away'} : {}), page_behind: true,
-      message: away ? PAGE_NOT_OPEN + ' ' + whole.message : whole.message + ' ' + PAGE_BEHIND} : null;
-    result.structuredContent = {...value, stamp, ...(whole ? {...whole, ...behind, message: (typeof value.message === 'string' ? value.message + ' ' : '') + (behind || whole).message} : {})};
+      message: [whole.message, away ? PAGE_NOT_OPEN : PAGE_BEHIND].filter(Boolean).join(' ')} : whole?.complete ? {message: whole.message + ' ' + COPY_IS_ALL} : null;
+    if (behind) await this.agentsOff.owe(state.revision);
+    const message = [value.message, (behind || whole)?.message].filter(row => typeof row === 'string').join(' ');
+    result.structuredContent = {...value, stamp, ...(whole ? {...whole, ...behind, ...(message ? {message} : {})} : {})};
     return result;
   }
 
@@ -5402,11 +5627,12 @@ export class RapierDocument {
     const closedCustody = !!head?.custody && !this.relay.holder(head);
     const knownClosedRev = closedCustody ? Math.max(head.custody.since || 0, this.relay.memory?.rev ?? 0, head.revision || 0) : 0;
     const provenOverClosed = closedCustody && typeof args.documentId === 'string' && args.documentId === head.documentId &&
-      Number.isSafeInteger(args.revision) && args.revision >= knownClosedRev;
+      Number.isSafeInteger(args.revision) && (this.relay.letGo() || args.revision >= knownClosedRev &&
+      (typeof args.line !== 'string' || typeof head.line !== 'string' || args.line === head.line));
     const comesBackOver = state => !input.behind && this.copyOver(head, state, args, handBack).later;
     if (handBack && head && (head.capabilityHash !== capabilityHash || (closedCustody ? !provenOverClosed : !comesBackOver(this.readState(head))))) {
       if (!input.page && head.capabilityHash !== capabilityHash) return this.agentsOut(input);
-      if (closedCustody) return operationEnvelope('open', {outcome: 'refused', reason: 'page_closed', hint: OPEN_PAGE_HINT}, head, {notesVersions: true});
+      if (closedCustody) return operationEnvelope('open', {outcome: 'refused', reason: 'page_closed', hint: this.relay.closedHint()}, head, {notesVersions: true});
       const state = this.readState(head);
       if (input.copyPaged) head.pageSeen = true;
       if (head.agentAccess === false) return this.agentsOut(input);
@@ -5451,11 +5677,13 @@ export class RapierDocument {
         this.cachedState = null;
         this.cachedJournal = null;
         this.writtenChunks.clear();
+        const waiting = [...this.ctx.storage.kv.list({prefix: 'pair'})];
         await this.ctx.storage.deleteAll();
+        for (const [key, row] of waiting) this.ctx.storage.kv.put(key, row);
         this.live.reset(); this.live.expire(null, true);
         head = undefined;
       }
-      else if (!handBack) notKept = {after: args.revision};
+      else if (!handBack) notKept = this.agentsOff.missed(args.revision);
       const kept = input.page ? args.identity : null, decided = this.agentsOff.row();
       if (input.page && !(plain(kept) && /^rpr_[A-Za-z0-9_-]{22}$/.test(kept.prefix || '') && /^[a-f0-9]{64}$/.test(kept.capabilityHash || '') &&
           /^[a-f0-9]{64}$/.test(kept.ownerKey || '') && (input.page.ownerKey === undefined || input.page.ownerKey === kept.ownerKey)))
@@ -5464,12 +5692,14 @@ export class RapierDocument {
       const invalid = admissibleText(args.text ?? '');
       if (invalid) throw failure('INVALID_DOCUMENT_INPUT', HINTS[invalid] || invalid);
       const stamped = handBack && typeof args.documentId === 'string';
-      const unsigned = handBack && !stamped ? signedRefusal('', args.text ?? '') : null;
+      const unsigned = handBack && (!stamped || input.copyChanged) ? signedRefusal('', args.text ?? '') : null;
       if (unsigned) return toolError(failure(unsigned.reason, HINTS.signature_copy));
-      if (handBack) {
+      if (handBack && !stamped) {
         const budget = plain(input.createBudget) ? await takeCreateBudget(this.env, {...input.createBudget, anonymous: input.bearer === true}) : 'no-binding';
         if (budget !== 'ok') return toolError(failure(budget === 'exceeded-day' || budget === 'exceeded' ? 'CREATE_BUDGET_EXCEEDED' : 'WORKSPACE_UNAVAILABLE',
-          budget === 'exceeded-day' ? 'The creation budget is full for today, and a hand-back counts as a new document.' : 'The creation budget did not admit this hand-back. Retry later.'));
+          budget === 'exceeded-day' ? 'The creation budget is full for today, and a copy handed back without its stamp counts as a new one. Send the stamp that came with your copy as revision and it is not counted.'
+            : budget === 'exceeded' ? 'No more new documents can be made for now, and a copy handed back without its stamp counts as a new one. Send the stamp that came with your copy as revision and it is not counted.'
+              : 'The creation budget did not admit this hand-back. Retry later.'));
       }
       let state;
       try { state = createState(handBack && !stamped ? {documentId: crypto.randomUUID(), revision: 0, filename: args.filename ?? 'Untitled.md', text: args.text, docKind: args.docKind}
@@ -5477,14 +5707,15 @@ export class RapierDocument {
       catch (error) { return toolError(failure('INVALID_DOCUMENT_INPUT', String(error?.message || 'The editor copy is not a document.').slice(0, 200))); }
       const kernel = createKernel({state, host: {retainHistory: true, liveSession: true}, clock: Date.now, mintId});
       const collaboration = kernel.collaboration(), restored = kernel.snapshot();
-      const lineVersion = Date.now();
+      const lineVersion = Date.now(), line = mintId('line_');
       head = this.describe(restored, {stateFormat: WORKSPACE_STATE_FORMAT, ...(priorMeta || {}), ...(kept
         ? {ownerKey: kept.ownerKey, capabilityHash: kept.capabilityHash, ...(kept.bearer === true ? {bearer: true} : {}), prefix: kept.prefix, ...(this.objectAddress ? {objectAddress: this.objectAddress} : {}), pairEpoch: input.page.pairEpoch || priorMeta?.pairEpoch || 0,
           pairedAt: priorMeta?.pairedAt || Date.now()}
         : {ownerKey, capabilityHash, ...(input.bearer === true ? {bearer: true} : {}), prefix: input.prefix, pairEpoch: priorMeta?.pairEpoch || 0}),
         ...(decided && !priorMeta ? {pairEpoch: decided.epoch, ...(decided.epoch ? {rotations: decided.epoch} : {}), ...(decided.stopped ? {...(decided.ended ? {liveStopped: true} : {}), agentAccess: false} : {})} : {}),
+        pairing: new PairingStore(this.ctx.storage.kv, priorMeta ? priorMeta.pairEpoch : decided?.epoch || 0).summary(),
         ...(handBack && !input.copyPaged ? {} : {pageSeen: true}), createdAt: Date.now(), receipts: [], parts: 0, viewIntent: null, ...(handBack && !stamped ? {unproven: true} : {restoredRevision: restored.revision}),
-        line: mintId('line_'), lineBase: restored.revision, lineFrom: handBack ? 'agent' : 'page', ...(!handBack && typeof args.line === 'string' ? {lineOf: args.line} : {}), ...(overAgent ? {overAgent} : {}), lineVersion, ...(notKept ? {notKept} : {})}, lineVersion, collaboration);
+        line, lineBase: restored.revision, lineFrom: handBack ? 'agent' : 'page', ...(!handBack && typeof args.line === 'string' ? {lineOf: args.line, ...(plain(args.lines) ? {lines: linesOn(args.lines, line, restored.revision)} : {})} : {}), ...(overAgent ? {overAgent} : {}), lineVersion, ...(notKept ? {notKept} : {})}, lineVersion, collaboration);
       await this.persist(head, restored, kernel.invocationJournal({readonly: true}), false, null, undefined, input);
       const observation = handBack ? await initialObservation(kernel, input) : {};
       return envelope({...observation, outcome: 'restored', restored: true, ...(handBack ? {message: HANDED_BACK} : {})}, head, {snapshot: snapshot(restored, collaboration)});
@@ -5519,7 +5750,8 @@ export class RapierDocument {
       const observation = await initialObservation(kernel, input);
       const collaboration = kernel.collaboration(), state = kernel.snapshot();
       if (input.connectionKey) this.grantVerdicts.learn(this.objectAddress || await workspaceAddress(input.prefix, ownerKey));
-      head = this.describe(state, { stateFormat: WORKSPACE_STATE_FORMAT, line: mintId('line_'), lineBase: 0, lineFrom: 'new', ownerKey, capabilityHash, ...(input.bearer === true ? { bearer: true } : {}), prefix: input.prefix, ...(this.objectAddress ? {objectAddress: this.objectAddress} : {}), pairEpoch: 0, createdAt: Date.now(), ...(input.appsOpen === true ? {appsOpen: true} : {}), receipts: [], parts: 0, viewIntent: null,
+      const line = mintId('line_');
+      head = this.describe(state, { stateFormat: WORKSPACE_STATE_FORMAT, line, lineBase: 0, lineFrom: 'new', lines: linesOn({path: [], acts: []}, line, 0), ownerKey, capabilityHash, ...(input.bearer === true ? { bearer: true } : {}), prefix: input.prefix, ...(this.objectAddress ? {objectAddress: this.objectAddress} : {}), pairEpoch: 0, createdAt: Date.now(), ...(input.appsOpen === true ? {appsOpen: true} : {}), receipts: [], parts: 0, viewIntent: null,
         ...(input.hostFileBinding ? {fileHydration: {id: mintId('hydrate_'), binding: input.hostFileBinding, status: 'pending', baseRevision: state.revision}} : {}) }, 1, collaboration);
       if (fenced && typeof this.ctx.storage.hold === 'function') this.ctx.storage.hold();
       if (fenced) this.fencedCreating = true;
@@ -5542,7 +5774,7 @@ export class RapierDocument {
         }
         const latest = this.ctx.storage.kv.get('head');
         let currentState = this.readState(latest);
-        await this.recordOwnerDocument('put', latest, currentState.filename);
+        await this.recordOwnerDocument('put', latest, currentState.filename, undefined, undefined, {settle: true});
         if (typeof this.ctx.storage.release === 'function') { this.ctx.storage.release(currentState.revision); await this.ctx.storage.sync(); }
         let seen = null;
         if (edited.structuredContent?.outcome === 'applied') {
@@ -5624,6 +5856,7 @@ export class RapierDocument {
       await this.ctx.storage.sync();
       this.live.reset(); this.live.expire(null);
       this.returnWaiter?.finish({ outcome: 'refused', reason: 'document_deleted' });
+      this.returnLines.end();
       this.visualWaiter?.wait.finish({...this.visualWaiter.request, outcome: 'refused', reason: 'document_changed'});
       this.exportWaiter?.wait.finish({...this.exportWaiter.request, outcome: 'refused', reason: 'document_changed'});
       this.editorWaiter?.wait.finish({...this.editorWaiter.request, receipt: {id: this.editorWaiter.id, status: 'unavailable', reason: 'document_changed'}});
@@ -5665,6 +5898,7 @@ export class RapierDocument {
       await this.reportRows(writeDay, rotateRows);
       this.live.expire(head);
       this.returnWaiter?.finish({ outcome: 'refused', reason: 'document_disconnected' });
+      this.returnLines.end();
       this.visualWaiter?.wait.finish({...this.visualWaiter.request, outcome: 'refused', reason: 'document_changed'});
       this.exportWaiter?.wait.finish({...this.exportWaiter.request, outcome: 'refused', reason: 'document_changed'});
       this.editorWaiter?.wait.finish({...this.editorWaiter.request, receipt: {id: this.editorWaiter.id, status: 'unavailable', reason: 'document_changed'}});
@@ -5813,15 +6047,14 @@ export class RapierDocument {
       paintSheet: agentPaintSheetHolds, paintBrushes: agentPaintBrushRegistry, paintStrokesFault: agentStrokesFault, paintReplay: replayAgentPainting, paintRaster: validatePaintRaster, paintSample: sampleAgentPainting,
       setView: request => queueView('mode', request), view: () => ({current: kernel.collaboration().presence?.view || null}),
       editorContext: () => ({preferences: head.editorPreferences || null, receipts: (head.editorReceipts || []).map(row => row.receipt)}),
-      returns: () => receivedReturns(head).map(row => { const { name, ...listed } = returnMetadata(row); return listed; }),
-      readReturn: input => this.readReturn(head, input),
+      returns: () => this.listedReturns(head),
+      readReturn: args => this.readReturn(head, args, input),
       createReturn: async () => {
-        if (!input.returnAddress) return { outcome: 'refused', reason: 'return_unavailable' };
-        const retained = (head.returns || []).filter(row => row.receivedAt || row.expiresAt > Date.now() && row.owner === head.capabilityHash);
+        if (!input.returnAddress || !editorSecret(this.env)) return { outcome: 'refused', reason: 'return_unavailable' };
+        const retained = (head.returns || []).filter(row => row.expiresAt > Date.now() && row.owner === head.capabilityHash);
         if (retained.length >= MAX_RETURNS) return { outcome: 'refused', reason: 'return_envelopes_full' };
         const grant = { id: mintId('return_'), owner: head.capabilityHash, expiresAt: Math.min(Date.now() + DAY, head.expiresAt) };
-        const token = 'rpret_' + input.returnAddress + '.' + (head.bearer ? base64url(crypto.getRandomValues(new Uint8Array(32))) : grant.id);
-        if (head.bearer) grant.hash = await digest(token);
+        const token = !head.bearer ? 'rpret_' + input.returnAddress + '.' + grant.id : await sealReturn(editorSecret(this.env), {address: input.returnAddress, id: grant.id, expiresAt: grant.expiresAt, capabilityHash: head.capabilityHash});
         head.returns = [...retained, grant];
         return { outcome: 'ok', return_url: configuredOrigin(this.env.RETURN_ORIGIN || oauthOrigin(this.env), 'RETURN_ORIGIN', true) + '/return/' + token, return_id: grant.id, return_expires_at: new Date(grant.expiresAt).toISOString(), max_bytes: MAX_TEXT_BYTES };
       },
@@ -6250,23 +6483,31 @@ export class RapierDocument {
                 row.metadata !== undefined && !_rapierValidMetadataEffect(row.metadata) ||
                 Object.hasOwn(row, 'authored') && !_rapierValidAuthored(row.authored)) throw new Error('canonical_act_invalid');
             if (Object.keys(row.metadata || {}).some(field => remoteFields.has(field))) throw new Error('metadata_changed');
-            const authored = row.authored ?? authoredPlacement(localText, row.splices, authoredBasis(authoredPrior));
             const nextLocalText = transformSplices(localText, row.splices);
             const nextLocalMetadata = _rapierTransformMetadata(localMetadata, row.metadata);
             const nextMetadata = _rapierTransformMetadata(committedMetadata, row.metadata);
             if (nextLocalText === null || !nextLocalMetadata || !nextMetadata) throw new Error('canonical_act_invalid');
             const submittedIds = authoredPrior.map(row => row.transaction.id), transported = retained.some(record => !submittedIds.includes(record.transaction.id));
-            const proved = row.authored || transported ? transposeAuthored(sourceStart, retained, {...canonical(row), authored}, submittedIds)
-              : {text: nextLocalText, splices: row.splices, against: [], submittedBefore: localText, submitted: nextLocalText};
-            if (proved.submittedBefore !== localText || proved.submitted !== nextLocalText) throw new Error('canonical_act_rebase_conflict');
-            const merged = {...proved, remote: proved.against.flatMap(record => record.splices.map(splice => ({client: client(record.transaction),
-              splices: [{at: splice.pos, remove: splice.removed.length, insert: splice.inserted}]})))};
+            let authored = null, merged;
+            try {
+              const placement = row.authored ?? authoredPlacement(localText, row.splices, authoredBasis(authoredPrior));
+              const proved = row.authored || transported ? transposeAuthored(sourceStart, retained, {...canonical(row), authored: placement}, submittedIds)
+                : {text: nextLocalText, splices: row.splices, against: [], submittedBefore: localText, submitted: nextLocalText};
+              if (proved.submittedBefore !== localText || proved.submitted !== nextLocalText) throw new Error('canonical_act_rebase_conflict');
+              merged = {...proved, remote: proved.against.flatMap(record => record.splices.map(splice => ({client: client(record.transaction),
+                splices: [{at: splice.pos, remove: splice.removed.length, insert: splice.inserted}]})))};
+              authored = placement;
+            } catch (error) {
+              if (row.authored || error.message === 'canonical_act_rebase_conflict' || unsign(localText, nextLocalText, nextLocalText) !== nextLocalText) throw error;
+              merged = mergeSource(localText, row.splices, client(row), draftEdits);
+              merged.splices = liveOrder(text, merged.splices);
+            }
             const baseRevision = state.revision + entries.length;
             const turnBaseRevision = row.turnId ? [...state.journal, ...entries].find(entry => entry.turnId === row.turnId &&
               entry.author?.kind === row.author.kind && entry.author?.id === row.author.id)?.turnBaseRevision ?? baseRevision : null;
             const entry = {...who, id: row.id, actor: row.author.kind, author: {...row.author},
               baseRevision, revision: baseRevision + 1, operation: row.operation, createdAt: row.createdAt,
-              label: row.label ?? null, affectedBlockIds: (row.affectedBlockIds || []).slice(), splices: merged.splices, ...((row.authored || transported) ? {authored: structuredClone(authored)} : {}),
+              label: row.label ?? null, affectedBlockIds: (row.affectedBlockIds || []).slice(), splices: merged.splices, ...(authored && (row.authored || transported) ? {authored: structuredClone(authored)} : {}),
               ...(row.metadata ? {metadata: structuredClone(row.metadata)} : {}),
               ...(row.turnId ? {turnId: row.turnId, turnBaseRevision} : {}),
               ...(row.sourceTransactionId ? {sourceTransactionId: row.sourceTransactionId} : {}),
@@ -6317,6 +6558,7 @@ export class RapierDocument {
             placement = originalPlacement;
             }
           } catch (_) { merged = mergeSource(original, authored, draftClient, log); }
+          if (!placement) merged.splices = liveOrder(state.text, merged.splices);
           if (merged.splices.length > 64) throw new Error('canonical_act_rebase_conflict');
           text = merged.text; draftEdits = merged.remote;
           const changed = text !== state.text || filename !== state.filename || docKind !== state.docKind;
@@ -6329,7 +6571,16 @@ export class RapierDocument {
             ...(args.label !== undefined ? {label: args.label} : {}), splices: merged.splices,
             ...(placement ? {authored: placement} : {}), ...(effect ? {metadata: effect} : {})});
         }
-        const others = state.journal.filter(row => row.revision > args.expectedRevision), stands = signedStands({read: original, signed: args.text, text, rows: [...others, ...entries], others, still: signsStill(entries)}) ?? (entries.length ? underSignature(original, state.text, text) : null);
+        const late = state.journal.filter(row => row.revision > args.expectedRevision), signing = entries.find(row => row.splices.some(({inserted}) => /rapier-signature|data:image\/svg/.test(inserted)));
+        const unseen = signing?.authored ? new Set(unseenBy(signing.authored, [...state.journal, ...entries]).map(row => row.id)) : new Set(), others = state.journal.filter(row => late.includes(row) || unseen.has(row.id));
+        let read = original, start = original, signed = args.text, rows = [...others, ...entries];
+        if (others.length > late.length) {
+          const had = paperBefore(state.journal, others, state.text);
+          start = had.start; read = had.read; rows = [...had.rows, ...entries];
+          signed = entries.filter(row => row.label !== standsRow({}).label).reduce(asWritten, read);
+          if (signed === null) { read = null; signed = text; }
+        }
+        const stands = (start === null ? null : signedStands({read, start, signed, text, rows, others, still: signsStill(entries)})) ?? (entries.length ? underSignature(original, state.text, text) : null);
         if (stands) {
           const id = mintId('change_'), baseRevision = state.revision + entries.length;
           entries.push({id, ...who, author: entries.at(-1)?.author || {kind: 'human', id: 'local'}, baseRevision, revision: baseRevision + 1,
@@ -6340,6 +6591,7 @@ export class RapierDocument {
       } catch (error) {
         const code = error.message === 'metadata_changed' ? 'DOCUMENT_METADATA_CHANGED' : error.message === 'canonical_act_invalid'
           ? 'INVALID_CANONICAL_ACTS' : error.message === 'canonical_act_rebase_conflict' ? 'CANONICAL_ACT_REBASE_CONFLICT' : 'DRAFT_BASE_UNAVAILABLE';
+        if (code === 'DRAFT_BASE_UNAVAILABLE') try { console.error('rapier draft_base', JSON.stringify({why: /^[a-z_]{1,60}$/.test(error.message) ? error.message : String(error.name).slice(0, 40), acts: args.acts?.length ?? 0})); } catch {}
         const message = code === 'DOCUMENT_METADATA_CHANGED' ? 'The same document metadata changed while this draft was being edited.'
           : code === 'INVALID_CANONICAL_ACTS' ? 'The canonical acts do not replay this exact draft and its metadata.'
             : code === 'CANONICAL_ACT_REBASE_CONFLICT' ? 'Concurrent edits prevent preserving this exact act. Its draft remains in the editor.'

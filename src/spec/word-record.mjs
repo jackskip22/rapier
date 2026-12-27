@@ -23,7 +23,7 @@ export function alignedText(a, b) {
   const anchor = key => {
     for (let span = 1; span <= 32; span++) for (let p = 0; p <= span; p++) {
       const q = span - p;
-      if (i + p < pa.length && j + q < pb.length && pa[i + p][key] && pa[i + p][key] === pb[j + q][key]) return [i + p, j + q];
+      if (i + p < pa.length && j + q < pb.length && pa[i + p].words && pa[i + p][key] === pb[j + q][key]) return [i + p, j + q];
     }
     return null;
   };
@@ -31,8 +31,9 @@ export function alignedText(a, b) {
   let i = 0, j = 0;
   while (i < pa.length || j < pb.length) {
     const line = i < pa.length && j < pb.length, exact = line && pa[i].part === pb[j].part;
-    let next = exact ? null : anchor('part');
-    if (exact || !next && line && pa[i].words === pb[j].words && blanks(pa, i) === blanks(pb, j)) {
+    const same = line && !exact && pa[i].words === pb[j].words && blanks(pa, i) === blanks(pb, j);
+    let next = exact || same && pa[i].words ? null : anchor('part');
+    if (exact || !next && same) {
       pair(pa[i].at, pa[i].at + pa[i].part.length + 1, pb[j].at, pb[j].at + pb[j].part.length + 1); i++; j++; continue;
     }
     next ||= anchor('words') || [pa.length, pb.length];
@@ -75,6 +76,30 @@ export function wordRange(from, to, map, length) {
   if (start < 0 || end - start !== to - from) return null;
   for (let i = from; i < to; i++) if (map[i] !== start + i - from) return null;
   return [start, end];
+}
+
+export const changeOf = id => id.replace(/~\d+$/, '');
+export function standingChanges(changes, was, now) {
+  const map = alignedText(was, now), result = [], ids = new Set(changes.map(row => row.id)); let floor = 0;
+  for (const row of changes) {
+    const add = (from, to, before) => { from = Math.max(from, floor); to = Math.max(to, from); if (from === to && !before) return; floor = to; parts.push({...row, from, to, before}); }, parts = [];
+    const range = row.conflict === true ? null : wordRange(row.from, row.to, map, now.length);
+    if (row.conflict === true) { result.push(row); continue; }
+    if (range && range[0] >= floor) { floor = range[1]; result.push({...row, from: range[0], to: range[1]}); continue; }
+    for (let i = row.from; i < row.to; i++) if (map[i] >= 0) {
+      const from = i; while (i + 1 < row.to && map[i + 1] === map[i] + 1) i++;
+      add(map[from], map[i] + 1, parts.length ? '' : row.before);
+    }
+    if (!parts.length && row.before) {
+      let left = row.from, stands = false; const end = was.indexOf('\n', row.to), last = end < 0 ? was.length : end;
+      for (let i = was.lastIndexOf('\n', row.from - 1) + 1; i < last && !stands; i++) stands = map[i] >= 0 && /\S/.test(was[i]);
+      while (left > 0 && map[left - 1] < 0) left--;
+      if (stands) add(left ? map[left - 1] + 1 : 0, left ? map[left - 1] + 1 : 0, row.before);
+    }
+    parts.forEach((part, n) => { if (!n) return; for (let at = 2; ids.has(part.id); at++) part.id = changeOf(row.id) + '~' + at; ids.add(part.id); });
+    result.push(...parts);
+  }
+  return result;
 }
 
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])[\p{L}\p{N}\p{M}])+/gu;
@@ -235,6 +260,8 @@ function sourceNow(source, body) {
 
 function quoteNow(anchor, body) {
   if (anchor.kind === 'document' || anchor.status === 'attached' || !anchor.quote) return anchor;
+  const told = /^(target_\w+) /.exec(anchor.reason || '')?.[1];
+  if (told) anchor = {...anchor, reason: told};
   if (anchor.reason === 'target_deleted') return {...anchor, quote: '', exact: commentDigest(''), end: anchor.start};
   const words = [...anchor.quote.matchAll(WORD)], stands = text => { for (let at = body.indexOf(text); at >= 0; at = body.indexOf(text, at + 1)) if (edge(body, at) && edge(body, at + text.length)) return true; return false; };
   let quote = stands(anchor.quote) ? anchor.quote : '';
@@ -286,12 +313,8 @@ function recordNow(source, {record: comments}) {
   }
   const sumless = text => text.replace(/(<!-- md-comments:v1 \{"body":")[^"]*/, '$1');
   if (typeof review?.source === 'string' && Array.isArray(review.changes) && sumless(review.source) !== sumless(whole)) {
-    const now = sumless(whole), map = alignedText(review.source, now); let floor = 0;
-    next.review = {source: now, changes: review.changes.map(row => {
-      const range = wordRange(row.from, row.to, map, now.length), lost = !range || range[0] < floor, [from, to] = lost ? [floor, floor] : range;
-      floor = to;
-      return lost ? {...row, from, to, conflict: true} : {...row, from, to};
-    })};
+    const now = sumless(whole);
+    next.review = {source: now, changes: standingChanges(review.changes, review.source, now)};
   }
   return next.style === record.style && next.review === record.review ? source : source.slice(0, at + 2) + WORD_SIDECAR_OPEN + encodeWordRecord(next) + tail.slice(end);
 }

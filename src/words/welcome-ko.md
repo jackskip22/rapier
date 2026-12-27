@@ -4,6 +4,8 @@
 
 작고 빠른 Markdown 편집기이자 노트 앱입니다. 캔버스도 있습니다. 인터넷 없이 기기에서만 작동하고, 데이터는 오래가는 형식으로 내 손에 남습니다. 사진, 그림, SVG까지 모두 평범한 Markdown 파일 하나에 담깁니다. 무료 오픈 소스이며 광고도 추적도 없습니다.
 
+무료 글꼴: **[Gothic Web](https://rapier.website/gothic-web)**, **[Rapier Sans](https://rapier.website/rapier-sans)**
+
 # {color:#04917a|rapier 받기}
 
 - **[Android용 Rapier 앱](https://play.google.com/store/apps/details?id=app.rapier)** Rapier를 쓰는 가장 좋은 방법입니다. 인터넷 권한이 없고 5 MB도 안 됩니다.

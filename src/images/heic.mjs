@@ -25,6 +25,8 @@ export const HEIC_FILES = Object.freeze([
 	}),
 ]);
 
+export const hostedHeicFile = file => 'rapier-heic-' + file.name + '-' + file.sha256.slice(0, 16) + '.txt';
+
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1']);
 const AVIF_BRANDS = new Set(['avif', 'avis', 'avio']);
 const MAX_DIMENSION = 65536;
@@ -674,6 +676,13 @@ async function fetchLibheifAssets() {
 		const fromPlatform = await loadFromPlatformResources();
 		if (fromPlatform) return fromPlatform;
 
+		if (globalThis.RAPIER_ASSET_BASE !== undefined) {
+			const base = new URL(globalThis.RAPIER_ASSET_BASE), [jsUrl, wasmUrl] = HEIC_FILES.map(file => new URL(hostedHeicFile(file), base).href);
+			const loaded = await fetchSameOriginPair(jsUrl, wasmUrl, base.origin, true);
+			if (loaded) return {jsText: loaded.jsText, wasmBytes: loaded.wasmBytes};
+			throw Object.assign(new Error('This picture could not be opened: the HEIC decoder is unavailable.'), {code: 'IMAGE_UNSUPPORTED'});
+		}
+
 		if (!origin || (!origin.startsWith('http://') && !origin.startsWith('https://'))) {
 			throw Object.assign(new Error('This picture could not be opened: the HEIC decoder is unavailable offline.'), {code: 'IMAGE_UNSUPPORTED'});
 		}
@@ -910,6 +919,10 @@ async function instantiateLibheifInline(jsText, wasmBytes) {
 			jsText + '\nglobalThis[' + JSON.stringify(slot) + '] = (module.exports && (module.exports.default || module.exports)) || (typeof libheif === "function" ? libheif : null); })();';
 		const blobUrl = URL.createObjectURL(new Blob([wrapped], {type: 'text/javascript'}));
 		try {
+			if (globalThis.RAPIER_APPS_HOST === true) {
+				const el = document.createElement('script'); el.textContent = wrapped;
+				document.head.appendChild(el); el.remove();
+			} else
 			await new Promise((resolveLoad, rejectLoad) => {
 				const el = document.createElement('script');
 				el.onload = () => { el.remove(); resolveLoad(); };

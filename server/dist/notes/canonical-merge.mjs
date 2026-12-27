@@ -27,7 +27,7 @@ export function joinCanonical(first, second) {
 	if (canonicalPrefix(second, first)) return first;
 	let merged;
 	try { merged = mergeLedgers(first, second); }
-	catch (cause) { throw Object.assign(new Error('both source histories were kept; their common history cannot be proved'), {code: 'notes_history_conflict', cause}); }
+	catch (cause) { throw Object.assign(new Error('both source histories were kept; their common history cannot be proved', {cause}), {code: 'notes_history_conflict'}); }
 	const ids = new Set([...first.records, ...second.records].map(row => row.transaction.id));
 	if (!merged.clean || !preservesActs(first, merged.ledger) || !preservesActs(second, merged.ledger) ||
 		merged.ledger.records.some(row => !ids.has(row.transaction.id)))

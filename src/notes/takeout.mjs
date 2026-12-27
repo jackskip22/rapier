@@ -159,7 +159,7 @@ export function importTakeout(files, options) {
 		}
 	}
 
-	const byNewest = built.slice().sort((a, b) => b.created - a.created);
+	const byNewest = built.toSorted((a, b) => b.created - a.created);
 	let last = lastOrder;
 	for (const n of byNewest) { last = orderAfter(last); n.entry.order = last; if (Number.isFinite(n.created) && n.entry.created === undefined) n.entry.created = Math.round(n.created); }
 

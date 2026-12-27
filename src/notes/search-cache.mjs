@@ -9,7 +9,7 @@ const DATABASE = 'rapier-notes-search', STORE = 'rows', META = 'account', CACHE_
 const uint = n => Number.isSafeInteger(n) && n >= 0;
 const validFile = file => typeof file === 'string' && file.length > 0;
 function breathe() {
-	return new Promise(resolve => { if (typeof setTimeout === 'function') setTimeout(resolve, 0); else queueMicrotask(resolve); });
+	return new Promise(resolve => setTimeout(resolve, 0));
 }
 export function searchCacheRowBytes(row) {
 	return 2 * (JSON.stringify(row.key).length + row.scope.length + row.version.length + (row.contentId || '').length + (row.title || '').length + row.encoded.length) + 24;

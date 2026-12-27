@@ -828,6 +828,7 @@
 			pdfZoom: 1,
 			pdfBaseWidth: 0,
 			pinchSwallowUntil: 0,
+			placed: null,
 			pdfSession: null,
 			lastSavedPdf: null,
 			signedCopyLater: null,
@@ -1248,7 +1249,7 @@
 	}
 	function unfinished() {
 		return !!view && (view.open || view.aside === true) && (view.mode === 'compose' ? !!view.editor.value.trim()
-			: isStageMode(view.mode) && (!!(view.pad?.strokes.length || view.pad?.live) || view.boxes.some(isBoxSigned) || view.textBoxes.some(box => box.isFormField ? box.dirty : !!box.text.trim())));
+			: isStageMode(view.mode) && (!!(view.pad?.strokes.length || view.pad?.live) || view.boxes.some(isBoxSigned) && touched() || view.textBoxes.some(box => box.isFormField ? box.dirty : !!box.text.trim())));
 	}
 
 	function fitTables() {
@@ -2397,7 +2398,7 @@
 
 		el.addEventListener('click', event => {
 			if (event.target.closest('.rapier-signature-box-delete')) return;
-			if (view && performance.now() < view.pinchSwallowUntil) return;
+			if (view && (performance.now() < view.pinchSwallowUntil || leftOver(event))) return;
 			setActiveTextBox('');
 			openPad(box, {scroll: true});
 		});
@@ -2546,6 +2547,24 @@
 		});
 	}
 
+	function keepOffTyped(box) {
+		const page = view.pdfPages?.[box.pageIndex];
+		if (!page || !Number.isFinite(box.yPt)) return false;
+		let top = box.yPt;
+		for (const typed of view.textBoxes) {
+			const lines = typed.text.trim().split('\n'), wide = Math.min(typed.wPt, Math.max(...lines.map(line => line.length)) * typed.fontSizePt * 0.6);
+			if (!lines[0] || typed.pageIndex !== box.pageIndex || typed.xPt > box.xPt + box.wPt || typed.xPt + wide < box.xPt) continue;
+			const low = typed.yPt + (typed.hPt + typed.fontSizePt * (1.2 * lines.length - 0.3)) / 2;
+			if (low > top && low < box.yPt + box.hPt - 14) top = low + 1;
+		}
+		if (top === box.yPt) return false;
+		box.hPt -= top - box.yPt;
+		box.yPt = top;
+		syncPdfBoxViewSize(box);
+		applyPdfBoxPosition(box, page);
+		return true;
+	}
+
 	function placePad() {
 		if (!view?.pad) return false;
 		const {box, strokes, existingPaths, wasSigned} = view.pad;
@@ -2561,6 +2580,7 @@
 		}
 		if (strokes.length) {
 			box.rawPadStrokes = cloneStrokes(strokes);
+			keepOffTyped(box);
 			box.strokes = runtime().normalizeSignatureStrokes(fitStrokesToBox(box.rawPadStrokes, box, view.mode));
 			box.existingPaths = [];
 		} else {
@@ -2715,12 +2735,47 @@
 		}
 	}
 
+	const leftOver = event => !!view?.placed && performance.now() < view.placed.until && Math.hypot(event.clientX - view.placed.x, event.clientY - view.placed.y) <= 8;
+
+	function fitTyped(tbox) {
+		const {home, basePt, text} = tbox, pen = fitTyped.pen ||= document.createElement('canvas').getContext('2d');
+		pen.font = '100px Helvetica, Arial, sans-serif';
+		const size = lines => Math.min(basePt, Math.floor((tbox.wPt - 4.5) * 1000 / Math.max(1, ...lines.map(line => pen.measureText(line).width))) / 10);
+		let lines = [text];
+		if (home?.from !== undefined && size(lines) < basePt) { tbox.xPt = home.from; tbox.wPt = home.w + home.x - home.from; }
+		tbox.fontSizePt = size(lines);
+		if (tbox.fontSizePt < Math.min(6, basePt) && !tbox.date && !(text.length < 31 && /\d/.test(text))) {
+			const tall = Math.floor((tbox.tall - 4) / 2.5 * 10) / 10;
+			for (const {index} of text.matchAll(/(?<=\S) (?=\S)/g)) {
+				const two = [text.slice(0, index), text.slice(index + 1)], pt = Math.min(tall, size(two));
+				if (pt > tbox.fontSizePt) { tbox.fontSizePt = pt; lines = two; }
+			}
+		}
+		const high = lines.length * tbox.fontSizePt * 1.25 + 4;
+		if (home) {
+			tbox.yPt = Math.max(4, home.y + basePt * 0.88 - tbox.fontSizePt * (0.88 + 1.25 * (lines.length - 1)));
+			tbox.hPt = Math.max(high, home.y + home.h - tbox.yPt);
+		} else tbox.hPt = Math.max(high, tbox.hPt);
+		return lines;
+	}
+
 	function autoGrowTextBox(tbox) {
 		if (!view || tbox.isFormField || !tbox.inputEl) return;
 		const page = view.pdfPages[tbox.pageIndex];
 		if (!page) return;
 		const pageRect = page.node.getBoundingClientRect();
 		if (pageRect.height <= 0) return;
+		if (tbox.line) {
+			const {home} = tbox;
+			tbox.fontSizePt = tbox.basePt;
+			if (home) Object.assign(tbox, {xPt: home.x, yPt: home.y, wPt: home.w, hPt: home.h});
+			tbox.lines = tbox.text.includes('\n') ? null : fitTyped(tbox);
+			tbox.inputEl.wrap = tbox.lines?.length === 1 ? 'off' : 'soft';
+			const words = tbox.lines && document.activeElement !== tbox.inputEl ? tbox.lines.join('\n') : tbox.text;
+			if (tbox.inputEl.value !== words) tbox.inputEl.value = words;
+			applyPdfTextPosition(tbox, page);
+			if (tbox.lines) return;
+		}
 		const neededPx = tbox.inputEl.scrollHeight;
 		const curPx = tbox.el.clientHeight;
 		if (neededPx > curPx + 2) {
@@ -2741,6 +2796,7 @@
 			const rect = page.node.getBoundingClientRect();
 			const startX = event.clientX, startY = event.clientY;
 			const baseX = tbox.xPt, baseY = tbox.yPt;
+			tbox.home = null;
 			try { moveBtn.setPointerCapture(event.pointerId); } catch (_) {}
 			const onMove = e => {
 				const dxPt = ((e.clientX - startX) / Math.max(1, rect.width)) * page.widthPt;
@@ -2768,8 +2824,9 @@
 			if (!page) return;
 			const rect = page.node.getBoundingClientRect();
 			const startX = event.clientX, startY = event.clientY;
-			const baseW = tbox.wPt, baseH = tbox.hPt, baseFont = tbox.fontSizePt || 12;
+			const baseW = tbox.wPt, baseH = tbox.hPt, baseFont = tbox.basePt || tbox.fontSizePt || 12;
 			const singleLine = !tbox.text.includes('\n');
+			tbox.home = null;
 			try { resizeGrip.setPointerCapture(event.pointerId); } catch (_) {}
 			const onMove = e => {
 				const dwPt = ((e.clientX - startX) / Math.max(1, rect.width)) * page.widthPt;
@@ -2777,9 +2834,11 @@
 				tbox.wPt = clamp(Math.round((baseW + dwPt) * 10) / 10, 40, page.widthPt - tbox.xPt - 4);
 				tbox.hPt = clamp(Math.round((baseH + dhPt) * 10) / 10, 16, page.heightPt - tbox.yPt - 4);
 				if (singleLine && Math.abs(dhPt) >= 3) {
-					tbox.fontSizePt = clamp(Math.round(baseFont * (tbox.hPt / Math.max(12, baseH)) * 10) / 10, 7, 48);
+					tbox.basePt = tbox.fontSizePt = clamp(Math.round(baseFont * (tbox.hPt / Math.max(12, baseH)) * 10) / 10, 7, 48);
 				}
 				applyPdfTextPosition(tbox, page);
+				tbox.tall = tbox.hPt;
+				if (tbox.line) autoGrowTextBox(tbox);
 			};
 			const onUp = () => {
 				resizeGrip.removeEventListener('pointermove', onMove);
@@ -2853,6 +2912,11 @@
 
 		inputEl.addEventListener('focus', () => {
 			setActiveTextBox(tbox.id);
+			if (inputEl.value !== tbox.text) {
+				const {selectionStart, selectionEnd} = inputEl;
+				inputEl.value = tbox.text;
+				inputEl.setSelectionRange(selectionStart, selectionEnd);
+			}
 		});
 		inputEl.addEventListener('input', () => {
 			tbox.text = inputEl.value;
@@ -2867,11 +2931,18 @@
 		});
 		inputEl.addEventListener('blur', event => {
 			if (event.relatedTarget && el.contains(event.relatedTarget)) return;
+			inputEl.scrollLeft = 0;
 			if (!tbox.isFormField && !tbox.text.trim()) {
 				deleteTextBox(tbox.id);
 				return;
 			}
+			if (tbox.line) autoGrowTextBox(tbox);
 			if (view?.activeTextId === tbox.id) setActiveTextBox('');
+			for (const box of view?.boxes || []) {
+				if (!box.rawPadStrokes || !keepOffTyped(box)) continue;
+				box.strokes = runtime().normalizeSignatureStrokes(fitStrokesToBox(box.rawPadStrokes, box, view.mode));
+				redrawBoxSvg(box);
+			}
 		});
 		return el;
 	}
@@ -2896,6 +2967,7 @@
 			wPt,
 			hPt,
 			fontSizePt,
+			basePt: fontSizePt,
 			text: initialValue,
 			initialValue,
 			isFormField,
@@ -2905,6 +2977,11 @@
 			multiline: spec.multiline !== undefined ? Boolean(spec.multiline) : !isFormField,
 			maxLen: spec.maxLen ?? null,
 			dirty: Boolean(spec.dirty),
+			line: !isFormField && Boolean(spec.line),
+			lines: null,
+			date: Boolean(spec.date),
+			tall: Number(spec.tall) || hPt,
+			home: spec.line ? {x: xPt, y: yPt, w: wPt, h: hPt, ...(Number.isFinite(spec.from) && spec.from < xPt && {from: spec.from})} : null,
 			el: null,
 			inputEl: null,
 		};
@@ -2941,6 +3018,7 @@
 		if (!tbox || tbox.isFormField) return false;
 		const page = view.pdfPages[tbox.pageIndex];
 		if (!page) return false;
+		tbox.home = null;
 		if (Number.isFinite(spec.x)) tbox.xPt = clamp(spec.x, 4, page.widthPt - tbox.wPt - 4);
 		if (Number.isFinite(spec.y)) tbox.yPt = clamp(spec.y, 4, page.heightPt - tbox.hPt - 4);
 		applyPdfTextPosition(tbox, page);
@@ -2953,14 +3031,20 @@
 		const page = view.pdfPages[tbox.pageIndex];
 		if (!page) return false;
 		const prevH = tbox.hPt;
+		tbox.home = null;
 		if (Number.isFinite(spec.width)) tbox.wPt = clamp(spec.width, 40, page.widthPt - tbox.xPt - 4);
 		if (Number.isFinite(spec.height)) tbox.hPt = clamp(spec.height, 16, page.heightPt - tbox.yPt - 4);
 		if (Number.isFinite(spec.fontSize)) {
 			tbox.fontSizePt = clamp(spec.fontSize, 7, 48);
 		} else if (Number.isFinite(spec.height) && !tbox.text.includes('\n') && Math.abs(tbox.hPt - prevH) >= 3) {
-			tbox.fontSizePt = clamp(Math.round(tbox.fontSizePt * (tbox.hPt / Math.max(12, prevH)) * 10) / 10, 7, 48);
+			tbox.fontSizePt = clamp(Math.round(tbox.basePt * (tbox.hPt / Math.max(12, prevH)) * 10) / 10, 7, 48);
+		} else {
+			tbox.fontSizePt = tbox.basePt;
 		}
+		tbox.basePt = tbox.fontSizePt;
+		tbox.tall = tbox.hPt;
 		applyPdfTextPosition(tbox, page);
+		if (tbox.line) autoGrowTextBox(tbox);
 		return true;
 	}
 
@@ -3217,7 +3301,7 @@
 
 	function openLoaded(options) {
 		const goesOn = view?.open && view.mode === 'markdown' && view.shownSource != null && view.shownAuthority === String(rapier?.identity?.authority || '');
-		if (goesOn && options.over) view.over = true;
+		if (goesOn && options.over && !options.own) view.over = true;
 		return goesOn ? followDocument() : openMarkdown(options);
 	}
 
@@ -3262,13 +3346,16 @@
 	const sourceRoot = () => typeof rapier === 'undefined' ? null : rapier.document?.source?.rootId;
 	const shapeOf = box => JSON.stringify([box.widthPct, box.offsetPct]);
 	const inkOf = box => JSON.stringify([box.strokes, box.existingPaths]);
+	const elsewhere = () => view.shownSource !== null && view.shownAuthority !== String(rapier?.identity?.authority || '') &&
+		!(_rapierSourceText() === view.shownSource && rapier?.document?.filename === view.docName);
 
 	async function followDocument() {
 		const self = view;
 		if (self?.following) return self.following;
 		if (!self?.open || self.mode !== 'markdown' || self.flow !== 'none' || self.shownSource === null || self.still || self.pad?.live || _rapierSignatureDoor?.committing) return false;
+		if (elsewhere() && (self.pad?.strokes.length || touched())) return false;
 		const text = _rapierSourceText();
-		if (text === self.shownSource) { self.shownRoot = sourceRoot(); return false; }
+		if (text === self.shownSource) { self.shownRoot = sourceRoot(); if (!elsewhere()) self.shownAuthority = String(rapier?.identity?.authority || ''); return false; }
 		self.following = showNewWords(self);
 		try { return await self.following; } finally { self.following = null; }
 	}
@@ -3530,7 +3617,7 @@
 					xPt: det.x ?? det.xPt ?? 72,
 					yPt: det.y ?? det.yPt ?? Math.round(baseVp.height * 0.75),
 					wPt: det.width ?? det.wPt ?? 180,
-					hPt: Math.max(det.height ?? det.hPt ?? 46, presetBoxes ? 20 : 34),
+					hPt: Math.max(det.height ?? det.hPt ?? 46, 14),
 					label: det.label || '',
 					viewW: det.viewW || rt.DEFAULT_SIGNATURE_WIDTH,
 					viewH: det.viewH || rt.DEFAULT_SIGNATURE_HEIGHT,
@@ -3565,11 +3652,18 @@
 			}
 
 			let tapStart = null;
+			const onWidget = event => {
+				const el = event.target.closest('.rapier-signature-box, .rapier-signature-text');
+				if (!el || self.signOwnTool === 'sign') return !!el;
+				const rect = (event.target.closest('button, .rapier-signature-text-resize') || el).getBoundingClientRect();
+				return event.clientX > rect.left - 1 && event.clientX < rect.right + 1 && event.clientY > rect.top - 1 && event.clientY < rect.bottom + 1;
+			};
 			pageNode.addEventListener('pointerdown', event => {
 				if (self.flow !== 'sign-own' || self.pad || event.button > 0 || !event.isPrimary) return;
-				if (event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
+				if (onWidget(event)) return;
+				if (event.target.closest('.rapier-signature-box, .rapier-signature-text')) event.stopPropagation();
 				tapStart = {id: event.pointerId, x: event.clientX, y: event.clientY};
-			});
+			}, true);
 			pageNode.addEventListener('pointerup', event => {
 				if (!tapStart || tapStart.id !== event.pointerId) return;
 				const start = tapStart;
@@ -3577,7 +3671,7 @@
 				if (self.flow !== 'sign-own' || self.pad) return;
 				if (performance.now() < self.pinchSwallowUntil) return;
 				if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return;
-				if (event.target.closest('.rapier-signature-box, .rapier-signature-text')) return;
+				if (onWidget(event)) return;
 				const rect = pageNode.getBoundingClientRect();
 				const xPt = ((event.clientX - rect.left) / Math.max(1, rect.width)) * baseVp.width;
 				const yPt = ((event.clientY - rect.top) / Math.max(1, rect.height)) * baseVp.height;
@@ -3592,17 +3686,28 @@
 						freeSpot: true,
 					}, {open: true});
 				} else {
-					const w = Math.min(180, baseVp.width - 24);
-					const h = 26;
+					const {x, from, next, step, date, foot} = rt.roomForText(primitives, xPt, yPt);
+					const w = clamp(next - 4 - x, 40, Math.min(180, baseVp.width - 24));
+					const h = next < Infinity ? 16 : clamp(step, 16, 26);
 					addPdfTextBox(p - 1, {
-						x: clamp(xPt, 8, baseVp.width - w - 8),
-						y: clamp(yPt - h / 2, 6, baseVp.height - h - 6),
+						x: clamp(x, 8, baseVp.width - w - 8),
+						y: clamp(foot === undefined ? yPt - h / 2 : foot - 2 - 12 * 0.88, 6, baseVp.height - h - 6),
 						width: w,
 						height: h,
 						fontSize: 12,
+						line: true,
+						from,
+						tall: clamp(step, 16, 26),
+						date,
 					}, {focus: true});
+					self.placed = {until: performance.now() + 320, x: event.clientX, y: event.clientY};
 				}
 			});
+			pageNode.addEventListener('mousedown', event => {
+				if (self.flow !== 'sign-own' || !leftOver(event)) return;
+				event.preventDefault();
+				event.stopPropagation();
+			}, true);
 			pageNode.addEventListener('pointercancel', () => { tapStart = null; });
 
 			pageNode.addEventListener('dblclick', event => {
@@ -4480,6 +4585,7 @@
 					text: t.text,
 					isFormField: t.isFormField,
 					multiline: t.multiline,
+					lines: t.lines,
 					dirty: t.dirty,
 					annotObjNum: t.annotObjNum,
 				}));
@@ -4510,14 +4616,17 @@
 			if (await followDocument()) return finishSigning();
 			if (goToUnseen()) { heldBack(); return false; }
 			const now = () => typeof _rapierSourceText === 'function' ? _rapierSourceText() : '', shown = view.shownSource;
-			const next = shown === null ? await syncCurrentMarkdownBoxes(view.markdown) : await withMyBoxes(shown), before = now();
+			const next = shown === null ? await syncCurrentMarkdownBoxes(view.markdown) : await withMyBoxes(shown), other = elsewhere(), before = other ? shown : now();
 			const {still} = view, waited = waitingSignature()?.kept.times || 0;
 			if (shown !== null && !still && before !== shown) return finishSigning();
 			const seen = typeof rapier === 'undefined' ? null : rapier.undo?.ledger?.at(-1)?.transaction;
 			const door = _rapierSignatureDoor;
+			let kept = false;
 			if (door) door.committing = true;
 			try {
-				if (next !== before) {
+				if (other && next !== before) {
+					if (await rapierOpenPlatformPayload({text: next, name: view.docName, transient: true}) !== true) return false;
+				} else if (next !== before) {
 					let committed = false;
 					if (typeof _rapierCommitSourceProjection === 'function') {
 						try { committed = await _rapierCommitSourceProjection(lineSplices(before, next), still ? 'document.signed_aside' : 'document.signature') === true; } catch (_) { committed = false; }
@@ -4527,11 +4636,12 @@
 						const curName = typeof rapier !== 'undefined' ? rapier?.document?.filename || 'signed.md' : 'signed.md';
 						await rapierOpenPlatformPayload({text: next, name: curName, transient: true});
 					}
+					kept = committed;
 				}
 				if (typeof rapierFlushDirty === 'function') {
 					try { await rapierFlushDirty({snapshot: true, durable: true}); } catch (_) {}
 				}
-				try { if (next !== before) globalThis.RapierAgentBrowser?.keepSigned?.(shown, {seen: seen?.remoteTransactionId || seen?.id || '', times: waited + (view.held || 0)}); globalThis.RapierAgentBrowser?.refresh?.(); } catch (_) {}
+				try { if (kept) globalThis.RapierAgentBrowser?.keepSigned?.(shown, {seen: seen?.remoteTransactionId || seen?.id || '', times: waited + (view.held || 0)}); globalThis.RapierAgentBrowser?.refresh?.(); } catch (_) {}
 				const fname = typeof rapier !== 'undefined' ? rapier?.document?.filename || '' : '';
 				const after = typeof _rapierSourceText === 'function' ? _rapierSourceText() : next;
 				if (door) {
@@ -4543,6 +4653,10 @@
 			}
 			document.getElementById('toast-root')?._rapierDismissNoticeId?.('signature-waits');
 			closeView();
+			if (typeof rapier !== 'undefined' && globalThis.RapierPlatform?.files?.keptNote?.(String(rapier.identity.authority || ''))) {
+				const saved = await Promise.resolve(globalThis.RapierKeptSave.save({quiet: true, returnReceipt: true})).catch(() => null);
+				if (saved?.saved !== true) { globalThis.RapierKeptSave.failed(saved); return true; }
+			}
 			announce('Document signed');
 			return true;
 		}
@@ -5015,7 +5129,7 @@
 			void openFromLocationHash(bootHash);
 			return;
 		}
-		if (!door) return;
+		if (!door || door.pendingOver) return;
 		const fname = typeof rapier !== 'undefined' ? rapier?.document?.filename || '' : '';
 		const md = typeof _rapierSourceText === 'function' ? _rapierSourceText() : '';
 		const hasDoc = md.trim().length > 0 && fname !== 'welcome.md';

@@ -417,7 +417,19 @@ function _rapierCarriedKeepHint() {
 		'info', {label: 'Save', fn: () => rapierSave(), kind: 'carried-keep'});
 }
 
-const _rapierPageReturn = {address: null, expiresAt: null, stamp: null, state: 'ready', message: '', timer: null};
+const _rapierPageReturn = {address: null, expiresAt: null, stamp: null, state: 'ready', why: '', timer: null, watch: null, line: null, from: null, handed: new Map(), has: null, since: 0};
+const _RAPIER_RETURN_WORDS = {waiting: 'Keep this page open and tell your agent it’s ready.', reading: 'Your agent is reading it. Keep this page open.', offline: 'No connection. Keep this page open.',
+	taken: 'Your agent has it.', unsent: 'Can’t send. Save the file and give it to your agent.', ready: 'send this document back to the agent who gave you this page'};
+const _rapierReturnKey = () => 'rapier:return:' + _rapierPageReturn.address.slice(-22);
+const _rapierReturnMark = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+function _rapierReturnKept(waits) {
+	let kept = null;
+	try { kept = JSON.parse(localStorage.getItem(_rapierReturnKey())); } catch (_) {}
+	const from = _rapierPageReturn.from = kept?.from || _rapierPageReturn.from || _rapierReturnMark();
+	if (waits === undefined && kept?.copy && !_rapierPageReturn.handed.size) _rapierPageReturn.handed.set(...kept.copy);
+	if (waits !== undefined) try { localStorage.setItem(_rapierReturnKey(), JSON.stringify({from, waits, ...(waits && _rapierPageReturn.handed.size ? {copy: [..._rapierPageReturn.handed].at(-1)} : {})})); } catch (_) {}
+	return waits ?? !!kept?.waits;
+}
 function _rapierBindPageReturn(address, stamp = _rapierMutationStamp(), expiry = null) {
 	let admitted = null, expiresAt = null;
 	try {
@@ -427,8 +439,13 @@ function _rapierBindPageReturn(address, stamp = _rapierMutationStamp(), expiry =
 		}
 	} catch (_) { admitted = expiresAt = null; }
 	if (!_rapierMutationStampSharesDocument(stamp)) return;
-	Object.assign(_rapierPageReturn, {address: admitted, expiresAt, stamp, state: 'ready', message: ''});
+	Object.assign(_rapierPageReturn, {address: admitted, expiresAt, stamp, state: 'ready', why: '', from: null, handed: new Map(), has: null});
 	_rapierRenderPageReturn();
+	if (admitted && _rapierPageReturn.state === 'ready' && _rapierReturnKept()) void _rapierPartReady('share', 'Send back').then(ready => {
+		if (!ready || !_rapierPageReturnCurrent() || _rapierPageReturn.state !== 'ready') return;
+		if (!_rapierPageReturn.handed.size) showToast(_RAPIER_RETURN_WORDS.waiting, 'info');
+		_rapierReturnWait();
+	});
 }
 function _rapierPageReturnCurrent() {
 	return !!_rapierPageReturn.address && _rapierMutationStampSharesDocument(_rapierPageReturn.stamp);
@@ -436,21 +453,29 @@ function _rapierPageReturnCurrent() {
 function _rapierRenderPageReturn() {
 	clearTimeout(_rapierPageReturn.timer);
 	_rapierPageReturn.timer = null;
-	if (_rapierPageReturnCurrent() && _rapierPageReturn.state === 'ready') {
+	const current = _rapierPageReturnCurrent();
+	if (current && _rapierPageReturn.state !== 'expired') {
 		const remaining = _rapierPageReturn.expiresAt - Date.now();
-		if (remaining <= 0) {
-			_rapierPageReturn.state = 'expired';
-			_rapierPageReturn.message = 'Return expired. Your work is safe on this page.';
-		} else _rapierPageReturn.timer = setTimeout(_rapierRenderPageReturn, Math.min(remaining, 2147483647));
+		if (remaining <= 0) { _rapierPageReturn.state = 'expired'; _rapierReturnKept(false); }
+		else _rapierPageReturn.timer = setTimeout(_rapierRenderPageReturn, Math.min(remaining, 2147483647));
 	}
+	clearInterval(_rapierPageReturn.watch);
+	const same = _rapierPageReturn.has === null || _rapierSourceText() === _rapierPageReturn.has;
+	if (current && !same && _rapierPageReturn.state === 'large') Object.assign(_rapierPageReturn, {state: 'ready', has: null});
+	if (current && !same && _rapierPageReturn.state === 'taken') _rapierPageReturn.state = 'changed';
+	else if (current && same && _rapierPageReturn.has !== null && _rapierPageReturn.state === 'changed') _rapierPageReturn.state = 'taken';
+	_rapierPageReturn.watch = current && _rapierPageReturn.has !== null ? setInterval(() => { if (!_rapierPageReturnCurrent() || (_rapierSourceText() === _rapierPageReturn.has) !== (_rapierPageReturn.state !== 'changed')) _rapierRenderPageReturn(); }, 2000) : null;
+	const {state} = _rapierPageReturn;
+	if (!current || state !== 'waiting') { const line = _rapierPageReturn.line; _rapierPageReturn.line = null; line?.close(); }
 	const button = document.getElementById('share-send-back');
 	const status = document.getElementById('share-send-back-status');
 	if (!button || !status) return;
-	button.hidden = !_rapierPageReturnCurrent();
-	button.disabled = _rapierPageReturn.state === 'sending' || _rapierPageReturn.state === 'accepted';
-	button.querySelector('.export-choice__label').textContent = ['expired', 'used'].includes(_rapierPageReturn.state) ? 'Save' : 'Send back';
-	status.textContent = _rapierPageReturn.message || 'send this document back to the agent who gave you this page';
+	button.hidden = !current;
+	button.querySelector('.export-choice__label').textContent = {waiting: 'Stop', expired: 'Save', large: 'Save', refused: 'Save'}[state] || 'Send back';
+	const says = state === 'waiting' && _rapierPageReturn.why || state;
+	status.textContent = _RAPIER_RETURN_WORDS[['busy', 'expired', 'large', 'refused'].includes(says) ? 'unsent' : says] || _RAPIER_RETURN_WORDS.ready;
 }
+window.addEventListener('beforeunload', event => { if (_rapierPageReturn.state === 'waiting' && _rapierPageReturnCurrent()) event.preventDefault(); });
 const _rapierQuote = {held: null};
 function _rapierQuoteHold(fallback = null) {
 	_rapierQuote.held = null;

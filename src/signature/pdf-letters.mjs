@@ -47,7 +47,7 @@ const NO_START = /^[、。，．・：；？！ー゛゜ヽヾゝゞ々’”）
 const NO_END = /[‘“（〔［｛〈《「『【｟〘〖([{]$/u;
 
 async function readFace(path) {
-	const response = await fetch(new URL(path, document.baseURI));
+	const response = await fetch(new URL((globalThis.RAPIER_FONT_BASE ?? '') + path, document.baseURI));
 	if (!response.ok) throw new Error('font_unavailable');
 	return new Uint8Array(await response.arrayBuffer());
 }

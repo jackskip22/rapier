@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {unpackFonts, fontTables, fontCharacterMap} from './font-format.mjs';
+import {FONT_CUTS} from '../shell/fonts/cuts.mjs';
+
+export {FONT_CUTS};
 
 export const HOUSE_FONTS = Object.freeze([
 	Object.freeze({name: 'Gothic Web', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web', slants: true, word: true, faces: Object.freeze([

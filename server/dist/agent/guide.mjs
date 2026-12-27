@@ -18,7 +18,9 @@ Build for their hands, and tell them in one line ("Drag any box to rearrange it"
 - Handing over a draft: give them a .rapier.html with Send back. show
   {target:"return"} gives return_url and return_expires_at. Where you have a shell,
   npx rapier-html draft.md --return <return_url> --return-expires-at
-  <return_expires_at>. Their edited copy comes back once. read {return_id} reads it.
+  <return_expires_at>. They edit it, tap Send back in Export and keep the page
+  open until you read their copy, within a day: read {return_id}, then cursor until complete.
+  Whoever has the file can send. With return_several, ask the person which is theirs.
 
 Read a guide with read {guide:"draw"}. Topics are overview, draw, water and blocks.
 Don't combine guide with other read selectors. It needs no document. Finish
@@ -130,6 +132,8 @@ Follow next_cursor and join each field separately. Neither a file export nor an
 image grants edit authority.
 Read human, focus and foreground before acting. Check omissions separately from text
 complete. Follow continuation.next for omitted changes.
+read {after_revision:N} lists in changes what others wrote since N: by, at, line,
+was, now. Add wait_ms to wait for it.
 
 ## Edit
 
@@ -168,7 +172,7 @@ comparison leaves source unchanged. close:true closes it. Ask waits once for a r
 or selection. It is never edit approval or an ongoing subscription. A person's
 message freezes the selection or drawing they pointed at and its revision. If that
 target later moved or changed, the referent is marked stale. Return and pair
-belong to hosted workspaces: return makes a one-use Send back address for offline
+belong to hosted workspaces: return makes a Send back address for offline
 HTML. pair uses the person's code, and they still confirm in their browser.
 pairing.status is none (no current pairing), code_shown (ask for its code),
 owner_approval_required (open owner_approval_url), awaiting_allow (the person chooses

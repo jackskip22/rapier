@@ -670,11 +670,17 @@ export async function replica({disk, store = null, now = Date.now, guard: admiss
 		return change(next => { next.base[name] = {...row}; });
 	};
 	const signed = async id => Boolean(id) && isSigned(td.decode(await readBlob(id))), signedAny = async (...ids) => { for (const id of ids) if (await signed(id)) return true; return false; };
+	const writtenOn = (text, more) => {
+		let head = 0, tail = 0;
+		while (head < text.length && text[head] === more[head]) head++;
+		while (tail < text.length - head && text.at(-1 - tail) === more.at(-1 - tail)) tail++;
+		return head + tail === text.length;
+	};
 	async function mergeNote(name, base, local, peer, device = label || state.device, peerDevice = '') {
 		const theirsId = typeof peerDevice === 'string' && DEVICE_ID_RE.test(peerDevice) && peerDevice !== device && peerDevice !== 'files' ? peerDevice : 'files';
 		if (await signedAny(base, local, peer)) throw fail('conflict', name);
-		const result = mergeText(base ? td.decode(await readBlob(base)) : null, td.decode(await readBlob(local)),
-			td.decode(await readBlob(peer)), {oursId: device, theirsId});
+		const ours = td.decode(await readBlob(local)), theirs = td.decode(await readBlob(peer));
+		const result = !base && writtenOn(ours, theirs) ? {text: theirs, conflicts: []} : mergeText(base ? td.decode(await readBlob(base)) : null, ours, theirs, {oursId: device, theirsId});
 		return {hash: await blob(te.encode(result.text), name), conflicts: result.conflicts, ...(theirsId !== 'files' ? {peerDevice: theirsId} : {})};
 	}
 	const unseen = (journal, name, op) => op.kind === 'put' && op.merge && isNoteFile(name) && !journal.files[name] && !journal.moves.some(move => move.from === name);

@@ -107,6 +107,6 @@ export async function importDayOne(entries, options = {}) {
     }
   }
   let order = typeof options.lastOrder === 'string' ? options.lastOrder : '';
-  for (const note of notes.slice().sort((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity))) note.entry.order = order = orderAfter(order);
+  for (const note of notes.toSorted((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity))) note.entry.order = order = orderAfter(order);
   return finishImportCharacters({notes, skipped, sections, pictures});
 }

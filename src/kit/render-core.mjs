@@ -228,7 +228,7 @@ async function _rapierBuildArtifact(options, providedContext) {
 	} else if (opts.kind === 'standalone') {
 		const fonts = await _rapierExportFontCss(styledRoot, {settings, css, theme, work});
 		if (fonts) css += '\n' + fonts;
-	}
+	} else if (runtime.cutFontCss) css += '\n' + await runtime.cutFontCss(styledRoot);
 	if (fontCss) css += '\n' + fontCss;
 	if (typeof opts.afterFonts === 'function') await opts.afterFonts(styledRoot, {css, fontCss, settings, language, theme});
 	if (work && needFrameYield(1.5)) await pause(work);

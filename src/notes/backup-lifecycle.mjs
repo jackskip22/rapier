@@ -106,8 +106,7 @@ export function retainedBackupSink(target, value) {
 
 export function acquireBackupLease(request) {
 	if (typeof request !== 'function') throw new TypeError('backup staging needs an exclusive lock owner');
-	let granted, refused;
-	const acquired = new Promise((resolve, reject) => { granted = resolve; refused = reject; });
+	const {promise: acquired, resolve: granted, reject: refused} = Promise.withResolvers();
 	const pending = Promise.resolve().then(() => request(lock => {
 		if (!lock) throw new Error('Another Rapier window is using backup staging. Its work is unchanged.');
 		return new Promise(done => { granted(() => { done(); return pending; }); });

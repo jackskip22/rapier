@@ -25,6 +25,10 @@ const RAPIER_NOTES_DOOR_AT_BIRTH = (() => { try {
 	if (notes && RAPIER_LIVE_AT_BIRTH) { history.replaceState(history.state, '', '/' + location.search + location.hash); return false; }
 	return notes;
 } catch (_) { return false; } })();
+function _rapierOpenWordDown() {
+	if (globalThis.RapierPlatform?.environment?.id !== 'android' || !document.getElementById('editor-blocks').contains(document.activeElement)) return;
+	document.activeElement.blur(); getSelection().removeAllRanges();
+}
 function _rapierNotesStartClass(on) {
 	try { document.documentElement.classList.toggle('rapier-notes-start', on === true); } catch (_) {}
 }
@@ -264,6 +268,12 @@ var _rapierLive = (() => {
 		} catch (_) {}
 	};
 	_rapierBootFactsPublished.then(checkBirthLink, () => {});
+	window.addEventListener('hashchange', event => {
+		if (_rapierLive !== stub || !_rapierPartAvailable('notes')) return;
+		if (globalThis.RAPIER_APPS_HOST === true) return;
+		const next = new URLSearchParams(new URL(event.newURL).hash.slice(1));
+		if (next.has('live') && next.has('key')) void ready().then(ok => { if (ok && _rapierLive !== stub) _rapierLive.openLink(event.newURL); });
+	});
 	return stub;
 })();
 function _rapierInstallLive(impl) {

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 import {needFrameYield, pause} from './render-work.mjs';
+import {markReader} from './pdf-marks.mjs';
 
 const familyName = value => value.trim().replace(/^['"]|['"]$/g, '');
+const LOOSE_ACCENTS = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}](?!\p{Variation_Selector})\p{Mn}+$/u;
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 function sameBytes(a, b) {
   if (a.length !== b.length) return false;
@@ -10,7 +12,7 @@ function sameBytes(a, b) {
   return true;
 }
 
-function readFont(asset, fontCache) {
+export function readFont(asset, fontCache) {
   if (fontCache.has(asset)) return fontCache.get(asset);
   const bytes = typeof asset.read === 'function' ? asset.read() : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), u16 = at => view.getUint16(at), i16 = at => view.getInt16(at), u32 = at => view.getUint32(at);
@@ -100,6 +102,7 @@ function readFont(asset, fontCache) {
     outline: tables.has('glyf') ? 'truetype' : 'cff', advance: id => u16(hmtx + Math.min(id, metricCount - 1) * 4),
     bbox: [36, 38, 40, 42].map(offset => i16(head + offset)), ascent: i16(hhea + 4), descent: i16(hhea + 6),
     capHeight: os2 && os2.length >= 90 && u16(os2.at) >= 2 ? i16(os2.at + 88) : i16(hhea + 4)};
+  font.marked = markReader({view, tables, glyph, advance: font.advance, coverage});
   fontCache.set(asset, font); return font;
 }
 
@@ -119,6 +122,12 @@ function pushShapedSegment(result, segment, start, font, style, preserve, tabula
   let reason = '';
   if (/[\p{Mark}\p{Format}]/u.test(normalized) || /\p{Letter}/u.test(normalized) &&
     !/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Ethiopic}\p{Script=Cherokee}\p{Script=Canadian_Aboriginal}\p{Script=Runic}\p{Script=Ogham}\p{Script=Tifinagh}\p{Script=Vai}\p{Script=Lisu}\p{Script=Bopomofo}\p{Script=Yi}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u.test(normalized)) reason = 'shaping';
+  const accented = reason && LOOSE_ACCENTS.test(normalized) && font.marked?.([...normalized]), written = [...segment];
+  if (accented && accented.length <= written.length) {
+    const letter = written.length - accented.length + 1;
+    const accents = accented.map((spot, at) => ({...spot, text: at ? written[letter + at - 1] : written.slice(0, letter).join('')}));
+    result.push({start, end, text, glyph: accents[0].glyph, soft: false, reason: '', accents}); return;
+  }
   let glyph = [...normalized].length === 1 ? font.glyph(normalized.codePointAt(0)) : 0;
   if (tabularNums) glyph = font.tabular.get(glyph) || glyph;
   if (!reason && (!glyph || glyph >= font.glyphCount)) reason = 'missing-glyph';
@@ -128,8 +137,8 @@ function pushShapedSegment(result, segment, start, font, style, preserve, tabula
 function applyLigatures(result, font, style) {
   if (style.fontVariantLigatures === 'normal' && !(Number.parseFloat(style.letterSpacing) || 0))
     for (const lookup of font.ligatures) for (let i = 0; i < result.length; i++) {
-      if (result[i].reason) continue;
-      const found = lookup.get(result[i].glyph)?.find(row => row.components.every((id, offset) => !result[i + offset + 1]?.reason && result[i + offset + 1]?.glyph === id));
+      if (result[i].reason || result[i].accents) continue;
+      const found = lookup.get(result[i].glyph)?.find(row => row.components.every((id, offset) => !result[i + offset + 1]?.reason && !result[i + offset + 1]?.accents && result[i + offset + 1]?.glyph === id));
       if (found) {const held = result.splice(i, found.components.length + 1); result.splice(i, 0, {start: held[0].start, end: held.at(-1).end, text: held.map(row => row.text).join(''), glyph: found.glyph});}
     }
   return result;
@@ -272,7 +281,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       }
       if (!aliases.has(font)) {
         const alias = 'rapier-pdf-face-' + aliases.size;
-        const face = new window.FontFace(alias, font.bytes, {weight: style.fontWeight, style: font.italic ? 'italic' : 'normal'});
+        const face = new window.FontFace(alias, font.bytes, {weight: style.fontWeight, style: font.italic || font.asset.style === 'italic' ? 'italic' : 'normal'});
         try {await face.load(); document.fonts.add(face);} catch (_) {continue;}
         aliases.set(font, alias); restoreSteps.push(() => document.fonts.delete(face));
       }
@@ -328,8 +337,14 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
         advance = Math.abs(end.x - point.x);
         x = point.x - origin.left - page * width; baseline = point.y - origin.top;
       }
-      parts.push({...item, reason: split ? 'fragmented-cluster' : item.reason, font: item.reason || split ? null : face, size, rgba, skew, scaleX, page,
-        x, y: first.top - origin.top, width: advance, height: first.height, baseline});
+      const part = {...item, reason: split ? 'fragmented-cluster' : item.reason, font: item.reason || split ? null : face, size, rgba, skew, scaleX, page,
+        x, y: first.top - origin.top, width: advance, height: first.height, baseline};
+      if (!item.accents || !part.font) {parts.push(part); continue;}
+      const unit = size / face.units, spacing = (Number.parseFloat(style.letterSpacing) || 0) * scale;
+      let at = item.start;
+      for (const [index, {glyph, x: dx, y: dy, text, after}] of item.accents.entries()) {
+        parts.push({...part, glyph, text, start: at, end: at += text.length, x: x + (after ? advance - spacing : dx * unit * scaleX), baseline: baseline - dy * unit, width: index ? 0 : advance});
+      }
     }
     return parts;
   };

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {editorSecretUsable, editorSecretHmacKey} from './editor-keys.mjs';
-import {mint, open, fingerprintOf} from './stamp.mjs';
+import {mint, names, open, fingerprintOf} from './stamp.mjs';
 import {fromBase64url} from '../agent/door-identity.mjs';
 import {sourceHash} from './custody-wire.mjs';
 import {createKernel, createState} from '../agent/kernel.mjs';
 import {createCommentSourceOwner} from '../spec/md-comments.mjs';
+import {documentAssets} from '../images/assets.mjs';
 import {fencedBlocks} from '../agent/text-surface.mjs';
 import {analyzeMarkdown, checkMarkdownReferences} from '../agent/markdown-server.mjs';
 
@@ -14,6 +15,11 @@ const encoder = new TextEncoder();
 const body = (documentId, revision, hash, paged) => encoder.encode(documentId + '.' + revision + '.' + hash + (paged ? '.page' : ''));
 
 export const copyStamp = mint;
+
+export function stampNames(stamp) {
+  const said = names(stamp), found = typeof stamp === 'string' ? STAMP.exec(stamp) : null;
+  return said ? {documentId: said.documentId, revision: said.revision} : found && Number.isSafeInteger(Number(found[3])) ? {documentId: found[2], revision: Number(found[3])} : null;
+}
 
 export async function stampedCopy(secret, stamp, text) {
   const said = typeof text === 'string' ? await open(secret, stamp) : null;
@@ -45,8 +51,28 @@ export async function storedText(text, filename) {
   } catch (_) { return null; }
 }
 
+export async function fileAsShown(text, stands, filename) {
+  const known = new Set(documentAssets(stands).blocks.map(row => row.source)), parsed = createCommentSourceOwner().parseComments(text), cuts = [];
+  let floor = 0;
+  for (const row of documentAssets(text).blocks) {
+    if (!known.has(row.source)) { floor = row.end; continue; }
+    let start = row.start;
+    while (start > floor && /[\r\n]/.test(text[start - 1])) start--;
+    if (start > floor || floor && !cuts.length) start += /^(?:\r\n|\r|\n)?/.exec(text.slice(start, Math.min(start + 2, row.start)))[0].length;
+    floor = row.end + /^(?:\r\n|\r|\n)?/.exec(text.slice(row.end, row.end + 2))[0].length;
+    cuts.push({start, end: floor, text: ''});
+  }
+  if (parsed.record && !parsed.reason) {
+    const kernel = createKernel({state: createState({documentId: crypto.randomUUID(), filename: filename ?? 'Untitled.md', text}), host: {retainHistory: true, liveSession: true},
+      clock: Date.now, mintId: prefix => prefix + crypto.randomUUID().replaceAll('-', '')}), blocks = [];
+    for (const {id} of parsed.threads) blocks.push((await kernel.invoke('read', {block: id}, {actor: 'agent', principal: 'copy', transport: 'mcp'})).text);
+    if (blocks.every(block => typeof block === 'string')) cuts.push({start: parsed.record.start, end: parsed.record.end, text: blocks.map(block => block.replace(/\r?\n$/, '')).join('\n\n')});
+  }
+  return cuts.sort((a, b) => b.start - a.start).reduce((made, cut) => made.slice(0, cut.start) + cut.text + made.slice(cut.end), text);
+}
+
 function shownInPart(text, stored) {
-  if (/<!-- rapier-image:[a-f0-9]{64} -->/.test(text)) return true;
+  if (/<!-- rapier-(?:image|word):[a-f0-9]{64} -->/.test(text)) return true;
   const blocks = shownBlocks(text), signed = block => { try { return block.attrs?.signed !== undefined || JSON.parse(block.body || '{}').signed === true; } catch (_) { return true; } };
   if (blocks.length && stored === null || blocks.some(block => block.kind === 'rapier-signature' && signed(block))) return true;
   if (blocks.some(block => block.kind === 'rapier-comment' && JSON.parse(block.body).messages?.some(row => row.author?.kind !== 'agent'))) return true;

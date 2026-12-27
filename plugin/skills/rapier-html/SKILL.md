@@ -7,7 +7,7 @@ description: "Make a .rapier.html file: the whole Rapier editor with your Markdo
 
 ## Start here
 
-Start with the supplied Markdown. When the Rapier MCP server is connected and the person has not asked to keep the text off it, make the file with one call: `export {document, format:"html"}` (first `open {text, filename}` if the text is not in Rapier yet). It is named after the document. Otherwise run the published helper (`npx`, below) when Node 22, npm and a supported file surface are available, on a Markdown file named after the document (`report.md`, never a temporary name): the page takes its name from that file. If execution, an editor page or file delivery is unavailable, explain what is missing and offer source, or the person's own command `npx rapier-html@1.3.16 notes.md`. Do not claim to have created the file. For a no-upload or no-host request, do not call MCP `open` or `export` as a fallback.
+Start with the supplied Markdown. When the Rapier MCP server is connected and the person has not asked to keep the text off it, make the file with one call: `export {document, format:"html"}` (first `open {text, filename}` if the text is not in Rapier yet). It is named after the document. Otherwise run the published helper (`npx`, below) when Node 22, npm and a supported file surface are available, on a Markdown file named after the document (`report.md`, never a temporary name): the page takes its name from that file. If execution, an editor page or file delivery is unavailable, explain what is missing and offer source, or the person's own command `npx rapier-html@1.3.19 notes.md`. Do not claim to have created the file. For a no-upload or no-host request, do not call MCP `open` or `export` as a fallback.
 
 For an explanation-only request, answer in chat without creating a document. If required content or integration details are missing, ask for them. Do not create an empty hosted workspace.
 Honor no-upload or no-host instructions. The workflow choices below are alternatives, not steps to run. Skip hosted suggestions, including opening a workspace or creating a return link, for local-only or embed-only work.
@@ -44,12 +44,12 @@ Keep supplied facts and mark missing information plainly. Use `self-contained-ma
 - Say which surface you used and whether you delivered source or an editable page. Handing over source doesn't
   prove a page opened.
 
-For a return, call `show {target:"return"}` on the hosted workspace and add its one-use address to the page.
+For a return, call `show {target:"return"}` on the hosted workspace and add its address to the page.
 
 - With a connected host, Send back opens a confirmation page in the browser where the person connected Rapier. They
-  check the preview and confirm. The connection itself never enters the offline file.
-- Without a connected account, the address itself grants one upload. Keep it private, except in the page meant for
-  the person.
+  check the preview, confirm and keep that page open. The connection itself never enters the offline file.
+- Without a connected account, whoever has the file can send. If more than one page sends, ask the person which copy
+  is theirs.
 - Neither kind can read the workspace or edit its active source.
 - Without that tool, deliver the editable file for the person to upload back.
 
@@ -72,12 +72,12 @@ The published package `rapier-html` carries the editor, needs Node 22 and npm, a
 It writes a document into the editor as one page:
 
 ```sh
-npx -- rapier-html@1.3.16 notes.md                          # writes notes.rapier.html: the document in the editor
-npx -- rapier-html@1.3.16 notes.md --view draw              # opens on Draw
-npx -- rapier-html@1.3.16 notes.md --drawing sketch.svg     # opens on Draw with the drawing
-npx -- rapier-html@1.3.16 revised.md --compare original.md --by "Editor"   # opens showing what changed
-npx -- rapier-html@1.3.16 notes.md --return <return_url> --return-expires-at <return_expires_at>   # Send back returns the person's edit to your workspace
-npx -- rapier-html@1.3.16 notes.md out.html                 # a named output
+npx -- rapier-html@1.3.19 notes.md                          # writes notes.rapier.html: the document in the editor
+npx -- rapier-html@1.3.19 notes.md --view draw              # opens on Draw
+npx -- rapier-html@1.3.19 notes.md --drawing sketch.svg     # opens on Draw with the drawing
+npx -- rapier-html@1.3.19 revised.md --compare original.md --by "Editor"   # opens showing what changed
+npx -- rapier-html@1.3.19 notes.md --return <return_url> --return-expires-at <return_expires_at>   # Send back returns the person's edit to your workspace
+npx -- rapier-html@1.3.19 notes.md out.html                 # a named output
 ```
 
 It never overwrites: an existing output is refused, so pick a new name. Write the Markdown as Self-contained Markdown
@@ -102,16 +102,15 @@ authority.
 
 1. Call `show {target:"return"}` for your document. Pass its `return_url` and `return_expires_at` to the
    helper's `--return` and `--return-expires-at`, or to `wrap`'s `return` and `return_expires_at` options.
-2. The person edits offline and taps Send back in Share. The page shows acceptance or refusal and never sends a
-   second copy. Save stays local. The address works once, for up to one day, only on
+2. The person edits offline, taps Send back in Export and keeps the page open until you read their copy. The page
+   then says "Your agent has it." Save stays local. The address works for up to one day, only on
    `https://mcp.rapier.website/return/…`, and can't read or edit the workspace.
 3. `show {target:"ask",wait:"message"}` wakes with `returned: {return_id, name, receivedAt, bytes, chars}`. Read the
-   copy with `read {return_id}`, then `cursor` alone until complete. After reconnecting, `read {state:true}` lists
-   receipts. Pass the last id you saw as `after_return_id` to the next `show` wait.
+   copy with `read {return_id}`, then `cursor` alone until complete. `read {state:true}` lists the pages that wait. Pass the last id you saw as `after_return_id` to the next `show` wait.
 4. A return overwrites nothing: the open document and the returned copy stay apart. Bring the person's words in through exact-text edits
    at the current revision.
 
-When a return expires or is used, the page offers Save and keeps the local work. Treat a saved copy or pasted text as
+When a return expires, the page offers Save and keeps the local work. Treat a saved copy or pasted text as
 the person's current source, compare it with the workspace, and make a fresh return for the next handoff. The file
 never restores an old capability or handle.
 
@@ -156,7 +155,7 @@ observations, not source or history.
 
 ## As a library
 
-The `rapier-html` package (`npm install rapier-html@1.3.16`) exports the same `wrap` and `unwrap`. Give `wrap` the full editor HTML. The
+The `rapier-html` package (`npm install rapier-html@1.3.19`) exports the same `wrap` and `unwrap`. Give `wrap` the full editor HTML. The
 helper alone is not the editor. `carry` cuts that editor to the base and the choices you name (`drawing`, `math`,
 `mermaid`). `portableNeeds` names what a document displays with. The published npm package also carries the editor for its CLI. Use complete source
 bytes or the host's source export: passage reads with redacted image data can't rebuild an exact file.

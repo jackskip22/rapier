@@ -305,7 +305,7 @@ export function textContext(text, start = 0, end = start, budget = 1800, lineAt 
   for (let i = 0; i < 3 && from; i++) from = text.lastIndexOf('\n', from - 2) + 1;
   for (let i = 0; i < 3 && to < text.length; i++) {const next = text.indexOf('\n', to); to = next < 0 ? text.length : next + 1;}
   const excerpt = textHead(text.slice(from, to), budget);
-  return {line: lineAt(from), text: excerpt, complete: excerpt.length === to - from};
+  return {line: lineAt(from), text: excerpt, complete: excerpt.length === text.length};
 }
 export function excerptRow(source, at, length, lines) {
   const line = lines.number(at), lineStart = lines.offset(line - 1), next = source.indexOf('\n', lineStart), lineEnd = next < 0 ? source.length : next;
@@ -330,7 +330,16 @@ function subtractRanges(scope, excluded) {
   if (at < scope.end) out.push({start: at, end: scope.end});
   return out;
 }
-export function planTextChanges(text, changes, targets = textTargets(text)) {
+const RAPIER_FENCE = /(`{3,}|~{3,})rapier-(?:draw|water|paint|comment|svg|signature)\b[^\r\n]*\r?\n(?:[\s\S]*?\r?\n)??[ \t]{0,3}\1/g;
+function fencesOnOwnLines(text, row) {
+  if (!row.inserted.includes('rapier-')) return;
+  row.inserted = row.inserted.replace(RAPIER_FENCE, (block, ticks, offset, whole) => {
+    const before = offset ? whole.slice(0, offset) : text.slice(0, row.pos);
+    const after = offset + block.length < whole.length ? whole.slice(offset + block.length) : text.slice(row.pos + row.removed.length);
+    return (before && !/(?:^|[\r\n])[ \t]{0,3}$/.test(before) ? '\n\n' : '') + block + (after && !/^[`~]*[ \t]*(?:[\r\n]|$)/.test(after) ? '\n\n' : '');
+  });
+}
+export function planTextChanges(text, changes, targets = textTargets(text), {blocks = true} = {}) {
   if (!Array.isArray(changes) || !changes.length || changes.length > 32) return {reason: 'changes_required'};
   let commentBlocks = [];
   if (text.includes('rapier-comment')) try { commentBlocks = targets.blocks.filter(row => row.kind === 'rapier-comment'); } catch {}
@@ -361,7 +370,7 @@ export function planTextChanges(text, changes, targets = textTargets(text)) {
       }
       looseCount = loose.length;
       if (loose.length === 1 && !inserting && dropsMarks(text.slice(loose[0].pos, loose[0].end), replacement)) return {reason: 'text_missing', index};
-      if (loose.length === 1) { matches = [loose[0].pos]; found = text.slice(loose[0].pos, loose[0].end); (planned.loose ??= []).push({index, found}); }
+      if (loose.length === 1) { matches = [loose[0].pos]; found = text.slice(loose[0].pos, inserting ? pastItsMarks(text, loose[0]) : loose[0].end); (planned.loose ??= []).push({index, found}); }
     }
     if (!matches.length && !looseCount && !directComment && needle) {
       for (const cb of commentBlocks) {
@@ -388,6 +397,7 @@ export function planTextChanges(text, changes, targets = textTargets(text)) {
     const a = planned[i - 1], b = planned[i];
     if (b.pos < a.pos + a.removed.length || a.pos === b.pos && !b.removed.length) return {reason: 'changes_overlap', index: b.index, other_index: a.index, line: targets.lines.number(b.pos)};
   }
+  if (blocks) for (const row of planned) fencesOnOwnLines(text, row);
   const dropped = droppedObjectLayout(text, planned); if (dropped != null) return {reason: 'object_layout_dropped', index: dropped};
   let after = text, delta = 0;
   const receipts = planned.map(row => {const start = row.pos + delta; delta += row.inserted.length - row.removed.length; return {index: row.index, start, inserted: row.inserted};});
@@ -404,31 +414,114 @@ export function planTextChanges(text, changes, targets = textTargets(text)) {
 }
 
 export function dropsMarks(span, replacement) {
-  const count = value => { const counts = {}; for (const mark of value.match(/[*_`~[\]]/g) || []) counts[mark] = (counts[mark] || 0) + 1; return counts; };
+  const count = value => {
+    const counts = {};
+    for (const mark of value.match(/[*_`~[\]|]/g) || []) counts[mark] = (counts[mark] || 0) + 1;
+    for (const mark of value.match(/^[ \t]*(?:>|[-*+]|\d+[.)])[ \t]/gm) || []) counts[mark.trim()[0]] = (counts[mark.trim()[0]] || 0) + 1;
+    return counts;
+  };
   const held = count(span), kept = count(String(replacement));
   return Object.entries(held).some(([mark, number]) => (kept[mark] || 0) < number);
 }
 
+function codeSpans(text) {
+  const spans = []; let fence = null, paragraph = null;
+  const inline = end => {
+    const runs = [...text.slice(paragraph, end).matchAll(/`+/g)];
+    for (let at = 0; at < runs.length; at++) {
+      const close = runs.findIndex((run, index) => index > at && index < at + 200 && run[0] === runs[at][0]);
+      if (close > at) { spans.push({start: paragraph + runs[at].index, end: paragraph + runs[close].index}); at = close; }
+    }
+    paragraph = null;
+  };
+  for (const line of text.matchAll(/[^\n]*(?:\n|$)/g)) {
+    const mark = /^ {0,3}(`{3,}|~{3,})([^\n]*)/.exec(line[0]);
+    if (fence) { if (mark?.[1][0] === fence.run[0] && mark[1].length >= fence.run.length && !mark[2].trim()) { spans.push({start: fence.start, end: line.index}); fence = null; } continue; }
+    if (mark || !line[0].trim()) { if (paragraph !== null) inline(line.index); if (mark) fence = {run: mark[1], start: line.index}; }
+    else paragraph ??= line.index;
+  }
+  if (fence) spans.push({start: fence.start, end: text.length}); else if (paragraph !== null) inline(text.length);
+  return spans;
+}
+const WORD = /[\p{L}\p{N}]/u, LINE_MARKS = /[ \t]*((?:(?:>|[-*+]|\d+[.)])[ \t]+)+)/y, LINK_END = /\]\([^)\s]*\)/y;
+const PLAIN = Uint8Array.from({length: 128}, (_, code) => code > 32 && !'*_`\\~[]|-.>+'.includes(String.fromCharCode(code)) ? 1 : 0);
+function plainWords(text, from, to, wide) {
+  const places = new Int32Array(2 * (to - from) + 2), blank = at => at >= from && at < to && /\s/.test(text[at]), marks = wide ? '*_`\\~[' : '*_`\\';
+  let words = '', length = 0, flag = -1, gap = false, begins = from === 0 || text[from - 1] === '\n';
+  const put = (word, start, end) => { words += word; for (let each = 0; each < word.length; each++) { places[length++] = start; places[length++] = end; } };
+  const past = pattern => { pattern.lastIndex = at; const row = pattern.exec(text); return row && pattern.lastIndex <= to ? pattern.lastIndex : 0; };
+  let at = from;
+  while (at < to) {
+    let end = at;
+    if (!begins || !wide) while (end < to && PLAIN[text.charCodeAt(end)] === 1) end++;
+    if (end > at) {
+      if (gap && words) put(' ', at, at);
+      gap = begins = false; words += text.slice(at, end);
+      for (; at < end; at++) { places[length++] = at; places[length++] = at + 1; }
+      continue;
+    }
+    const char = text[at]; let word = char;
+    if (begins && wide && (end = past(LINE_MARKS))) { gap = true; begins = false; at = end; continue; }
+    end = at + 1;
+    if (char === '\n') { gap = begins = true; at = end; continue; }
+    if (char === ' ' || /\s/.test(char)) { gap = true; at = end; continue; }
+    begins = false;
+    if (marks.includes(char)) {
+      while (end < to && marks.includes(text[end])) end++;
+      if (!blank(at - 1) || !blank(end)) { at = end; continue; }
+      end = at + 1;
+    } else if (wide && char === '|') { gap = true; at = end; continue; }
+    else if (wide && char === ']' && past(LINK_END)) { at = past(LINK_END); continue; }
+    else if (char === '‘' || char === '’') word = "'";
+    else if (char === '“' || char === '”') word = '"';
+    else if (char === '-') {
+      while (end < to && end < at + 3 && text[end] === '-') end++;
+      if (end >= to || !WORD.test(text[end]) || at > from && (WORD.test(text[at - 1]) || text[at - 1] === '-' && flag !== at)) word = '–';
+      else { word = '\0'; end = flag = at + 1; }
+    } else if ('‐‑‒–—―'.includes(char)) word = '–';
+    else if (char === '.' && text.startsWith('...', at) && at + 3 <= to) { word = '…'; end = at + 3; }
+    if (gap && words) put(' ', at, at);
+    gap = false; put(word, at, end); at = end;
+  }
+  return {words, places};
+}
 export function looseMatches(text, needle, scope = {start: 0, end: text.length}) {
-  const bare = needle.replace(/\r\n?/g, '\n').replace(/^\d+: /gm, '');
+  const bare = needle.replace(/\r\n?/g, '\n').replace(/^\d+: /gm, '').replace(/^[ \t]*[•·‣◦▪][ \t]+/gm, '');
   if (bare.length > 4000) return [];
-  const marks = '[*_`\\\\]*', parts = [];
-  let gap = false;
-  for (const char of bare) {
-    if (/\s/.test(char)) { gap = true; continue; }
-    if ('*_`\\'.includes(char)) continue;
-    if (parts.length) parts.push(gap ? marks + '\\s+' + marks : marks);
-    else if (gap) gap = false;
-    gap = false;
-    parts.push(/['‘’]/.test(char) ? "['‘’]" : /["“”]/.test(char) ? '["“”]' : char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const read = [];
+  for (const [wide, written] of [[false, true], [false, false], [true, false]]) {
+    const quoted = plainWords(bare, 0, bare.length, wide), found = [];
+    if (quoted.words.length < 2) return [];
+    const {words, places} = read[+wide] ??= plainWords(text, scope.start, scope.end, wide), begins = wide && /^[ \t]*((?:(?:>|[-*+]|\d+[.)])[ \t]+)+)/.exec(bare)?.[1].replace(/\s/g, '');
+    let code, seen = 0;
+    for (let at = words.indexOf(quoted.words); at >= 0 && found.length < 2; at = words.indexOf(quoted.words, at + 1)) {
+      let pos = places[2 * at]; const end = places[2 * (at + quoted.words.length) - 1];
+      const same = [...quoted.words.matchAll(/[–…]/g)].every(({index}) => {
+        const start = places[2 * (at + index)], own = places[2 * (at + index) + 1];
+        if (text.slice(start, own) === bare.slice(quoted.places[2 * index], quoted.places[2 * index + 1])) return true;
+        if (written) return false;
+        code ??= codeSpans(text); while (code[seen]?.end <= pos) seen++;
+        for (let span = seen; code[span]?.start < own; span++) if (start < code[span].end) return false;
+        return true;
+      });
+      if (!same) continue;
+      if (begins) {
+        const row = /(?:^|\n)[ \t]*((?:(?:>|[-*+]|\d+[.)])[ \t]+)+)$/.exec(text.slice(Math.max(scope.start, pos - 200), pos));
+        if (row?.[1].replace(/\s/g, '') !== begins) continue;
+        pos -= row[1].length;
+      }
+      found.push({pos, end});
+    }
+    if (found.length) return found;
   }
-  if (parts.length < 3) return [];
-  const pattern = new RegExp(parts.join(''), 'gu'), scoped = text.slice(scope.start, scope.end), found = [];
-  for (let row = pattern.exec(scoped); row && found.length < 2; row = pattern.exec(scoped)) {
-    found.push({pos: scope.start + row.index, end: scope.start + row.index + row[0].length});
-    pattern.lastIndex = row.index + 1;
-  }
-  return found;
+  return [];
+}
+function pastItsMarks(text, {pos, end}) {
+  const span = text.slice(pos, end), link = span.lastIndexOf('[') > span.lastIndexOf(']') && /^[*_`~]*\]\([^)\s]*\)/.exec(text.slice(end));
+  if (link) end += link[0].length;
+  for (const mark of ['**', '__', '~~', '`', '*', '_'])
+    if (text.startsWith(mark, end) && text.slice(pos, end).split(mark).length % 2 === 0) return end + mark.length;
+  return end;
 }
 
 function droppedObjectLayout(text, planned) {
@@ -484,7 +577,8 @@ export function expandedChanges(projection, plan) {
   });
   const ranges = plan.splices.map(row => {
     let start = row.pos, end = row.pos + row.removed.length;
-    for (const segment of projection.segments) if (start < segment.to && segment.from < end || start === end && (start > segment.from && start < segment.to || segment.kind === 'comments' && start >= segment.from && start <= segment.to)) {
+    for (const segment of projection.segments) if (start < segment.to && segment.from < end || start === end && (start > segment.from && start < segment.to || segment.kind === 'comments' && start >= segment.from && start <= segment.to) ||
+      segment.word && start <= segment.to + 1 && end >= segment.from - 2) {
       start = Math.min(start, segment.from); end = Math.max(end, segment.to);
     }
     return {start, end, changes: [row]};

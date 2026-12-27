@@ -24,6 +24,7 @@
   "editor/question-press.js",
   "editor/link-drag.js",
   "editor/draft-start.js",
+  "editor/note-recovery.js",
   "editor/document-layout.js",
   "editor/structure-worker.js",
   "layout/actions.js",

@@ -154,7 +154,7 @@ export async function importMarkdown(entries, options) {
 	}
 	let last = lastOrder;
 	for (const n of notes) if (n.entry.order && n.entry.order > last) last = n.entry.order;
-	const byNewest = notes.slice().sort((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity));
+	const byNewest = notes.toSorted((a, b) => (b.entry.created ?? -Infinity) - (a.entry.created ?? -Infinity));
 	for (const n of byNewest) if (!n.entry.order) { last = orderAfter(last); n.entry.order = last; }
 	return finishImportCharacters({notes, skipped, sections, pictures, warnings: formatWarnings});
 }

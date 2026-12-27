@@ -181,8 +181,9 @@ revision, including string revisions for a live drawing or note.
 
 - `read {state:true}` reports receipts and pending work. `history:true` adds acts.
 - `read {comparison:true}` returns the open comparison's current and alternative text.
-- On MCP, `read {after_revision, wait_ms}` waits up to `wait_ms` (at most 20,000) for the person's next change after
-  that revision.
+- On MCP, `read {after_revision, wait_ms}` waits up to `wait_ms` (at most 20,000) for the next change after that
+  revision. Its `changes` say what is new since then: `by` whom, `at` what time, on which `line` it stands now, what it
+  `was` and what it is `now`. Your own changes are left out. `since` takes the revision or the stamp of your copy.
 - `read {as:"image"}` asks a settled editor for PNG pixels. It can be pending or unavailable. An image or an export
   gives no edit authority.
 - Read `human`, `focus` and `foreground` before acting on current work. A complete text read doesn't mean you have
@@ -468,8 +469,16 @@ pending painting or accepted device request is not finished. A source receipt is
 Comments and continuation briefs travel with the source. Keep the person's words.
 
 A kept mutation replays its original receipt for the same `operation_id`. After it expires, the call refuses instead
-of running again. A fresh read sees later human work. **Disconnect agents** ends the current authority. Workspaces
-expire after 30 idle days. Exported files keep their own expiry, and downloaded copies stay independent.
+of running again. A fresh read sees later human work. **Disconnect agents** ends the current authority. Exported
+files keep their own expiry, and downloaded copies stay independent.
+
+Rapier keeps no copy of a document. It lets one go about ten seconds after the last call, and `lives` in the answer to
+`open` says where the document is. Where that is your copy, keep the whole text and its `stamp`.
+`open {document, text, filename, revision}` with that text, and the stamp as `revision`, brings it back under the same
+`document` value.
+
+With a shell, keep the document in a file. `open` gives its `file_url`, and one curl command sends the file with its stamp
+and gets back the document as it stands. No text goes through a tool call.
 
 ## Limits and recovery
 

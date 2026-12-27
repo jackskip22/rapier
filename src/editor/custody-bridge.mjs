@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {custodySocket} from './live-custody.mjs';
+import {soundSocket} from './port-socket.mjs';
 
 export function createCustodyBridge({post, RealSocket, store, key, rules, host = {}, events = {}, stranded = null}) {
-  const Socket = custodySocket(RealSocket, {store, key, rules, host, events, stranded});
+  const Socket = custodySocket(soundSocket(RealSocket), {page: crypto.randomUUID(), store, key, rules, host, events, stranded});
   const sockets = new Map();
   let active = null, parked = null;
   const bind = (id, socket) => {

@@ -96,7 +96,7 @@ export function inspect(html, symbols = {}) {
   for (const [name, map] of Object.entries(symbols)) if (spans.has(name)) restored.set(name, restoreSymbols(spans.get(name).toString('utf8'), map));
   return {html, sha256: hash(html), spans, elements, restored, text: name => spans.get(name)?.toString('utf8') ?? ''};
 }
-export const PAGE_GATE = 1446859;
+export const PAGE_GATE = 1453971;
 export function bytesWithoutCodec(html) {
   const codec = inspect(html).elements.find(element => element.id === 'rapier-jxl-worker');
   assert(codec, 'rapier.html carries the codec element');

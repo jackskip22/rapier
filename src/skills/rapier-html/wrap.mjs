@@ -72,7 +72,8 @@ export function offlineTemplate(pageHtml, address = null) {
 	const anchor = /<meta charset[^>]*>\n?/i.exec(head) || /<head[^>]*>\n?/.exec(head);
 	if (!anchor) throw new Error('not a Rapier page: no <head>');
 	const at = anchor.index + anchor[0].length;
-	const policy = address == null ? OFFLINE_POLICY : OFFLINE_POLICY.replace("connect-src 'none'", 'connect-src ' + new URL(returnAddress(address)).origin);
+	const origin = address == null ? '' : new URL(returnAddress(address)).origin;
+	const policy = origin ? OFFLINE_POLICY.replace("connect-src 'none'", 'connect-src ' + origin + ' ' + origin.replace('https:', 'wss:')) : OFFLINE_POLICY;
 	return head.slice(0, at) + '<meta http-equiv="Content-Security-Policy" content="' + policy + '">\n' +
 		head.slice(at) + pageHtml.slice(end);
 }

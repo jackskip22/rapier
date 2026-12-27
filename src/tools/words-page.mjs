@@ -86,6 +86,7 @@ export function wordFiles(html, parts, symbols, report = null, {opening = null, 
 				? scriptPlaces(source, table, {fileAt, names, matched, thrown: list => list.forEach(text => thrown.add(text)), report: tell}) : []).filter(([start, , , english]) => {
 					if (!name.endsWith('.js')) return true;
 					const file = fileAt(start);
+					if (isKept(file, english) && !isShort(english)) english.split(' | ').forEach(key => loose.add(key));
 					if (SEEN[name] && !SEEN[name].includes(file) || isKept(file, english)) return false;
 					if (!isShort(english)) return true;
 					const row = (file || name) + ' | ' + english;

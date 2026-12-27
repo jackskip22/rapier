@@ -210,7 +210,7 @@ async function writeSnapshotFile(area, leaf, snapBytes, parseFn, expectedFile, e
 		return {ok: true, rev: res?.rev || null};
 	} catch (error) {
 		if (error?.name === 'AbortError' || signal?.aborted || error?.code === 'auth' || error?.code === 'permission') throw error;
-		if (error?.code === 'conflict') {
+		if (['conflict', 'server', 'unconfirmed', 'network'].includes(error?.code)) {
 			try {
 				const existing = await area.get(leaf);
 				const parsed = existing ? await parseFn(existing.bytes) : null;
@@ -316,6 +316,21 @@ async function pruneRemovedArea(area, snaps, now, keptLeaf) {
 	}
 }
 
+async function historyRefusal(session, file, rev) {
+	const now = await session.store.get(file).catch(() => undefined);
+	if (now === null) return {refused: 'notes_target_missing'};
+	return {refused: now && now.rev !== rev ? 'notes_changed' : 'notes_history_unavailable'};
+}
+
+const unanswered = new WeakSet();
+async function sent(write, landed = false) {
+	try { return await write; }
+	catch (error) {
+		if (landed || error?.unconfirmed === true || ['server', 'unconfirmed', 'upload_unconfirmed'].includes(error?.code)) unanswered.add(error);
+		throw error;
+	}
+}
+
 async function saveHistorySnapshot(session, file, beforeBytes, {device = '', reason = 'save', historyRows = null, signal} = {}) {
 	if (typeof session.store?.area !== 'function' || !(beforeBytes instanceof Uint8Array)) return {ok: false};
 	const now = Date.now();
@@ -402,6 +417,10 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 			return await fn(opened);
 		} catch (error) {
 			if (error?.name === 'AbortError' || signal?.aborted) return {refused: 'cancelled'};
+			if (unanswered.has(error)) {
+				if (scoped) { scoped.files.clear(); scoped.catalog = null; }
+				return {outcome: 'uncertain'};
+			}
 			if (error?.code === 'notes_library_too_large')
 				return {availability: 'unavailable', reason: 'notes_library_too_large', hint: 'This synced library has more notes than the free server can scan in one request. Read or edit a note by its exact filename.', notes: []};
 			if (error?.code === 'conflict') return {refused: 'notes_changed'};
@@ -566,15 +585,28 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 		while (undoLog.length > 16) undoLog.shift();
 	}
 
-	async function writeCards(session, catalog, file, next) {
+	async function writeCards(session, catalog, file, change, landed) {
+		const area = session.store.area(CARDS_AREA);
 		for (const name of [cardHome(file), CARDS_ABOUT]) {
 			const mine = document => cardPartText(name, name === CARDS_ABOUT ? document : {notes: Object.fromEntries(Object.entries(document.notes).filter(([note]) => cardHome(note) === name))});
-			const text = mine(next), was = catalog.cardParts.get(name);
-			if (text === mine(catalog.cardsDoc)) continue;
-			const bytes = encoder.encode(text), put = await session.store.area(CARDS_AREA).put(name.slice(CARDS_AREA.length + 1), bytes, was ? {ifRev: was.rev} : {ifAbsent: true});
-			catalog.cardParts.set(name, {bytes, rev: put.rev});
+			const leaf = name.slice(CARDS_AREA.length + 1);
+			for (let attempt = 0; ; attempt++) {
+				const text = mine(change(catalog.cardsDoc)), was = catalog.cardParts.get(name);
+				if (text === mine(catalog.cardsDoc)) break;
+				const bytes = encoder.encode(text);
+				try {
+					const put = await area.put(leaf, bytes, was ? {ifRev: was.rev} : {ifAbsent: true});
+					catalog.cardParts.set(name, {bytes, rev: put.rev});
+					break;
+				} catch (error) {
+					if (!landed || error?.code !== 'conflict' || attempt === 3) throw error;
+					const got = await area.get(leaf);
+					if (got) catalog.cardParts.set(name, got); else catalog.cardParts.delete(name);
+					catalog.cardsDoc = joinCardParts(catalog.cardParts);
+				}
+			}
 		}
-		catalog.cardsDoc = next;
+		catalog.cardsDoc = change(catalog.cardsDoc);
 	}
 
 	const host = {
@@ -755,13 +787,13 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 					plainName(file);
 					const bytes = encoder.encode(body);
 					try {
-						await session.store.put(file, bytes, {ifAbsent: true});
+						await sent(session.store.put(file, bytes, {ifAbsent: true}));
 					} catch (error) {
 						if (error?.code !== 'conflict') throw error;
 						const refreshed = await listStore(session.store);
 						file = M.noteFileName(title || body, refreshed.map(r => r.name));
 						plainName(file);
-						await session.store.put(file, bytes, {ifAbsent: true});
+						await sent(session.store.put(file, bytes, {ifAbsent: true}));
 					}
 					const note_ref = await noteRefForFile(env.EDITOR_KEY_SECRET, session.grantId, file);
 					const actId = 'notes-source:' + note_ref + ':' + crypto.randomUUID();
@@ -783,9 +815,9 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const changed = text !== beforeText;
 				if (changed) {
 					const snap = await saveHistorySnapshot(session, resolved.file, current.bytes, {device: by, historyRows: catalog.historyRows, signal: request.signal});
-					if (!snap.ok) return {refused: 'notes_history_unavailable'};
+					if (!snap.ok) return historyRefusal(session, resolved.file, current.rev);
 					const nextBytes = encoder.encode(text);
-					const putRes = await session.store.put(resolved.file, nextBytes, {ifRev: current.rev});
+					const putRes = await sent(session.store.put(resolved.file, nextBytes, {ifRev: current.rev}));
 					if (scoped) {
 						if (putRes?.rev) scoped.files.set(resolved.file, {bytes: nextBytes, rev: putRes.rev});
 						else scoped.files.delete(resolved.file);
@@ -816,8 +848,8 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const applied = entry.beforeText !== currentText;
 				if (applied) {
 					const snap = await saveHistorySnapshot(session, entry.file, current.bytes, {device: request.by, signal: request.signal});
-					if (!snap.ok) return {refused: 'notes_history_unavailable'};
-					await session.store.put(entry.file, encoder.encode(entry.beforeText), {ifRev: current.rev});
+					if (!snap.ok) return historyRefusal(session, entry.file, current.rev);
+					await sent(session.store.put(entry.file, encoder.encode(entry.beforeText), {ifRev: current.rev}));
 				}
 				const undoActId = 'notes-source:' + entry.note_ref + ':' + crypto.randomUUID();
 				const receiptAct = makeAct({id: undoActId, documentId: entry.note_ref, operation: 'notes.undo', turn_id, label, reverses: [entry.actId]});
@@ -878,44 +910,48 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 					return {refused: 'notes_controls_unavailable'};
 				if (nextEntry.trashed) {
 					const snap = await saveRemovedSnapshot(session, resolved.file, current.bytes, {device: request.by, removedRows: catalog.removedRows, signal: request.signal});
-					if (!snap.ok) return {refused: 'notes_history_unavailable'};
-					await session.store.remove(resolved.file, {ifRev: current.rev});
+					if (!snap.ok) return historyRefusal(session, resolved.file, current.rev);
+					await sent(session.store.remove(resolved.file, {ifRev: current.rev}));
 					if (scoped) { scoped.files.delete(resolved.file); scoped.catalog = null; }
 					if (session.cards && catalog.cardsDoc.notes[resolved.file]) {
-						const nextCards = {...catalog.cardsDoc, notes: {...catalog.cardsDoc.notes}};
-						delete nextCards.notes[resolved.file];
-						await writeCards(session, catalog, resolved.file, nextCards);
+						await sent(writeCards(session, catalog, resolved.file, document => {
+							const notes = {...document.notes};
+							delete notes[resolved.file];
+							return {...document, notes};
+						}, true), true);
 					}
 				} else {
 					if (nextText !== beforeText) {
 						const snap = await saveHistorySnapshot(session, resolved.file, current.bytes, {device: request.by, historyRows: catalog.historyRows, signal: request.signal});
-						if (!snap.ok) return {refused: 'notes_history_unavailable'};
+						if (!snap.ok) return historyRefusal(session, resolved.file, current.rev);
 						const nextBytes = encoder.encode(nextText);
-						const putRes = await session.store.put(resolved.file, nextBytes, {ifRev: current.rev});
+						const putRes = await sent(session.store.put(resolved.file, nextBytes, {ifRev: current.rev}));
 						if (scoped) {
 							if (putRes?.rev) scoped.files.set(resolved.file, {bytes: nextBytes, rev: putRes.rev});
 							else scoped.files.delete(resolved.file);
 						}
 					}
 					if (session.cards && ['pinned', 'colour', 'section', 'archived'].some(k => Object.hasOwn(fields, k))) {
-						const now = Date.now();
-						const priorCard = catalog.cardsDoc.notes[resolved.file] || {};
-						const nextCard = {
-							...priorCard,
-							at: now,
-							pinned: nextEntry.pinned === true,
-							colour: nextEntry.colour || '',
-							category: nextEntry.category || '',
-							archived: nextEntry.archived === true,
-						};
+						const now = Date.now(), seen = catalog.cardsDoc;
 						const nextSectionNames = updated.index.sections.map(s => s.name);
-						const sectionsChanged = JSON.stringify(nextSectionNames) !== JSON.stringify(catalog.cardsDoc.sections.list);
-						const nextCards = {
-							...catalog.cardsDoc,
-							notes: {...catalog.cardsDoc.notes, [resolved.file]: nextCard},
-							sections: {...catalog.cardsDoc.sections, list: nextSectionNames, at: sectionsChanged ? now : catalog.cardsDoc.sections.at},
-						};
-						await writeCards(session, catalog, resolved.file, nextCards);
+						await sent(writeCards(session, catalog, resolved.file, document => {
+							const prior = document.notes[resolved.file] || {};
+							const chosen = document === seen || !document.notes[resolved.file]
+								? {pinned: nextEntry.pinned === true, colour: nextEntry.colour || '', category: nextEntry.category || '', archived: nextEntry.archived === true}
+								: {
+									...(Object.hasOwn(fields, 'pinned') ? {pinned: nextEntry.pinned === true} : {}),
+									...(Object.hasOwn(fields, 'colour') ? {colour: nextEntry.colour || ''} : {}),
+									...(Object.hasOwn(fields, 'section') ? {category: nextEntry.category || ''} : {}),
+									...(Object.hasOwn(fields, 'archived') ? {archived: nextEntry.archived === true} : {}),
+								};
+							const held = document.sections.list;
+							const list = document === seen ? nextSectionNames : [...held, ...nextSectionNames.filter(name => name === nextEntry.category && !held.includes(name))];
+							return {
+								...document,
+								notes: {...document.notes, [resolved.file]: {...prior, at: now, ...chosen}},
+								sections: {...document.sections, list, at: JSON.stringify(list) !== JSON.stringify(held) ? now : document.sections.at},
+							};
+						}, nextText !== beforeText), nextText !== beforeText);
 					}
 				}
 				const afterSnap = {...M.noteControlsSnapshot(updated.index, resolved.file, nextText), ownerEpoch: 1};
@@ -1013,9 +1049,9 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 					}
 					{ const law = lawRefusal(currentText, body, {copied: true}); if (law) return law; }
 					const snap = await saveHistorySnapshot(session, existingFile, current.bytes, {device: request.by, historyRows: catalog.historyRows, signal: request.signal});
-					if (!snap.ok) return {refused: 'notes_history_unavailable'};
+					if (!snap.ok) return historyRefusal(session, existingFile, current.rev);
 					try {
-						await session.store.put(existingFile, encoder.encode(body), {ifRev: current.rev});
+						await sent(session.store.put(existingFile, encoder.encode(body), {ifRev: current.rev}));
 					} catch (error) {
 						if (error?.code === 'conflict') {
 							return {
@@ -1094,7 +1130,7 @@ export function createDoorNotesHost({env, grantId, hadGrant = false, readReceipt
 				const bytes = encoder.encode(body);
 				for (let attempt = 0; attempt < 4; attempt++) {
 					try {
-						await session.store.put(file, bytes, {ifAbsent: true});
+						await sent(session.store.put(file, bytes, {ifAbsent: true}));
 						break;
 					} catch (error) {
 						if (error?.code !== 'conflict' || attempt === 3) throw error;

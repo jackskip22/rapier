@@ -117,7 +117,7 @@ export async function openPrivateRecord(config, message, model, transcript) {
   const previous = model.seen[message.client];
   if (message.seq !== (previous?.seq || 0) + 1) fail('live_private_sequence_gap');
   const result = applyEdit(model, {client: message.client, seq: value.seq, gen: value.gen, splices: value.splices, actId: immutable.id,
-    ...(value.undoTarget ? {undoTarget: value.undoTarget} : {}), ...(value.undoes ? {undoes: value.undoes} : {})}, {comments: true});
+    ...(value.undoTarget ? {undoTarget: value.undoTarget} : {}), ...(value.undoes ? {undoes: value.undoes} : {})});
   if (result.status !== 'applied' || result.gen !== message.gen) fail('live_private_merge_refused');
   const entry = result.state.log.at(-1), author = {...immutable.author};
   if (JSON.stringify(entry.undoes) !== JSON.stringify(targets)) fail('live_private_inverse_mismatch');

@@ -19,15 +19,13 @@ function zipLimits(options = {}) {
 }
 function zipError(limits, archiveCode, notesMessage) { throw new Error(limits.errors === 'archive' ? archiveCode : notesMessage); }
 const archiveEncoder = new TextEncoder();
-const archiveDecoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 export function archivePathName(name, maxNameBytes) {
 	if (typeof name !== 'string' || !name || name.length > maxNameBytes ||
 			/^[\/]/.test(name) || /[\\:\u0000-\u001f\u007f]/.test(name) || /%(?:00|2e|2f|5c)/i.test(name)) throw new Error('archive_path_invalid');
 	const directory = name.endsWith('/'), path = directory ? name.slice(0, -1) : name;
 	if (!path || path.split('/').some(part => !part || part === '.' || part === '..' || /[ .]$/.test(part))) throw new Error('archive_path_invalid');
-	const encoded = archiveEncoder.encode(name);
-	if (encoded.length > maxNameBytes) throw new Error('archive_path_limit');
-	if (archiveDecoder.decode(encoded) !== name) throw new Error('archive_filename_invalid');
+	if (archiveEncoder.encode(name).length > maxNameBytes) throw new Error('archive_path_limit');
+	if (!name.isWellFormed()) throw new Error('archive_filename_invalid');
 	return {name, directory, key: path.normalize('NFC').toLowerCase()};
 }
 export function archivePathRegistry() {
@@ -207,7 +205,7 @@ function* scanZip(length, options = {}) {
 		at = next;
 	}
 	if (at !== eocd) zipError(limits, 'archive_zip_directory_invalid', 'readZip: the file count or central directory size does not match its entries');
-	const ordered = records.slice().sort((a, b) => a.localOffset - b.localOffset);
+	const ordered = records.toSorted((a, b) => a.localOffset - b.localOffset);
 	if (limits.contiguous) {
 		let covered = 0;
 		for (const record of ordered) {
@@ -284,7 +282,7 @@ async function decodeRecord(source, record, {signal, errors = 'notes', retain = 
 				try { step = await reader.read(); } catch (error) {
 					if (error?.name === 'AbortError' || /^archive_/.test(error?.message || '')) throw error;
 					if (errors === 'archive') throw new Error('archive_deflate_invalid');
-					throw new Error(`readZip: "${name}" could not be inflated (${error?.message || error})`);
+					throw new Error(`readZip: "${name}" could not be inflated (${error?.message || error})`, {cause: error});
 				}
 				if (step.done) break;
 				accept(step.value);

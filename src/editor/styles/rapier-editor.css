@@ -1307,7 +1307,7 @@ html[data-linenums="all"][data-linefit="resize"] .source-mode--code .source-high
 }
 }
 
-.md-render .task-list-item input.rapier-ink: {
+.md-render .task-list-item input.rapier-ink{
 &:before{animation:rapier-ink-press 200ms cubic-bezier(.3,0,.2,1) both}
 &:after{animation:rapier-ink-mark 240ms cubic-bezier(.35,0,.15,1) 60ms both}
 }

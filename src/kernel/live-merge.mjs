@@ -191,11 +191,11 @@ function cross(base, client, left, entry) {
 	return transformPair(left, right, client < orderKey(entry));
 }
 
-export function rebaseHistory(state, client, gen, splices, comments = false) {
-	let out = normalize(splices), base = comments ? sourceAt(state, gen) : null;
+export function rebaseHistory(state, client, gen, splices) {
+	let out = normalize(splices), base = sourceAt(state, gen);
 	for (const e of since(state, gen)) {
 		out = cross(base, client, out, e).left;
-		if (comments) base = applySplices(base, e.splices);
+		base = applySplices(base, e.splices);
 	}
 	return out;
 }
@@ -212,6 +212,9 @@ export function mergeSplices(client, splices, log, base = null) {
 	return {splices: out, remote};
 }
 
+export function liveOrder(source, splices) {
+	return parallelSplices(source, splices, {authoredRanges: true}).reverse().map(({at, remove, insert}) => ({pos: at, removed: source.slice(at, at + remove), inserted: insert}));
+}
 export function mergeSource(base, edits, client, log) {
 	const submitted = transformSplices(base, edits);
 	if (submitted === null) throw new RangeError('source_edits_invalid');
@@ -478,9 +481,8 @@ function placedInverse(state, client, target, leftKey) {
 	return composeChanges(state.text, changes);
 }
 
-function inverseGroup(state, client, targets, comments = false) {
-	const splices = lettersInverse(state, client, targets);
-	return comments ? wholeInverse(state, client, targets, splices) : splices;
+function inverseGroup(state, client, targets) {
+	return wholeInverse(state, client, targets, lettersInverse(state, client, targets));
 }
 
 function lettersInverse(state, client, targets) {
@@ -535,7 +537,34 @@ function requestOf(edit) {
 		...(target ? {undoTarget: {client: target.client, seq: target.seq}} : {})};
 }
 
-export function applyEdit(state, edit, {composing = [], comments = false} = {}) {
+const DIGEST = /^p1:\d+:\d+:\d+$/, LOOSE = /^[\d:]*$/;
+function wordsOnly(before, splices) {
+	const start = before.lastIndexOf('<!-- md-comments:'), past = splices.some(row => row.at + row.remove > before.length);
+	if (start < 0 || splices.length < 2 && !past) return splices;
+	const key = before.indexOf('"body":"', start), from = key + 8, to = key < 0 ? -1 : before.indexOf('"', from);
+	const inBody = row => row.at >= from && row.at + row.remove <= to, words = splices.filter(row => row.at + row.remove <= start);
+	if (to > 0 && words.length < splices.length && splices.every(row => words.includes(row) || inBody(row))) {
+		let body = before.slice(from, to);
+		for (const row of splices.filter(inBody).reverse()) body = body.slice(0, row.at - from) + row.insert + body.slice(row.at - from + row.remove);
+		if (DIGEST.test(body)) return splices;
+	}
+	const was = parseComments(before);
+	if (!was.record || was.reason) return splices;
+	const {start: head, end: foot} = was.record, now = past ? {} : parseComments(applySplices(before, splices));
+	const beside = splices.every(row => row.at >= foot || row.at + row.remove <= head) && splices.slice(1).some(row => row.insert && LOOSE.test(row.insert) && row.at >= foot);
+	if (!past && now.record && !now.reason && !beside) return splices;
+	let end = head; while (end > 0 && /[\r\n]/.test(before[end - 1])) end--;
+	const kept = [];
+	for (const row of splices) {
+		if (row.at + row.remove <= head) kept.push(row);
+		else if (row.insert && !LOOSE.test(row.insert) && !/"|thread_|message_/.test(row.insert)) kept.push({at: Math.min(row.at, end), remove: Math.max(0, end - row.at), insert: row.insert});
+	}
+	const rows = kept.toReversed().map(row => ({pos: row.at, removed: before.slice(row.at, row.at + row.remove), inserted: row.insert}));
+	const text = transformSplices(before, rows), written = text === null ? null : transformSplices(text, commentSplices(before, rows));
+	return written === null ? kept : normalize(parallelSplices(before, [...rows, ...commentSplices(before, rows)], {authoredRanges: true}));
+}
+
+export function applyEdit(state, edit, {composing = [], door = false} = {}) {
 	const {client, seq, gen} = edit;
 	if (typeof client !== 'string' || !client || client.length > 256 || !Number.isSafeInteger(seq) || seq < 1 ||
 		!Number.isSafeInteger(gen) || gen < 0 || gen > state.gen) throw new RangeError('bad edit');
@@ -555,16 +584,17 @@ export function applyEdit(state, edit, {composing = [], comments = false} = {}) 
 	}
 	if (last && gen < last.gen && !targets.length) throw new RangeError('base generation does not include the client\'s own earlier edit');
 	const before = sourceAt(state, gen);
-	check(before.length, edit.splices, before.length <= 4096 ? before : sourceView(before));
+	const authored = door && !targets.length ? wordsOnly(before, edit.splices) : edit.splices;
+	check(before.length, authored, before.length <= 4096 ? before : sourceView(before));
 	if (targets.length) {
 		if (targets.some(target => target > gen || !state.log.some(entry => entry.gen === target))) throw new RangeError('undo target unavailable');
 		const atBase = {...state, text: before, gen, log: state.log.slice(0, gen - state.base)};
-		const inverse = inverseGroup(atBase, orderKey(edit), targets, comments);
+		const inverse = inverseGroup(atBase, orderKey(edit), targets);
 		if (JSON.stringify(normalize(edit.splices)) !== JSON.stringify(inverse)) throw new RangeError('undo source mismatch');
 	}
 	const undoes = targets.slice();
-	const splices = targets.length ? inverseGroup(state, orderKey(edit), targets, comments)
-		: rebaseHistory(state, orderKey(edit), gen, edit.splices, comments);
+	const splices = targets.length ? inverseGroup(state, orderKey(edit), targets)
+		: rebaseHistory(state, orderKey(edit), gen, authored);
 	check(state.text.length, splices, state.text.length <= 4096 ? state.text : sourceView(state.text));
 	if (request.agent && splices.length) for (const presence of composing) {
 		if (presence.client === client) continue;
@@ -578,7 +608,7 @@ export function applyEdit(state, edit, {composing = [], comments = false} = {}) 
 	const touched = splices.map(row => {const at = row.at + shift; shift += row.insert.length - row.remove; return [at, at + row.insert.length];});
 	const entry = {gen: state.gen + 1, client, seq, splices, touched, undo: inverseSplices(state.text, splices),
 		...(request.actId ? {actId: request.actId} : {}),
-		agent: request.agent, undoes, request};
+		agent: request.agent, undoes, request, ...(authored !== edit.splices ? {wordsOnly: true} : {})};
 	const receipt = {gen: entry.gen, splices, request};
 	return {
 		state: {...state, text: applySplices(state.text, splices), gen: entry.gen, log: [...state.log, entry],
@@ -607,12 +637,12 @@ export function undoEdit(state, client, seq, targetGen) {
 	for (let i = state.log.length - 1; i >= 0; i--) {
 		const e = state.log[i];
 		if ((targetGen === undefined ? e.client === client && !e.undoes.length : e.gen === targetGen) && !undone.has(e.gen) && (e.undo.length || e.undoes.length))
-			return {client, seq, gen: state.gen, splices: actInverse(state, client, e, client), undoes: e.gen};
+			return {client, seq, gen: state.gen, splices: wholeInverse(state, client, [e.gen], actInverse(state, client, e, client)), undoes: e.gen};
 	}
 	return null;
 }
 
-export function reconcileQueue(base, pending, entry, acceptedLog = [], {comments = false} = {}) {
+export function reconcileQueue(base, pending, entry, acceptedLog = []) {
 	const acknowledged = applySplices(base, entry.splices), old = replay(base, pending);
 	const index = pending.findIndex(row => row.client === entry.client && row.seq === entry.seq);
 	if (index > 0) throw new RangeError('queue acknowledgement out of order');
@@ -633,16 +663,16 @@ export function reconcileQueue(base, pending, entry, acceptedLog = [], {comments
 				entry.undoes.every(gen => earlier.some(prior => prior.gen === gen))) {
 				const current = queuedDocument(acknowledged, history, queue), inactive = inactiveActs(current.log);
 				const targets = queueTargets(current.log, row).filter(gen => !inactive.has(gen));
-				splices = targets.length ? inverseGroup(current, orderKey(row), targets, comments) : [];
+				splices = targets.length ? inverseGroup(current, orderKey(row), targets) : [];
 				const authored = queuedDocument(base, earlier, [...originals, row]), absent = inactiveActs(authored.log);
 				const incoming = entry.undoes.filter(gen => !absent.has(gen));
-				let correction = incoming.length ? inverseGroup(authored, orderKey(entry), incoming, comments) : [];
+				let correction = incoming.length ? inverseGroup(authored, orderKey(entry), incoming) : [];
 				const shown = applySplices(current.text, splices);
 				if (applySplices(authored.text, correction) !== shown)
 					correction = parallelSplices(authored.text, [{pos: 0, removed: authored.text, inserted: shown}]);
 				remote = [{client: entry.client, ...(entry.actId ? {actId: entry.actId} : {}), splices: correction}];
 			} else {
-				const next = mergeSplices(orderKey(row), row.splices, remote, comments ? before : null);
+				const next = mergeSplices(orderKey(row), row.splices, remote, before);
 				remote = next.remote; splices = next.splices;
 			}
 			before = applySplices(before, row.splices); originals.push(row); queue.push({...row, splices});
@@ -654,14 +684,14 @@ export function reconcileQueue(base, pending, entry, acceptedLog = [], {comments
 		const next = [];
 		let text = acknowledged, before = acknowledged, changes = [];
 		for (const row of queue) {
-			const moved = mergeSplices(orderKey(row), row.splices, changes, comments ? before : null);
+			const moved = mergeSplices(orderKey(row), row.splices, changes, before);
 			before = applySplices(before, row.splices);
 			changes = moved.remote;
 			let splices = moved.splices;
 			if (row.undoTarget || row.undoTargets || row.undoes != null) {
 				const current = queuedDocument(acknowledged, history, next), inactive = inactiveActs(current.log);
 				const targets = queueTargets(current.log, row).filter(gen => !inactive.has(gen));
-				const expected = targets.length ? inverseGroup(current, orderKey(row), targets, comments) : [];
+				const expected = targets.length ? inverseGroup(current, orderKey(row), targets) : [];
 				if (JSON.stringify(expected) !== JSON.stringify(splices)) {
 					changes.push({client: row.client, actId: row.actId, splices: inverseSplices(text, splices)},
 						{client: row.client, actId: row.actId, splices: expected});
@@ -745,14 +775,19 @@ function queuedDocument(base, acceptedLog, pending) {
 	return {text, gen, base: log[0] ? log[0].gen - 1 : gen, log};
 }
 
-export function undoQueue(base, acceptedLog, pending, client, seq, target, actId, {comments = false} = {}) {
+export function undoQueue(base, acceptedLog, pending, client, seq, target, actId) {
+	try { return queuedUndo(base, acceptedLog, pending, client, seq, target, actId); }
+	catch (error) { if (error?.message !== 'undo replay mismatch') throw error; return null; }
+}
+
+function queuedUndo(base, acceptedLog, pending, client, seq, target, actId) {
 	const state = queuedDocument(base, acceptedLog, pending), {log} = state;
 	const leftKey = typeof actId === 'string' && actId ? actId : client;
 	if (Array.isArray(target)) {
 		const targets = queueTargets(log, {undoTargets: target}), inactive = inactiveActs(log);
 		const active = targets.filter(gen => !inactive.has(gen));
 		if (!active.length) return null;
-		return {client, seq, splices: inverseGroup(state, leftKey, active, comments),
+		return {client, seq, splices: inverseGroup(state, leftKey, active),
 			undoTargets: active.map(gen => {
 				const entry = log.find(row => row.gen === gen);
 				return {client: entry.client, seq: entry.seq};
@@ -764,6 +799,6 @@ export function undoQueue(base, acceptedLog, pending, client, seq, target, actId
 	if (!edit) return null;
 	const entry = log.find(row => row.gen === edit.undoes);
 	const splices = actId ? actInverse(state, client, entry, leftKey) : edit.splices;
-	return {client, seq, splices: comments ? wholeInverse(state, leftKey, [entry.gen], splices) : splices,
+	return {client, seq, splices: wholeInverse(state, leftKey, [entry.gen], splices),
 		undoTarget: {client: entry.client, seq: entry.seq}};
 }

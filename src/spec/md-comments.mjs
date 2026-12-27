@@ -184,8 +184,19 @@ function onePlace(body, quote, exact, length, near) {
   return found;
 }
 
-export function remarkComment(anchor, slice, length) {
-  if (anchor.status !== 'attached' || !NEAR.test(anchor.reason || '')) return anchor;
+export function remarkComment(anchor, slice, length, before = anchor) {
+  if (anchor.status !== 'attached') {
+    const words = LOST.test(anchor.reason || '') ? lengthOf(anchor) : 0, size = anchor.end - anchor.start;
+    if (!words || !size || size > words + REACH) return anchor;
+    const there = slice(anchor.start, anchor.end), at = there.length - there.trimStart().length;
+    if (!there.trim() || there.slice(at + words).trim() || commentDigest(slice(anchor.start + at, anchor.start + at + words)) !== anchor.exact) return anchor;
+    anchor = placed(anchor, anchor.start + at);
+  } else if (before.status !== 'attached' && LOST.test(before.reason || '') && Number.parseInt(CUT.exec(before.reason)?.[1], 36) < SHORT &&
+      !(anchor.start >= before.start && anchor.start <= before.end)) {
+    const body = slice(0, length), first = body.indexOf(before.quote);
+    if (first !== anchor.start || body.lastIndexOf(before.quote) !== first) return {...before, start: anchor.start, end: anchor.start};
+  }
+  if (!NEAR.test(anchor.reason || '')) return anchor;
   const reason = 'near:' + nearOf(slice, length, anchor.start, anchor.end);
   return reason === anchor.reason ? anchor : {...anchor, reason};
 }
@@ -204,17 +215,86 @@ export function serializeComments(threads, body) {
   return encodeCommentRecord(threads, commentBodyDigest(body));
 }
 
+const LOST = /^target_(?:deleted|changed) cut:/, CUT = / cut:([0-9a-z]+)\.([0-9a-z]+)\.(-?[0-9a-z]+)(?: |$)/, SHORT = 16;
+const lengthOf = anchor => Number.parseInt(anchor.exact, 10);
+const kept = anchor => { const near = NEAR.exec(anchor.reason || '')?.[1]; return near ? 'near:' + near : ''; };
+function placed(anchor, start) {
+  const {reason, ...rest} = anchor, near = kept(anchor);
+  return {...rest, status: 'attached', start, end: start + lengthOf(anchor), ...(near ? {reason: near} : {})};
+}
+
+function broughtBack(anchor, row) {
+  const cut = CUT.exec(anchor.reason), whole = cut && row.inserted.trim();
+  if (!whole || whole.length !== Number.parseInt(cut[1], 36) || small(whole) !== cut[2]) return null;
+  const at = row.inserted.indexOf(whole) + Number.parseInt(cut[3], 36);
+  return at >= 0 && commentDigest(row.inserted.slice(at, at + lengthOf(anchor))) === anchor.exact ? placed(anchor, row.pos + at) : null;
+}
+
+function pictures(source) {
+  const found = [], open = /!\[(?:\\.|[^\]\\])*\](?=[[(])/g;
+  for (let match; (match = open.exec(source));) {
+    const mark = /[\\()\]]/g, square = source[open.lastIndex] === '[';
+    let depth = 0, end = 0;
+    mark.lastIndex = open.lastIndex + (square ? 1 : 0);
+    for (let row; !end && (row = mark.exec(source));) {
+      if (row[0] === '\\') mark.lastIndex++;
+      else if (square ? row[0] === ']' : row[0] === '(' ? !++depth : row[0] === ')' && !--depth) end = mark.lastIndex;
+    }
+    if (end) { found.push({index: match.index, text: source.slice(match.index, end)}); open.lastIndex = end; }
+  }
+  return found;
+}
+function samePicture(anchor, row) {
+  if (anchor.quote.length !== anchor.end - anchor.start && (row.pos > anchor.start || row.pos + row.removed.length < anchor.end)) return null;
+  const from = Math.min(anchor.start, row.pos), head = anchor.quote.slice(0, Math.max(0, row.pos - anchor.start));
+  const tail = row.pos + row.removed.length < anchor.end ? anchor.quote.slice(row.pos + row.removed.length - anchor.start) : '';
+  const before = pictures(head + row.removed + tail), after = pictures(head + row.inserted + tail);
+  if (before.length !== 1 || after.length !== 1 || from + before[0].index !== anchor.start || before[0].text.length !== anchor.end - anchor.start) return null;
+  const {text} = after[0], start = from + after[0].index;
+  return {...anchor, start, end: start + text.length, exact: commentDigest(text), quote: Array.from(text).slice(0, 256).join('')};
+}
+
+const JOINED = /[\p{L}\p{N}]/u;
+function untouched(anchor, row) {
+  const {removed, inserted} = row, least = Math.min(removed.length, inserted.length);
+  const from = anchor.start - row.pos, to = anchor.end - row.pos;
+  if (from < 0 || to > removed.length) return null;
+  let head = 0, tail = 0;
+  while (head < least && removed[head] === inserted[head]) head++;
+  while (tail < least && removed[removed.length - 1 - tail] === inserted[inserted.length - 1 - tail]) tail++;
+  if (to <= Math.min(head, least - tail)) return anchor;
+  const delta = inserted.length - removed.length;
+  if (from >= Math.max(removed.length - tail, head + removed.length - least)) return {...anchor, start: anchor.start + delta, end: anchor.end + delta};
+  tail = Math.min(tail, least - head);
+  const was = removed.slice(head, removed.length - tail), now = inserted.slice(head, inserted.length - tail);
+  const once = (text, part) => { const at = part ? text.indexOf(part) : -1; return at === text.lastIndexOf(part) ? at : -1; };
+  const inside = once(now, was);
+  if (inside >= 0 && from >= head && to <= head + was.length) {
+    const at = head + inside, end = at + was.length;
+    return JOINED.test(inserted[at - 1] || '') || JOINED.test(inserted[end] || '') ? null : {...anchor, start: anchor.start + inside, end: anchor.end + inside};
+  }
+  const left = once(was, now);
+  return left >= 0 && from >= head + left && to <= head + left + now.length ? {...anchor, start: anchor.start - left, end: anchor.end - left} : null;
+}
+
 export function transport(anchor, row) {
-  if (anchor.kind === 'document' || anchor.status !== 'attached' &&
-      !(anchor.kind === 'drawing' && anchor.reason === 'object_missing')) return anchor;
+  if (anchor.kind === 'document') return anchor;
   const end = row.pos + row.removed.length, delta = row.inserted.length - row.removed.length;
+  if (anchor.status !== 'attached' && !(anchor.kind === 'drawing' && anchor.reason === 'object_missing')) {
+    if (!LOST.test(anchor.reason || '')) return anchor;
+    const back = broughtBack(anchor, row);
+    if (back) return back;
+    if (end < anchor.start) return {...anchor, start: anchor.start + delta, end: anchor.end + delta};
+    return row.pos > anchor.end ? anchor : {...anchor, start: Math.min(anchor.start, row.pos), end: Math.max(anchor.end, end) + delta};
+  }
   if (end <= anchor.start) return {...anchor, start: anchor.start + delta, end: anchor.end + delta};
   if (row.pos >= anchor.end) return anchor;
-  if (anchor.kind === 'drawing' && row.pos === anchor.start && end === anchor.end && row.inserted) {
-    return {...anchor, end: anchor.start + row.inserted.length, exact: commentDigest(row.inserted),
-      quote: Array.from(row.inserted).slice(0, 256).join('')};
-  }
-  return {...anchor, status: 'stale', reason: row.inserted ? 'target_changed' : 'target_deleted'};
+  const stays = !anchor.exact ? null : anchor.kind === 'text' ? untouched(anchor, row) : samePicture(anchor, row);
+  if (stays) return stays;
+  const whole = row.removed.trim(), covered = anchor.exact && row.pos <= anchor.start && end >= anchor.end, near = kept(anchor);
+  const cut = covered && whole ? whole.length.toString(36) + '.' + small(whole) + '.' + (anchor.start - row.pos - row.removed.indexOf(whole)).toString(36) : '0.0.0';
+  return {...anchor, status: 'stale', start: Math.min(anchor.start, row.pos), end: Math.max(anchor.end, end) + delta,
+    reason: (row.inserted ? 'target_changed' : 'target_deleted') + (anchor.exact ? ' cut:' + cut : '') + (near && ' ' + near)};
 }
 
 function carryDefinitions(source, blocks, splices) {
@@ -412,7 +492,7 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     const next = scanComments(after, false, carryDefinitions(after, grammar.get(parsed)?.blocks || [], splices));
     if (!next.record || next.reason || next.record.start !== position || next.record.raw !== parsed.record.raw) return [];
     const threads = commentThreads(before, parsed).map(thread => ({...thread,
-      anchor: remarkComment(bodyRows.reduce(transport, thread.anchor), (from, to) => next.body.slice(from, to), next.body.length)}));
+      anchor: remarkComment(bodyRows.reduce(transport, thread.anchor), (from, to) => next.body.slice(from, to), next.body.length, thread.anchor)}));
     for (const thread of threads) if (thread.anchor.status === 'attached' && !objectPresent(after, thread.anchor, next)) {
       thread.anchor = {...thread.anchor, status: 'stale', reason: 'object_missing'};
     }

@@ -99,8 +99,8 @@ function projectEnmlChecklists(source, prefix, warnings) {
 	const flag = (style, name) => new RegExp('(?:^|;)\\s*' + name + '\\s*:\\s*(true|false)\\s*(?:;|$)', 'i').exec(style || '')?.[1].toLowerCase();
 	const removeFlag = (node, name) => {
 		const before = source.slice(node.start, node.openEnd);
-		const after = before.replace(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, (whole, name, double, single) => {
-			if (name.toLowerCase() !== 'style') return whole;
+		const after = before.replace(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, (whole, attr, double, single) => {
+			if (attr.toLowerCase() !== 'style') return whole;
 			const quote = double !== undefined ? '"' : "'", style = double ?? single;
 			const kept = style.split(';').filter(part => !new RegExp('^\\s*' + name + '\\s*:\\s*(?:true|false)\\s*$', 'i').test(part)).join(';');
 			return kept.trim() ? 'style=' + quote + kept + quote : '';
@@ -344,7 +344,7 @@ export async function importEnex(entries, options) {
 		if (target && !target.sourceAliases?.includes(link.dest)) (target.sourceAliases ||= []).push(link.dest);
 	}
 
-	const byNewest = built.slice().sort((a, b) => b.created - a.created);
+	const byNewest = built.toSorted((a, b) => b.created - a.created);
 	let last = lastOrder;
 	for (const n of byNewest) { last = orderAfter(last); n.entry.order = last; if (Number.isFinite(n.created) && n.entry.created === undefined) n.entry.created = Math.round(n.created); }
 

@@ -37,7 +37,7 @@ function _rapierRecorderOpen(fresh, door = false) {
 	if (R.dialog?.open) return;
 	let start = false;
 	if (!R.draft) {
-		if (!globalThis.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') { showToast(_rapierNotesWords().Device + ' can’t record audio.', 'info'); return; }
+		if (!globalThis.MediaRecorder) { showToast(_rapierNotesWords().Device + ' can’t record audio.', 'info'); return; }
 		if (!navigator.mediaDevices?.getUserMedia || !globalThis.isSecureContext) { showToast(_rapierNotesWords().native ? 'No microphone available.' : 'No microphone here. Open Rapier over https.', 'info'); return; }
 		if (!fresh && !_rapierRecorderOwner()) { showToast('Open a note first.', 'info'); return; }
 		R.draft = {fresh, door, owner: fresh ? '' : _rapierRecorderOwner(), note: fresh ? _rapierNotesModel().noteFileName('Recording', Object.keys(_rapierNotes.index.notes)) : _rapierNotes.current, phase: 'idle', chunks: [], held: [], pending: [], session: null, entry: null, saved: 0, custody: '', streamFault: '', blob: null, duration: null, stream: null, recorder: null, timer: 0, name: '', file: '', linked: false, fault: ''};
@@ -1228,7 +1228,7 @@ async function _rapierRecorderTranscribe(p) {
 				if (e.results[i].isFinal) final.set(i, {at: began.get(i), text: e.results[i][0].transcript.trim()});
 			} };
 			const said = () => [...final.values()].filter(line => line.text);
-			recognition.onerror = e => { cleanup(); const partial = said(); if (partial.length) { showToast('Transcription stopped. Words so far kept.', 'info'); resolve(partial); } else reject(Object.assign(new Error('Transcription stopped.'), {cause: e.error})); };
+			recognition.onerror = e => { cleanup(); const partial = said(); if (partial.length) { showToast('Transcription stopped. Words so far kept.', 'info'); resolve(partial); } else reject(new Error('Transcription stopped.', {cause: e.error})); };
 			recognition.onend = () => { cleanup(); resolve(said()); };
 			audio.addEventListener('ended', endAudio, {once: true});
 			timer = setTimeout(() => { recognition.abort(); }, Math.max(30000, ((p.row.duration || 600) + 30) * 1000));

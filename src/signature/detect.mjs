@@ -20,6 +20,7 @@ const UNDERSCORE_ONLY_RE = /^[ \t]*(?:X[ \t]*)?_{3,}[ \t]*$/;
 
 function cleanLabel(raw) {
 	return String(raw || '')
+		.replace(/^.*_{3,}/s, '')
 		.replace(/[*_`~]+/g, '')
 		.replace(/:+\s*$/, '')
 		.replace(/\s+/g, ' ')
@@ -617,15 +618,48 @@ export function namePlaces(box, taken, pageHeight, pageWidth = 0) {
 	});
 }
 
+const wordsOf = ({runs, text = '', x = 0, width = 0}) => (runs || [{str: text, x, width}]).flatMap(run => [...run.str.matchAll(/_+|[^\s_]+/g)].map(({0: word, index}) =>
+	[word, run.x + run.width * index / run.str.length, run.x + run.width * (index + word.length) / run.str.length]));
+
+export function roomForText(primitives, x, y) {
+	const rows = primitives?.textLines || [], off = line => Math.abs(line.baselineY - line.fontSize * 0.3 - y);
+	const near = Math.min(...rows.map(off)), here = near < 12 ? rows.filter(line => off(line) < near + 3) : [];
+	const words = here.flatMap(wordsOf).sort((a, b) => a[1] - b[1]), blank = words.findIndex(([word, , to]) => word[0] === '_' && to > x + 4);
+	const own = blank < 0 ? -1 : words.findLastIndex(([word], at) => at < blank && word[0] === '_') + 1, label = words.slice(own, blank);
+	if (blank >= 0 && words[blank][1] > x && label.length && x > label[0][1] - 4 && !LABEL_KEYWORD_RE.test(label.map(([word]) => word).join(' '))) x = words[blank][1] + here[0].fontSize / 2;
+	const beside = words.findLast(([word, , to]) => word[0] !== '_' && to <= x + 1);
+	return {
+		x, .../\bdat(?:e|um|a)\b|fecha|日付|날짜/i.test([...label, beside || ''].map(row => row[0]).join(' ')) && {date: true}, ...here.length && {foot: here[0].baselineY}, ...blank >= 0 && words[blank][1] + 2 < x && {from: words[blank][1] + 2}, next: Math.min(Infinity, ...words.map(([, from]) => from).filter(from => from > x + 8)),
+		step: Math.min(Infinity, ...here.flatMap(line => rows.filter(row => !here.includes(row)).map(row => Math.abs(row.baselineY - line.baselineY)))),
+	};
+}
+
+function clearOfOthers(box, ink) {
+	let bottom = box.y + box.height, right = box.x + box.width, y = box.y;
+	const line = box.under ? y : bottom - 8;
+	for (const [from, , top, low] of ink) if (!box.under && low > line && low < bottom + 6 && from > box.x + 24 && from < right) right = from - 4;
+	for (const [from, to, top, low] of ink) {
+		if (to < box.x + 1 || from > right - 1) continue;
+		if (low <= line) y = Math.max(y, low + 1);
+		else if (box.under && top > line && top < bottom) bottom = top - 1;
+	}
+	return {...box, y, width: right - box.x, height: bottom - y};
+}
+
 export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startIndex = 1) {
-	const {width: pageW, height: pageH, textLines = [], lines = [], rects = [], sigWidgets = []} = primitives;
+	const {width: pageW, height: pageH, textLines = [], rects = [], sigWidgets = []} = primitives;
+	const blankRow = line => /^[_\s]+$/.test(line.text || ''), lines = [...primitives.lines || [], ...textLines.filter(blankRow).flatMap(line =>
+		wordsOf(line).filter(([word]) => word.length > 3).map(([, x, to]) => ({x, y: line.baselineY + 1, width: to - x})))];
 	const boxes = [];
 	let seq = startIndex;
-	const clampBox = b => {
+	const ink = [...textLines.flatMap(line => wordsOf(line).map(([word, from, to]) => [from, /^[^:]{1,40}:$/.test(line.text || '') ? to + 220 : to, word[0] === '_' ? line.baselineY : line.y, line.baselineY + line.fontSize * 0.22])),
+		...lines.map(line => [line.x, line.x + line.width, line.y - 1, line.y + 1])];
+	const place = ({under, ...box}) => clampBox(clearOfOthers({...box, under}, ink), 14);
+	const clampBox = (b, least = 30) => {
 		const x = Math.max(8, Math.min(pageW - 60, Math.round(b.x * 10) / 10));
 		const y = Math.max(6, Math.min(pageH - 28, Math.round(b.y * 10) / 10));
 		const width = Math.max(72, Math.min(pageW - x - 8, Math.round(b.width * 10) / 10));
-		const height = Math.max(30, Math.min(pageH - y - 6, Math.round(b.height * 10) / 10));
+		const height = Math.max(least, Math.min(pageH - y - 6, Math.round(b.height * 10) / 10));
 		return {...b, x, y, width, height};
 	};
 	const overlapsAny = cand => boxes.some(b => {
@@ -726,7 +760,7 @@ export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startInde
 		if (bestLine) {
 			usedLines.add(bestLineIdx);
 			const boxH = 46;
-			const box = clampBox({
+			const box = place({
 				id: `pdf-sig-${pageIndex + 1}-${seq++}`,
 				pageIndex,
 				x: bestLine.x,
@@ -743,40 +777,48 @@ export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startInde
 		}
 
 		if (underMatch) {
-			const fracStart = underMatch.index / Math.max(1, txt.length);
-			const ux = tl.x + tl.width * fracStart;
-			const uw = Math.max(140, tl.width * (1 - fracStart));
-			const boxH = 44;
-			const box = clampBox({
-				id: `pdf-sig-${pageIndex + 1}-${seq++}`,
-				pageIndex,
-				x: ux,
-				y: tl.baselineY - boxH + 4,
-				width: uw,
-				height: boxH,
-				label,
-				signed: false,
-				strokes: [],
-				date: '',
-			});
-			if (!overlapsAny(box)) boxes.push(box);
+			const words = wordsOf(tl), isBlank = ([word]) => /^_{4,}/.test(word), blanks = words.filter(isBlank), used = new Set();
+			let before = 0;
+			for (const blank of blanks) {
+				const at = words.indexOf(blank), text = words.slice(before, at).map(([word]) => word).join(' ');
+				before = at + 1;
+				if (LABEL_KEYWORD_RE.test(text) || /(?:^|\s)X$/i.test(text)) used.add([blank, text]);
+			}
+			if (!used.size) used.add([blanks.at(-1), txt.slice(0, underMatch.index) || txt]);
+			for (const [[, from, to], text] of used) {
+				const boxH = 44, alone = blanks.length === 1;
+				const box = place({
+					id: `pdf-sig-${pageIndex + 1}-${seq++}`,
+					pageIndex,
+					x: from,
+					y: tl.baselineY - boxH + 4,
+					width: alone ? Math.max(140, to - from) : to - from,
+					height: boxH,
+					label: cleanLabel(text),
+					signed: false,
+					strokes: [],
+					date: '',
+				});
+				if (!overlapsAny(box)) boxes.push(box);
+			}
 			continue;
 		}
 
-		const hasRightRoom = pageW - (tl.x + tl.width) >= 170;
-		const boxH = 46;
-		const box = clampBox({
-			id: `pdf-sig-${pageIndex + 1}-${seq++}`,
+		const boxH = 46, beside = {x: tl.x + tl.width + 10, y: tl.baselineY - boxH + 6}, below = {x: tl.x, y: tl.baselineY + 6, under: true};
+		const at = spot => place({
+			id: `pdf-sig-${pageIndex + 1}-${seq}`,
 			pageIndex,
-			x: hasRightRoom && /:\s*$/.test(txt) ? tl.x + tl.width + 10 : tl.x,
-			y: hasRightRoom && /:\s*$/.test(txt) ? tl.baselineY - boxH + 6 : tl.baselineY + 6,
 			width: 200,
 			height: boxH,
 			label,
 			signed: false,
 			strokes: [],
 			date: '',
+			...spot,
 		});
+		const hasRightRoom = pageW - (tl.x + tl.width) >= 170, first = at(hasRightRoom && /:\s*$/.test(txt) ? beside : below);
+		const box = first.height < 24 && hasRightRoom ? at(beside) : first;
+		seq++;
 		if (!overlapsAny(box)) boxes.push(box);
 	}
 

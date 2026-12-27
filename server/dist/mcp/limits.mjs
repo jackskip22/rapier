@@ -15,7 +15,7 @@ export const DOOR_LIMITS = Object.freeze({
   registrationsPerHour: 1000,
   issuerDiscoveriesPerHour: 1000,
   consentsPerAddressPerHour: 600,
-  pairingStartsPerMinute: 5,
+  pairingStartsPerMinute: 120,
   pairingAttemptsPerMinute: 5,
   pairingMissesPerWindow: 5,
   notesPairingsPerAddressPerMinute: 90,

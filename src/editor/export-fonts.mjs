@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests, fontSource} from '../kit/export-fonts.mjs';
 import {documentFontUsage, readFontAssets} from '../spec/document-fonts.mjs';
-import {HOUSE_FONTS, faceHolds} from '../draw/house.mjs';
+import {HOUSE_FONTS, FONT_CUTS, faceHolds} from '../draw/house.mjs';
 import {materializeDocumentFonts, materializeComparisonFonts} from './document-fonts.mjs';
 import {importFonts, printFont, fontSession, fontFaceFamily, fontDataURL} from '../draw/font.mjs';
 import {unpackFonts} from '../draw/font-format.mjs';
@@ -13,7 +13,8 @@ export {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitFor
 const carriedFamilies = (source, parser) => new Set(readFontAssets(source, parser).assets.map(asset => asset.family.toLowerCase()));
 
 async function readFontFile(path) {
-  const response = await fetch(new URL(path, document.baseURI));
+  if (globalThis.location?.protocol === 'file:') throw new Error('font_unavailable');
+  const response = await fetch(new URL((globalThis.RAPIER_FONT_BASE ?? '') + path, document.baseURI));
   if (!response.ok) throw new Error('font_unavailable');
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -61,6 +62,41 @@ export async function houseWordFonts(source, {parser, subset, read = readFontFil
       else faces.push({family: font.name, weight: index ? 700 : 400, bytes: sfnt});
     }
     if (parts.length) faces.push({family: font.name, weight: 400, bytes: parts.reduce((one, other) => mergeSfnt(one, other, words))});
+  }
+  return faces;
+}
+
+async function readCuts(text, read, wanted = () => true) {
+  const cuts = await Promise.all(FONT_CUTS.filter(cut => wanted(cut) && faceHolds(cut, text)).map(async cut => ({...cut, bytes: await read(cut.path).catch(() => null)})));
+  return cuts.filter(cut => cut.bytes);
+}
+
+export async function cutFontCss(text, factoryFonts, {subset, read = readFontFile} = {}) {
+  const words = [...new Set(text + text.toUpperCase())].join(''), rules = [];
+  for (const cut of await readCuts(words, read)) for (const font of factoryFonts.filter(font => font.family === cut.family)) {
+    const bytes = await subset(cut.bytes, words, {coordinates: {wght: font.weight}}).catch(() => null);
+    if (bytes) rules.push("@font-face{font-family:'" + cut.family + "';font-style:" + cut.style + ';font-weight:' + font.weight + ';src:' + fontSource(bytes) + ';unicode-range:' + cut.range + '}');
+  }
+  return rules.join('');
+}
+
+const PAGE_LETTERS = Array.from({length: 0x2c00}, (_, code) => String.fromCodePoint(code)).join('');
+
+export async function cutWordFonts(source, factoryFonts, {subset, read = readFontFile} = {}) {
+  const words = [...new Set(source + source.toUpperCase())].join(''), code = /^\s*(?:```|~~~)/m.test(source);
+  const leans = {'Rapier Sans': /(?<![*\w])\*(?![*\s])|(?<![_\w])_(?![_\s])|\*\*\*|<(?:em|i|cite|dfn|var|address)\b|italic|oblique/i.test(source), 'Gothic Web Mono': code};
+  const cuts = await readCuts(words, read, cut => cut.style === 'normal' || leans[cut.family]), faces = [];
+  for (const family of new Set(cuts.map(cut => cut.family))) {
+    const made = [];
+    for (const style of ['normal', 'italic']) for (const font of factoryFonts.filter(font => font.family === family)) {
+      const parts = style === 'normal' ? [font.read()] : [];
+      for (const cut of cuts.filter(cut => cut.family === family && cut.style === style)) {
+        const part = await subset(cut.bytes, words, {format: 'sfnt', coordinates: {wght: font.weight}});
+        if (part) parts.push(part);
+      }
+      if (parts.length) made.push({family, style, weight: font.weight === 400 ? 400 : 700, own: true, bytes: parts.reduce((one, other) => mergeSfnt(one, other, style === 'normal' ? PAGE_LETTERS + words : words))});
+    }
+    faces.push(...made);
   }
   return faces;
 }
@@ -119,15 +155,15 @@ export async function preparePdfFont(bytes, text, style = {}, face = {}, {subset
   };
   let font = await runPrint(bytes, face);
   if (font.axes.length) {
+    const named = String(face.weight || '').replace('normal', '400').replace('bold', '700').match(/\d+/g)?.map(Number) || [1, 1000], low = named[0], high = named.at(-1), weight = Math.max(low, Math.min(high, Number(style.fontWeight) || 400));
     const coordinates = Object.fromEntries(font.axes.map(axis => [axis.tag, Math.max(axis.min, Math.min(axis.max,
-      axis.tag === 'wght' ? Number(style.fontWeight) || axis.default :
+      axis.tag === 'wght' ? weight :
       axis.tag === 'opsz' && style.fontOpticalSizing !== 'none' ? parseFloat(style.fontSize) * .75 || axis.default : axis.default))]));
-    if (Object.entries(coordinates).some(([tag, value]) => value !== font.axes.find(axis => axis.tag === tag).default)) {
-      const nextBytes = await subset?.(font.bytes, text, {format: 'sfnt', coordinates});
-      if (!nextBytes) return null;
+    const nextBytes = await subset?.(font.bytes, text, {format: 'sfnt', coordinates});
+    if (nextBytes) {
       font = await runPrint(nextBytes);
       if (!font || font.axes.length) return null;
-    }
+    } else if (Object.entries(coordinates).some(([tag, value]) => value !== font.axes.find(axis => axis.tag === tag).default)) return null;
   }
   return {bytes: font.bytes, cids: font.cids !== undefined && font.cids !== null ? font.cids : fontCids(font.bytes), postscriptName: font.postscriptName, subset: font.subset};
 }

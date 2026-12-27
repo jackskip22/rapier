@@ -2,11 +2,11 @@
   "fonts": {
     "Rapier Sans": {
       "file": "RapierSans.woff2",
-      "version": "0.3.0",
-      "source": "https://cdn.jsdelivr.net/npm/rapier-sans@0.3.0/fonts/webfonts/RapierSans.woff2",
+      "version": "0.4.0",
+      "source": "https://cdn.jsdelivr.net/npm/rapier-sans@0.4.0/fonts/webfonts/RapierSans.woff2",
       "note": "The published file, unchanged.",
-      "bytes": 159440,
-      "sha256": "4c4cfd42dd83fe5c8c7903a4274bc58e22778ef222002e924f887e2ab050dee1",
+      "bytes": 200100,
+      "sha256": "9d91991e8b34bf8dae996457ba1629571dea79d437c5cc368802fc5823de7c99",
       "axes": {
         "wght": [
           100.0,
@@ -27,21 +27,21 @@
       "latin": {
         "file": "RapierSans-latin.woff2",
         "note": "The published latin part, for the site pages.",
-        "bytes": 102408,
-        "sha256": "8d0fade87576655acb5cf72327672bccbc9f5abdc11443f9f415eb6765131bfa"
+        "bytes": 101980,
+        "sha256": "59c31f49e6b550ae34dc35fe33c0abbea3c1773e9acef9f4a8e3acc9107ecd3d"
       },
       "text": {
         "file": "RapierSans-text.woff2",
-        "note": "The text part, for the editor's screens, cut from the published whole file on its own grid of units, so a line is as long as in PDF and Word.",
-        "bytes": 42552,
-        "sha256": "9acb30f4d75f73b789023cac02efd1503b1528c8d740ddce8661d5f39d5136ae"
+        "note": "The published text part, for the editor's screens.",
+        "bytes": 42572,
+        "sha256": "e579008fc0e99dc7ac36291e42f2c02896e01feae7bb6ba0e2ee1ba1977b02ca"
       }
     },
     "Gothic Web Mono": {
       "file": "GothicWebMono.wght400-700.woff2",
-      "bytes": 30932,
-      "sha256": "c9096d0223338f55a360ee2a659186fb6eb3c020c8493a81ca8dba9150ce2e5e",
-      "version": "1.2.3",
+      "bytes": 30968,
+      "sha256": "7bceb4df6d378480e49f1d99353446042cf5e6edd8e1ccbdc556fb9293f533c8",
+      "version": "1.3.0",
       "axes": {
         "wght": [
           300.0,
@@ -54,7 +54,7 @@
   "word": {
     "generator": "tools/build-docx-fonts.py",
     "fonttools": "4.61.1",
-    "source": "the WOFF2 files above; no glyphs subsetted or redrawn",
+    "source": "the WOFF2 files above, Rapier Sans without the signs and loose accents that come when words need them; no glyph redrawn",
     "instancing": "static wght400,560 sfnt, every other axis at its default; recalcTimestamp=False; native regular/bold family names; original copyright retained; full OFL license from editor/ui.html in name13",
     "packing": "one Brotli stream (Node, quality11, font mode, lgwin22); exact sfnt bytes expanded lazily by draw/font-brotli.mjs; immutable faces expose owned binary reads and synchronous base64 data",
     "fonts": [
@@ -63,32 +63,32 @@
         "style": "Regular",
         "weight": 400,
         "also": "Geist",
-        "bytes": 89120,
-        "sha256": "53a122616385c7f6e947088ea48bc7686e755a89097ddd6c62d359c61e8ba416"
+        "bytes": 85548,
+        "sha256": "3fcb4a49e9f399d6155bb403a4ec0abc16fd7a764c418440fe0a39884243f74b"
       },
       {
         "family": "Rapier Sans",
         "style": "Bold",
         "weight": 560,
         "also": "Geist",
-        "bytes": 89228,
-        "sha256": "bb6818f0b71bb2ebba94674cf8bd8977d96ce3f89713185dc64a5b2af58e0b4c"
+        "bytes": 85664,
+        "sha256": "44ea4d8e125ea355f27d11ebb600e66cc0b6f5d08d9dbb35318c028b6d06a210"
       },
       {
         "family": "Gothic Web Mono",
         "style": "Regular",
         "weight": 400,
         "also": "Geist Mono",
-        "bytes": 65488,
-        "sha256": "4cd657f9c93de928acea2aadb80e79a6522f7849c41e1be05f2ffd933d104301"
+        "bytes": 65576,
+        "sha256": "3d9e09002af40874e665f92e5538ee516718702b75c489a1087a520579252033"
       },
       {
         "family": "Gothic Web Mono",
         "style": "Bold",
         "weight": 560,
         "also": "Geist Mono",
-        "bytes": 65408,
-        "sha256": "fbd0f5d1706788c72011004bdc0c9e17fee22bab5867a9200cb91a535c0d5329"
+        "bytes": 65492,
+        "sha256": "11f93bc52f4578359319323ad1e6c8d9cdf11e13227b991665cf9ca078711fd7"
       }
     ]
   },
@@ -98,7 +98,7 @@
     "from": "RapierSans.woff2",
     "generator": "tools/build-docx-fonts.py",
     "instancing": "static wght 700, every advance 1.5% of the em narrower, woff2",
-    "bytes": 23620,
-    "sha256": "24ba80413941112840d62e7630a6d2bb7594bd075bfaf58bea44869f171bc157"
+    "bytes": 22840,
+    "sha256": "b43e8db6a4df227edf7e6764bc91be061b65c8ca93c4da6bed4ef16c7e0da7ab"
   }
 }

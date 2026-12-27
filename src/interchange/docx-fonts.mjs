@@ -59,11 +59,13 @@ export async function writeDocxFonts(canonical, {check = () => {}, house = []} =
     if (!groups.has(record.family)) groups.set(record.family, []);
     groups.get(record.family).push(record);
   }
+  const carried = new Set([...groups.keys()].map(name => name.toLowerCase()));
   for (const face of house) {
     check();
+    if (face.own && carried.has(face.family.toLowerCase())) continue;
     const font = await admitted(face.family, face.bytes);
     if (!groups.has(face.family)) groups.set(face.family, []);
-    groups.get(face.family).push({font, family: face.family, style: 'normal', weight: face.weight, stretch: 100, subsetted: true});
+    groups.get(face.family).push({font, family: face.family, style: face.style || 'normal', weight: face.weight, stretch: 100, subsetted: !face.own, own: face.own});
   }
   const resources = new Map(), result = [];
   const taken = new Set([...groups.keys(), SANS_FAMILY, MONO_FAMILY].map(name => name.toLowerCase()));
@@ -87,7 +89,8 @@ export async function writeDocxFonts(canonical, {check = () => {}, house = []} =
       const font = selected.font;
       let resource = resources.get(font);
       if (!resource) {
-        const bytes = fontBytes(font), key = '{' + crypto.randomUUID().toUpperCase() + '}';
+        const bytes = fontBytes(font), key = '{' + (selected.own ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).subarray(0, 16), byte => byte.toString(16).padStart(2, '0')).join('')
+          .replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-') : crypto.randomUUID()).toUpperCase() + '}';
         resource = {id: 'rIdFont' + (resources.size + 1), name: 'font' + (resources.size + 1) + '.odttf', key,
           bytes: obfuscateDocxFont(bytes, key), subsetted: selected.subsetted};
         resources.set(font, resource);

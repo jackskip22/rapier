@@ -3,7 +3,15 @@ import {PageDoor, validHandover} from '../mcp/page-door.mjs';
 import {CUSTODY_PROTOCOL, sourceHash} from '../mcp/custody-wire.mjs';
 import {checkpointOf, createCheckpointSchedule} from '../agent/checkpoint.mjs';
 
-export function custodySocket(RealSocket, {store, key, rules, host = {}, events = {}, clock = () => Date.now(), tickMs = 60000, handbackBytes, stranded = null}) {
+const underKey = (held, key) => {
+  try {
+    const {documentId, capabilityHash} = JSON.parse(atob(String(key).split('.')[4].replaceAll('-', '+').replaceAll('_', '/')));
+    return documentId === held.head.documentId && /^[a-f0-9]{64}$/.test(capabilityHash) && capabilityHash !== held.head.capabilityHash
+      ? {...held, head: {...held.head, capabilityHash}} : held;
+  } catch (_) { return held; }
+};
+
+export function custodySocket(RealSocket, {store, key, rules, host = {}, events = {}, clock = () => Date.now(), tickMs = 60000, handbackBytes, stranded = null, page = ''}) {
   let storageRefused = false;
   return class CustodySocket {
     constructor(url, protocols) {
@@ -11,12 +19,13 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
       this.mode = 'claiming';
       this.door = null; this.local = null;
       const real = this.real = new RealSocket(url, protocols);
+      real.quiet = true;
       real.onopen = async () => {
-        if (!rules || storageRefused) { this.mode = 'plain'; return this.open(); }
+        if (!rules || storageRefused) { this.mode = 'plain'; real.quiet = false; return this.open(); }
         let held = null;
         try { held = await store.read(); } catch (_) {}
-        this.held = validHandover(held) ? held : null;
-        real.send(JSON.stringify({type: 'custody', protocol: CUSTODY_PROTOCOL, key, tellsKept: true, held: !!this.held,
+        this.held = validHandover(held) ? underKey(held, key) : null;
+        real.send(JSON.stringify({type: 'custody', protocol: CUSTODY_PROTOCOL, key, tellsKept: true, page, held: !!this.held,
           rev: this.held?.state.revision ?? 0, hash: this.held?.hash ?? '0'.repeat(64)}));
       };
       real.onmessage = event => { void this.fromObject(event); };
@@ -91,6 +100,7 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
       if (this.mode === 'claiming' && message.type === 'custody') {
         this.keep = message.keep === true;
         this.tellKept = message.tellKept === true;
+        this.real.quiet = !(this.here = message.here === true) && !message.refused;
         if (validHandover(message.handover)) {
           if (this.held && this.held.state.text !== message.handover.state.text) await this.keepStranded(false);
           return this.attach(message.handover);
@@ -109,6 +119,7 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
           filename: state.filename, docKind: state.docKind, hash: sourceHash(state.text)})); } catch (_) {}
         return;
       }
+      if (this.here && ['turn', 'recall'].includes(message.type)) try { this.real.send('{"type":"here"}'); } catch (_) {}
       if (message.type === 'turn') {
         const ack = await this.door.turn(message).catch(() => ({refused: 'editor_unavailable'}));
         this.real.send(JSON.stringify({type: 'ack', turn: message.turn, ...ack}));
@@ -150,7 +161,10 @@ export function custodySocket(RealSocket, {store, key, rules, host = {}, events 
     sync(args) { return this.mode === 'custody' ? this.door.sync(args) : null; }
 
     send(data) {
-      if (this.mode === 'custody') return this.local.send(data);
+      if (this.mode === 'custody') {
+        if (!data.startsWith('{"type":"presence"')) this.real.ask?.(data === '{"type":"check"}' ? 50000 : 20000);
+        return this.local.send(data);
+      }
       if (this.mode === 'released') return;
       return this.real.send(data);
     }

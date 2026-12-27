@@ -874,7 +874,7 @@ function mediaStretches(ledger, rows, names) {
  }
  return {all, open};
 }
-const sortedMedia = rows => rows.slice().sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
+const sortedMedia = rows => rows.toSorted((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
 export function bindMedia(ledger, rows = [], file, content, names, {close = false} = {}) {
  requireThat(mediaFile(file) && validHash(content) && validMedia(rows), 'Invalid media binding', 'media');
  const {all, open} = mediaStretches(ledger, rows, names), next = new Map(rows.map(row => [mediaKey(row), row]));
@@ -915,7 +915,7 @@ async function checkInverseMediaIn(state, manifest, ledger, {names, digest, inve
   const refs = inverseRefs(tx);
   occurrences = counts(text);
   const origin = refs.length === 1 ? states.get(refs[0]) : null;
-  const expected = origin && (tx.reapplies ? origin.splices : origin.splices.slice().reverse().map(row => ({pos: row.pos, removed: row.inserted, inserted: row.removed})));
+  const expected = origin && (tx.reapplies ? origin.splices : origin.splices.toReversed().map(row => ({pos: row.pos, removed: row.inserted, inserted: row.removed})));
   const relocated = expected && relocate?.(expected, record.splices);
   current = new Map();
   for (const file of occurrences.keys()) {

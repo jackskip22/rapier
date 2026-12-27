@@ -980,6 +980,20 @@ dialog.settings-overlay.open {
 	text-decoration: none;
 }
 .settings-panel__attribution:focus-visible { color: var(--color-accent-text); }
+.settings-fonts { margin-top: var(--space-6); }
+.settings-panel__foot + .settings-fonts { margin-top: 0; }
+.settings-font {
+	display: flex;
+	align-items: center;
+	width: fit-content;
+	min-height: 44px;
+	color: var(--color-text-muted);
+	font: 400 var(--text-sm)/1 'Rapier Sans', sans-serif;
+	text-decoration: none;
+	text-transform: none;
+}
+.settings-font--mono { font-family: 'Gothic Web Mono', monospace; }
+.settings-font:focus-visible { color: var(--color-accent-text); }
 
 
 .settings-stats-row {

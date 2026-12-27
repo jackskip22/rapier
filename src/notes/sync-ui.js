@@ -436,10 +436,11 @@ const _rapierNotesSyncUi = (() => {
 		try { return sessionStorage; }
 		catch (_) { return {getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); }}; }
 	};
+	const pageOut = (address, init) => window.fetch(address, document.hidden && (init?.body?.byteLength ?? init?.body?.length) < 15e3 ? {...init, keepalive: true} : init);
 	const detectBrowserBlock = (request = {}) => api().detectBrowserBlock(request, {fetch: window.fetch.bind(window), pageOrigin: location.origin});
 	function providerOwner(provider) {
 		const access = windowsAccess ? {windows: windowsAccess} : platformId() === 'linux' ? {fetch: programFetch, pendingStorage: readPendingStorage(), registrations: api().LINUX_SYNC, doorStorage: doorStorage(),
-			device: api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope}), keyring: linuxKeyring})} : {fetch: window.fetch.bind(window),
+			device: api().createRememberedDevice({storage: api().createDeviceStorage({scope: RapierStorage.scope}), keyring: linuxKeyring})} : {fetch: pageOut,
 			...(provider === 'cloudflare' ? {storageFetch: plainFetch} : {}), pendingStorage: readPendingStorage(),
 			detectBlock: detectBrowserBlock,
 			doorStorage: doorStorage(),
@@ -1364,7 +1365,7 @@ const _rapierNotesSyncUi = (() => {
 	}
 	let midSyncChange = '', putOffSince = 0;
 	const recordMidSyncChange = kind => {
-		if (kind !== 'settings') pendingChange = Date.now();
+		if (kind !== 'settings') { pendingChange = Date.now(); putOffSince ||= monoNow(); }
 		if (midSyncChange !== 'edit') midSyncChange = kind === 'settings' ? 'settings' : 'edit';
 	};
 	const replicaHasWaiting = text => {
@@ -1582,7 +1583,7 @@ const _rapierNotesSyncUi = (() => {
 				if (blocked === 'notes_sync_sign_in_required') { heldLine = message = PLAIN.get('auth'); paint(); }
 				wearBox(); return;
 			}
-			if (visible && !(goesOn && atRest()) || document.hidden || (navigator.onLine === false && plainKept?.provider !== 'folder') || acting || syncing || othersBusy()) { schedule(10000); return; }
+			if (visible && !(goesOn && atRest()) || document.hidden && !putOffSince || (navigator.onLine === false && plainKept?.provider !== 'folder') || acting || syncing || othersBusy()) { schedule(10000); return; }
 			try {
 			let run;
 			try {
@@ -1614,7 +1615,7 @@ const _rapierNotesSyncUi = (() => {
 		if (syncing || othersBusy()) { recordMidSyncChange(kind); return; }
 		if (!visible || !firstFailed) { message = ''; paint(); }
 		if (kind !== 'settings') putOffSince ||= monoNow();
-		if (kind !== 'settings') { schedule(1600); return; }
+		if (kind !== 'settings') { schedule(document.hidden || kind === 'seen' ? 0 : 1600); return; }
 		if (dueAt && !settingsQuiet && dueAt - monoNow() <= 15000) return;
 		schedule(15000); settingsQuiet = true;
 	}
@@ -1623,7 +1624,7 @@ const _rapierNotesSyncUi = (() => {
 		if (appSyncPro()) { if (proLocked('companion')) halt(); if (visible) void perform(askCompanion, false); paint(); wearBox(); return; }
 		if (webSyncPro()) { paint(); wearBox(); }
 	});
-	document.addEventListener('visibilitychange', () => { if (!document.hidden) changed(); });
+	document.addEventListener('visibilitychange', () => { if (!document.hidden) changed('seen'); else if (putOffSince && dueAt) schedule(0); });
 	let keptRefresh = null;
 	function refreshKept() {
 		if (keptRefresh || suspended || visible || acting || syncing || !api() || _rapierNotesIsLocked() || facts().busy) return keptRefresh;

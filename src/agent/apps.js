@@ -43,7 +43,7 @@
   });
   let liveJoin = null, liveJoinAt = 0;
   let editorActivity = '';
-  let contextFlight = null, contextTimer = 0, contextExpiryTimer = 0, contextEpoch = 0, contextSequence = 0, contextFailures = 0;
+  let contextFlight = null, contextFailedAt = -Infinity, contextTimer = 0, contextExpiryTimer = 0, contextEpoch = 0, contextSequence = 0, contextFailures = 0;
   let contextQueued = false, contextAck = null, contextIssue = '', unsubscribeContext;
   const pendingDrawingReceipts = new Map();
   let modelFlight = null, modelQueued = false, modelAvailable = true, modelFailures = 0, modelSent = '';
@@ -134,16 +134,27 @@
     contextRested = contextEpoch; return 1000;
   }
   let handedBack = null;
-  const unplaced = new Map();
+  const unplaced = new Map(), unnamed = new Map();
+  const nameless = rows => {
+    const before = new Set(handedBack?.documentId === base.documentId ? handedBack.journal.map(actId) : []);
+    return rows.map(row => {
+      const {reverts, reapplies, sourceTransactionId, sourceTransactionIds, ...rest} = row, names = Object.entries({reverts, reapplies, sourceTransactionId, sourceTransactionIds}).filter(([, value]) => value);
+      if (!names.flatMap(([, value]) => value).some(id => before.has(id) || unnamed.has(id))) return row;
+      unnamed.set(row.id, Object.fromEntries(names)); return rest;
+    });
+  };
+  const doorOwn = new WeakMap(), doorOwnOf = value => { while (doorOwn.has(value)) value = doorOwn.get(value); return value; };
   const wholeHistory = value => {
+    const whole = journal => { const read = {...value, ...journal}; doorOwn.set(read, value); return read; };
     if (!object(value) || !Array.isArray(value.journal) || !handedBack || value.documentId !== handedBack.documentId) return value;
-    const rows = value.journal.map(row => !Object.hasOwn(row, 'authored') && unplaced.has(row.id) ? {...row, authored: unplaced.get(row.id)} : row);
-    if ((rows.length ? rows[0].baseRevision : value.revision) !== handedBack.revision) return {...value, journal: rows};
+    const rows = value.journal.map(row => ({...row, ...unnamed.get(row.id), ...(!Object.hasOwn(row, 'authored') && unplaced.has(row.id) ? {authored: unplaced.get(row.id)} : {})}));
+    if ((rows.length ? rows[0].baseRevision : value.revision) !== handedBack.revision) return whole({journal: rows});
     const ends = handedBack.journal.reduce((ends, row) => row.authored ? [...ends.filter(id => !row.authored.basis.includes(id)), row.id] : [row.id], []).sort();
     const placed = rows.map(row => unplaced.has(row.id) ? {...row, authored: unplaced.get(row.id)}
       : ends.length && row.authored?.basis.length === 0 ? {...row, authored: {...row.authored, basis: ends}} : row);
-    return {...value, journal: [...handedBack.journal, ...placed], historyComplete: handedBack.historyComplete};
+    return whole({journal: [...handedBack.journal, ...placed], historyComplete: handedBack.historyComplete});
   };
+  const forgetOwn = () => { handedBack = null; unplaced.clear(); unnamed.clear(); };
   const metadata = result => {
     const meta = object(result?._meta?.rapier) ? result._meta.rapier : {};
     return !handedBack ? meta : {...meta, ...(meta.snapshot ? {snapshot: wholeHistory(meta.snapshot)} : {}),
@@ -245,14 +256,29 @@
 
   const LIVE_OFFLINE_MS = 8000, LIVE_RETRY_MS = 60000;
   let liveDownSince = 0, liveRetryAt = 0, freshLive = null, restoredNotice = null;
-  let liveStops = 0, liveSince = 0;
+  let liveStops = 0, liveSince = 0, liveTaken = null;
   const liveStood = () => { if (liveSince && Date.now() - liveSince >= 10000) liveStops = 0; };
+  let liveOpened = false;
+  const restTry = () => { if (liveOpened) restLive(); else liveRetryAt = Date.now() + LIVE_RETRY_MS; };
   const restLive = () => { if (Date.now() >= liveRetryAt) liveRetryAt = Date.now() + Math.min(LIVE_RETRY_MS, 1000 * 2 ** ++liveStops); };
+  let liveLine = null, doorAway = false;
+  let laidOn = null;
   let documentForgotten = null;
   const blockedTries = new Set();
   function triesAgain(way) {
     const tried = way + ':' + base?.documentId + ':' + base?.revision;
     return !!base && !blockedTries.has(tried) && !!blockedTries.add(tried);
+  }
+
+  let awayTries = 0;
+  function asksOnAway(result) {
+    if (base || !awayTries && result.structuredContent?.reason !== 'page_away') return;
+    const again = () => {
+      if (closed || base || status !== 'unavailable') return;
+      if (!visible()) return void setTimeout(again, 5000);
+      failures = 0; schedule(0);
+    };
+    setTimeout(again, Math.min(300000, 5000 * 2 ** awayTries++));
   }
 
   let heldLedger = null;
@@ -264,8 +290,15 @@
 
   async function liveSessions() {
     const name = (globalThis.RapierStorage?.scope || location.pathname) + ':live';
-    if (!(await indexedDB.databases?.())?.some(each => each.name === name)) return {name, rows: []};
-    const database = await new Promise(resolve => { const at = indexedDB.open(name); at.onsuccess = () => resolve(at.result); at.onerror = () => resolve(null); });
+    const database = await new Promise((resolve, reject) => {
+      let late = false;
+      const heard = inTime(() => { late = true; resolve(null); }), done = value => { heard(); if (late) value?.close(); else resolve(value); };
+      Promise.resolve(indexedDB.databases?.()).then(all => {
+        if (!all?.some(each => each.name === name)) return done(undefined);
+        const at = indexedDB.open(name); at.onsuccess = () => done(at.result); at.onerror = () => done(null);
+      }).catch(error => { heard(); reject(error); });
+    });
+    if (database === undefined) return {name, rows: []};
     if (!database) throw new Error('live_store_failed');
     const rows = await new Promise((resolve, reject) => {
       const store = database.transaction('sessions').objectStore('sessions'), keys = store.getAllKeys(), all = store.getAll();
@@ -284,24 +317,26 @@
     }
   }
   let owesHere = false;
-  async function joinLive() {
+  async function joinLive(saved = false) {
     const link = liveBindings.get(token);
     if (!link || !base || flight || Date.now() < liveRetryAt || globalThis.RapierWorkerExecution.workerStartupRefused('rapier-live')) return false;
     if (liveJoin) return joinAnswer();
     const documentId = base.documentId;
-    const fresh = freshLive === documentId;
+    const fresh = freshLive === documentId || liveLine?.documentId === documentId && (base.line !== liveLine.line || base.revision !== liveLine.revision);
+    const line = {documentId, line: base.line, revision: base.revision};
     if (fresh) {
       if (typeof _rapierSettlePendingDocumentChange === 'function' && !_rapierSettlePendingDocumentChange()) return false;
-      if (_rapierSourceText() !== base.text) return false;
+      if (_rapierSourceText() !== base.text && !saved) return false;
       heldLedger = null;
     }
     holdBaseLedger();
     const held = heldLedger?.base === base ? heldLedger.ledger : null;
-    if (fresh && !held) return false;
+    if (fresh && !held && !saved) return false;
     liveJoinAt = Date.now();
     liveJoin = window.Rapier.live.join({...link, documentId, filename: base.filename, view: true, ...(fresh ? {fresh: true, ...(owesHere ? {keepOld: true} : {})} : {}),
       baseline: {documentId, gen: base.revision, source: base.text, ...(held ? {ledger: held} : {})}}).then(value =>
       value?.documentId === documentId && base?.documentId === documentId).then(joined => {
+      if (joined) liveLine = line;
       if (joined && fresh && freshLive === documentId) freshLive = null;
       return joined;
     }).finally(() => { liveJoin = null; });
@@ -318,7 +353,7 @@
   async function endWaitingJoin() {
     if (!liveJoin) return;
     await window.Rapier.live.leave?.();
-    liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; freshLive = base.documentId;
+    liveDownSince = 0; restTry(); freshLive = base.documentId;
   }
 
   function recordEditorActivity(event) {
@@ -632,7 +667,7 @@
         fullscreenRefused = true;
         for (const each of modeButtons) if (each.isConnected) paintModeButton(each);
       }
-      if (editorPage) return openExternalLink(editorPage);
+      if (editorPage) return openEditorPage();
     }, 'icon-btn rapier-app-fullscreen');
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [key, value] of Object.entries({width: '22', height: '22', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true'})) svg.setAttribute(key, value);
@@ -643,7 +678,30 @@
     return made;
   }
 
-  var fullscreenRefused = false, editorPage = '';
+  var fullscreenRefused = false, editorPage = '', editorWay = '', longRefused = false;
+  async function documentLink() {
+    const words = async () => { const local = await host.snapshot(); return snapshot(local) && local.documentId === base?.documentId ? local : null; };
+    const proof = () => [base, flight?.answer].find(value => value?.stamp && value.text === local?.text)?.stamp;
+    let local = await words();
+    if (local && !proof()) {
+      await Promise.race([flush().catch(() => {}), new Promise(done => setTimeout(done, 1500))]);
+      local = await words();
+    }
+    if (!local) return null;
+    if (typeof RapierParts !== 'undefined' && RapierParts.has('share') && !RapierParts.ready('share')) await RapierParts.need('share');
+    const page = new URL(editorPage), session = new URLSearchParams(page.hash.slice(1));
+    const payload = await RapierOpenLink.writePayload({text: local.text, filename: local.filename,
+      stamp: proof(), session: {url: session.get('live'), key: session.get('key'), way: editorWay}});
+    if (page.hostname === 'mcp.rapier.website') return RapierOpenLink.rapierLink(payload);
+    page.search = '?open=1'; page.hash = payload || '';
+    return payload && page.href.length <= RapierOpenLink.LINK_MAX ? page.href : null;
+  }
+  async function openEditorPage() {
+    const long = longRefused ? null : await documentLink().catch(() => null);
+    if (!long) return openExternalLink(editorPage);
+    longRefused = await openExternalLink(long) === false;
+    return !longRefused;
+  }
   const larger = () => context.displayMode === 'fullscreen' || context.displayMode === 'pip';
   function largerMode() {
     if (fullscreenRefused) return '';
@@ -847,8 +905,8 @@
     if (!release && editorContextBusy()) { contextQueued = true; return false; }
     if (closed || !initialized || !token || !base || (!release && (switching || Date.now() < quietUntil))) return false;
     if (!release && (agentsShut || documentForgotten && contextEpoch === documentForgotten.epoch)) return false;
-    if (!release && joinedLive() && visible()) {
-      const wait = contextWait(Date.now(), editing(), contextSentBusy, contextSentAt, lastEdit);
+    if (!release && visible()) {
+      const wait = Math.max(joinedLive() ? contextWait(Date.now(), editing(), contextSentBusy, contextSentAt, lastEdit) : 0, contextFailedAt + SOCKETLESS_SYNC_MS - Date.now());
       if (wait > 0) { contextQueued = true; contextTimer = setTimeout(() => void publishHumanContext(), wait); return false; }
     }
     const documentToken = token, epoch = contextEpoch;
@@ -911,7 +969,7 @@
       let result = live?.custody ? await globalThis.RapierLiveCustody?.context(args) : null;
       if (!result && live && !live.custody && Date.now() - httpContextAt < LIVE_HTTP_MS) result = await _rapierLive.doorContext?.(socketArgs);
       if (!result) { result = await call('document.human_context', args, 5000); httpContextAt = Date.now(); }
-      contextSentAt = Date.now(); contextSentBusy = busy;
+      contextFailedAt = -Infinity; contextSentAt = Date.now(); contextSentBusy = busy;
       if (token !== documentToken || closed) return false;
       if (result.structuredContent?.reason === 'human_context_recipe_required' || result.structuredContent?.code === 'HUMAN_CONTEXT_RECIPE_REQUIRED') {
         contextAck = null; contextQueued = true; contextIssue = ''; contextFailures = 0;
@@ -963,7 +1021,7 @@
       }, Math.max(0, Math.min(15000, receipt.contextExpiresAt - Date.now())));
       void publishModelContext();
       return true;
-    })().catch(() => { contextIssue = 'unavailable'; contextFailures++; void publishModelContext(); return false; }).finally(() => {
+    })().catch(() => { contextIssue = 'unavailable'; contextFailures++; contextFailedAt = Date.now(); void publishModelContext(); return false; }).finally(() => {
       contextFlight = null;
       if (!closed && !closing && !switching && initialized && base && contextFailures < 3 && visible() && (contextQueued || contextLeaseMs <= 120000))
         contextTimer = setTimeout(() => void publishHumanContext(), contextAgain(Date.now()));
@@ -1580,11 +1638,12 @@
     return now - wordsSince >= WORDS_WAIT_MS;
   }
 
+  function downFor(live) { return pairedId && !liveSince && live.pending > 0 ? 3000 : LIVE_OFFLINE_MS; }
   function liveFallbackDelay(now = Date.now()) {
     const live = joinedLive();
     if (!live || live.state === 'live' || live.state === 'syncing') { liveDownSince = 0; return Infinity; }
     liveDownSince ||= now;
-    return Math.max(0, liveDownSince + LIVE_OFFLINE_MS - now);
+    return Math.max(0, liveDownSince + downFor(live) - now);
   }
 
   function quietDelay(live, now) {
@@ -1682,6 +1741,7 @@
       setStatus('blocked');
       return;
     }
+    doorAway = true;
     const offline = failures >= 5;
     if (offline) failures = 4;
     setStatus(offline || status === 'offline' ? 'offline' : 'reconnecting');
@@ -1692,12 +1752,15 @@
   function pairedCopies(mode, run, last = false) {
     if (forgotten && !last) return Promise.resolve(null);
     return new Promise(resolve => {
-      let open;
+      let open, late = false;
       try { open = indexedDB.open('rapier-paired-copy', 1); } catch (_) { resolve(null); return; }
+      const heard = inTime(() => { late = true; resolve(null); });
       open.onupgradeneeded = () => open.result.createObjectStore('copies');
-      open.onerror = () => resolve(null);
+      open.onerror = () => { heard(); resolve(null); };
       open.onsuccess = () => {
+        heard();
         const db = open.result;
+        if (late) { db.close(); if (missed) void lookAgain(); return; }
         try {
           const done = db.transaction('copies', mode), asked = run(done.objectStore('copies'));
           done.oncomplete = () => { db.close(); resolve(asked?.result ?? null); };
@@ -1705,6 +1768,15 @@
         } catch (_) { db.close(); resolve(null); }
       };
     });
+  }
+  let unheard = 0, silences = 0;
+  function inTime(none) {
+    if (pairedId) return () => {};
+    let from = unheard ||= Date.now(), timer = 0;
+    const look = () => { const at = Date.now(), ms = Math.max(0, from + 8000 - at);
+      timer = setTimeout(() => { if (Date.now() - at > ms + 1000) { from = unheard = Date.now(); look(); } else { silences++; missed = true; none(); } }, ms); };
+    look();
+    return () => { clearTimeout(timer); unheard = 0; };
   }
   let lineSeen = null;
   const seenLine = copy => lineSeen?.documentId === copy.documentId ? lineSeen.line : undefined;
@@ -1714,7 +1786,7 @@
     const live = joinedLive();
     if (liveKeeping || !live || live.custody || !live.ready || live.gen < base.revision || liveKept === live.documentId + ':' + live.gen) return;
     liveKeeping = setTimeout(async () => {
-      const value = await window.Rapier.live.saved?.().catch(() => null);
+      const value = await _rapierLive.saved?.().catch(() => null);
       const kept = value && value.documentId === base?.documentId && value.gen >= base.revision && !joinedLive()?.custody
         ? await keepCopy({documentId: value.documentId, revision: value.gen, text: value.text, taken: value.taken}) : null;
       if (kept !== null) liveKept = value.documentId + ':' + value.gen;
@@ -1735,12 +1807,12 @@
   let keptLater = null;
   async function keepCopy(value) {
     if (!base || !value || pairedId && !pairedIdentity) return null;
-    const line = lineSeen?.documentId === base.documentId ? lineSeen.line : '';
+    const {line, lines} = lineSeen?.documentId === base.documentId ? lineSeen : {};
     if (value !== base) keptLater = {documentId: value.documentId, revision: value.revision};
     else if (keptLater?.documentId === base.documentId && (keptLater.over ? keptLater.over === base : keptLater.revision > base.revision)) return null;
     if (!pairedId) return keepViewCopy(value);
     const row = {documentId: value.documentId, revision: value.revision, filename: value.filename || base.filename, docKind: value.docKind || base.docKind,
-      text: value.text, taken: (noteTaken(value.taken || (value.journal || []).map(actId)), [...taken]), ...(line ? {line} : {})};
+      text: value.text, taken: (noteTaken(value.taken || (value.journal || []).map(actId)), [...taken]), ...(line ? {line, ...(lines ? {lines} : {})} : {})};
     if (!identityKnown()) await learnIdentity();
     if (!identityKnown()) return null;
     const heard = [...value.taken || (value.journal || []).map(actId)];
@@ -1774,6 +1846,19 @@
       }
       return false;
     });
+  }
+  function alreadyIn(text, met, rows, texts) {
+    const words = new Set(text.match(/\S+/g));
+    const wrote = at => {
+      const now = texts[at], {pos = 0, inserted = ''} = rows[at - 1].splices[0] || {}; let from = pos, to = pos + inserted.length;
+      while (from && /\S/.test(now[from - 1])) from--;
+      while (to < now.length && /\S/.test(now[to])) to++;
+      const touched = now.slice(from, to).match(/\S+/g) || [], before = inserted ? null : new Set(texts[at - 1].match(/\S+/g));
+      return touched.every(word => words.has(word)) && (!before || touched.some(word => !before.has(word)));
+    };
+    let at = rows.length;
+    while (at && !(wrote(at) && holdsAllWords(text, texts[at]) && !holdsAllWords(met, texts[at]))) at--;
+    return at;
   }
   function grewFrom(value, text) {
     let at = value.text;
@@ -2037,8 +2122,16 @@
   const VIEW_COPY_MS = 30 * 86400000;
   const digestOf = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), byte => byte.toString(16).padStart(2, '0')).join('');
   const viewCopyKey = async (value = token) => value ? 'v:' + await digestOf(value) : null;
+  let missed = false, looking = null;
+  const lookAgain = () => looking ||= (async () => {
+    const before = silences, kept = await keptViewCopy();
+    if (silences !== before || !base) return;
+    if (kept?.documentId === base.documentId && !holdsAllWords(base.text, kept.text) && !await keepAside(kept)) return;
+    missed = false;
+  })().finally(() => { looking = null; });
   async function keepViewCopy(value = base) {
     if (pairedId || !base || !token) return;
+    if (missed) { await lookAgain(); if (missed || !base) return; }
     const key = await viewCopyKey();
     if (key && base) return pairedCopies('readwrite', store => store.put({documentId: value.documentId, revision: value.revision, filename: value.filename || base.filename,
       docKind: value.docKind || base.docKind, text: value.text, line: seenLine(value), taken: [...taken, ...value.taken || (value.journal || []).map(actId)].slice(-1000), keptAt: Date.now()}, key));
@@ -2126,11 +2219,12 @@
       const {prefix, ownerKey, capabilityHash, bearer} = identity || {};
       const result = await call('document.restore', {document: token, documentId: held.documentId, revision: held.revision,
         filename: held.filename, ...(held.docKind ? {docKind: held.docKind} : {}), text: held.text,
-        ...(typeof held.line === 'string' ? {line: held.line} : {}),
+        ...(typeof held.line === 'string' ? {line: held.line, ...(held.lines ? {lines: {path: held.lines.path, acts: [...new Set([...held.lines.acts, ...(held.journal ? held.journal.map(actId) : held.taken || []).map(id => id.slice(-10))])].slice(-256)}} : {})} : {}),
         ...(identity ? {identity: {prefix, ownerKey, capabilityHash, ...(bearer === true ? {bearer: true} : {})}} : {})});
       const outcome = result?.structuredContent?.outcome ?? toolData(result)?.outcome;
-      if (result?.isError || !['restored', 'held'].includes(outcome)) { failures = 5; setStatus('unavailable'); return; }
-      if (outcome === 'held' && !snapshot(metadata(result).snapshot)) {
+      const waits = ['editor_unavailable', 'EDITOR_REQUEST_EXPIRED'].includes(result?.structuredContent?.reason ?? result?.structuredContent?.code);
+      if (!waits && (result?.isError || !['restored', 'held'].includes(outcome))) { failures = 5; setStatus('unavailable'); return; }
+      if (waits || outcome === 'held' && !snapshot(metadata(result).snapshot)) {
         const later = kept?.identity && !kept.later ? await laterCopy(kept) : null;
         if (later) return await restoreCopy(later);
         const pause = heldAsks++ ? LET_GO_MS : 1500;
@@ -2149,6 +2243,8 @@
         await window.Rapier?.live?.leave?.();
         freshLive = held.documentId; if (!liveStops) liveRetryAt = 0; liveDownSince = 0;
       }
+      const stands = metadata(result).snapshot?.line;
+      if (outcome === 'held' && typeof stands === 'string' && stands !== held.line) freshLive = held.documentId;
       if (outcome === 'restored') handedBack = held === base && Array.isArray(held.journal) && held.journal.length
         ? {documentId: held.documentId, revision: held.revision, journal: held.journal, historyComplete: held.historyComplete} : null;
       lastSyncAt = Date.now(); syncWanted = catchUpAt = Infinity; checkSentAt = 0; documentForgotten = null;
@@ -2157,8 +2253,8 @@
         ? {documentId: held.documentId, version: restoredData.version, revision: restoredData.revision} : null;
       if (outcome === 'restored' && base && base.documentId === held.documentId && restoredNotice) {
         version = viewVersion(restoredData.version) ?? version;
-        const line = metadata(result).snapshot?.line;
-        if (held === base && typeof line === 'string') base.line = line;
+        const {line, lineBase, lines} = metadata(result).snapshot || {};
+        if (held === base && typeof line === 'string') Object.assign(base, {line, lineBase, lines});
       }
       if (!base) { captureIncoming(result); await loadIncoming(false, null, true); }
       restoredFor = null; restoredAt = Date.now();
@@ -2173,7 +2269,11 @@
 
   function ensureResult(result) {
     if (!object(result)) throw new Error('INVALID_RESULT');
-    if (!result.isError) { if (!restoring) restoredFor = null; return true; }
+    if (!result.isError) {
+      if (!restoring) restoredFor = null;
+      if (doorAway) { doorAway = false; liveRetryAt = liveStops = 0; }
+      return true;
+    }
     const code = result.structuredContent?.code;
     const latest = metadata(result).snapshot, latestVersion = viewVersion(result.structuredContent?.version);
     if (snapshot(latest) && latestVersion !== null && (!base || latest.documentId === base.documentId)) {
@@ -2203,7 +2303,7 @@
       void keptPairedCopy().then(kept => {
         restoring = false;
         if (kept) return restoreCopy(kept);
-        failures = 5; setStatus('unavailable');
+        failures = 5; setStatus('unavailable'); asksOnAway(result);
       });
       return false;
     }
@@ -2212,13 +2312,13 @@
       void keptViewCopy().then(kept => {
         restoring = false;
         if (kept) return restoreCopy(kept);
-        failures = 5; setStatus('unavailable');
+        failures = 5; setStatus('unavailable'); asksOnAway(result);
       });
       return false;
     }
     if (code === 'DOCUMENT_UNAVAILABLE') {
       failures = 5;
-      setStatus('unavailable');
+      setStatus('unavailable'); asksOnAway(result);
       return false;
     }
     if (code === 'SAVES_COALESCED') {
@@ -2460,7 +2560,7 @@
     rememberEditorKey(result);
     const page = metadata(result).live?.joinUrl;
     if (!result.isError && typeof page === 'string' && /^https?:\/\/[^/]+\/rapier\.html#live=/.test(page)) {
-      editorPage = page;
+      editorPage = page; editorWay = metadata(result).live.way || '';
       for (const made of modeButtons) if (made.isConnected) paintModeButton(made);
     }
     const opened = !result.isError && (data.created === true && (data.outcome === 'created' || data.outcome === 'pending') || data.resumed === true && (data.outcome === 'resumed' || data.outcome === 'pending')) && validToken(data.document);
@@ -2518,7 +2618,7 @@
       incoming = value;
       incomingVersion = nextVersion;
       if (typeof value.line === 'string' && lineSeen && lineSeen.line !== value.line && !(keptLater?.over && keptLater.over === base)) keptLater = null;
-      if (typeof value.line === 'string') lineSeen = {documentId: value.documentId, line: value.line};
+      if (typeof value.line === 'string') lineSeen = {documentId: value.documentId, line: value.line, lines: value.lines};
       if (materialFlight) {
         if (!materialIntentMatches(materialFlight, value)) cancelMaterial('material_request_replaced', {forget: true});
         else if (materialFlight.local && !same(value, materialFlight.local)) cancelMaterial('document_changed');
@@ -2534,6 +2634,20 @@
     if (typeof value?.agentAccess === 'boolean') { agentAccess = value.agentAccess; withheld = !value.agentAccess; }
   }
 
+  async function earlierHere(value) {
+    const revision = value.journal?.[0]?.baseRevision ?? value.revision;
+    if (handedBack || !Array.isArray(value.journal) || !revision) return value;
+    for (const [, session] of (await liveSessions().catch(() => ({rows: []}))).rows) {
+      const ledger = session?.documentId === value.documentId && !session.private && session.ui?.ledger, count = ledger ? revision - ledger.start.revision : 0;
+      const records = count > 0 && ledger.records.length >= count ? ledger.records.slice(0, count) : [];
+      if (!records.length || records.reduce((text, row) => text === null ? null : RapierLedger._rapierTransformSplices(text, row.splices), ledger.start.text) !== copyAt(value, revision).text) continue;
+      handedBack = {documentId: value.documentId, revision, historyComplete: ledger.complete, journal: records.map(({transaction: act, splices, authored, metadata}) =>
+        ({...act, splices, author: {...act.actor}, actor: act.actor.kind, principal: act.actor.id, ...(authored ? {authored} : {}), ...(metadata ? {metadata} : {})}))};
+      return wholeHistory(value);
+    }
+    return value;
+  }
+
   let firstAgentReport = null, heldIncoming = null;
   async function loadIncoming(force = false, expected = null, immediate = false, tries = 0) {
     const first = !base;
@@ -2544,7 +2658,8 @@
       noteTaken(held);
       for (const id of held || []) onDevice.add(id);
     }
-    const value = incoming, nextVersion = incomingVersion;
+    if (first && !tries && incoming) { const came = incoming, whole = await earlierHere(came); if (incoming === came) incoming = whole; }
+    const nextVersion = incomingVersion; let value = incoming;
     if (!value || (base && value.line !== otherLine && (value.revision < base.revision || nextVersion < version))) { incoming = null; return; }
     if (!force && base && (dirty || flight || composing || contextBusy() || (!immediate && editing()))) return;
     const epoch = editEpoch;
@@ -2552,6 +2667,11 @@
     if (!snapshot(local)) throw new Error('INVALID_EDITOR_STATE');
     const live = joinedLive();
     if (live && (live.pending || live.gen !== value.revision || local.text !== value.text)) return;
+    const begins = ({journal, revision}) => journal?.[0]?.baseRevision ?? revision;
+    if (base && !flight && value.documentId === base.documentId && incoming === value && begins(value) > begins(local)) {
+      try { baseAtLine(value, localSuffix(local, base)); } catch (_) {}
+      incoming = value = wholeHistory(value);
+    }
     if (!live && !force && base && !acknowledged(local)) { dirty = true; return; }
     if (!live && value.revision > base?.revision) await endWaitingJoin();
     if (epoch !== editEpoch) return;
@@ -2567,6 +2687,16 @@
       ...(beforeFirstPaint ? {beforeFirstPaint} : {})};
     let result = await host.replaceDocument(value, place);
     if (other && ['snapshot_history_unavailable', 'snapshot_history_invalid'].includes(result?.reason)) result = await host.replaceDocument(value, {...place, anew: true});
+    else if (base && /^snapshot_history_/.test(result?.reason)) {
+      if (live) { heldIncoming = value; return; }
+      if (!holdsAllWords(value.text, local.text)) {
+        if (await laysAnew(value, nextVersion)) { if (incoming === value) incoming = null; return; }
+        if (!await wordsAside(value)) return;
+      }
+      const door = doorOwnOf(value);
+      result = await host.replaceDocument(door, {...place, over: true});
+      if (result?.outcome === 'applied') { value = door; forgetOwn(); }
+    }
     if (result?.outcome !== 'applied') {
       if (live && (result?.reason === 'draw_session_open' || result?.reason === 'drawing_busy')) { heldIncoming = value; return; }
       if (result?.sourceApplied === true && acknowledged(await host.snapshot(), value)) {
@@ -2629,7 +2759,10 @@
   async function wordsAside(value) {
     const begun = Array.isArray(value.journal) && value.journal[0]?.baseRevision === value.lineBase ? copyAt(value, value.lineBase).text : value.text;
     if (!(base.revision > value.lineBase) || holdsAllWords(begun ?? value.text, base.text) || holdsAllWords(value.text, base.text)) return true;
-    const {documentId, filename, docKind, text} = base;
+    return setAside();
+  }
+  async function setAside(text = base.text) {
+    const {documentId, filename, docKind} = base;
     if (pairedId) return keepAside({documentId, filename, docKind, text});
     strandedDrafts.push({text, filename, docKind, delivered: false});
     return true;
@@ -2667,6 +2800,8 @@
     }
     if (nextVersion === 0 && typeof value?.line === 'string' && value.line === base?.line) version = 0;
     if (await handOver(value)) return false;
+    if (base && base === held && !dirty && !flight && !joinedLive() && snapshot(value) && typeof value.line === 'string' && value.line !== base.line && value.line !== laidOn &&
+        !holdsAllWords(value.text, base.text)) { laidOn = value.line; if (await laysAnew(value, nextVersion)) return true; }
     if (base === held) heardOtherLine(value);
     if (snapshot(value) && nextVersion !== null && (!base || value.documentId === base.documentId)) {
       captureIncoming(result);
@@ -2685,6 +2820,12 @@
   function baseAtLine(value, acts) {
     if (!snapshot(value) || value.documentId !== base.documentId || !Array.isArray(value.journal)) return false;
     const revision = value.journal[0]?.baseRevision ?? value.revision, count = revision - base.revision;
+    if (count < 0 && base.journal?.length && base.journal[0].baseRevision < revision) {
+      const begun = copyAt(value, revision), own = copyAt(base, revision);
+      if (own.text === begun.text && own.filename === begun.filename && own.docKind === begun.docKind)
+        handedBack = {documentId: base.documentId, revision, journal: base.journal.filter(row => row.revision <= revision), historyComplete: base.historyComplete};
+      return false;
+    }
     if (!(count >= 0) || count > acts.length) return false;
     const begun = copyAt(value, revision);
     const rows = acts.slice(0, count), own = replayLocalActs(base, rows);
@@ -2692,7 +2833,7 @@
     const journal = [...(base.journal || []), ...rows.map((row, index) => ({...row, ...(unplaced.has(row.id) ? {authored: unplaced.get(row.id)} : {}), actor: row.author.kind, principal: row.author.id,
       transport: 'platform', baseRevision: base.revision + index, revision: base.revision + index + 1}))];
     handedBack = {documentId: base.documentId, revision, journal, historyComplete: base.historyComplete};
-    base = {...base, ...own, revision, journal, line: value.line, lineBase: value.lineBase};
+    base = {...base, ...own, revision, journal, line: value.line, lineBase: value.lineBase, lines: value.lines, stamp: undefined};
     return count > 0;
   }
 
@@ -2718,6 +2859,50 @@
     return true;
   }
 
+  async function laysAnew(value, nextVersion) {
+    const local = await host.snapshot(), back = (text, row) => text === null ? null : RapierLedger._rapierTransformSplices(text, row.splices, true);
+    if (!snapshot(value) || !Array.isArray(value.journal) || nextVersion === null || !snapshot(local) || local.documentId !== base.documentId || value.documentId !== base.documentId) return false;
+    const door = doorOwnOf(value), acts = canonicalActs(local), {parallelSplices, mergeSource, liveOrder} = RapierLiveMerge;
+    if (door.revision === base.revision && door.text === base.text || JSON.stringify(documentMetadata(door)) !== JSON.stringify(documentMetadata(base))) return false;
+    const known = new Set([RapierLedger.textRoot(door.text)]);
+    for (let index = door.journal.length - 1, text = door.text; index >= 0 && (text = back(text, door.journal[index])) !== null; index--) known.add(RapierLedger.textRoot(text));
+    let first = acts.length, met = local.text;
+    while (first && met !== null && !known.has(RapierLedger.textRoot(met))) met = back(met, acts[--first]);
+    const common = met !== null && known.has(RapierLedger.textRoot(met)), own = base.journal || [], mine = base.lines?.path || [], theirs = value.lines?.path || [];
+    const last = mine.findLastIndex(line => theirs.includes(line)), left = [mine[last + 1], theirs[theirs.indexOf(mine[last]) + 1]];
+    const split = last < 0 ? null : Math.min(base.revision, ...left.filter(Boolean).map(line => Number(line.split('@')[1])));
+    const never = split === null || split < (own[0]?.baseRevision ?? base.revision) ? null : own.find(row => row.baseRevision >= split);
+    if (never === null && !holdsAllWords(door.text, base.text) && !await setAside()) return false;
+    const at = never ? acts.findIndex(row => row.id === actId(never)) : acts.length - localSuffix(local, base).length;
+    if (at < 0) return false;
+    first = common ? Math.max(first, at) : at;
+    met = acts.slice(first).reduceRight(back, local.text);
+    if (met === null) return false;
+    const rows = acts.slice(first), texts = [met]; for (const row of rows) texts.push(RapierLedger._rapierTransformSplices(texts.at(-1), row.splices));
+    if (rows.some(row => row.metadata) || texts.at(-1) !== local.text) return false;
+    const sent = alreadyIn(door.text, met, rows, texts);
+    const there = new Set([...door.journal.map(row => actId(row).slice(-10)), ...(value.lines?.acts || [])]), journal = door.journal.slice(), from = at => texts[at] === text ? [] : [{client: 'door', splices: parallelSplices(texts[at], [{pos: 0, removed: texts[at], inserted: text}])}];
+    let text = door.text, revision = door.revision, remote = from(sent);
+    for (let index = sent; index < rows.length; index++) {
+      const {authored, reverts, reapplies, sourceTransactionId, sourceTransactionIds, ...row} = rows[index];
+      if (there.has(actId(row).slice(-10))) { remote = from(index + 1); continue; }
+      const merged = mergeSource(texts[index], row.splices, 'act:' + row.id, remote), splices = liveOrder(text, merged.splices);
+      ({text, remote} = merged);
+      if (splices.length) journal.push({...row, ...(reverts || reapplies || sourceTransactionId || sourceTransactionIds ? {operation: 'document.edit'} : {}), actor: row.author.kind,
+        principal: row.author.id, transport: 'platform', baseRevision: revision, revision: ++revision, splices});
+    }
+    const {paperOf, unsign} = globalThis.RapierKernel;
+    if (unsign(met, local.text, local.text) !== local.text && paperOf(text) !== paperOf(local.text)) return false;
+    if (globalThis.RapierKernel.underSignature(local.text, door.text, text)) { if (!await setAside(local.text)) return false; ({text, revision} = door); journal.length = door.journal.length; }
+    const applied = await host.replaceDocument({...door, text, revision, journal}, {expectedDocumentId: local.documentId, expectedRevision: local.revision,
+      expectedText: local.text, expectedMetadata: documentMetadata(local), over: true});
+    if (applied?.outcome === 'yielded' || applied?.reason === 'document_changed') { flight = null; dirty = true; return true; }
+    if (applied?.outcome !== 'applied') return false;
+    forgetOwn(); base = door; version = nextVersion; flight = incoming = null; failures = 0; dirty = !acknowledged(await host.snapshot());
+    keepPairedCopy(); setStatus('ready');
+    return true;
+  }
+
   async function commit() {
     if (joinedLive()) {
       if (!await window.Rapier.live.flush()) return;
@@ -2732,7 +2917,7 @@
       const suffix = localSuffix(local, base);
       replayLocalActs(base, suffix, local);
       if (!suffix.length) { dirty = false; return; }
-      const acts = suffix.slice(0, 1024), submitted = replayLocalActs(base, acts);
+      const acts = nameless(suffix.slice(0, 1024)), submitted = replayLocalActs(base, acts);
       flight = {args: {document: token, expectedRevision: base.revision, ...submitted, acts, commitId: crypto.randomUUID()},
         submitted, journal: [...(base.journal || []), ...acts]};
     }
@@ -2746,15 +2931,19 @@
     if (result?.structuredContent?.code === 'DRAFT_BASE_UNAVAILABLE' && baseAtLine(metadata(result).snapshot, sent.acts)) { flight = null; return commit(); }
     if (result?.isError && ['DRAFT_BASE_UNAVAILABLE', 'INVALID_CANONICAL_ACTS', 'CANONICAL_ACT_REBASE_CONFLICT'].includes(result.structuredContent?.code) &&
         (await signsAnew(metadata(result).snapshot, viewVersion(result.structuredContent?.version)) || await handOver(metadata(result).snapshot))) return;
+    if (['DRAFT_BASE_UNAVAILABLE', 'INVALID_CANONICAL_ACTS', 'CANONICAL_ACT_REBASE_CONFLICT'].includes(result?.structuredContent?.code) && await laysAnew(metadata(result).snapshot, viewVersion(result.structuredContent?.version))) return;
     if (!ensureResult(result)) return;
     const taken = metadata(result).snapshot;
+    const bare = new Set((taken?.journal || []).filter(row => !Object.hasOwn(row, 'authored')).map(actId));
+    for (const row of sent.acts) if (Object.hasOwn(row, 'authored') && bare.has(row.id)) unplaced.set(row.id, row.authored);
     if (snapshot(taken) && base.journal?.length && (taken.journal?.[0]?.baseRevision ?? 0) > base.journal[0].baseRevision) baseAtLine(taken, sent.acts);
-    const meta = metadata(result), value = meta.snapshot;
+    const meta = metadata(result); let value = meta.snapshot;
     const nextVersion = viewVersion(result.structuredContent?.version);
     if (!snapshot(value) || nextVersion === null || value.documentId !== base.documentId || value.revision < sent.expectedRevision) throw new Error('MISSING_SNAPSHOT');
+    flight.answer = value;
     const local = await host.snapshot();
     if (!snapshot(local) || local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return; }
-    const {mergeSource, replay} = RapierLiveMerge;
+    const {mergeSource, liveOrder, replay} = RapierLiveMerge;
     const remote = value.draftEdits, client = value.draftClient;
     if (!Array.isArray(remote) || remote.some(row => typeof row.client !== 'string' || !Array.isArray(row.splices)) ||
         typeof client !== 'string' || !client || !Array.isArray(value.journal) ||
@@ -2768,15 +2957,24 @@
     for (let index = journal.length - 1; index >= 0; index--) initialSource = RapierLedger._rapierTransformSplices(initialSource, journal[index].splices, true);
     try {
       for (const row of later) {
-        const authored = row.authored ?? RapierLedger.authoredPlacement(beforeText, row.splices,
-          RapierLedger.authoredBasis(local.journal.slice(0, local.journal.findIndex(entry => actId(entry) === row.id)).map(entry => ({...entry, transaction: {id: actId(entry)}}))));
         const submittedIds = local.journal.slice(0, local.journal.findIndex(entry => actId(entry) === row.id)).map(actId),
           transported = journal.some(entry => !submittedIds.includes(actId(entry)));
-        const proved = RapierLedger.transposeAuthored(initialSource, journal.map(canonical), {...canonical(row), authored}, submittedIds);
-        if (proved.submittedBefore !== beforeText || proved.submitted !== RapierLedger._rapierTransformSplices(beforeText, row.splices))
-          throw new Error('CANONICAL_ACT_REBASE_CONFLICT');
-        const merged = {...proved, remote: proved.against.flatMap(record => record.splices.map(splice => ({client: 'act:' + record.transaction.id,
-          splices: [{at: splice.pos, remove: splice.removed.length, insert: splice.inserted}]})))};
+        let authored = null, merged;
+        try {
+          const placement = row.authored ?? RapierLedger.authoredPlacement(beforeText, row.splices,
+            RapierLedger.authoredBasis(local.journal.slice(0, submittedIds.length).map(entry => ({...entry, transaction: {id: actId(entry)}}))));
+          const proved = RapierLedger.transposeAuthored(initialSource, journal.map(canonical), {...canonical(row), authored: placement}, submittedIds);
+          if (proved.submittedBefore !== beforeText || proved.submitted !== RapierLedger._rapierTransformSplices(beforeText, row.splices))
+            throw new Error('CANONICAL_ACT_REBASE_CONFLICT');
+          merged = {...proved, remote: proved.against.flatMap(record => record.splices.map(splice => ({client: 'act:' + record.transaction.id,
+            splices: [{at: splice.pos, remove: splice.removed.length, insert: splice.inserted}]})))};
+          authored = placement;
+        } catch (error) {
+          const after = RapierLedger._rapierTransformSplices(beforeText, row.splices);
+          if (error?.message === 'CANONICAL_ACT_REBASE_CONFLICT' || globalThis.RapierKernel.unsign(beforeText, after, after) !== after) throw error;
+          merged = mergeSource(beforeText, row.splices, 'act:' + row.id, nextRemote);
+          merged.splices = liveOrder(text, merged.splices);
+        }
         nextMetadata = RapierLedger._rapierTransformMetadata(nextMetadata, row.metadata);
         if (!nextMetadata) throw new Error('DOCUMENT_METADATA_CHANGED');
         beforeText = RapierLedger._rapierTransformSplices(beforeText, row.splices);
@@ -2784,7 +2982,7 @@
         const turnBaseRevision = row.turnId ? journal.find(entry => entry.turnId === row.turnId &&
           entry.author?.kind === row.author.kind && entry.author?.id === row.author.id)?.turnBaseRevision ?? revision : null;
         journal.push({...row, actor: row.author.kind, principal: row.author.id, transport: 'platform',
-          baseRevision: revision, revision: ++revision, splices: merged.splices, ...((row.authored || transported) ? {authored} : {}),
+          baseRevision: revision, revision: ++revision, splices: merged.splices, ...(authored && (row.authored || transported) ? {authored} : {}),
           ...(row.turnId ? {turnBaseRevision} : {})});
       }
     } catch (error) {
@@ -2792,7 +2990,12 @@
       throw error;
     }
     const sentIds = new Set(sent.acts?.map(row => row.id)), since = value.journal.filter(row => row.revision > sent.expectedRevision);
-    const stands = later.length ? globalThis.RapierKernel.signedStands({read: sent.text, signed: beforeText, text,
+    const off = !!globalThis.RapierKernel.underSignature(local.text, value.text, text);
+    if (off) {
+      if (!await setAside(local.text)) { dirty = true; return; }
+      ({text, revision} = value); journal.length = value.journal.length; nextMetadata = documentMetadata(value);
+    }
+    const stands = later.length && !off ? globalThis.RapierKernel.signedStands({read: sent.text, signed: beforeText, text,
       start: since.reduceRight((source, row) => RapierLedger._rapierTransformSplices(source, row.splices, true), value.text),
       rows: journal.filter(row => row.revision > sent.expectedRevision), others: since.filter(row => !sentIds.has(actId(row))), still: globalThis.RapierKernel.signsStill(later)}) : null;
     if (stands) {
@@ -2803,8 +3006,14 @@
     const adopted = {...value, text, ...nextMetadata, revision, journal};
     const sameHistory = sameActs(local, adopted);
     if (!same(local, adopted) || !sameHistory) {
-      const applied = await host.replaceDocument(adopted, {expectedDocumentId: local.documentId,
-        expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local)});
+      const place = {expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local)};
+      let applied = await host.replaceDocument(adopted, off ? {...place, over: true} : place);
+      if (/^snapshot_history_/.test(applied?.reason)) {
+        const later = journal.slice(value.journal.length).map(({authored, ...row}) => row);
+        value = doorOwnOf(value);
+        applied = await host.replaceDocument({...adopted, historyComplete: value.historyComplete, journal: [...value.journal, ...later]}, {...place, over: true});
+        if (applied?.outcome === 'applied') forgetOwn();
+      }
       if (applied?.outcome !== 'applied') {
         dirty = true;
         if (!['conflict', 'yielded'].includes(applied?.outcome) && applied?.reason !== 'draw_session_open' && applied?.reason !== 'drawing_busy') { failures = 5; setStatus('blocked'); }
@@ -2848,21 +3057,22 @@
       } else if (liveBindings.has(token)) {
         const before = window.Rapier?.live?.status?.();
         liveStood();
-        if (before?.state === 'stopped' && !before.joining) { liveSince = 0; restLive(); await window.Rapier.live.leave?.(); }
+        if (before?.state === 'stopped' && !before.joining) { liveSince = 0; freshLive = base.documentId; restLive(); await window.Rapier.live.leave?.(); }
         const joined = await joinLive().catch(() => { restLive(); return false; });
         let live = joined ? joinedLive() : null;
-        if (live?.state === 'live') liveSince ||= Date.now(); else if (!live) liveSince = 0;
+        if (live && liveLine?.documentId === base.documentId) Object.assign(liveLine, {line: base.line, revision: base.revision});
+        if (['live', 'syncing'].includes(live?.state)) { liveOpened = true; liveSince ||= Date.now(); } else if (!live) liveSince = 0;
         if (live && live.state !== 'live' && live.state !== 'syncing') {
           liveDownSince ||= Date.now();
-          if (Date.now() - liveDownSince >= LIVE_OFFLINE_MS) {
+          if (Date.now() - liveDownSince >= downFor(live)) {
             await window.Rapier.live.leave?.();
-            liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; live = null;
+            liveDownSince = 0; restTry(); live = null;
           }
         } else liveDownSince = 0;
-        if (live && pairedId && live.state !== 'live' && live.state !== 'syncing' && !live.custody && !(live.pending > 0) && !editing()) {
+        if (live && pairedId && live.state !== 'live' && live.state !== 'syncing' && Date.now() - liveDownSince >= SOCKETLESS_SYNC_MS && !live.custody && !(live.pending > 0) && !editing()) {
           if (await sync() && incoming && incoming !== heldIncoming && incoming.revision > base.revision) {
             await window.Rapier.live.leave?.();
-            liveDownSince = 0; liveRetryAt = Date.now() + LIVE_RETRY_MS; live = null;
+            liveDownSince = 0; restTry(); live = null;
           }
         }
         if (live && (live.state === 'live' || live.state === 'syncing') && status === 'reconnecting') setStatus('ready');
@@ -2884,17 +3094,25 @@
         } else {
           const stalled = window.Rapier?.live?.status?.();
           if ((stalled?.state === 'stopped' || stalled?.error) && !stalled?.joining && stalled?.state !== 'connecting') {
-            restLive();
+            freshLive = base.documentId; restLive();
             window.Rapier.live.leave?.();
           }
           const local = await host.snapshot();
           if (local.documentId !== base.documentId) { failures = 5; setStatus('detached'); return false; }
           dirty = !acknowledged(local) || blockDirty();
-          if (flight || dirty) {
+          if (!flight && !dirty && !editing() && /^live_recovery_/.test(before?.error || stalled?.error)) {
+            const door = doorOwnOf(base), taken = await host.replaceDocument(door, {expectedDocumentId: local.documentId, expectedRevision: local.revision,
+              expectedText: local.text, expectedMetadata: documentMetadata(local), over: true});
+            if (taken?.outcome === 'applied') {
+              base = door; forgetOwn();
+              if (liveTaken !== base.revision) { liveTaken = base.revision; liveRetryAt = 0; }
+            }
+          } else if (flight || dirty) {
             if (composing) return false;
             if (Date.now() < coalesceUntil) { schedule(coalesceUntil - Date.now()); return false; }
             await commit();
             if (!dirty && incoming) await loadIncoming(false, null, force);
+            if (!flight && status === 'ready') await joinLive(true).catch(restLive);
           } else if (!editing() || force) {
             if (!await sync()) return false;
             await loadIncoming(false, null, force);
@@ -4149,7 +4367,7 @@
     if (initialized) return Promise.resolve();
     if (connecting) return connecting;
     connecting = (async () => {
-      await clearOld().catch(() => {});
+      await Promise.race([clearOld().catch(() => {}), ...(pairedId ? [] : [new Promise(done => setTimeout(done, 2000))])]);
       if (pairedId) {
         capabilities = {serverTools: {}};
         token = pairedId;
@@ -4630,7 +4848,15 @@
     if (host.ready) await host.ready;
   }
 
+  function documentOpening() {
+    if (closed || status === 'unsupported') return false;
+    if (switching || openingSwitch || deferredOpen || fileHydrations.size) return true;
+    if (base || status === 'converter' && !incoming && !latestOpenSequence) return false;
+    return !!pairedId || initialized || window.parent !== window && openedLocally === null;
+  }
+
   window.RapierMcpApp = Object.freeze({
+    documentOpening,
     flush, retry, invoke, invokeComment, sendMessage, openDocument, saveCurrent, closeComparison, requestDisplayMode, exportFile, saveFile, importFile, uploadCurrent, showHome, askAboutSelection, openExternalLink, disconnectAgents, forgetHere, shareDocument, stoppedHere,
     keepAside: row => pairedId ? keepAside(row) : null,
     hostOrigin: () => closed ? null : origin,

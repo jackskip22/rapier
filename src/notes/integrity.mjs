@@ -16,6 +16,25 @@ export function exactBytes(value) {
 	throw new TypeError('exact bytes require a string, Uint8Array or ArrayBuffer');
 }
 
+export function sameBytes(a, b) {
+	if (a == null || b == null) return a == null && b == null;
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	if (typeof Buffer === 'function' && a.buffer && b.buffer) {
+		return Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+	}
+	if (a.length >= 16 && a.buffer && b.buffer) {
+		const da = new DataView(a.buffer, a.byteOffset, a.byteLength), db = new DataView(b.buffer, b.byteOffset, b.byteLength);
+		const limit = a.length - 4;
+		let i = 0;
+		for (; i <= limit; i += 4) if (da.getUint32(i, true) !== db.getUint32(i, true)) return false;
+		for (; i < a.length; i++) if (a[i] !== b[i]) return false;
+		return true;
+	}
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
+
 function hex(bytes) {
 	let out = '';
 	for (let i = 0; i < bytes.length; i++) out += HEX[bytes[i]];
@@ -33,7 +52,7 @@ export async function sha256(value, {subtle = globalThis.crypto?.subtle} = {}) {
 const OFF_THREAD_BYTES = 256 * 1024;
 let digestWorker = null;
 function workerDigest(input) {
-	if (typeof Worker !== 'function' || typeof document === 'undefined' || typeof URL?.createObjectURL !== 'function') return null;
+	if (typeof document === 'undefined') return null;
 	if (digestWorker === false) return null;
 	if (!digestWorker) {
 		try {
@@ -114,7 +133,7 @@ export async function digestByteChunks(chunks, {size, signal, onProgress} = {}) 
 	return hash.finish();
 }
 export function byteCopyError(error) {
-	if (error?.name === 'QuotaExceededError' || error?.code === 'ENOSPC') return Object.assign(new Error('Not enough storage to keep this file, so no link was added: free some space and try again.'), {code: 'quota', cause: error});
+	if (error?.name === 'QuotaExceededError' || error?.code === 'ENOSPC') return Object.assign(new Error('Not enough storage to keep this file, so no link was added: free some space and try again.', {cause: error}), {code: 'quota'});
 	return error;
 }
 export async function storedFileDigest(store, name, {signal, onProgress} = {}) {

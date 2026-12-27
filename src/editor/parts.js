@@ -514,6 +514,11 @@ if (_rapierPartAvailable('fonts')) {
 	}
 	document.addEventListener('click', event => { if (event.target.closest?.('[data-action="font-library"]')) void _rapierOpenFontLibrary(); });
 }
+document.addEventListener('click', event => {
+	if (!event.target.closest?.('[data-action="document-history"]')) return;
+	_rapierUiSetSettingsOpen(false);
+	void _rapierPartReady('notes').then(ready => { if (ready) void _rapierNotesPart.documentHistory(); });
+});
 if (_rapierPartAvailable('drawing')) _rapierBootFactsPublished.then(() => setTimeout(() => {
 	const link = navigator.connection;
 	if (link?.saveData || /^(?:slow-)?2g$/.test(link?.effectiveType || '') || navigator.onLine === false || !_rapierIsBuiltInWelcomeDocument()) return;
@@ -757,7 +762,7 @@ document.getElementById('feedback-report-open')?.addEventListener('click', () =>
 function _rapierInfoSheetShow(title, lines) {
   const list = document.createElement('ul');
   list.append(...lines.map(text => {
-    const item = document.createElement('li'); item.textContent = text; return item;
+    const item = document.createElement('li'); item.textContent = /^\d/.test(text) && globalThis.RapierWords?.say(text) || text; return item;
   }));
   if (_rapierSheetsPart) return _rapierSheetsPart.showInfo(title, list);
   void _rapierPartReady('sheets').then(ready => { if (ready) _rapierSheetsPart.showInfo(title, list); });

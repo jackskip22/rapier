@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {parts} from './opfs-paths.mjs';
 import {directoryStamps} from './opfs-read.mjs';
-import {sha256, sha256State, blobByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
+import {sameBytes as same, sha256, sha256State, blobByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {isRecordingPartial} from './recording-files.mjs';
 import {notesHostWords} from './host-words.mjs';
 import {isNoteFile} from './model.mjs';
@@ -9,7 +9,6 @@ import {DELETE_FRAME_BYTES, DELETE_HEADER_BYTES, deleteFrameName, isDeletePrivat
 
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const missing = error => error?.name === 'NotFoundError';
-const same = (a, b) => { if (a.length !== b.length) return false; if (typeof Buffer === 'function' && a.buffer && b.buffer) return Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength)); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 const atomic = () => fail('atomic', notesHostWords().Device + ' cannot safely replace a note. These notes are read-only here; opening, search and backup still work.');
 const failure = error => ({name: String(error?.name || 'Error'), message: String(error?.message || error), ...(error?.code !== undefined ? {code: error.code} : {})});
 const synchronous = value => { if (value !== undefined) throw fail('atomic', 'The notes folder did not provide synchronous file access.'); };
@@ -46,59 +45,97 @@ function put(access, bytes, offset = 0) {
 function seal(access, size) {
   synchronous(access.truncate(size)); synchronous(access.flush()); synchronous(access.close());
 }
+async function writerFor(handle) {
+  if (typeof handle.move !== 'function') throw atomic();
+  if (typeof handle.createWritable === 'function') {
+    const writable = await handle.createWritable();
+    if (typeof writable?.seek === 'function') {
+      let position = 0, closed = false;
+      return {
+        async write(bytes, offset = position) {
+          if (offset !== position) { await writable.seek(offset); position = offset; }
+          if (bytes.length) { await writable.write(bytes); position += bytes.length; }
+        },
+        async flush() {},
+        async seal(size, bytes = null) {
+          closed = true; await writable.close();
+          const access = await accessFor(handle), back = bytes && new Uint8Array(size);
+          try { synchronous(access.flush()); return !bytes || access.getSize() === size && (!size || access.read(back, {at: 0}) === size) && same(back, bytes); }
+          finally { synchronous(access.close()); }
+        },
+        async close() { if (!closed) { closed = true; await writable.abort?.(); } }
+      };
+    }
+    await writable?.abort?.();
+  }
+  const access = await accessFor(handle);
+  let closed = false;
+  return {
+    async write(bytes, offset = 0) { put(access, bytes, offset); },
+    async flush() { synchronous(access.flush()); },
+    async seal(size, bytes = null) { seal(access, size); closed = true; return !bytes || same(new Uint8Array(await (await handle.getFile()).arrayBuffer()), bytes); },
+    async close() { if (!closed) { closed = true; synchronous(access.close()); } }
+  };
+}
 async function write(directory, name, bytes, token, refusal = 'The notes folder did not keep the bytes written to ' + name + '.', fresh = false, condition = null) {
-  const at = await locate(directory, name, true), tmp = '.rapier-write-' + token + '.tmp'; let access, handle, owned = false;
+  const at = await locate(directory, name, true), tmp = '.rapier-write-' + token + '.tmp'; let writer, handle, owned = false;
   try {
-    handle = await scratch(at.dir, tmp); owned = true; access = await accessFor(handle);
-    put(access, bytes); seal(access, bytes.length); access = null;
-    if (!same(new Uint8Array(await (await handle.getFile()).arrayBuffer()), bytes)) throw fail('verify', refusal);
+    handle = await scratch(at.dir, tmp); owned = true; writer = await writerFor(handle);
+    await writer.write(bytes, 0); const kept = await writer.seal(bytes.length, bytes); writer = null;
+    if (!kept) throw fail('verify', refusal);
     if (fresh && await fileAt(at.dir, at.name) !== null) throw fail('collision', 'This unfinished recording already exists.');
     if (condition && !await condition()) return false;
     await handle.move(at.dir, at.name); owned = false; return true;
   } finally {
-    try { if (access) synchronous(access.close()); }
+    try { if (writer) await writer.close(); }
     finally { if (owned) try { await discard(at.dir, tmp, handle); } catch (error) { if (condition) throw error; } }
   }
 }
 async function prepare(directory, token) {
   const stem = '.rapier-atomic-' + token, a = stem + '.tmp', b = stem + '-target.tmp', u = stem + '-é.tmp';
-  let access, ascii = false; const owned = new Map();
+  let writer, ascii = false; const owned = new Map();
   const create = async name => { const handle = await scratch(directory, name); owned.set(name, handle); return handle; };
   try {
     const first = await create(a), target = await create(b);
     const old = new Uint8Array([239,187,191,13,10,0,255]), next = new Uint8Array([65,13,10]);
-    access = await accessFor(target); put(access, old); seal(access, old.length); access = null;
-    access = await accessFor(first); put(access, next); synchronous(access.flush());
+    writer = await writerFor(target); await writer.write(old, 0); await writer.seal(old.length); writer = null;
+    writer = await writerFor(first); await writer.write(next, 0); await writer.flush();
     if (!same(new Uint8Array(await (await target.getFile()).arrayBuffer()), old)) throw fail('atomic', notesHostWords().keeper + ' exposed an unfinished file write. These notes are read-only here.');
-    synchronous(access.close()); access = null;
+    await writer.seal(next.length); writer = null;
     if (!same(new Uint8Array(await (await target.getFile()).arrayBuffer()), old)) throw fail('atomic', notesHostWords().keeper + ' did not keep the file after an abandoned write. These notes are read-only here.');
     await first.move(directory, b); owned.delete(a); owned.set(b, first);
     if (!same(new Uint8Array(await (await fileAt(directory, b)).arrayBuffer()), next) || await fileAt(directory, a) !== null) throw fail('atomic', notesHostWords().keeper + ' did not replace the whole file. These notes are read-only here.');
-    const empty = await create(a); access = await accessFor(empty); seal(access, 0); access = null;
+    const empty = await create(a); writer = await writerFor(empty); await writer.seal(0); writer = null;
     await empty.move(directory, b); owned.delete(a); owned.set(b, empty);
     if ((await fileAt(directory, b)).size !== 0) throw fail('atomic', notesHostWords().keeper + ' did not keep an empty file. These notes are read-only here.');
     try { await create(u); }
     catch (error) { if (['TypeMismatchError', 'InvalidCharacterError', 'TypeError'].includes(error?.name)) ascii = true; else throw error; }
     return {ascii};
   } finally {
-    try { if (access) synchronous(access.close()); }
+    try { if (writer) await writer.close(); }
     finally { for (const [name, handle] of owned) try { await discard(directory, name, handle); } catch (_) {} }
   }
 }
+async function sweep(directory, jobs) {
+  for (const path of [[], ['attachments'], ['audio'], ...['manifests', 'texts', 'blobs'].map(sub => ['history', sub])]) try {
+    let dir = directory; for (const part of path) dir = await dir.getDirectoryHandle(part);
+    for await (const [name, handle] of dir) if (handle.kind === 'file' && /^\.rapier-(?:write|atomic|attachment|recording)-[0-9a-f-]{36}.*\.tmp(?:\.crswap)?$/.test(name) && ![...jobs.values()].some(job => job.token && name.includes(job.token)) && Date.now() - (await handle.getFile()).lastModified > 86400000) await dir.removeEntry(name);
+  } catch (_) {}
+}
 async function writeBlob(request, signal, progress) {
   const {directory, name, blob, token} = request, at = await locate(directory, name, true), tmp = '.rapier-attachment-' + token + '.tmp';
-  let access, handle, staged = false;
+  let writer, handle, staged = false;
   try {
     checkByteAbort(signal);
     if (await fileAt(at.dir, at.name) !== null) throw fail('collision', 'Another file already uses ' + name + '. It was kept; retry adding the original.');
-    handle = await scratch(at.dir, tmp); staged = true; access = await accessFor(handle);
+    handle = await scratch(at.dir, tmp); staged = true; writer = await writerFor(handle);
     const hash = sha256State(); let done = 0;
     await progress({phase: 'writing', done, total: blob.size});
     for await (const bytes of blobByteChunks(blob, {signal})) {
-      hash.update(bytes); put(access, bytes, done); done += bytes.length;
+      hash.update(bytes); await writer.write(bytes, done); done += bytes.length;
       await progress({phase: 'writing', done, total: blob.size});
     }
-    checkByteAbort(signal); seal(access, blob.size); access = null;
+    checkByteAbort(signal); await writer.seal(blob.size); writer = null;
     const digest = hash.finish(), back = await handle.getFile();
     if (back.size !== blob.size) throw fail('verify', 'The file copy has a different size. Keep the original file.');
     const actual = sha256State(); done = 0;
@@ -113,7 +150,7 @@ async function writeBlob(request, signal, progress) {
     return {size: blob.size, digest};
   } catch (error) { throw byteCopyError(error); }
   finally {
-    try { if (access) synchronous(access.close()); }
+    try { if (writer) await writer.close(); }
     finally { if (staged) try { await discard(at.dir, tmp, handle); } catch (error) {
       if (!missing(error)) throw fail('cleanup', 'The unfinished copy could not be removed: attachments/' + tmp + '. No link was added. Keep the original file and retry after storage is available.');
     } }
@@ -132,19 +169,19 @@ async function recording(request) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + bytes.length)) throw fail('recording-size', 'The recording byte count is not readable.');
   if (previous === null) throw Object.assign(new Error('File not found'), {name: 'NotFoundError'});
   if (previous.size !== offset) throw fail('changed', 'The unfinished recording changed. Its bytes were kept.');
-  const tmp = '.rapier-recording-' + token + '.tmp', expected = sha256State(); let access, handle, owned = false;
+  const tmp = '.rapier-recording-' + token + '.tmp', expected = sha256State(); let writer, handle, owned = false;
   try {
-    handle = await scratch(at.dir, tmp); owned = true; access = await accessFor(handle);
+    handle = await scratch(at.dir, tmp); owned = true; writer = await writerFor(handle);
     let done = 0;
-    for await (const chunk of blobByteChunks(previous)) { expected.update(chunk); put(access, chunk, done); done += chunk.length; }
-    expected.update(bytes); put(access, bytes, offset); seal(access, offset + bytes.length); access = null;
+    for await (const chunk of blobByteChunks(previous)) { expected.update(chunk); await writer.write(chunk, done); done += chunk.length; }
+    expected.update(bytes); await writer.write(bytes, offset); await writer.seal(offset + bytes.length); writer = null;
     const back = await handle.getFile(), actual = sha256State();
     if (back.size !== offset + bytes.length) throw fail('verify', 'The last recording chunk could not be verified. Keep the audio captured so far.');
     for await (const chunk of blobByteChunks(back)) actual.update(chunk);
     if (actual.finish() !== expected.finish()) throw fail('verify', 'The last recording chunk could not be verified. Keep the audio captured so far.');
     await handle.move(at.dir, at.name); owned = false; return back.size;
   } finally {
-    try { if (access) synchronous(access.close()); }
+    try { if (writer) await writer.close(); }
     finally { if (owned) try { await discard(at.dir, tmp, handle); } catch (_) {} }
   }
 }
@@ -269,7 +306,7 @@ export function createOPFSWorker({postMessage, root = () => navigator.storage.ge
       return;
     }
     if (id <= lastId) return; lastId = id;
-    const job = {controller: new AbortController(), progress: null}; jobs.set(id, job);
+    const job = {controller: new AbortController(), progress: null, token: request.token}; jobs.set(id, job);
     const progress = async value => {
       checkByteAbort(job.controller.signal);
       if (request.progress) await new Promise((resolve, reject) => { job.progress = {resolve, reject}; postMessage({id, progress: value}); });
@@ -288,6 +325,7 @@ export function createOPFSWorker({postMessage, root = () => navigator.storage.ge
       else if (operation.startsWith('delete')) value = await deletion(request);
       else throw new Error('Unknown notes file operation');
       postMessage({id, value});
+      if (operation === 'prepare') sweep(request.directory, jobs);
     } catch (error) { postMessage({id, error: failure(error)}); }
     finally { jobs.delete(id); }
   };

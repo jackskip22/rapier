@@ -299,7 +299,8 @@ function indexedCommentSplices(source, splices) {
   const view = {slice: next.text.readSlice, length: next.text.length};
   const nextLength = next.text.length - next.parsed.record.raw.length;
   for (let index = 0; index < threads.length; index++) {
-    const beside = remarkComment(threads[index].anchor, (from, to) => bodySlice(next, from, to), nextLength);
+    const beside = remarkComment(threads[index].anchor, (from, to) => bodySlice(next, from, to), nextLength, state.live[index].anchor);
+    if (state.live[index].anchor.status !== beside.status) changedTargets.add(index);
     if (beside !== threads[index].anchor) threads[index] = {...threads[index], anchor: beside};
     const thread = threads[index];
     if (thread.anchor.status === 'attached' && (next.definitionsChanged || changedTargets.has(index)) &&
@@ -426,6 +427,7 @@ export function commentSpliceParts(source, splice) {
 }
 
 function bodyTransport(source, anchor, splices) {
+  const before = anchor;
   for (const row of splices) {
     const parsed = parseComments(source), next = transformSplices(source, [row]);
     if (next == null || parsed.reason) return null;
@@ -445,6 +447,8 @@ function bodyTransport(source, anchor, splices) {
     if (bodyRow) anchor = transport(anchor, bodyRow);
     source = next;
   }
+  const {body} = parseComments(source);
+  if (typeof body === 'string' && anchor.exact) anchor = remarkComment(anchor, (from, to) => body.slice(from, to), body.length, before);
   return {source, anchor};
 }
 

@@ -76,7 +76,7 @@ async function licenses() {
   const notices = [
     'Rapier for Linux\n\n' + await readFile(join(root, 'LICENSE'), 'utf8'),
     'libheif 1.23.7 (LGPL-3.0-or-later)\n' + await readFile(join(root, 'images/vendor/libheif/NOTICES.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/LGPL-3.0.txt'), 'utf8') + '\n\n' + await readFile(join(root, 'images/vendor/libheif/GPL-3.0.txt'), 'utf8'),
-    ...await Promise.all([['The fonts Rapier offers by name', 'fonts/house/SOURCE.md'], ['M PLUS U', 'fonts/house/OFL-mplus-u.txt'], ['Gothic Web', 'fonts/house/OFL-gothic-web.txt'],
+    ...await Promise.all([['The fonts Rapier offers by name', 'fonts/house/SOURCE.md'], ['M PLUS U', 'fonts/house/OFL-mplus-u.txt'], ['Gothic Web', 'fonts/house/OFL-gothic-web.txt'], ['Rapier Sans', 'fonts/house/OFL-rapier-sans.txt'],
       ['Noto Sans JP and Noto Sans KR', 'fonts/letters/OFL-noto.txt'], ['Carlito', 'shell/fonts/carlito/LICENSE']]
       .map(async ([name, path]) => name + '\n\n' + await readFile(join(root, path), 'utf8')))
   ];

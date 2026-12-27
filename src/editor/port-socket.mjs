@@ -25,3 +25,39 @@ export function portSocket(post) {
   };
   return PortSocket;
 }
+
+const CHECK = '{"type":"check"}', ANSWER_MS = 5000, LETTERS_A_MS = 10;
+export const soundSocket = Real => class SoundSocket {
+  constructor(url, protocols) {
+    const real = this.real = new Real(url, protocols);
+    this.heard = Date.now(); this.sent = 0; this.due = 0; this.quiet = this.dead = false;
+    real.onopen = event => this.onopen?.(event);
+    real.onerror = event => this.onerror?.(event);
+    real.onmessage = event => { this.heard = Date.now(); this.sent = 0; this.rest(); this.onmessage?.(event); };
+    real.onclose = event => this.over(event);
+  }
+  get readyState() { return this.dead ? 3 : this.real.readyState; }
+  send(data) {
+    this.real.send(data); this.sent += data.length;
+    if (!this.quiet && !this.due && !data.startsWith('{"type":"presence"')) this.wait(false);
+  }
+  ask(ms) { if (!this.quiet && !this.due && this.readyState === 1 && Date.now() - this.heard >= ms) this.check(); }
+  check() { if (this.readyState === 1) { this.real.send(CHECK); this.wait(true); } }
+  wait(asked) {
+    const from = Date.now(), look = ms => { const at = Date.now(); this.due = setTimeout(() => {
+      const now = Date.now(), left = asked ? from + ANSWER_MS + this.sent / LETTERS_A_MS - now : 0;
+      if (left > 0) return look(left);
+      this.due = 0;
+      if (!asked || now - at > ms + 2000) this.check(); else this.over({code: 1006, reason: 'line_silent'});
+    }, ms); };
+    look(ANSWER_MS);
+  }
+  rest() { clearTimeout(this.due); this.due = 0; }
+  over(event) {
+    if (this.dead) return;
+    this.dead = true; this.rest();
+    try { this.real.close(); } catch (_) {}
+    this.onclose?.(event);
+  }
+  close(code, reason) { this.rest(); this.real.close(code, reason); }
+};

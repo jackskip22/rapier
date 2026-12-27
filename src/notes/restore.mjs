@@ -88,7 +88,7 @@ function coherence(files, index) {
 export function backupManifestHeader(files, {appVersion, stamp} = {}) {
 	if (typeof appVersion !== 'string' || !appVersion || !Number.isFinite(stamp)) throw new Error('a backup manifest needs the app version and snapshot stamp');
 	const {index} = indexFrom(files), {missing, unindexed} = coherence(files, index);
-	if (index.transaction || Object.keys(index.deletions || {}).length) throw new Error('a folder transaction is pending; recover it before making a backup');
+	if (Object.keys(index.deletions || {}).length) throw new Error('a folder transaction is pending; recover it before making a backup');
 	if (missing.length || unindexed.length) throw new Error('the notes folder changed or needs reconciliation before backup: ' + [...missing, ...unindexed].join(', '));
 	return backupHeader(index, {appVersion, stamp});
 }
@@ -99,7 +99,7 @@ export async function withBackupManifest(entries, {appVersion, stamp, subtle} = 
 	if (files.some(file => file.name === BACKUP_MANIFEST_FILE)) throw new Error('the backup manifest is generated, not a folder file');
 	const manifest = backupManifestHeader(files, {appVersion, stamp});
 	await importReceiptMembers(indexFrom(files).index, row => readImportReceiptFile(row, name => files.find(file => file.name === name)?.bytes ?? null));
-	for (const file of files.slice().sort((a, b) => compare(a.name, b.name))) manifest.files.push({name: file.name, bytes: file.bytes.length, sha256: await sha256(file.bytes, {subtle})});
+	for (const file of files.toSorted((a, b) => compare(a.name, b.name))) manifest.files.push({name: file.name, bytes: file.bytes.length, sha256: await sha256(file.bytes, {subtle})});
 	return {manifest, entries: [...files, {name: BACKUP_MANIFEST_FILE, bytes: backupManifestBytes(manifest), modified: stamp}]};
 }
 
@@ -114,7 +114,7 @@ function manifestFrom(bytes) {
 function manifestDeclarations(manifest, files, index, sizeOf, partOnly = false, lose = (name, error) => { throw error; }, lost = new Set()) {
 	const digests = new Map();
 	if (!manifest) return digests;
-	if (index.transaction || Object.keys(index.deletions || {}).length) throw new Error('a folder transaction is pending in the backup');
+	if (Object.keys(index.deletions || {}).length) throw new Error('a folder transaction is pending in the backup');
 	if (manifest.folderGeneration !== index.folderGeneration) throw new Error('the backup manifest folder generation does not match notes.json');
 	if (JSON.stringify(manifest.revision) !== JSON.stringify(index.revision ?? null)) throw new Error('the backup manifest sidecar revision does not match notes.json');
 	const byName = new Map(files.map(file => [file.name, file]));
@@ -499,7 +499,7 @@ export async function addBackup(entries, options = {}) {
 							if (held.bytes.length !== write.bytes.length || held.bytes.some((b, i) => b !== write.bytes[i])) throw new Error('Conflicting immutable history object: ' + name);
 						} else materialized.set(name, {name, bytes: write.bytes, rootId: root.rootId, sourcePath: null});
 					}
-				} catch (error) { throw new Error('Cannot relocate history ' + file.name + ' in backup ' + root.rootId + ': ' + error.message); }
+				} catch (error) { throw new Error('Cannot relocate history ' + file.name + ' in backup ' + root.rootId + ': ' + error.message, {cause: error}); }
 			}
 		}
 		files.push(...materialized.values());

@@ -90,7 +90,7 @@ export function preflightBackup(inventory, {indexText, appVersion, stamp, commen
 function fileName(name, seen) {
 	if (typeof name !== 'string' || !name || /[\\\0]/.test(name) || name.startsWith('/') || /^[a-z]:/i.test(name)
 		|| name.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('backup path is not relative: ' + name);
-	if (new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(new TextEncoder().encode(name)) !== name) throw new Error('backup path is not exact UTF-8');
+	if (!name.isWellFormed()) throw new Error('backup path is not exact UTF-8');
 	if (name === BACKUP_MANIFEST_FILE) throw new Error('the backup manifest is generated, not a folder file');
 	if (seen.has(name)) throw new Error('duplicate backup file: ' + name);
 	seen.add(name);

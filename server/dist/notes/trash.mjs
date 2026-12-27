@@ -1,6 +1,6 @@
 import {cloneJSON, inheritJSON, registerSingleKeySplice} from './json-custody.mjs';
 import {expiredTrash, trashEvidence, isNoteFile, serializeIndex, parseIndex} from './model.mjs';
-import {exactBytes, sha256} from './integrity.mjs';
+import {exactBytes, sameBytes, sha256} from './integrity.mjs';
 import {mapImportBatch} from './import-concurrency.mjs';
 import {manifestName} from './history.mjs';
 import {readSyncStateBytes} from './sync-state.mjs';
@@ -208,7 +208,7 @@ function createHistoryErasurePass(candidateIds = []) {
 		if (typeof id !== 'string') continue;
 		try { candidatePaths.add('history/' + manifestName(id)); } catch (_) {}
 	}
-	let scan = null, scannerMode = '', objects = null, initialized = false;
+	let scan = null, scannerMode = '', objects = null, initialized = false, asides = null;
 	const rawByPath = new Map(), namedByPath = new Map(), holders = new Map(), externalShared = new Set(), settledPaths = new Set();
 	const ensureScanner = () => scan ||= createHistoryReferenceClient();
 	const ensureObjects = async store => {
@@ -299,6 +299,8 @@ function createHistoryErasurePass(candidateIds = []) {
 			let own;
 			try { own = 'history/' + manifestName(noteId); } catch (_) { return {erased: true, removed: []}; }
 			if (Object.values(index?.notes || {}).some(entry => entry?.id === noteId)) return {erased: false, kept: 'identity', removed: []};
+			asides ||= (await listed(store, '')).filter(name => /^\.rapier-(?:history|owner|delete)\.damaged/.test(name));
+			for (const name of asides) { const bytes = await store.read(name); if (bytes != null && new TextDecoder().decode(scanBytes(bytes)).includes(JSON.stringify(noteId))) await (store.removeAside || store.remove)(name); }
 			if (initialized && !candidatePaths.has(own)) return eraseNoteHistory({store, index, noteId});
 			candidatePaths.add(own);
 			const raw = rawByPath.has(own) ? rawByPath.get(own) : await store.read(own);
@@ -331,7 +333,7 @@ function createHistoryErasurePass(candidateIds = []) {
 		},
 	};
 }
-async function eraseNoteHistory({store, index, noteId, historyPass = null} = {}) {
+export async function eraseNoteHistory({store, index, noteId, historyPass = null} = {}) {
 	if (historyPass) return historyPass.erase({store, index, noteId});
 	const pass = createHistoryErasurePass([noteId]);
 	try { return await pass.erase({store, index, noteId}); }
@@ -364,8 +366,6 @@ export async function recoverTrash({store, index, commitIndex, clock = Date.now,
 			}
 			if (bytes != null) await store.remove(row.file);
 			if (await store.read(row.file) != null) throw fail('verify', 'The notes folder did not remove ' + row.file + '.');
-			if (typeof store.removeThumbnails !== 'function') throw fail('thumbnails', 'The notes store must finish thumbnail cleanup before completing a deletion.');
-			await store.removeThumbnails(row.file);
 			if (row.history === 'erase') {
 				const erased = await eraseNoteHistory({store, index: (() => { const notes = {...next.notes}; delete notes[row.file]; return {notes}; })(), noteId: row.id, historyPass: pass});
 				if (erased.erased) result.erased.push(row.file);
@@ -497,7 +497,7 @@ export async function recoverPressureTrash({store, index, intent, commit, keep =
   if (heldBytes != null && !await intent.api.removeOwned(held, row.digest)) throw fail('delete-pending', 'The quarantined note could not be removed.');
   if (await intent.api.read(held) != null) throw fail('delete-pending', 'The quarantined note remains pending.');
   delete next.notes[file];
-  const guardedHistory = {...store, remove: async path => {
+  const guardedHistory = {...store, removeAside: store.remove, remove: async path => {
    const bytes = await store.read(path); if (bytes == null) return;
    const digest = await sha256(exactBytes(bytes)); checkKeep();
    if (!await intent.api.removeOwned(path, digest)) throw fail('delete-pending', 'A history object changed. It was kept.');
@@ -524,7 +524,6 @@ export async function recoverPressureTrash({store, index, intent, commit, keep =
 export async function admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep = null, baseReceipt = null, verifiedBaseIndex = false, admission = null, historyPass = null} = {}) {
  if (admission) return admission(row.file, () => admitPressureTrash({store, index, prepared, opId, row, intent, commit, keep, baseReceipt, verifiedBaseIndex, historyPass}), () => blankResult(index));
  if (keep && keep(row.file)) return blankResult(index);
- const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
  const bytes = await store.read('notes.json');
  if (bytes == null || baseReceipt == null) throw fail('delete-unarmed', 'Low-space deletion needs the existing durable index receipt.');
  const diskBytes = exactBytes(bytes), receiptBytes = exactBytes(baseReceipt);

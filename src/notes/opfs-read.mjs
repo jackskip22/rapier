@@ -3,11 +3,12 @@ import {stampFor} from './search-store.mjs';
 
 const PRIVATE_DIRS = new Set(['thumbs', 'imports', 'history']), SKIP_DIRS = new Set(['audio', 'attachments', ...PRIVATE_DIRS]);
 
+const swap = name => /^\..*\.crswap$/.test(name);
 async function* streamNested(dir, admits, skip, relPrefix = '', depth = 0) {
 	for await (const [name, handle] of dir) {
 		const full = relPrefix ? relPrefix + '/' + name : name;
 		if (handle.kind === 'file') {
-			if (admits(full)) yield [full, handle];
+			if (!swap(name) && admits(full)) yield [full, handle];
 		} else if (handle.kind === 'directory' && depth < 15 && !name.startsWith('.') && !(depth === 0 && skip.has(name.toLowerCase()))) {
 			yield* streamNested(handle, admits, skip, full, depth + 1);
 		}
@@ -20,7 +21,7 @@ async function* streamEntries(directory, prefix = '') {
 	if (prefix === 'files') { yield* streamNested(directory, isNestedFile, PRIVATE_DIRS); return; }
 	let dir = directory;
 	for (const part of prefix.split('/')) dir = await dir.getDirectoryHandle(part);
-	for await (const [name, handle] of dir) if (handle.kind === 'file') yield [name, handle];
+	for await (const [name, handle] of dir) if (handle.kind === 'file' && !swap(name)) yield [name, handle];
 }
 
 export async function directoryEntries(directory, prefix = '') {

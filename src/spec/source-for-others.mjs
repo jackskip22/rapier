@@ -71,6 +71,6 @@ export function sourceForOthers(source) {
   }
   let clean = body;
   for (const [from, to, text] of edits.sort((a, b) => b[0] - a[0])) clean = clean.slice(0, from) + text + clean.slice(to);
-  if (clean !== body) clean = clean.replace(/\s+$/, '') + '\n';
+  if (clean !== body) clean = clean.replace(/\s+$/, '') + (/\r?\n/.exec(body)?.[0] ?? '\n');
   return front + (offset && !front ? clean.replace(/^(?:[ \t]*\r?\n)+/, '') : clean);
 }

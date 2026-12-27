@@ -85,7 +85,7 @@ export function fileHref(note, path) {
 
 function rewrite(text, rows, destination) {
 	let out = text; const seen = new Set();
-	for (const row of rows.slice().sort((a, b) => b.destStart - a.destStart)) {
+	for (const row of rows.toSorted((a, b) => b.destStart - a.destStart)) {
 		if (seen.has(row.destStart)) continue;
 		seen.add(row.destStart);
 		const to = destination(row);

@@ -3,7 +3,8 @@ export const CHATGPT_PLUGIN = 'plugin_asdk_app_6abea42e87d08191b8c4419228822259'
 export const RAPIER_OPEN = 'https://rapier.website/open';
 export const LINK_MAX = 100000;
 export const UNPACKED_MAX = 8 * 1024 * 1024;
-const NAME_MAX = 120, RETURN_ID = /^[A-Za-z0-9_-]{22}$/, BASE = /^[0-9a-f]{32}$/, DOCUMENT = /^[\x21-\x7e]{1,256}$/, PACKED = /^[A-Za-z0-9_-]+$/;
+const NAME_MAX = 120, RETURN_ID = /^[A-Za-z0-9_-]{22}$/, BASE = /^[0-9a-f]{32}$/, DOCUMENT = /^[\x21-\x7e]{1,256}$/, PACKED = /^[A-Za-z0-9_-]+$/,
+  STAMP = /^r[cp]2\.[0-9a-f-]{36}\.(0|[1-9][0-9]{0,14})\.[A-Za-z0-9_-]{22}(?:\.(?:0|[1-9][0-9]{0,14})\.[A-Za-z0-9_-]{22})?\.[A-Za-z0-9_-]{22}$/, SESSION = /^wss?:\/\/[A-Za-z0-9.:[\]-]{1,253}\/live\/[A-Za-z0-9_-]{1,128}(?:\/socket)?$/, KEY = /^[\x21-\x7e]{1,2048}$/, WAY = /^wb1\.[A-Za-z0-9_-]{40,8188}$/;
 
 const base64url = bytes => {
   let text = '';
@@ -36,7 +37,7 @@ const mark = async text => Array.from(new Uint8Array(await crypto.subtle.digest(
 export const linkBase = text => mark(String(text).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n'));
 export const linkKey = document => mark(document);
 
-export async function writePayload({text, document, filename, returnId, key, base} = {}) {
+export async function writePayload({text, document, filename, returnId, key, base, stamp, session} = {}) {
   const fields = new URLSearchParams();
   if (linkName(filename)) fields.set('n', linkName(filename));
   if (typeof text === 'string') fields.set('z', base64url(new Uint8Array(await new Response(
@@ -44,6 +45,8 @@ export async function writePayload({text, document, filename, returnId, key, bas
   else if (DOCUMENT.test(document ?? '')) fields.set('d', document);
   if (RETURN_ID.test(returnId ?? '')) fields.set('r', returnId);
   if (typeof text === 'string' && BASE.test(key ?? '')) fields.set('k', key);
+  if (typeof text === 'string' && STAMP.test(stamp ?? '')) fields.set('s', stamp);
+  if (typeof text === 'string' && SESSION.test(session?.url ?? '') && KEY.test(session?.key ?? '')) { fields.set('l', session.url); fields.set('e', session.key); if (WAY.test(session.way ?? '')) fields.set('w', session.way); }
   if (!fields.has('r') && BASE.test(base ?? '')) fields.set('b', base);
   return fields.toString().replaceAll('+', '%20');
 }
@@ -58,8 +61,9 @@ export async function readPayload(payload) {
     try { text = new TextDecoder('utf-8', {fatal: true}).decode(await inflate(bytesOf(packed))); }
     catch { return null; }
   }
-  const filename = linkName(fields.get('n'));
+  const filename = linkName(fields.get('n')), stamp = packed ? field('s', STAMP) : '', url = packed ? field('l', SESSION) : '', live = url ? field('e', KEY) : '', way = live ? field('w', WAY) : '';
   return {...(filename ? {filename} : {}), ...(packed ? {text} : {}), ...(document ? {document} : {}),
+    ...(stamp ? {stamp, revision: Number(STAMP.exec(stamp)[1])} : {}), ...(live ? {session: {url, key: live, ...(way ? {way} : {})}} : {}),
     ...(returnId ? {returnId} : {}), ...(key ? {key} : {}), ...(base ? {base} : {})};
 }
 

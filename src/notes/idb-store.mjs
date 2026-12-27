@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {exactBytes, BYTE_CHUNK_BYTES, sha256State, sha256Yielding, blobByteChunks, digestByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
+import {exactBytes, sameBytes as same, BYTE_CHUNK_BYTES, sha256State, sha256Yielding, blobByteChunks, digestByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {isRecordingPartial, recordingStem, recordingStorageError} from './recording-files.mjs';
 import {FOLDERS, parts, listedAs} from './opfs-paths.mjs';
 import {notesHostWords} from './host-words.mjs';
@@ -11,8 +11,6 @@ const fail = (code, message) => Object.assign(new Error(message), {code});
 const PROBE = '\u0000rapier-idb-probe';
 const reserved = key => typeof key !== 'string' || key.startsWith('\u0000');
 const listed = (name, prefix) => reserved(name) ? null : listedAs(name, prefix), within = (name, prefix) => listed(name, prefix) !== null;
-
-const same = (a, b) => a != null && b != null && a.length === b.length && a.every((n, i) => n === b[i]);
 
 const LIBRARIES = new Map();
 
@@ -186,11 +184,11 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 	const say = (message, error) => {
 		if (entry.said) return;
 		entry.said = true;
-		try { onFault(Object.assign(new Error(message), {cause: error, code: 'preview'})); } catch (_) {}
+		try { onFault(Object.assign(new Error(message, {cause: error}), {code: 'preview'})); } catch (_) {}
 	};
 	const unadmit = (message, error) => {
 		if (!entry.fault) {
-			entry.fault = Object.assign(new Error(message), {cause: error, code: 'storage'});
+			entry.fault = Object.assign(new Error(message, {cause: error}), {code: 'storage'});
 			try { onFault(entry.fault); } catch (_) {}
 		}
 		return entry;
@@ -245,7 +243,7 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 	})();
 	const readable = async () => {
 		await open();
-		if (!entry.db && entry.fault) throw Object.assign(new Error(entry.fault.message), {code: 'storage', cause: entry.fault.cause});
+		if (!entry.db && entry.fault) throw Object.assign(new Error(entry.fault.message, {cause: entry.fault.cause}), {code: 'storage'});
 	};
 
 	const getRecord = async name => {
@@ -555,6 +553,12 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 				return name;
 			});
 		},
+		async clear(name) {
+			if (!isDeletePrivateName(name)) throw fail('name', 'This is not a deletion custody file.');
+			await pressureDb();
+			await run(entry.db, table, 'readwrite', os => os.delete(deleteKey(name)));
+			return true;
+		},
 		read: pressureRead,
 		async writeFrame(slot, expected, value, {releaseReserve = null} = {}) {
 			const name = deleteFrameName(slot), bytes = deleteBytes(value, DELETE_FRAME_BYTES);
@@ -671,7 +675,6 @@ export function createIndexedDbByteStore({database = 'rapier-notes-preview', tab
 		get reclaimable() { return !!entry.fault && entry.probeQuota; },
 		get ascii() { return false; },
 		get reason() { return entry.fault ? entry.fault.message : ''; },
-		async removeThumbnails() {},
 		get durable() { return entry.durable; },
 		get kind() { return entry.fault ? 'fault' : entry.db ? 'indexeddb' : entry.durable === false ? 'memory' : 'unasked'; },
 	};

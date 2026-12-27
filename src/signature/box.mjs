@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {signingPenPath} from '../draw/pen-path.mjs';
 import {
-	documentAssets, normalizeLabel, createAsset, appendAssetText,
+	documentAssets as parsedAssets, normalizeLabel, createAsset, appendAssetText,
 	escapeImageAlt, decodeDataImageBytes, svgDataPrefix, referenceOccurs,
 } from '../images/assets.mjs';
 import {parseLayout, formatLayout, validLayout} from '../spec/md-layout.mjs';
@@ -220,6 +220,17 @@ export function normalizeSignatureLayout(layout) {
 	return '';
 }
 
+const PICTURE_LINE = /^ {0,3}\[([^\]\r\n]+)\]: ?(data:image\/\S+)[^\r\n]*/gm;
+function pictureLines(text) {
+	const blocks = [...text.matchAll(PICTURE_LINE)].map(row => ({id: normalizeLabel(row[1]), label: normalizeLabel(row[1]), url: row[2], start: row.index, end: row.index + row[0].length}));
+	let appendixStart = text.length;
+	for (const block of blocks.toReversed()) if (text.slice(block.end, appendixStart).trim()) break; else appendixStart = block.start;
+	return {plain: true, blocks, assets: new Map(blocks.toReversed().map(block => [block.id, block])), appendixStart};
+}
+function documentAssets(text) {
+	try { return parsedAssets(text); } catch (error) { if (error?.message !== 'markdown_parser_unavailable') throw error; return pictureLines(text); }
+}
+
 const IMAGE_OCC_RE = /!\[((?:\\.|[^\]\\])*)\]\[([^\]\r\n]+)\]/g;
 
 export function findMarkdownSignatureBoxes(source) {
@@ -258,6 +269,7 @@ export function findMarkdownSignatureBoxes(source) {
 			layout: placed ? placed[1] : '',
 			layoutProps: placed ? (parseLayout(placed[1]) || {}) : {},
 			box: {...box, id},
+			svg: svgText,
 		});
 	}
 
@@ -315,6 +327,13 @@ export function carriesSignature(source) {
 	try { return fencedBlocks(raw).some(block => normalizeSignatureFence(block)?.signed === true); } catch (_) { return false; }
 }
 
+export async function withoutSignatures(source) {
+	let text = String(source || '');
+	for (const {id, box} of findMarkdownSignatureBoxes(text)) if (box.signed || box.strokes?.length || box.paths?.length)
+		text = (await updateMarkdownSignatureBox(text, id, {signed: false, date: '', strokes: [], paths: []}))?.source ?? text;
+	return carriesSignature(text) ? null : text;
+}
+
 export async function addMarkdownSignatureBox(source, spec = {}, {atOffset = null} = {}) {
 	const text = String(source || '');
 	const existing = findMarkdownSignatureBoxes(text);
@@ -351,7 +370,7 @@ function dropUnusedDefinition(text, assetLabel) {
 	let nonDef = '', at = 0;
 	for (const row of assets.blocks) { nonDef += text.slice(at, row.start); at = row.end; }
 	nonDef += text.slice(at);
-	if (referenceOccurs(nonDef, norm)) return text;
+	if (assets.plain ? [...nonDef.matchAll(IMAGE_OCC_RE)].some(row => normalizeLabel(row[2]) === norm) : referenceOccurs(nonDef, norm)) return text;
 	const block = assets.blocks.find(b => b.id === norm);
 	if (!block) return text;
 	let from = block.start, to = block.end;
@@ -423,7 +442,10 @@ export function putSignatureBoxBack(source, id, prior) {
 export function wordsBesideSignatures(source) {
 	let text = String(source || '');
 	const found = findMarkdownSignatureBoxes(text), first = new Map(found.toReversed().map(row => [row.id, row]));
-	for (const row of found.toReversed()) text = text.slice(0, row.start) + (first.get(row.id) === row ? '\n\n[' + row.id + ' ' + row.box.label + ']\n\n' : '\n\n') + text.slice(row.end);
+	for (const row of found.toReversed()) {
+		const words = row.svg && row.svg !== buildSignatureSVG(row.box) ? ' ' + row.svg.replace(/\s+/g, ' ') : '';
+		text = text.slice(0, row.start) + (words || first.get(row.id) === row ? '\n\n[' + row.id + ' ' + row.box.label + words + ']\n\n' : '\n\n') + text.slice(row.end);
+	}
 	return found.reduce((words, row) => dropUnusedDefinition(words, row.assetLabel), text);
 }
 

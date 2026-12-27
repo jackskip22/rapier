@@ -278,8 +278,12 @@ async function _rapierConvertPortableHtmlToDocx(prepared) {
 		if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
 		houseFonts = await globalThis.RapierExportFonts.houseWordFonts(prepared.canonical, {subset: (bytes, characters) => globalThis.RapierFontSubsetPlugin.subset(bytes, characters)});
 	}
+	if (prepared.canonical && !globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+	if (prepared.canonical && globalThis.RapierExportFonts) {
+		houseFonts.push(...await globalThis.RapierExportFonts.cutWordFonts(prepared.canonical, globalThis.RapierDocxFonts.DOCX_FONTS, {subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)}).catch(() => []));
+	}
 	const packed = await docx.writeDocx(prepared.blocks, {houseFonts, convertImage: _rapierDocxRasterImage, canonical: prepared.canonical, bom: prepared.bom, work: prepared.work, wordLayout: prepared.wordLayout,
-		comparison: prepared.comparison,
+		comparison: prepared.comparison, onReview: prepared.onReview,
 		...(marked ? {rewriteDocument: xml => _rapierCarryWillMarkersXml(xml, prepared.willMarkers, prepared.willSentinel)} : {})});
 	return new Blob([packed], {type: RAPIER_DOCX_MIME});
 }
@@ -316,6 +320,8 @@ async function _rapierBuildDocxArtifact(captured, confirmWarnings = false, progr
 	}
 	const issues = _rapierAnalyzePortability(context, 'docx');
 	if (confirmWarnings && !await _rapierConfirmDocxWarnings(issues)) return null;
+	prepared.onReview = ({unkept, changes}) => { if (unkept) issues.push({code: 'tracked-changes', severity: 'info', count: unkept,
+		message: unkept + ' of ' + changes + " tracked changes couldn't be kept."}); };
 	return {blob: await _rapierConvertPortableHtmlToDocx(prepared), filename: context.baseName + '.docx', issues};
 }
 

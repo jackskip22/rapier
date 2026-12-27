@@ -343,7 +343,7 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 		}
 		if (error) throw error; return result;
 	}};
-	const store = {read, readChunks, stat, statAll, write, writeBlob, remove, assertRemovable, removeThumbnails: async () => {}, list: async prefix => [...(await statAll(prefix, true)).keys()],
+	const store = {read, readChunks, stat, statAll, write, writeBlob, remove, assertRemovable, list: async prefix => [...(await statAll(prefix, true)).keys()],
 		async restoreReads(run) {
 			const lease = writer(), previous = lease.restoreReads;
 			lease.restoreReads = true;

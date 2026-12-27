@@ -82,6 +82,22 @@
     retainedPointer.revision === Number(rapier.revision.settled) &&
     retainedPointer.generation === Number(rapier.revision.generation);
 
+  function chosenWords(range) {
+    if (range.collapsed || range.endOffset && range.endContainer.nodeType === Node.TEXT_NODE) return range;
+    const host = document.getElementById('editor-blocks'), root = range.commonAncestorContainer;
+    if (!host?.contains(root)) return range;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let last = null;
+    walker.currentNode = range.endContainer.childNodes[range.endOffset] || range.endContainer;
+    if (range.endContainer.nodeType !== Node.TEXT_NODE && range.endOffset >= range.endContainer.childNodes.length) while (walker.currentNode.lastChild) walker.currentNode = walker.currentNode.lastChild;
+    for (let node = walker.currentNode; node && !last; node = walker.previousNode())
+      if (node.nodeType === Node.TEXT_NODE && node !== range.endContainer && /\S/.test(node.data) && !node.parentElement.closest('[contenteditable="false"], .rapier-flow-float') && range.comparePoint(node, node.data.trimEnd().length) === 0) last = node;
+      else if (node.nodeType === Node.TEXT_NODE && range.comparePoint(node, node.data.length) < 0) break;
+    if (!last) return range;
+    const words = range.cloneRange(); words.setEnd(last, last.data.trimEnd().length);
+    return words.collapsed ? range : words;
+  }
+
   function livePointer() {
     if (globalThis.RapierPlatform?.host?.lockedNotes === true) return {selection: null, focus: null};
     if (typeof _rapierDrawState === 'object' && _rapierDrawState.open) {
@@ -106,7 +122,7 @@
     }
     const selection = window.getSelection();
     if (!selection?.rangeCount) return {selection: null, focus: null};
-    const range = selection.getRangeAt(0);
+    const range = chosenWords(selection.getRangeAt(0));
     if (!_rangeIntersectsEditor(range)) return {selection: null, focus: null};
     const wrappers = _rangeSelectedWrappers(range);
     const first = _rangeBoundaryWrapper(range, false) || wrappers[0];
@@ -116,8 +132,8 @@
     const spans = _rapierExcerptCanonicalBlockSpans([a.id, b.id]);
     const sa = a && spans.get(a.id), sb = b && spans.get(b.id);
     if (!sa || !sb) return {selection: null, focus: null};
-    const start = _rapierRenderedBoundaryToCanonical(first, a, range.startContainer, range.startOffset, sa, true);
-    const end = _rapierRenderedBoundaryToCanonical(last, b, range.endContainer, range.endOffset, sb, true);
+    const start = _rapierRenderedBoundaryToCanonical(first, a, range.startContainer, range.startOffset, sa, true) ?? _rapierEmptyCellPlace(first, a, range.startContainer, sa);
+    const end = _rapierRenderedBoundaryToCanonical(last, b, range.endContainer, range.endOffset, sb, true) ?? _rapierEmptyCellPlace(last, b, range.endContainer, sb);
     const exact = Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start;
     const ownsFocus = document.getElementById('editor-blocks')?.contains(document.activeElement);
     return {
@@ -402,10 +418,19 @@
   function reconcileKernel(value, context) {
     try { kernel.reconcile(value, context); return; }
     catch (error) { if (error?.message !== 'history_invalid') throw error; }
+    restartKernel(value, kernel.invocationJournal());
+  }
+  function restartKernel(value, invocationJournal) {
     kernel = createKernel({state: createState({id: value.documentId, filename: value.filename, text: value.text,
-      docKind: value.docKind, revision: value.revision}), host, clock: kernelClock, mintId: kernelMintId,
-      invocationJournal: kernel.invocationJournal()});
+      docKind: value.docKind, revision: value.revision}), host, clock: kernelClock, mintId: kernelMintId, invocationJournal});
     kernel.reconcile(value, {actor: 'system', principal: 'bootstrap'});
+  }
+  function receiptsWithout(journal, documents) {
+    return journal.map(entry => Array.isArray(entry?.spent) ? {spent: entry.spent.filter(row => !documents.has(row[4]))} : entry)
+      .filter(entry => Array.isArray(entry?.spent) ? entry.spent.length : !documents.has(entry?.documentId));
+  }
+  function forgetDocuments(documents) {
+    if (kernel && !documents.has(String(rapier.identity.authority))) restartKernel(current(), receiptsWithout(kernel.invocationJournal(), documents));
   }
 
   async function undoHistoryAct(target) {
@@ -684,7 +709,7 @@
       .filter(Boolean).map(node => ({node, top: node.scrollTop, left: node.scrollLeft}));
     const pointer = livePointer();
     return {capture, blocks, scrollers, x: window.scrollX, y: window.scrollY,
-      docKind: rapier.document.docKind, pointer,
+      docKind: rapier.document.docKind, pointer, spaces: capture?.kind === 'wysiwyg' && capture.activeWasEdit ? _rapierSpacesBeforeCaret() : null,
       canonicalIntegrity: pointer.selection && _rapierTextIntegrity(_rapierSourceText().slice(pointer.selection.start, pointer.selection.end)),
       pointerOwned: !!pointerCurrent(), editing: editing(), humanSequence, covered: covered(), focused: editorFocused(), personActs,
       version: [placeVersion(false), placeVersion(true)]};
@@ -765,6 +790,8 @@
   function restorePlaceExact(place, splices) {
     if (place.covered) return true;
     const capture = place.capture;
+    if (place.spaces && place.docKind === rapier.document.docKind && rapier.view.mode !== 'source' &&
+        _rapierRestoreSpacesBeforeCaret(movedPoint(place.spaces.at, splices, true), place.spaces)) return true;
     const followed = followedSelection(place, splices);
     if (place.docKind !== rapier.document.docKind && ['source', 'wysiwyg'].includes(capture.kind)) {
       const selected = place.pointer.selection;
@@ -800,8 +827,13 @@
     }
     if (capture.kind !== 'wysiwyg') return _rapierRestoreForegroundSelection(capture, []);
     if (followed) return _rapierRestoreCanonicalSelection(followed.start, followed.end, capture);
-    const spans = _rapierExcerptCanonicalBlockSpans();
     const collapsed = capture.start.blockId === capture.end.blockId && capture.start.offset === capture.end.offset;
+    const own = place.blocks.get(capture.start.blockId), caret = place.pointer.selection;
+    if (collapsed && own && caret && caret.start === caret.end && splices.some(row => row.pos < caret.start && row.pos + row.removed.length >= own.start)) {
+      const at = movedPoint(caret.start, splices, true);
+      if (_rapierRestoreCanonicalSelection(at, at, capture)) return true;
+    }
+    const spans = _rapierExcerptCanonicalBlockSpans();
     const remap = point => {
       const old = place.blocks.get(point.blockId);
       if (!old) return null;
@@ -2106,7 +2138,23 @@
     });
   }
 
+  const OPENING_WAIT_MS = 8000;
+  const documentOpening = () => apps && (!window.RapierMcpApp || window.RapierMcpApp.documentOpening());
+  async function documentArrived(signal) {
+    for (const until = Date.now() + OPENING_WAIT_MS; documentOpening();) {
+      if (signal?.aborted) return fail('cancelled');
+      if (Date.now() >= until) return {...fail('document_opening'),
+        hint: 'The document is still opening in this view, so nothing was read or changed. Make the same call again. If it says this twice, call open {document} again.'};
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return null;
+  }
+
   async function invoke(name, args = {}, request = {}) {
+    if (request.actor !== 'human' && name !== 'convert' && !(name === 'read' && args?.guide !== undefined) && documentOpening()) {
+      const late = await documentArrived(request.signal);
+      if (late) return late;
+    }
     const documentId = String(rapier.identity.authority), documentEpoch = Number(rapier.identity.epoch || 0);
     const inheritedGuard = request.documentGuard;
     const documentGuard = () => String(rapier.identity.authority) === documentId && Number(rapier.identity.epoch || 0) === documentEpoch &&
@@ -2298,7 +2346,7 @@
     const tool = PAGE_TOOLS.find(row => row.name === name);
     if (!tool || apps && name === 'open') return null;
     const refused = admission();
-    if (refused) return {outcome: 'refused', reason: refused};
+    if (refused && !documentOpening()) return {outcome: 'refused', reason: refused};
     return runPageTool(tool, args, 'mcp-apps', signal);
   }
 
@@ -2871,19 +2919,24 @@
   }
 
   const wovenKept = new Set(), actId = act => act.remoteTransactionId || act.id;
-  function keepWoven() {
+  let woven = {document: '', text: ''};
+  function keepWoven(before = null, late = false) {
     checkSigned();
-    const rows = rapier.undo.ledger;
+    const rows = rapier.undo.ledger, document = String(rapier.identity.authority), source = _rapierSourceText();
     if (rows.at(-1)?.transaction?.operation === 'document.signature_waits') setTimeout(() => void _rapierSignaturePart?.signAgain?.(), 0);
-    const at = rows.findLastIndex(entry => entry.transaction?.operation === 'document.signed_aside'), act = rows[at]?.transaction;
-    if (!act || wovenKept.has(actId(act))) return;
-    wovenKept.add(actId(act));
+    const back = rows.flatMap(({transaction}, at) => transaction?.operation === 'document.signed_aside' && !wovenKept.has(actId(transaction)) ? [at] : []);
+    for (const at of back) wovenKept.add(actId(rows[at].transaction));
     const splicesOf = entry => _rapierRecordSplices(entry, rows) || [], count = (text, words) => text.split(words).length - 1;
-    const lost = splicesOf(rows[at]).some(({removed, inserted}) => rows.slice(0, at).some(entry => entry.transaction && _rapierLive.typed(actId(entry.transaction)) &&
-      splicesOf(entry).some(row => row.inserted.trim() && count(removed, row.inserted) > count(inserted, row.inserted))));
-    const text = lost && rows.slice(at).reduceRight((source, entry) => source === null ? null : RapierLedger._rapierTransformSplices(source, splicesOf(entry), true), _rapierSourceText());
+    const lost = at => splicesOf(rows[at]).flatMap(({removed, inserted}) => rows.slice(0, at).flatMap(entry => entry.transaction && _rapierLive.typed(actId(entry.transaction)) ?
+      splicesOf(entry).map(row => row.inserted).filter(words => words.trim() && count(removed, words) > count(inserted, words)) : []));
+    const at = late ? undefined : back.findLast(at => lost(at).length);
+    if (!late && at === undefined) return;
+    const holds = text => late || lost(at).every(words => count(text, words) > count(source, words));
+    if (!late && woven.document === document && holds(woven.text)) return;
+    const text = before !== null && holds(before) ? before : rows.slice(at).reduceRight((source, entry) => source === null ? null : RapierLedger._rapierTransformSplices(source, splicesOf(entry), true), source);
     if (!text) return;
-    const row = {text, filename: rapier.document.filename, docKind: rapier.document.docKind, documentId: String(rapier.identity.authority)};
+    woven = {document, text};
+    const row = {text, filename: rapier.document.filename, docKind: rapier.document.docKind, documentId: document};
     void (globalThis.RapierMcpApp?.keepAside?.(row) || Promise.resolve(false)).then(kept => kept || _rapierKeepStrandedCustody({state: row}));
   }
 
@@ -2958,7 +3011,7 @@
         sourceCaretTouched = false;
         lastFormattedCaret = null;
         sourceApplied = true;
-      } else if (value.text !== before.text || value.filename !== before.filename || value.docKind !== before.docKind ||
+      } else if (expected.over || value.text !== before.text || value.filename !== before.filename || value.docKind !== before.docKind ||
           typeof value.historyComplete === 'boolean' && value.historyComplete !== before.historyComplete ||
           value.journal && (value.revision !== before.revision || value.journal.length !== before.journal?.length ||
             value.journal.some((row, index) => (before.journal?.[index]?.remoteTransactionId || before.journal?.[index]?.id) !== row.id ||
@@ -2968,7 +3021,7 @@
         let carriedLedger, journal, plan;
         const mapped = new Map();
         try {
-          journal = remoteJournal(value, before);
+          journal = expected.over ? null : remoteJournal(value, before);
           let source = before.text;
           const expanded = [];
           for (const entry of journal || []) {
@@ -2985,7 +3038,7 @@
           if (journal) journal = expanded;
           plan = journal ? remoteDrawingPlan(journal) : {fence: null, entries: new Set()};
           if (plan.reason) return fail(plan.reason, 'yielded');
-          carriedLedger = remoteLedger(value, before, (entry, id) => mapped.set(entry.id, id));
+          carriedLedger = remoteLedger(value, expected.over ? null : before, (entry, id) => mapped.set(entry.id, id));
           if ((Array.isArray(value.journal) || typeof value.historyComplete === 'boolean') && !carriedLedger)
             return fail('snapshot_history_unavailable', 'conflict');
         }
@@ -3016,7 +3069,7 @@
         comparisonBaseRecord = value.comparisonBase ? {authority: value.documentId, base: globalThis.RapierLedgerCarried.readBase(value.comparisonBase)} : null;
         if (apps) host.presence(value.collaboration?.agentPresence || {active: false, inFlight: 0, pointers: []});
       }
-      if (exact) keepWoven();
+      if (exact) keepWoven(before.text);
       const comparison = exact ? await syncComparison(value) : value.compare || remoteComparison ? {...fail('document_changed'), visible: false} : {ok: true, visible: false};
       await refresh();
       if (exact) {
@@ -3484,7 +3537,7 @@
     settled: () => admission() || !_rapierSettlePendingDocumentChange() ? null : current(),
     replaceDocument, bringWords, signAgain, acknowledge, humanContext, contextChanged, inspectVisual, exportDocument, prepareMaterial,
     resolveEditorRequest, cancelEditorRequest, editorContext, presentDrawing, closeAgentDrawingTurn, drawingNavigationChanged,
-    applyView, readFile, notify, agentRecoveryState,
+    applyView, readFile, notify, agentRecoveryState, receiptsWithout, forgetDocuments,
     acceptImport: result => _rapierAcceptDocumentImport(result),
     importCurrent: result => !result.importStamp || _rapierMutationStampIsCurrent(result.importStamp),
     reconcile: (value, ctx) => kernel.reconcile(value, ctx),

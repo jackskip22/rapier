@@ -510,7 +510,7 @@
 }
 .rapier-signature-page .rapier-signature-box {
 	position: absolute;
-	min-height: 20px;
+	min-height: 0;
 	background: rgba(0, 0, 0, 0.07);
 	color: #000000;
 }
@@ -675,6 +675,9 @@
 }
 .rapier-signature-view[data-pad="open"] .rapier-signature-box-delete {
 	display: none;
+}
+.rapier-signature-page > .rapier-signature-box {
+	z-index: 5;
 }
 .rapier-signature-text {
 	position: absolute;

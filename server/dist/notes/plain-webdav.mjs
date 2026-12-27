@@ -115,7 +115,7 @@ function webDAVPlainStore(options, shared = null) {
 			if (!self) {
 				if (!creatingMarker) await destination.beforeWrite();
 				const made = await request('MKCOL', folder, {collection: true});
-				if (made.status !== 201) refuse('collection', 'the WebDAV folder could not be made; choose an existing folder');
+				if (made.status !== 201 && !(made.status === 405 && (await listing(folder, 0))?.[0].collection === true)) refuse('collection', 'the WebDAV folder could not be made; choose an existing folder');
 			} else if (self[0].collection !== true) refuse('collection', 'the WebDAV folder is a file');
 		})();
 		collection.catch(() => { collection = null; });
