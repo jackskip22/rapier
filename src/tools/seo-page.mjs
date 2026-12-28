@@ -82,7 +82,7 @@ export function welcomeMarkdown(engineSource) {
 	const found = declarations(acorn.parse(engineSource, {ecmaVersion: 'latest'}), 'rapierWelcomeMarkdown');
 	if (found.length !== 1) throw new Error('editor/engine.js must declare rapierWelcomeMarkdown exactly once');
 	const text = vm.runInNewContext(engineSource.slice(found[0].start, found[0].end) + '\nrapierWelcomeMarkdown()',
-		Object.assign(Object.create(null), {_rapierFormatColorRun: formatColorRun,
+		Object.assign(Object.create(null), {_rapierFormatColorRun: formatColorRun, btoa,
 			document: {querySelector: selector => selector === 'meta[name="rapier-version"]' ? {content: VERSION} : null}}), {timeout: 5000});
 	if (typeof text !== 'string') throw new Error('rapierWelcomeMarkdown must return the welcome text');
 	return text;

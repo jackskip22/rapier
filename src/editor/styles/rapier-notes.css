@@ -1,8 +1,8 @@
 .rapier-notes-surface,.rapier-recording-sheet{
-	--notes-safe-top:max(env(safe-area-inset-top,0px),var(--native-inset-top,0px));
-	--notes-safe-right:max(env(safe-area-inset-right,0px),var(--native-inset-right,0px));
-	--notes-safe-bottom:max(env(safe-area-inset-bottom,0px),var(--native-inset-bottom,0px));
-	--notes-safe-left:max(env(safe-area-inset-left,0px),var(--native-inset-left,0px));
+	--notes-safe-top:var(--edge-top);
+	--notes-safe-right:var(--edge-right);
+	--notes-safe-bottom:var(--edge-bottom);
+	--notes-safe-left:var(--edge-left);
 	--notes-head-h:calc(44px + var(--notes-safe-top));
 }
 .rapier-notes-surface {container-type:inline-size;--color-focus:var(--color-text);position:fixed;inset:0;z-index:880;display:flex;flex-direction:column;padding:0 var(--notes-safe-right) 0 var(--notes-safe-left);background:var(--notes-page);color:var(--color-text);overflow:hidden;--notes-gap:8px;--notes-cols:2;--notes-spring-ms:440ms;--notes-spring:linear(0.0000 0%,0.0095 2%,0.0337 5%,0.0693 7%,0.1137 9%,0.1646 11%,0.2199 14%,0.2779 16%,0.3372 18%,0.3965 20%,0.4549 23%,0.5116 25%,0.5659 27%,0.6174 30%,0.6658 32%,0.7108 34%,0.7524 36%,0.7904 39%,0.8248 41%,0.8559 43%,0.8836 45%,0.9082 48%,0.9297 50%,0.9485 52%,0.9647 55%,0.9785 57%,0.9901 59%,0.9998 61%,1.0076 64%,1.0140 66%,1.0189 68%,1.0226 70%,1.0253 73%,1.0270 75%,1.0280 77%,1.0284 80%,1.0282 82%,1.0276 84%,1.0266 86%,1.0254 89%,1.0240 91%,1.0224 93%,1.0208 95%,1.0191 98%,1 100%);transition:opacity 150ms linear;
@@ -229,7 +229,7 @@ body.rapier-notes-mode {& #editor-blocks>.block-wrapper {
 &:focus-visible{outline:none}
 }
 .rapier-notes-recording-time{font:var(--text-sm) var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
-.rapier-notes-snack{touch-action:none;position:absolute;left:var(--notes-safe-left);right:var(--notes-safe-right);bottom:var(--notes-safe-bottom);z-index:6;display:flex;align-items:center;gap:var(--space-2);padding-left:var(--space-4);min-height:48px;transform:translateY(calc(100% + var(--space-3)));transition:transform 180ms var(--ease-out)}
+.rapier-notes-snack{touch-action:none;position:absolute;left:0;right:0;bottom:var(--notes-safe-bottom);z-index:6;display:flex;align-items:center;gap:var(--space-2);padding-left:var(--space-4);min-height:48px;transform:translateY(calc(100% + var(--space-3)));transition:transform 180ms var(--ease-out)}
 .rapier-notes-snack--open{transform:translateY(calc(0px - var(--rapier-notes-snack-lift, 0px)))}
 .rapier-notes-snack {
 &[data-rapier-transient-state="waiting"]{visibility:hidden}
@@ -379,7 +379,7 @@ body.rapier-notes-mode {
 }
 .rapier-notes-swatch-chip.rapier-notes-chip--worn,.rapier-notes-filters .rapier-notes-swatch-chip.rapier-notes-chip--worn{background:transparent;color:inherit}
 .rapier-notes-swatch-chip[aria-pressed="true"]::after{content:'';position:absolute;left:50%;top:50%;width:min(36px,90%);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;box-shadow:inset 0 0 0 2px var(--color-bg)}
-.rapier-notes-selbar {position:absolute;left:var(--notes-safe-left);right:var(--notes-safe-right);top:var(--notes-safe-top);z-index:7;display:flex;align-items:center;gap:var(--space-1);min-height:44px;padding:0 var(--space-2);background:var(--notes-page,var(--color-bg));color:var(--color-text);
+.rapier-notes-selbar {position:absolute;left:0;right:0;top:var(--notes-safe-top);z-index:7;display:flex;align-items:center;gap:var(--space-1);min-height:44px;padding:0 var(--space-2);background:var(--notes-page,var(--color-bg));color:var(--color-text);
 &[hidden]{display:none}
 }
 .rapier-notes-selcount{flex:1 1 auto;min-width:0;padding:0 var(--space-1);font:var(--fw-semibold) var(--text-sm) var(--font-mono);letter-spacing:var(--track-caps-ui);color:var(--color-text)}
@@ -448,7 +448,7 @@ body.rapier-notes-mode {
 & .rapier-notes-btn:disabled{opacity:.32;cursor:default}
 }
 .rapier-recording-live:not(.rapier-recording-docked) .rapier-recording-band,.rapier-recording-docked>:not(.rapier-recording-band){display:none}
-.rapier-recording-live.rapier-recording-docked{top:calc(56px + var(--native-inset-top,env(safe-area-inset-top,0px)));width:100%;max-width:none;margin:0;padding:0;background:transparent;overflow:visible;animation:none;z-index:20}
+.rapier-recording-live.rapier-recording-docked{top:calc(56px + var(--edge-top));width:100%;max-width:none;margin:0;padding:0;background:transparent;overflow:visible;animation:none;z-index:20}
 body:has(.rapier-recording-docked[open]) #editor-blocks{margin-top:var(--find-bar-h)}
 .rapier-recording-acts{display:flex;justify-content:space-between;margin:var(--thumb-exclusion) calc(-1 * var(--space-3)) 0}
 .rapier-recording-caption{min-height:4.5em;margin-top:var(--space-5);font:var(--text-sm)/1.5 var(--font-sans)}
@@ -489,7 +489,7 @@ body:has(.rapier-recording-docked[open]) #editor-blocks{margin-top:var(--find-ba
 .rapier-recording-deck .rapier-recording-play.rapier-notes-btn{width:64px;min-width:64px;height:72px;padding:0;margin:0 -10px 0 0;color:var(--color-text)}
 .rapier-recording-deck .rapier-recording-play svg,.rapier-recording-now .rapier-recording-play svg{width:56px;height:56px;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
 .rapier-recording-speed.rapier-notes-btn{min-width:44px;height:52px;padding:0 var(--space-1);color:var(--color-text);font:400 clamp(14.4px,3.2vw,18px)/1 var(--font-mono);letter-spacing:.025em;text-transform:none}
-.rapier-recording-row.rapier-recording-now{container-type:inline-size;position:fixed;left:0;right:0;top:var(--rapier-now-top,calc(56px + var(--native-inset-top,env(safe-area-inset-top,0px))));z-index:19;margin:0;padding-left:calc(var(--space-3) + env(safe-area-inset-left,0px));padding-right:calc(var(--space-2) + env(safe-area-inset-right,0px))}
+.rapier-recording-row.rapier-recording-now{container-type:inline-size;position:fixed;left:0;right:0;top:var(--rapier-now-top,calc(56px + var(--edge-top)));z-index:19;margin:0;padding-left:calc(var(--space-3) + var(--edge-left));padding-right:calc(var(--space-2) + var(--edge-right))}
 .rapier-notes-surface>.rapier-recording-now{z-index:5}
 .rapier-recording-row.rapier-recording-now{flex-direction:row;align-items:center;gap:0;min-height:66px;padding-top:2px;padding-bottom:0}
 .rapier-recording-line{position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(to right,var(--color-text) var(--played,0%),color-mix(in srgb,var(--color-text) 28%,transparent) var(--played,0%));pointer-events:none}
@@ -514,7 +514,8 @@ body.rapier-recording-now-on #editor-blocks,body.rapier-recording-now-on .rapier
 .rapier-notes-head__gap{flex:1 1 auto;min-width:0;height:44px;pointer-events:none}
 .rapier-notes-plus svg{width:26px;height:26px}
 
-.rapier-notes-find,.rapier-notes-addsbar,.rapier-notes-filters{position:absolute;left:var(--notes-safe-left);right:var(--notes-safe-right);z-index:6}
+.rapier-notes-find,.rapier-notes-addsbar,.rapier-notes-filters,.rapier-notes-selbar,.rapier-notes-snack{border:0 solid transparent;border-width:0 var(--notes-safe-right) 0 var(--notes-safe-left)}
+.rapier-notes-find,.rapier-notes-addsbar,.rapier-notes-filters{position:absolute;left:0;right:0;z-index:6}
 .rapier-notes-reorderbar{flex:none}
 .rapier-notes-find,.rapier-notes-addsbar{top:var(--notes-head-h)}
 .rapier-notes-filters{top:calc(var(--notes-head-h) + var(--find-bar-h))}
@@ -740,8 +741,9 @@ body.rapier-note-document #settings-save-btn .settings-save-word--note{display:i
 	background: color-mix(in srgb, var(--color-text) 14%, transparent);
 }
 
-.rapier-notes-head{height:auto;min-height:var(--notes-head-h);flex-wrap:wrap;padding-bottom:2px}
-.rapier-notes-wordmark{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.15;padding-block:4px}
+.rapier-notes-head{height:auto;min-height:var(--notes-head-h);flex-wrap:wrap;padding-bottom:2px;--notes-head-gap:clamp(0px,(100cqw - 360px)/7,var(--space-1));gap:var(--notes-head-gap)}
+@media (max-width:599px){.rapier-notes-head{padding-inline:var(--notes-head-gap)}}
+.rapier-notes-wordmark{flex:999 1 7em;max-width:max-content;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.15;padding-block:4px}
 .rapier-notes-find,.rapier-notes-addsbar{top:var(--notes-head-live-h,var(--notes-head-h))}
 .rapier-notes-filters{top:calc(var(--notes-head-live-h,var(--notes-head-h)) + var(--notes-find-live-h,var(--find-bar-h)))}
 .rapier-notes-addsbar__row{flex-wrap:wrap}

@@ -187,8 +187,8 @@
     {
       "file": "math/cli.mjs",
       "packageFile": "dist/cli.mjs",
-      "bytes": 19061,
-      "sha256": "69c240529c2a9fdb102d5aade6d5b40b33e1481dc4148192792a7d4f594c3d92"
+      "bytes": 19467,
+      "sha256": "b0648fadc58f4b309d6428f1e22098367ccb256566c62adeabe28099315b7fc5"
     },
     {
       "file": "math/skills/rapier-math/SKILL.md",

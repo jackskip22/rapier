@@ -10,11 +10,11 @@
 :root[lang=ja][lang] #document-main :is(.rapier-notes-note.block-wrapper--empty>.block-edit,.rapier-notes-note.block-wrapper--empty:not(.block-wrapper--editing)>.block-read,.rapier-notes-slot--note)::before{content:'ノート'}
 :root[lang=ja] .block-wrapper--editing.block-wrapper--table .block-edit th:empty::before{content:'見出し'}
 :root[lang=ja] .md-render :is(strong,b,th){font-weight:600}
-@font-face{font-family:'Rapier Japanese Titles';font-weight:400;src:url(japanese-titles.woff2)}
-@font-face{font-family:'Rapier Japanese Titles';font-weight:560;src:url(japanese-tiles.woff2)}
-:root[lang=ja] .settings-section__title:not(#confirm-title,#restore-modal-title,.rapier-pop__title){font-family:'Rapier Japanese Titles',var(--latin),'Rapier Japanese',system-ui,sans-serif;font-weight:400}
-:root[lang=ja] .mode-switch__btn{font-family:'Rapier Japanese Titles',var(--latin),'Rapier Japanese',system-ui,sans-serif;font-weight:560;white-space:nowrap}
-:root[lang=ja] .mode-switch__btn[data-mode=jxl]{font-family:var(--latin),system-ui,sans-serif}
+@font-face{font-family:'Rapier Japanese Titles';font-weight:400;size-adjust:79%;src:url(japanese-titles.woff2)}
+@font-face{font-family:'Rapier Japanese Tiles';font-weight:600;src:url(japanese-tiles.woff2)}
+:root[lang=ja] .settings-section__title:not(#confirm-title,#restore-modal-title,.rapier-pop__title){font-family:var(--latin),'Rapier Japanese Titles','Rapier Japanese',system-ui,sans-serif;font-weight:400}
+:root[lang=ja] .mode-switch__btn{font-family:var(--latin),'Rapier Japanese Tiles','Rapier Japanese',system-ui,sans-serif;font-weight:600;white-space:nowrap}
+:root[lang=ja] .mode-switch__btn[data-mode=jxl]{font-weight:480}
 :root[lang=ja] :is(#confirm-title,#restore-modal-title,.rapier-pop__title){font-weight:600}
 :root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.75rem;letter-spacing:0}
 @media (pointer:fine){:root[lang=ja] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.625rem}}

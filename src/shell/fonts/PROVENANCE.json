@@ -2,11 +2,11 @@
   "fonts": {
     "Rapier Sans": {
       "file": "RapierSans.woff2",
-      "version": "0.4.0",
-      "source": "https://cdn.jsdelivr.net/npm/rapier-sans@0.4.0/fonts/webfonts/RapierSans.woff2",
+      "version": "0.5.0",
+      "source": "https://cdn.jsdelivr.net/npm/rapier-sans@0.5.0/fonts/webfonts/RapierSans.woff2",
       "note": "The published file, unchanged.",
-      "bytes": 200100,
-      "sha256": "9d91991e8b34bf8dae996457ba1629571dea79d437c5cc368802fc5823de7c99",
+      "bytes": 241008,
+      "sha256": "569303c6d53b8e71cd1334ad1b9b1cd7f47cfb882ebf2a9f36e0bc37de8d956b",
       "axes": {
         "wght": [
           100.0,
@@ -27,21 +27,21 @@
       "latin": {
         "file": "RapierSans-latin.woff2",
         "note": "The published latin part, for the site pages.",
-        "bytes": 101980,
-        "sha256": "59c31f49e6b550ae34dc35fe33c0abbea3c1773e9acef9f4a8e3acc9107ecd3d"
+        "bytes": 123852,
+        "sha256": "be359297171a6a20c9dcc7def132ba93d9816b6811b0792b73b408fcf7b1c070"
       },
       "text": {
         "file": "RapierSans-text.woff2",
         "note": "The published text part, for the editor's screens.",
-        "bytes": 42572,
-        "sha256": "e579008fc0e99dc7ac36291e42f2c02896e01feae7bb6ba0e2ee1ba1977b02ca"
+        "bytes": 44308,
+        "sha256": "0d1d60a50b094270a2e3488e428f5e6056a4d3511a5f34d4b6cf7ac004bd011e"
       }
     },
     "Gothic Web Mono": {
       "file": "GothicWebMono.wght400-700.woff2",
-      "bytes": 30968,
-      "sha256": "7bceb4df6d378480e49f1d99353446042cf5e6edd8e1ccbdc556fb9293f533c8",
-      "version": "1.3.0",
+      "bytes": 31064,
+      "sha256": "3fdd7c4c5fee909d9c17b0e0bf96b7b7a5589ab4680d31903e29c841ea26ad64",
+      "version": "1.5.0",
       "axes": {
         "wght": [
           300.0,
@@ -63,24 +63,24 @@
         "style": "Regular",
         "weight": 400,
         "also": "Geist",
-        "bytes": 85548,
-        "sha256": "3fcb4a49e9f399d6155bb403a4ec0abc16fd7a764c418440fe0a39884243f74b"
+        "bytes": 90712,
+        "sha256": "655c87cb392e3438bf598848fa8bf7ab6e3f1a3647354eacd01c503d9fba8298"
       },
       {
         "family": "Rapier Sans",
         "style": "Bold",
         "weight": 560,
         "also": "Geist",
-        "bytes": 85664,
-        "sha256": "44ea4d8e125ea355f27d11ebb600e66cc0b6f5d08d9dbb35318c028b6d06a210"
+        "bytes": 90872,
+        "sha256": "170df776f34a0928baf2e0d52d33947db695d76fa4ff9bd3f0b44ad7470945a4"
       },
       {
         "family": "Gothic Web Mono",
         "style": "Regular",
         "weight": 400,
         "also": "Geist Mono",
-        "bytes": 65576,
-        "sha256": "3d9e09002af40874e665f92e5538ee516718702b75c489a1087a520579252033"
+        "bytes": 65572,
+        "sha256": "ffe7a484bba8aa06f3a88dc3787d32a7914e8933e3e33442a577358d84241b2b"
       },
       {
         "family": "Gothic Web Mono",
@@ -88,7 +88,7 @@
         "weight": 560,
         "also": "Geist Mono",
         "bytes": 65492,
-        "sha256": "11f93bc52f4578359319323ad1e6c8d9cdf11e13227b991665cf9ca078711fd7"
+        "sha256": "3f01a60c009b1440023438fcad82e12854be0774a1f7dc14820049294a95f76c"
       }
     ]
   },
@@ -98,7 +98,7 @@
     "from": "RapierSans.woff2",
     "generator": "tools/build-docx-fonts.py",
     "instancing": "static wght 700, every advance 1.5% of the em narrower, woff2",
-    "bytes": 22840,
-    "sha256": "b43e8db6a4df227edf7e6764bc91be061b65c8ca93c4da6bed4ef16c7e0da7ab"
+    "bytes": 23612,
+    "sha256": "5ed6680896af8fddc3a7d725e1e9e836b743abff9de797ff562973542f717f63"
   }
 }

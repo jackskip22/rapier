@@ -165,11 +165,12 @@ function _rapierAgentNoteRetire() {
 	_rapierAgentNote.identity = null;
 	_rapierAgentSpell.kind = '';
 	_rapierAgentSpell.pending = false;
+	_rapierAgentInviteBack();
 }
 function _rapierAgentNoteSet(text, kind = 'said') {
 	if (kind !== 'invite' && _rapierAgentInvitation.current) {
 		if (kind === 'arrived' || kind === 'finished') return;
-		_rapierAgentInviteEnd('declined');
+		_rapierAgentInviteAside();
 	}
 	_rapierAgentNote.text = String(text || '');
 	_rapierAgentNote.identity = _rapierAgentNote.text ? _rapierDocumentIdentity() : null;
@@ -384,7 +385,7 @@ async function _rapierAgentBarJump() {
 }
 function _rapierAgentPresence(target, word, acorn, location, active, reading = false) {
 	globalThis.RapierChanges?.presence({active, target});
-	const state = word === 'WORKING' ? 'working' : (word ? 'settled' : '');
+	const state = word === 'WORKING' ? 'working' : word || _rapierAgentSpell.kind === 'invite' ? 'settled' : '';
 	const witnessed = word ? String(word) + (location ? ' ' + location : '') : '';
 
 	if (renderScrollFabPresence(state, witnessed, acorn, reading)) _rapierRefreshScrollFabs();
@@ -579,8 +580,9 @@ function _rapierAgentNoteTouched(event) {
 	if (target && typeof target.closest === 'function' && target.closest('#agent-note')) return;
 	if (type === 'keydown' && /^(Tab|Shift|Control|Alt|Meta)$/.test(event.key)) return;
 	if (type === 'keydown') _rapierAgentInvitation.keyAt = _rapierNow();
-	if (_rapierAgentInvitation.current) { if (type === 'keydown') _rapierAgentInviteEnd('declined'); return; }
+	if (_rapierAgentInvitation.current) { if (type === 'keydown' && !_rapierAgentInvitation.current.stays) _rapierAgentInviteEnd('declined'); return; }
 	_rapierAgentNoteQuiet();
+	if (_rapierAgentInvitation.waiting && _rapierAgentSpell.kind !== 'ask') _rapierAgentNoteRetire();
 }
 let _rapierAgentNoteComposing = false;
 function _rapierBindAgentNoteInput(input) {
@@ -1482,4 +1484,57 @@ function _rapierResolveContext(record) {
 		return { outcome: 'refused', reason: 'context_undelivered', message: 'This handle was never disclosed to you; call document.read or document.find to get one that was.' };
 	}
 	return _rapierResolveStableTargetRecord(record);
+}
+
+function _rapierCompareFocusChange(index) {
+	if (_rapierComparePart) return _rapierComparePart.focusChange(index);
+	return { target: null, scroller: document.getElementById('compare-mode'), scrolled: false };
+}
+
+function _rapierTransformWysiwygBlock(blockId, blockIndex, resolvedEdits) {
+	let id = blockId;
+	for (const item of resolvedEdits || []) {
+		if (!item || !item.resolved || item.resolved.kind !== 'markdown-range') continue;
+		const region = item.resolved.replacedRegion;
+		if (!region || !Number.isSafeInteger(blockIndex) || blockIndex < 0) return null;
+		if (blockIndex >= region.first && blockIndex <= region.last) return null;
+		const block = rapier.document.blocks[blockIndex < region.first ? blockIndex : blockIndex + region.delta];
+		if (!block) return null;
+		id = block.id;
+	}
+	return id;
+}
+
+function _rapierTransformWysiwygPoint(point, resolvedEdits) {
+	if (!point || !Number.isSafeInteger(point.blockId) || !Number.isSafeInteger(point.offset)) return null;
+	let blockId = _rapierTransformWysiwygBlock(point.blockId, point.blockIndex, resolvedEdits);
+	if (blockId == null) return null;
+	let offset = point.offset;
+	for (const item of resolvedEdits || []) {
+		const resolved = item && item.resolved;
+		if (!resolved || resolved.kind !== 'block-range') continue;
+		if (resolved.startBlock.id !== resolved.endBlock.id) {
+			const startIndex = rapier.document.blocks.findIndex(block => block.id === resolved.startBlock.id);
+			const endIndex = rapier.document.blocks.findIndex(block => block.id === resolved.endBlock.id);
+			const pointIndex = rapier.document.blocks.findIndex(block => block.id === blockId);
+			if (pointIndex >= startIndex && pointIndex <= endIndex) return null;
+			continue;
+		}
+		if (blockId !== resolved.startBlock.id) continue;
+		if (offset >= resolved.end) offset += String(item.text == null ? '' : item.text).length - (resolved.end - resolved.start);
+		else if (offset > resolved.start) return null;
+	}
+	return { blockId, offset };
+}
+
+function _rapierDoorOf(ctx) {
+	return ctx && ctx[_RAPIER_DOOR] === 'webmcp' ? 'webmcp' : 'platform';
+}
+
+function _rapierCallerScopeLenient(ctx) {
+	const source = ctx && ctx.actor && typeof ctx.actor === 'object' ? ctx.actor : null;
+	if (!source || !source.kind || !source.id) return null;
+	const kind = String(source.kind), id = String(source.id);
+	if (!kind || !id) return null;
+	return { kind, id, transport: _rapierDoorOf(ctx) };
 }

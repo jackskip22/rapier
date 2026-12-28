@@ -73,10 +73,16 @@ html:not([data-layout="plain"]) .md-render img[data-rapier-image-geometry="auto"
 
 
 :root {
+	--edge-top: var(--native-inset-top, env(safe-area-inset-top, 0px));
+	--edge-right: var(--native-inset-right, env(safe-area-inset-right, 0px));
+	--edge-bottom: var(--native-inset-bottom, env(safe-area-inset-bottom, 0px));
+	--edge-left: var(--native-inset-left, env(safe-area-inset-left, 0px));
 
 	--top-bar-h: 52px;
 	--find-bar-h: 48px;
-	--editor-h-pad: max(var(--space-4), var(--native-inset-left, env(safe-area-inset-left, 0px)), var(--native-inset-right, env(safe-area-inset-right, 0px)));
+	--editor-h-pad: max(var(--space-4), min(var(--edge-left), var(--edge-right)));
+	--editor-more-left: max(0px, var(--edge-left) - var(--editor-h-pad));
+	--editor-more-right: max(0px, var(--edge-right) - var(--editor-h-pad));
 }
 
 
@@ -191,7 +197,7 @@ select{
 
 .toast-container{
 	position:fixed;
-	bottom:calc(var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)) + var(--rapier-toast-lift, 0px));
+	bottom:calc(var(--edge-bottom) + var(--rapier-toast-lift, 0px));
 	left:0;
 	right:0;
 	z-index:160;display:flex;flex-direction:column;align-items:stretch;gap:var(--space-2);

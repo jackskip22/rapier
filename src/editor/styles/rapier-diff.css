@@ -1,10 +1,10 @@
 .rapier-diff-view{position:fixed;inset:0;z-index:880;display:flex;flex-direction:column;background:var(--color-bg);color:var(--color-text);overflow:hidden}
 .rapier-diff-view[hidden]{display:none}
-.rapier-diff-view__bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:48px;padding:var(--native-inset-top,env(safe-area-inset-top,0px)) max(var(--space-4),var(--native-inset-right,env(safe-area-inset-right,0px))) 0 max(var(--space-4),var(--native-inset-left,env(safe-area-inset-left,0px)));max-width:1200px;width:100%;margin:0 auto;box-sizing:border-box}
+.rapier-diff-view__bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:48px;padding:var(--edge-top) max(var(--space-4),var(--edge-right)) 0 max(var(--space-4),var(--edge-left));max-width:1200px;width:100%;margin:0 auto;box-sizing:border-box}
 .rapier-diff-view__heading{display:flex;align-items:center;min-width:0}
 .rapier-diff-view__title{font:var(--fw-semibold) var(--text-lg)/1 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
 .rapier-diff-view__bar>.navigator-close{width:48px;height:48px;margin-right:calc(-1 * var(--space-2))}
-.rapier-diff-view__body{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--space-6);max-width:1200px;width:100%;margin:0 auto;box-sizing:border-box;padding:var(--space-2) max(var(--space-4),var(--native-inset-right,env(safe-area-inset-right,0px))) calc(var(--space-8) + var(--native-inset-bottom,env(safe-area-inset-bottom,0px))) max(var(--space-4),var(--native-inset-left,env(safe-area-inset-left,0px)))}
+.rapier-diff-view__body{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--space-6);max-width:1200px;width:100%;margin:0 auto;box-sizing:border-box;padding:var(--space-2) max(var(--space-4),var(--edge-right)) calc(var(--space-8) + var(--edge-bottom)) max(var(--space-4),var(--edge-left))}
 .rapier-diff-view__note{margin:0;font:var(--fw-regular) var(--text-sm)/1.4 var(--font-sans)}
 .rapier-diff-view__sides{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-6)}
 .rapier-diff-view__side{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}

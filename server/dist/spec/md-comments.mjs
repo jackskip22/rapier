@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jack Skipworth. See LICENSE-MIT.
 import {ensureMarkdownParser} from './md-parser-runtime.mjs';
 import {markdownParser, markdownBodyOffset, documentAssets, parseAssets, projectImageDefinitions, eachBlockWindow} from './md-assets.mjs';
-import {WORD_SIDECAR_OPEN, isWordSidecarBlock} from './word-sidecar.mjs';
+import {isWordSidecarBlock, wordRecordAt} from './word-sidecar.mjs';
 import {_rapierTransformSplices as transformSplices} from '../kit/ledger/journal-records.mjs';
 import {canonicalJSON} from '../kit/ledger/data.mjs';
 
@@ -462,7 +462,7 @@ export function createCommentSourceOwner({readDrawing} = {}) {
     if (parsed.record) return {pos: parsed.record.start, removed: parsed.record.raw, inserted: serializeComments(threads, parsed.body)};
     const eol = /\r\n|\n|\r/.exec(source)?.[0] || '\n';
     const prefix = !source || /(?:\r\n|\n|\r){2}$/.test(source) ? '' : /[\r\n]$/.test(source) ? eol : eol + eol;
-    const word = source.lastIndexOf('\n\n' + WORD_SIDECAR_OPEN) + 2;
+    const word = wordRecordAt(source, '\n\n') + 2;
     if (word > 1 && isWordSidecarBlock(source.slice(word))) {
       const inserted = serializeComments(threads, source.slice(0, word) + '\n\n' + source.slice(word)) + '\n\n', next = parseComments(source.slice(0, word) + inserted + source.slice(word));
       if (next.record && !next.reason) return {pos: word, removed: '', inserted};

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {OAUTH_OWNER_SECONDS} from './oauth.mjs';
 import {storedStorage} from './memory-storage.mjs';
+import {PairingStore} from './pairing-store.mjs';
 
-const KEPT_MS = OAUTH_OWNER_SECONDS * 1000, RETIRED_MAX = 200, PAGE_KEEPS_MS = 30 * 86400000;
+const KEPT_MS = OAUTH_OWNER_SECONDS * 1000, RETIRED_MAX = 200, CODES_MAX = 32, PAGE_KEEPS_MS = 30 * 86400000;
 
 export class AgentsOff {
   constructor(ctx) { this.storage = ctx.keepsNothing === true ? storedStorage(ctx) : null; }
@@ -28,7 +29,7 @@ export class AgentsOff {
     await this.wake();
   }
   async wake(now = Date.now()) {
-    const row = this.row(now), ends = [this.storage.kv.get('browser'), row && Math.max(row.stopped, ...Object.values(row.retired)),
+    const row = this.row(now), ends = [this.storage.kv.get('browser'), Math.max(0, ...(this.storage.kv.get('codes')?.rows || []).map(row => row.expiresAt)), row && Math.max(row.stopped, ...Object.values(row.retired)),
       this.storage.kv.get('owed') !== undefined && this.storage.kv.get('browser') === undefined && now + PAGE_KEEPS_MS].filter(Boolean);
     if (!ends.length) await this.storage.deleteAll();
     else {
@@ -36,6 +37,19 @@ export class AgentsOff {
       if (at !== first) await this.storage.setAlarm(first);
     }
     await this.storage.sync();
+  }
+  bringCodes(kv, now = Date.now()) {
+    const kept = this.storage?.kv.get('codes');
+    if (kept) for (const row of kept.rows) if (row.expiresAt > now) new PairingStore(kv, kept.epoch).put(row, now);
+  }
+  async keepCodes(store, lasts, now = Date.now()) {
+    if (!this.storage) return;
+    const was = this.storage.kv.get('codes'), had = new Map(was?.epoch === store.epoch ? was.rows.filter(row => row.expiresAt > now).map(row => [row.secretHash, row]) : []);
+    const all = store.rows(now).map(({where: _where, askedAt: _asked, ...row}) => row), rows = [...all.filter(row => had.has(row.secretHash)), ...all.filter(row => !had.has(row.secretHash))].slice(0, CODES_MAX);
+    const same = ({expiresAt: _end, ...row}) => JSON.stringify(row), stands = row => { const old = had.get(row.secretHash); return old && same(old) === same(row) && row.expiresAt - old.expiresAt < lasts / 2; };
+    if (rows.length === had.size && rows.every(stands)) return;
+    if (rows.length) this.storage.kv.put('codes', {epoch: store.epoch, rows}); else this.storage.kv.delete('codes');
+    await this.wake(now);
   }
   inBrowser(now = Date.now()) { return this.storage?.kv.get('browser') > now; }
   async browserHas(has = true, now = Date.now()) {
@@ -85,6 +99,7 @@ export class AgentsOff {
     this.read = undefined;
     const now = Date.now();
     if (!this.inBrowser(now)) { this.storage.kv.delete('browser'); this.storage.kv.delete('owed'); }
+    if (!this.storage.kv.get('codes')?.rows.some(row => row.expiresAt > now)) this.storage.kv.delete('codes');
     if (!this.row(now)) this.storage.kv.delete('agentsOff');
     await this.storage.deleteAlarm();
     await this.wake(now);

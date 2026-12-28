@@ -76,13 +76,13 @@ export async function createServer(options={}) {
     if(!app.includes('globalThis.RAPIER_APPS_HOST = true') && !/globalThis\.RAPIER_APPS_HOST\s*=\s*true/.test(app))throw refusal('SERVER_ASSETS_MISMATCH','The server requires the built MCP App, not an editor-page substitute.',503);
     if(!app.includes('name="rapier-version" content="'+VERSION+'"'))throw refusal('SERVER_ASSETS_MISMATCH','The server and its editor resource have different versions.',503);
     for(const name of await readdir(resolve(assetsDirectory,'editor-assets'))) {
-      if(!/^rapier-[a-z0-9-]+-[a-f0-9]{16}\.txt$/.test(name))continue;
+      if(!/^rapier-[a-z0-9-]+-[a-f0-9]{16}\.(?:txt|js)$/.test(name))continue;
       const path=resolve(assetsDirectory,'editor-assets',name),info=await lstat(path);
       if(!info.isFile() || info.isSymbolicLink())throw refusal('SERVER_ASSETS_MISMATCH','Editor assets must be ordinary files.',503);
       const bytes=await readFile(path);
-      if(!name.endsWith('-'+createHash('sha256').update(bytes).digest('hex').slice(0,16)+'.txt'))
+      if(createHash('sha256').update(bytes).digest('hex').slice(0,16)!==name.replace(/\.[a-z]+$/,'').slice(-16))
         throw refusal('SERVER_ASSETS_MISMATCH','An editor asset differs from its content address.',503);
-      assets.set('/editor-assets/'+name,{bytes,type:'text/plain; charset=utf-8'});
+      assets.set('/editor-assets/'+name,{bytes,type:name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8'});
     }
     const assetBinding={fetch:async request=>{
       const value=assets.get(new URL(request.url).pathname);
@@ -132,11 +132,11 @@ export async function createServer(options={}) {
           const incoming=new Request(url,{method:request.method,headers,...(bytes ? {body:bytes} : {}),signal:control.signal});
           return forward(response,await handleLocalEditor(incoming,environment(),authority));
         }
-        if(url.pathname.startsWith('/editor-assets/') && ['GET','HEAD'].includes(request.method)) {
+        if((url.pathname.startsWith('/editor-assets/') || url.pathname==='/rapier.html') && ['GET','HEAD'].includes(request.method)) {
           const value=assets.get(url.pathname);
           if(!value)return json(response,{error:'NOT_FOUND'},404);
           response.writeHead(200,{...HEADERS,'Content-Type':value.type,'Content-Length':value.bytes.length,
-            'Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin','Cache-Control':'public, max-age=31536000, immutable'});
+            'Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin','Cache-Control':url.pathname==='/rapier.html' ? 'no-cache' : 'public, max-age=31536000, immutable'});
           return response.end(request.method==='HEAD' ? undefined : value.bytes);
         }
         const isMcp=url.pathname==='/mcp',isEditor=url.pathname==='/editor',isReturn=url.pathname.startsWith('/return/'),isExport=url.pathname.startsWith('/export/');

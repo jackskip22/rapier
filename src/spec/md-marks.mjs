@@ -98,7 +98,6 @@ export const FONT_STACKS = Object.freeze({
 	'gothic web neon': Object.freeze({stack: 'gothic-web-neon', name: 'Gothic Web Neon', css: "'Gothic Web Neon'," + SANS_STACK, word: 'Gothic Web Neon'}),
 	'gothic web retro': Object.freeze({stack: 'gothic-web-retro', name: 'Gothic Web Retro', css: "'Gothic Web Retro'," + SANS_STACK, word: 'Gothic Web Retro'}),
 	'gothic web mono': Object.freeze({stack: 'gothic-web-mono', name: 'Gothic Web Mono', css: "'Gothic Web Mono',monospace", word: 'Gothic Web Mono'}),
-	kimm: Object.freeze({stack: 'kimm', name: 'KIMM', css: "'KIMM'," + SANS_STACK, word: 'KIMM'}),
 	'851 gothic cut': Object.freeze({stack: 'gothic', name: '851 Gothic Cut', css: "'851 Gothic Cut'," + SANS_STACK, word: '851 Gothic Cut'}),
 	'm plus u': Object.freeze({stack: 'mplus', name: 'M PLUS U', css: "'M PLUS U'," + SANS_STACK, word: 'M PLUS U'}),
 });

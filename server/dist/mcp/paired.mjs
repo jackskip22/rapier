@@ -4,6 +4,7 @@ import {editorSecretKeyMaterial, editorSecretUsable} from './editor-keys.mjs';
 
 export const PAIRED_PATH = /^\/d\/(w[su]_[A-Za-z0-9_-]{43})$/;
 export const PAIR_CODE = /^[A-HJ-NP-Z]{4}$/;
+export const PAIR_WAITS_MS = 600000;
 export const PAIR_CODE_MS = 60000, PAIR_SESSION_MS = 86400000;
 export const PAIR_ALONE_MS = 30 * 86400000;
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';

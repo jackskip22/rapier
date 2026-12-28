@@ -125,8 +125,8 @@ function _rapierDrawLiquidSync() {
 				live.mount.setAttribute('data-rapier-liquid-live', '');
 				group.append(live.mount);
 			}
-			for (const [name, value] of [['x', x0], ['y', y0], ['width', x1 - x0], ['height', y1 - y0]]) live.mount.setAttribute(name, _rapierDrawFmt(value));
-			if (live.canvas.parentNode !== live.mount) { live.canvas.style.cssText = 'display:block;width:100%;height:100%'; live.mount.append(live.canvas); }
+			_rapierDrawPlaceCanvas(live.mount, live.canvas, x1 - x0, y1 - y0, [1, 0, 0, 1, x0, y0]);
+			if (live.canvas.parentNode !== live.mount) live.mount.append(live.canvas);
 		}
 		if (live.renderer) {
 			live.renderer.setEffect(effect);

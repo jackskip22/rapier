@@ -110,7 +110,7 @@ html.rapier-app-inline .rapier-jxl-view__fold{gap:var(--space-4)}
 html.rapier-app-inline .rapier-jxl-view__fold>.rapier-tool-footer{margin-top:var(--space-2)}
 html.rapier-app-inline .rapier-jxl-view__panel>:not(.rapier-jxl-view__fold,.rapier-jxl-view__links){order:1}
 html.rapier-app-inline .rapier-jxl-view__panel>.rapier-jxl-view__links{margin-top:var(--space-2)}
-.rapier-jxl-crop{z-index:2200;box-sizing:border-box;padding-top:var(--native-inset-top,env(safe-area-inset-top,0px));background:#000;color:#fafafa;user-select:none;touch-action:none}
+.rapier-jxl-crop{z-index:2200;box-sizing:border-box;padding-top:var(--edge-top);background:#000;color:#fafafa;user-select:none;touch-action:none}
 .rapier-jxl-crop__stage{position:relative;flex:1 1 auto;min-height:0;overflow:hidden}
 .rapier-jxl-crop__canvas{display:block;width:100%;height:100%;pointer-events:none}
 .rapier-jxl-crop__box{position:absolute;box-sizing:border-box;outline:1px solid rgb(255 255 255 / .45);cursor:move;touch-action:none}
@@ -136,7 +136,7 @@ html.rapier-app-inline .rapier-jxl-view__panel>.rapier-jxl-view__links{margin-to
 .rapier-jxl-crop__corner--sw::before{top:12px;left:12px;border-bottom-width:3px;border-left-width:3px}
 .rapier-jxl-crop__corner--se{top:calc(100% - 30px);left:calc(100% - 30px);cursor:nwse-resize}
 .rapier-jxl-crop__corner--se::before{top:12px;left:12px;border-bottom-width:3px;border-right-width:3px}
-.rapier-jxl-crop__controls{flex:none;display:flex;flex-direction:column;gap:12px;padding:12px max(16px,var(--native-inset-right,env(safe-area-inset-right,0px))) calc(12px + var(--native-inset-bottom,env(safe-area-inset-bottom,0px))) max(16px,var(--native-inset-left,env(safe-area-inset-left,0px)));max-width:520px;width:100%;margin:0 auto;box-sizing:border-box}
+.rapier-jxl-crop__controls{flex:none;display:flex;flex-direction:column;gap:12px;padding:12px max(16px,var(--edge-right)) calc(12px + var(--edge-bottom)) max(16px,var(--edge-left));max-width:520px;width:100%;margin:0 auto;box-sizing:border-box}
 .rapier-jxl-crop__ruler{display:flex;align-items:center;gap:12px;height:52px;padding:0 18px;border-radius:999px;background:#1c1c1e;color:#fafafa;cursor:ew-resize;outline:none;touch-action:none}
 .rapier-jxl-crop__ruler:focus-visible{background:#2c2c2e}
 .rapier-jxl-crop__angle{flex:none;min-width:2.6ch;text-align:left;font:600 14px/1 var(--font-mono);font-variant-numeric:tabular-nums;color:#fafafa}

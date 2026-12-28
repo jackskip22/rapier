@@ -571,7 +571,7 @@ function layoutText(shape, context = {}) {
 		line.text = display(line.text);
 		if (!line.text) continue;
 		if (lettered) markup += letterLine(line, letters, size, tracking, words, family, color);
-		else if (face) markup += houseLine(line, face, house.slants && shape.textItalic ? .2 : 0, shape.textBold && house.faces.length < 2, size, tracking, words, color);
+		else if (face) markup += houseLine(line, face, shape.textItalic ? .2 : 0, shape.textBold && (house.faces[0].range || house.faces.length < 2), size, tracking, words, color);
 		else markup += '<text x="' + fmt(line.x) + '" y="' + fmt(line.y) + '" font-family="' + escape(family) + '" font-size="' + fmt(size) + '" fill="' + escape(color) + '" xml:space="preserve"' +
 			(shape.textBold ? ' font-weight="700"' : '') + (shape.textItalic ? ' font-style="italic"' : '') +
 			(tracking ? ' letter-spacing="' + fmt(tracking) + 'em"' : '') + (words ? ' word-spacing="' + fmt(words) + 'em"' : '') +

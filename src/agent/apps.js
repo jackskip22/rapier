@@ -194,7 +194,7 @@
 
   async function pageCall(params, timeout) {
     try {
-      const response = await fetch(globalThis.RAPIER_DOOR, {method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout),
+      const response = await fetch(globalThis.RAPIER_DOOR, {method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout), keepalive: leaving,
         headers: {'Content-Type': 'application/json', Accept: 'application/json', 'MCP-Protocol-Version': '2025-11-25'},
         body: JSON.stringify({jsonrpc: '2.0', id: `${nonce}:${++nextId}`, method: 'tools/call', params})});
       const body = await response.json();
@@ -250,6 +250,48 @@
   function joinedLive() {
     const current = window.Rapier?.live?.status();
     return current?.active && current.documentId === base?.documentId ? current : null;
+  }
+
+  const AWAKE_MS = 120000, LISTEN_SILENT_MS = 60000, LISTEN_AGAIN_MS = 30000, LISTEN_JOIN_MS = 600000;
+  let signAt = Date.now(), listening = null, listenRefusedAt = -Infinity, quickly = 0;
+  const untouched = () => Date.now() - signAt >= AWAKE_MS;
+  const resting = () => !!base && failures < 5 && !closed && !switching && visible() && !joinedLive() && !liveJoin && !dirty && !flight && !restoring &&
+    !editing() && untouched() && (agentsShut || typeof liveBindings.get(token)?.way === 'string');
+  function look() {
+    listening?.abort(); listening = null;
+    if (visible()) { quietSyncs = 0; void publishHumanContext(); schedule(0); }
+  }
+  function sign() {
+    if (untouched() && !joinedLive()) liveRetryAt = Math.max(liveRetryAt, Date.now() + LIVE_RETRY_MS);
+    signAt = Date.now();
+    if (listening) look();
+  }
+  async function listen() {
+    const {url, key, way} = liveBindings.get(token) || {}, mine = listening = new AbortController();
+    clearTimeout(contextTimer);
+    if (agentsShut) return;
+    let heard = '', refused = false, silent = 0; const began = Date.now();
+    try {
+      const answer = await fetch(url.replace(/^ws/, 'http') + '/listen', {method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: mine.signal,
+        body: [key, way, base.revision + ' ' + (base.line || '')].join('\n')});
+      refused = !answer.ok;
+      for (const words = answer.body?.getReader(), text = new TextDecoder(); words && !refused;) {
+        silent = setTimeout(() => mine.abort(), LISTEN_SILENT_MS);
+        const {done, value} = await words.read();
+        clearTimeout(silent);
+        if (done) break;
+        heard += text.decode(value);
+      }
+    } catch (_) {
+      clearTimeout(silent);
+      if (listening === mine) await new Promise(done => setTimeout(done, LISTEN_AGAIN_MS));
+      heard = 'again';
+    }
+    if (listening !== mine || refused && Date.now() - listenRefusedAt < 3600000) return;
+    if (refused) listenRefusedAt = Date.now();
+    quickly = heard.trim() === 'changed' && Date.now() - began < 3000 ? quickly + 1 : 0;
+    if (quickly > 3) { await new Promise(done => setTimeout(done, 2000)); if (listening !== mine) return; }
+    if (refused || heard.trim()) look(); else void listen();
   }
 
   const liveCarries = () => ['live', 'syncing'].includes(joinedLive()?.state);
@@ -319,6 +361,7 @@
   let owesHere = false;
   async function joinLive(saved = false) {
     const link = liveBindings.get(token);
+    if (untouched() && !joinedLive() && Date.now() - liveJoinAt < LISTEN_JOIN_MS) return false;
     if (!link || !base || flight || Date.now() < liveRetryAt || globalThis.RapierWorkerExecution.workerStartupRefused('rapier-live')) return false;
     if (liveJoin) return joinAnswer();
     const documentId = base.documentId;
@@ -746,6 +789,8 @@
     const most = Math.min(named, Number.isFinite(window.openai?.maxHeight) && window.openai.maxHeight > 0 ? window.openai.maxHeight : Infinity);
     const tool = toolViewHeight();
     if (tool) return Math.min(most, Math.max(560, tool));
+    const compared = comparisonHeight();
+    if (compared) return Math.min(most < Infinity ? most : COMPARISON_MOST, Math.max(560, compared));
     return Math.min(most, named < Infinity ? Infinity : 560, documentHeight() || 560);
   }
 
@@ -777,6 +822,23 @@
     if (!bottoms.length) return 0;
     return Math.ceil(Math.max(...bottoms) - view.getBoundingClientRect().top + body.scrollTop +
       (parseFloat(getComputedStyle(body).paddingBottom) || 0));
+  }
+
+  const COMPARISON_MOST = 960;
+  let comparedJob = 0;
+  function comparisonHeight() {
+    const mode = larger() ? null : document.getElementById('compare-mode'), content = document.getElementById('compare-content');
+    if (!mode?.getClientRects().length) return 0;
+    const length = content.getBoundingClientRect().bottom - mode.getBoundingClientRect().top + mode.scrollTop + (parseFloat(getComputedStyle(mode).paddingBottom) || 0);
+    return Math.ceil(document.documentElement.getBoundingClientRect().height - mode.clientHeight + length);
+  }
+  function comparisonDrawn() {
+    updateFrameLayout(); notifySize();
+    const first = larger() ? null : document.querySelector('#compare-content .compare-hunk'), mode = document.getElementById('compare-mode');
+    if (!first || comparedJob === _rapierCompareRuntime.jobId) return;
+    comparedJob = _rapierCompareRuntime.jobId;
+    const room = mode.getBoundingClientRect(), box = first.getBoundingClientRect();
+    if (box.bottom > room.bottom) mode.scrollTop += box.top - room.top;
   }
 
   function updateContext(value) {
@@ -1023,7 +1085,7 @@
       return true;
     })().catch(() => { contextIssue = 'unavailable'; contextFailures++; contextFailedAt = Date.now(); void publishModelContext(); return false; }).finally(() => {
       contextFlight = null;
-      if (!closed && !closing && !switching && initialized && base && contextFailures < 3 && visible() && (contextQueued || contextLeaseMs <= 120000))
+      if (!closed && !closing && !switching && initialized && base && contextFailures < 3 && visible() && !listening && !resting() && (contextQueued || contextLeaseMs <= 120000))
         contextTimer = setTimeout(() => void publishHumanContext(), contextAgain(Date.now()));
     });
     return contextFlight;
@@ -1117,6 +1179,18 @@
       if (!acts.length) return;
       leaving = true;
       void call('document.commit', {document: token, expectedRevision: base.revision, ...replayLocalActs(base, acts), acts, commitId: crypto.randomUUID()}).catch(() => {});
+    } catch (_) {} finally { leaving = false; }
+  }
+  function sayGone() {
+    if (!initialized || closed || !base || !token) return;
+    const row = exportWork, live = joinedLive();
+    leaving = true;
+    try {
+      if (row) void call('document.export_ack', {document: row.document, exportId: row.id, expectedRevision: row.revision,
+        fact: {...row.identity, outcome: 'refused', reason: 'editor_unavailable'}}, 5000, false, row.editorKey).catch(() => {});
+      const args = {expectedRevision: base.revision, contextId: nonce, sequence: ++contextSequence, visible: false, editing: false};
+      if (!live) void call('document.human_context', {document: token, ...args}, 5000).catch(() => {});
+      else if (!live.custody) void _rapierLive.doorContext?.(args);
     } catch (_) {} finally { leaving = false; }
   }
   async function publishModelContext() {
@@ -1834,14 +1908,14 @@
     return kept;
   }
   let typedHere = false;
-  function holdsAllWords(text, copy) {
+  function holdsAllWords(text, copy, half = false) {
     const wordsOf = value => value.match(/\S+/g) || [], lines = text.split('\n').map(wordsOf);
     let line = 0;
     return copy.split('\n').map(wordsOf).every(words => {
       if (!words.length) return true;
       while (line < lines.length) {
         let at = 0;
-        for (const word of lines[line++]) if (word === words[at]) at++;
+        for (const word of lines[line++]) if (word === words[at] || half && at === words.length - 1 && /[\p{L}\p{N}]$/u.test(words[at]) && word.startsWith(words[at])) at++;
         if (at === words.length) return true;
       }
       return false;
@@ -1869,6 +1943,18 @@
     }
     return at === text;
   }
+  function heldHalfTyped(value, text) {
+    if (!holdsAllWords(value.text, text, true)) return false;
+    const linesOf = text => { const lines = new Map(); for (const line of text.split('\n')) if (line.trim()) lines.set(line, (lines.get(line) || 0) + 1); return lines; };
+    const wanted = linesOf(text);
+    for (let at = value.text, acts = (value.journal || []).slice(-200); at !== null;) {
+      const lines = linesOf(at);
+      for (const [line, times] of wanted) if (lines.get(line) >= times) wanted.delete(line);
+      if (!wanted.size) return true;
+      const act = acts.pop(); at = act?.splices ? RapierLedger._rapierTransformSplices(at, act.splices, true) : null;
+    }
+    return false;
+  }
   const ASIDE_MS = 30 * 86400000, asidePrefix = () => 'kept:aside:' + wordsOwner + ':';
   const asideKey = text => asidePrefix() + RapierLedger.textRoot(text);
   const putAside = (store, {documentId, filename, docKind, text}) => {
@@ -1887,12 +1973,12 @@
     if (closed || !base || !rows) return;
     const left = [];
     for (const row of rows) {
-      if (row.keptAt < Date.now() - ASIDE_MS || !row.taken && row.documentId === base.documentId && holdsAllWords(base.text, row.text)) {
+      if (row.keptAt < Date.now() - ASIDE_MS || !row.taken && row.documentId === base.documentId && (holdsAllWords(base.text, row.text) || heldHalfTyped(base, row.text))) {
         if (row.keptAt < Date.now() - 10000) await pairedCopies('readwrite', store => store.delete(asideKey(row.text)));
       } else if (!row.taken && row.documentId === base.documentId) left.push(row);
     }
     const before = strandedDrafts.filter(draft => draft.key);
-    const gone = before.filter(draft => !rows.some(row => asideKey(row.text) === draft.key) && !holdsAllWords(base.text, draft.text));
+    const gone = before.filter(draft => !rows.some(row => asideKey(row.text) === draft.key) && !holdsAllWords(base.text, draft.text) && !heldHalfTyped(base, draft.text));
     const now = gone.concat(left.filter((row, at) => !left.some((other, index) => index !== at && holdsAllWords(other.text, row.text) && (index < at || !holdsAllWords(row.text, other.text))))
       .map(row => before.find(draft => draft.key === asideKey(row.text)) || {text: row.text, filename: row.filename, docKind: row.docKind, delivered: false, key: asideKey(row.text)}));
     if (now.length === before.length && now.every(draft => before.includes(draft))) return;
@@ -2033,11 +2119,16 @@
     if (again) typedTimer = setTimeout(() => keepTyped(), 600);
   }
   const brought = new Set();
+  const holdTyped = () => void navigator.locks?.request('rapier-typed:' + typedKey, () => new Promise(() => {}));
+  function ownWords(value) {
+    wordsOwner = 'v:' + value.documentId; typedKey = wordsOwner + ':' + crypto.randomUUID(); typedHeld = '';
+    holdTyped();
+  }
   async function bringTyped() {
     if (!typedKey || !navigator.locks) return;
     await openTyped();
     await moveLeft();
-    void navigator.locks.request('rapier-typed:' + typedKey, () => new Promise(() => {}));
+    holdTyped();
     const keys = new Set([...await pairedCopies('readonly', store => store.getAllKeys(IDBKeyRange.bound(wordsOwner + ':', wordsOwner + ':\uffff'))) || [], ...leftKeys()]);
     const bring = async (key, opening) => {
       await takeLeft(key);
@@ -2178,33 +2269,45 @@
     });
     return at === row.text ? await pairedCopies('readwrite', store => store.put({...row, acts}, wordsOwner + ':' + crypto.randomUUID())) !== null : keepAside(row);
   }
-  let movedFrom = null, movedAt = 0;
+  let movedFrom = null, movedAt = 0, movedOpened = null;
   async function keepMoved() {
     if (!movedFrom) return;
     movedAt = Date.now();
-    await pairedCopies('readwrite', store => store.put({moved: token, editorKey: editorKeyFor(token), editorTransport: editorTransports.get(token), live: liveBindings.get(token), withheld, keptAt: movedAt}, movedFrom));
+    await pairedCopies('readwrite', store => store.put({moved: token, editorKey: editorKeyFor(token), editorTransport: editorTransports.get(token), live: liveBindings.get(token), withheld, keptAt: movedAt, ...(movedOpened ? {opened: movedOpened} : {})}, movedFrom));
   }
-  async function movedTo(value) {
+  async function movedTo(value, shownAgain) {
     let last = null;
-    for (let key = await viewCopyKey(value); key;) {
-      const row = await pairedCopies('readonly', store => store.get(key));
-      if (!object(row) || !validToken(row.moved) || !(row.keptAt > Date.now() - VIEW_COPY_MS)) break;
-      last = {...row, from: key};
-      key = await viewCopyKey(row.moved);
+    for (const seen = new Set(); value && !seen.has(value);) {
+      seen.add(value);
+      const at = await viewCopyKey(value); value = null;
+      for (const key of shownAgain ? ['opened:' + at, at] : [at]) {
+        const row = await pairedCopies('readonly', store => store.get(key));
+        if (!object(row) || !validToken(row.moved) || !(row.keptAt > Date.now() - VIEW_COPY_MS)) continue;
+        last = {...row, from: key, begun: row.opened || last?.begun}; value = row.moved;
+        break;
+      }
     }
     return last;
   }
   async function asKeptHere(result) {
-    const data = toolData(result), moved = await movedTo(data.document);
+    const data = toolData(result), moved = await movedTo(data.document, data.created === true);
     if (!moved || base || token && token !== data.document) return result;
-    token = moved.moved; movedFrom = moved.from; movedAt = moved.keptAt; withheld = moved.withheld === true;
-    return {...result, structuredContent: {...data, document: token},
-      _meta: {...result._meta, rapier: {editorKey: moved.editorKey, editorTransport: moved.editorTransport, live: moved.live, editorDocument: token, snapshot: metadata(result).snapshot}}};
+    token = moved.moved; movedFrom = moved.from; movedAt = moved.keptAt; movedOpened = moved.opened || null; withheld = moved.withheld === true;
+    return {...result, structuredContent: {...data, ...(moved.begun ? {documentId: moved.begun.value.documentId, version: moved.begun.version} : {}), document: token},
+      _meta: {...result._meta, rapier: {editorKey: moved.editorKey, editorTransport: moved.editorTransport, live: moved.live, editorDocument: token, snapshot: moved.begun?.value || metadata(result).snapshot}}};
   }
   async function keptPairedCopy() {
     const copy = pairedId ? await pairedCopies('readonly', store => store.get(pairedId)) : null;
     if (!object(copy) || !object(copy.identity) || typeof copy.text !== 'string') return null;
     return copy;
+  }
+
+  async function keptHere(local) {
+    for (let tries = 0; tries < 10; tries++, await new Promise(done => setTimeout(done, 200))) {
+      const copy = pairedId ? await keptPairedCopy() : await keptViewCopy();
+      if (copy?.documentId === local.documentId && copy.text === local.text) return true;
+    }
+    return false;
   }
 
   let restoring = false, restoredFor = '', restoredAt = 0, quietUntil = 0, heldAsks = 0;
@@ -2737,7 +2840,7 @@
     if (base || !pairedId || restoring || restoredFor || !snapshot(value) || typeof value.line !== 'string') return false;
     restoring = true;
     const kept = await keptPairedCopy().finally(() => { restoring = false; });
-    if (!kept || kept.line === value.line || kept.documentId === value.documentId && !(kept.revision > value.lineBase)) return false;
+    if (!kept || kept.line === value.line || kept.documentId === value.documentId && !(kept.revision > value.lineBase || value.unnamed === true && kept.filename !== value.filename)) return false;
     incoming = null; incomingVersion = 0;
     await restoreCopy(kept);
     return true;
@@ -3141,6 +3244,7 @@
     })().catch(error => { failed(error); return false; }).finally(() => {
       running = null;
       publishModelContext();
+      if (resting()) { if (!listening) void listen(); return; }
       const live = !!joinedLive(), now = Date.now();
       const delay = failures ? Math.min(30000, 1500 * 2 ** (failures - 1)) : editorContextBusy() ? 0 : dirty ? Math.max(500, coalesceUntil - now) :
         live && now >= catchUpAt ? 5000 : quietDelay(live, now);
@@ -3154,6 +3258,16 @@
     clearTimeout(timer);
     if (running) await running;
     return cycle(true);
+  }
+
+  async function flushed(wait = 5000, signal = null) {
+    const documentToken = token;
+    for (const end = Date.now() + wait; ;) {
+      const sent = await flush(), filed = token === documentToken && await saveHostFile(), local = await host.snapshot();
+      const held = sent && token === documentToken && !dirty && !flight && acknowledged(local);
+      if (held && (filed || filePreserved(local)) || Date.now() >= end || token !== documentToken || signal?.aborted) return held && filed;
+      await new Promise(done => setTimeout(done, 400));
+    }
   }
 
   async function retry() {
@@ -3202,6 +3316,18 @@
     return invokeOperation(name, args, true);
   }
 
+  async function putInPlace(value, outgoing) {
+    let replaced = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      replaced = await host.replaceDocument(value, {firstLineByOpener: true,
+        expectedDocumentId: outgoing.documentId, expectedRevision: outgoing.revision, expectedText: outgoing.text, expectedMetadata: documentMetadata(outgoing)
+      });
+      if (replaced?.outcome === 'applied' || !['yielded', 'conflict'].includes(replaced?.outcome)) break;
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+    return replaced;
+  }
+
   async function openHere(args) {
     const result = await call('open', args);
     if (!result?.isError || !/signature_person_only/.test(result.content?.[0]?.text)) return result;
@@ -3211,7 +3337,7 @@
     return written.isError ? written : {...written, structuredContent: {...toolData(written), document}};
   }
 
-  async function openDocument(args = {}, {admission = () => true} = {}) {
+  async function openDocument({docKind, ...args} = {}, {admission = () => true} = {}) {
     const catalog = globalThis.RapierAgentCatalog;
     catalog.validateInput(catalog.getTool('open').inputSchema, args);
     if (pairedId) { host.notify('This page edits one document. Ask your assistant to open another.', 'info'); return false; }
@@ -3219,26 +3345,23 @@
     cancelEditorRequests('document_changed', {waitingOnly: true});
     cancelMaterial('document_changed');
     cancelExport('document_changed');
-    if (base && !await flush()) return false;
-    if (base) await saveHostFile();
-    if (!base && token) return false;
+    if (base) await flushed(); else if (token) return false;
     const local = await host.snapshot();
-    if (!admission() || (base && !acknowledged(local)) || !filePreserved(local) || dirty || flight) return false;
+    if (switching || !admission() || (base && !acknowledged(local)) || !filePreserved(local) || dirty || flight) return false;
     clearTimeout(timer);
+    keepTyped();
     switching = true;
     lock();
     setStatus('opening');
     running = (async () => {
       await publishHumanContext(true);
-      const result = await openHere(args);
+      const shown = await viewCopyKey(), result = await openHere(args);
       const nextToken = toolData(result)?.document;
       const synced = !result.isError && !snapshot(metadata(result).snapshot) && validToken(nextToken) ? await call('document.sync', {document: nextToken}) : null;
       const value = metadata(synced && !synced.isError ? synced : result).snapshot;
       const nextVersion = viewVersion((synced && !synced.isError ? synced.structuredContent : toolData(result))?.version);
       if (result.isError || !snapshot(value) || nextVersion === null || !validToken(nextToken)) throw new Error('OPEN_FAILED');
-      const replaced = await host.replaceDocument(value, {
-        expectedDocumentId: local.documentId, expectedRevision: local.revision, expectedText: local.text, expectedMetadata: documentMetadata(local)
-      });
+      const replaced = await putInPlace(value, local);
       if (replaced?.outcome !== 'applied') throw new Error('OPEN_REFUSED');
       cancelEditorRequests('document_changed', {forget: true});
       cancelMaterial('document_changed', {forget: true});
@@ -3247,6 +3370,9 @@
       base = value;
       version = nextVersion;
       keepPairedCopy();
+      ownWords(value);
+      movedFrom = shown && 'opened:' + shown; movedOpened = {value, version};
+      await keepMoved();
       if (typeof viewPlace !== 'undefined') viewPlace.reset();
       adoptHostFile();
       incoming = null;
@@ -3267,6 +3393,7 @@
       switching = false;
       running = null;
       unlock();
+      host.firstLine();
       publishModelContext();
       contextChanged();
       schedule();
@@ -3291,7 +3418,7 @@
       const before = await host.snapshot();
       if (dirty || flight || !acknowledged(before)) {
         dirty = true;
-        await flush();
+        await flushed();
       }
       const fileSaved = await saveHostFile();
       const settled = await host.snapshot();
@@ -3315,14 +3442,7 @@
       switching = true;
       lock();
       setStatus('opening');
-      let replaced = null;
-      for (let attempt = 0; attempt < 10; attempt++) {
-        replaced = await host.replaceDocument(value, {
-          expectedDocumentId: outgoing.documentId, expectedRevision: outgoing.revision, expectedText: outgoing.text, expectedMetadata: documentMetadata(outgoing)
-        });
-        if (replaced?.outcome === 'applied' || !['yielded', 'conflict'].includes(replaced?.outcome)) break;
-        await new Promise(resolve => setTimeout(resolve, 300));
-      }
+      const replaced = await putInPlace(value, outgoing);
       if (replaced?.outcome !== 'applied') throw new Error('OPEN_REFUSED');
       cancelEditorRequests('document_changed', {forget: true});
       cancelMaterial('document_changed', {forget: true});
@@ -3355,6 +3475,7 @@
       openingSwitch = false;
       switching = false;
       unlock();
+      host.firstLine();
       publishModelContext();
       contextChanged();
       schedule();
@@ -3378,10 +3499,13 @@
         outcome = accepted ? 'dispatched' : 'cancelled';
       }
     } else if (base) {
-      saved = await flush();
-      saved = token === documentToken && await saveHostFile() && saved;
-      saved = saved && !dirty && !flight && acknowledged(await host.snapshot());
+      saved = await flushed(options.quiet === true ? 0 : 5000, options.signal);
       outcome = saved ? 'confirmed' : 'pending';
+      if (saved && options.quiet !== true && !activeFile()) {
+        await saveToLibrary(true);
+        const local = await host.snapshot(), file = librarySaved.get(local.documentId);
+        if (file?.text !== local.text && await keptHere(local)) host.notify('Your changes are kept on this device.', 'success');
+      }
     }
     const local = host && base ? await host.snapshot() : null;
     const receipt = Object.freeze({status: outcome, saved, confirmed: saved, verified: saved,
@@ -3402,7 +3526,17 @@
     return result.structuredContent?.closed === true;
   }
 
+  function saveInTab(blob, filename) {
+    if (closed || !(blob instanceof Blob)) return false;
+    const link = document.createElement('a'), url = URL.createObjectURL(blob);
+    link.hidden = true; link.href = url; link.download = typeof filename === 'string' && filename ? filename : 'document.txt';
+    document.body.append(link); link.click();
+    setTimeout(() => { link.remove(); URL.revokeObjectURL(url); }, 60000);
+    return true;
+  }
+
   async function exportFile(blob, filename) {
+    if (typeof pairedId !== 'undefined' && pairedId) return saveInTab(blob, filename);
     if (!object(capabilities.downloadFile) || typeof globalThis.window?.openai?.uploadFile === 'function') {
       if ((typeof closed !== 'undefined' && closed) || !(blob instanceof Blob) || typeof globalThis.window?.openai?.uploadFile !== 'function') return false;
       const fileName = typeof filename === 'string' && filename ? filename : 'document.txt';
@@ -3540,7 +3674,7 @@
 
   async function saveFile(blob, filename) {
     if (closed || !(blob instanceof Blob) || typeof filename !== 'string' || !filename) return false;
-    const destination = canUpload() ? 'chatgpt_file' : object(capabilities.downloadFile) ? 'download' : 'unavailable';
+    const destination = canUpload() ? 'chatgpt_file' : pairedId || object(capabilities.downloadFile) ? 'download' : 'unavailable';
     if (!converterArtifacts.has(blob)) converterArtifacts.set(blob, ++converterArtifact);
     const saving = converterSaving = {artifact: converterArtifacts.get(blob), operation: converterRun, stage: 'made', current_results: 'unverified',
       status: 'pending', destination, name: filename, bytes: blob.size, mimeType: blob.type || 'application/octet-stream'};
@@ -3951,7 +4085,7 @@
       const left = await viewCopyKey(), kept = await keptViewCopy();
       token = next;
       await keepViewCopy(kept?.documentId === base.documentId && kept.revision > base.revision ? kept : base);
-      movedFrom = left;
+      movedFrom = left; movedOpened = null;
       await keepMoved();
       return true;
     } catch (_) {
@@ -4485,17 +4619,18 @@
     code.style.cssText = 'display:flex;align-items:center;gap:var(--space-2)';
     code.append(codeText, copy);
     const words = document.createElement('p');
-    words.textContent = 'The page will guide you through approving this browser for a day. A code works once and changes every minute.';
+    words.textContent = 'The page will guide you through approving this browser for a day. A code works once.';
     const ownerApproval = document.createElement('p'), ownerLink = document.createElement('a');
     ownerLink.textContent = 'Open browser approval';
     ownerLink.target = '_blank'; ownerLink.rel = 'noopener noreferrer';
     ownerApproval.append(ownerLink); ownerApproval.hidden = true;
-    let open = true, deciding = false, poll = null, activeAt = Date.now(), wake = null;
+    let open = true, deciding = false, poll = null, activeAt = Date.now(), codeEnds = 0, resting = false, wake = null;
     const close = () => { open = false; wake?.(); pop.overlay.remove(); pairDialog = null; pairEscape = null; setStatus('unpaired'); };
-    const touched = () => { activeAt = Date.now(); };
+    const touched = () => { activeAt = Date.now(); if (resting) wake?.(); };
     const rest = ms => new Promise(resolve => { const timer = ms === null ? 0 : setTimeout(resolve, ms); wake = () => { clearTimeout(timer); wake = null; resolve(); }; });
     document.addEventListener('visibilitychange', () => { if (visible()) { touched(); wake?.(); } }, {signal: listeners.signal});
     pop.overlay.addEventListener('pointerdown', touched, {signal: listeners.signal});
+    addEventListener('focus', touched, {signal: listeners.signal});
     const decide = async decision => {
       if (!open || deciding) return;
       deciding = true;
@@ -4535,6 +4670,8 @@
       if (!visible()) { await rest(null); continue; }
       const delay = pairDelay(Date.now() - activeAt, gone);
       if (delay === null) {
+        const left = codeEnds - Date.now();
+        if (left > 0) { resting = true; await rest(left); resting = false; continue; }
         allow.hidden = true;
         showCode('');
         if (!gone) {
@@ -4552,6 +4689,7 @@
       if (!open) return;
       if (deciding) continue;
       gone = value?.code === 'DOCUMENT_UNAVAILABLE';
+      codeEnds = Date.now() + (value?.codeLeftMs || 0);
       ownerApproval.hidden = true; words.hidden = false;
       if (value?.outcome === 'owner_confirmation_required') {
         allow.hidden = true; offerCopy(false);
@@ -4579,7 +4717,7 @@
         else {
           words.hidden = false;
           lead.textContent = 'Tell your assistant this code.';
-          words.textContent = 'The page will guide you through approving this browser for a day. A code works once and changes every minute.';
+          words.textContent = 'The page will guide you through approving this browser for a day. A code works once.';
         }
       }
       else if (value?.reason === 'busy') {
@@ -4801,7 +4939,10 @@
     document.addEventListener('compositionstart', event => { if (event.isTrusted) { composing = true; composeIdle(); humanEdit(); } }, options);
     document.addEventListener('compositionupdate', event => { if (event.isTrusted && composing) composeIdle(); }, options);
     document.addEventListener('compositionend', event => { if (event.isTrusted) { clearTimeout(composeTimer); composing = false; humanEdit(); } }, options);
+    for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchstart', 'keydown', 'beforeinput', 'focus'])
+      window.addEventListener(type, event => { if (event.isTrusted) sign(); }, {capture: true, passive: true, signal: listeners.signal});
     document.addEventListener('visibilitychange', () => {
+      if (visible()) sign(); else if (listening) look();
       contextChanged();
       if (visible() && liveNotice?.pairing === true) lookForPairing();
       if (visible()) quietSyncs = 0;
@@ -4827,12 +4968,12 @@
         return;
       }
       if (base && value?.documentId === base.documentId && liveBindings.has(token)) {
-        const delay = joinedLive() ? liveFallbackDelay() : wasReady ? 0 : Infinity;
+        const delay = joinedLive() ? liveFallbackDelay() : wasReady || value.error === 'generation_unavailable' && !value.joining ? 0 : Infinity;
         if (!failures && Number.isFinite(delay)) scheduleBy(delay);
       }
     }, {signal: listeners.signal});
     window.addEventListener('pagehide', () => {
-      keepTyped(true); tellLastWords(); sendLastWords();
+      keepTyped(true); tellLastWords(); sendLastWords(); sayGone();
       if (typeof viewPlace !== 'undefined') void viewPlace.hide();
       cancelEditorRequests('editor_unavailable', {forget: true});
       cancelMaterial('editor_unavailable', {forget: true});
@@ -4842,8 +4983,11 @@
     if (pairedId) document.addEventListener('input', noteTyped, {capture: true, passive: true, signal: listeners.signal});
     unsubscribe = host.subscribe(event => { if (event?.actor === 'human') humanEdit(); });
     unsubscribeContext = host.subscribeContext(contextChanged);
-    observer = new ResizeObserver(notifySize);
+    observer = new ResizeObserver(rows => { if (rows.some(row => row.target.id === 'compare-content')) comparisonDrawn(); else notifySize(); });
     observer.observe(document.documentElement);
+    new MutationObserver(() => { if (document.documentElement.dataset.compare === 'on') void _rapierPartReady('compare', 'Compare').then(ready => {
+      const content = ready && !closed && document.getElementById('compare-content'); if (content) observer.observe(content); }); })
+      .observe(document.documentElement, {attributes: true, attributeFilter: ['data-compare']});
     await connect();
     if (host.ready) await host.ready;
   }
@@ -4855,8 +4999,10 @@
     return !!pairedId || initialized || window.parent !== window && openedLocally === null;
   }
 
+  const documentAwaited = () => openedLocally === null && documentOpening();
+
   window.RapierMcpApp = Object.freeze({
-    documentOpening,
+    documentOpening, documentAwaited,
     flush, retry, invoke, invokeComment, sendMessage, openDocument, saveCurrent, closeComparison, requestDisplayMode, exportFile, saveFile, importFile, uploadCurrent, showHome, askAboutSelection, openExternalLink, disconnectAgents, forgetHere, shareDocument, stoppedHere,
     keepAside: row => pairedId ? keepAside(row) : null,
     hostOrigin: () => closed ? null : origin,

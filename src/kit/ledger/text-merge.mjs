@@ -3,8 +3,10 @@ import {parseWill, stripOneTerminator} from '../../agent/will.mjs';
 import {diff} from '../../packages/rapier-diff/index.mjs';
 import {transposeRecord} from './transport.mjs';
 import {mergeEditedCommentMessage} from './transport-core.mjs';
-import {parseComments, commentThreads, mergeCommentThreads, finalizeMergedComments} from '../../spec/md-comments.mjs';
+import {parseComments, commentThreads, mergeCommentThreads, finalizeMergedComments, commentSplices} from '../../spec/md-comments.mjs';
 import {frontMatterFrame, frontMatterLine} from '../../spec/frontmatter.mjs';
+import {WORD_BLANK, WORD_PACKED_OPEN, WORD_SIDECAR_OPEN, wordRecordAt} from '../../spec/word-sidecar.mjs';
+import {recordText} from '../../spec/word-packed.mjs';
 
 export function willMergeConflict(base, ours, theirs) {
 	const snapshot = text => {
@@ -971,10 +973,34 @@ function mergePictures(base, ours, theirs, options) {
 	if (!tail.length) return res;
 	return {...res, text: [...(res.text ? [res.text.replace(/[\r\n]+$/, '')] : []), ...tail].join(eol + eol) + eol};
 }
+function joinedWordRecords(sides) {
+	const at = sides.map(text => wordRecordAt(text, '\n')); if (at.some(place => place < 0)) return null;
+	if (new Set(sides.map((text, i) => text.slice(at[i]))).size < 3) return null;
+	let b, o, t;
+	try {
+		[b, o, t] = sides.map((text, i) => {
+			const tail = text.slice(at[i]), from = 1 + WORD_PACKED_OPEN.length, end = tail.indexOf('\n', from);
+			return tail.startsWith('\n' + WORD_PACKED_OPEN) ? '\n' + WORD_SIDECAR_OPEN + recordText(tail.slice(from, end)) + tail.slice(end) : tail;
+		});
+	} catch { return null; }
+	if ( b.length !== o.length || b.length !== t.length) return null;
+	let joined = '', from = 0;
+	for (let i = 0; i < b.length; i++) if (b[i] !== o[i] || b[i] !== t[i]) {
+		if (o[i] !== t[i] && o[i] !== b[i] && t[i] !== b[i] || ![b[i], o[i], t[i]].includes(WORD_BLANK)) return null;
+		joined += b.slice(from, i) + (o[i] === b[i] ? t[i] : o[i]); from = i + 1;
+	}
+	joined += b.slice(from);
+	return sides.map((text, i) => {
+		const row = {pos: at[i], removed: text.slice(at[i]), inserted: joined}, moved = row.removed === joined ? [] : commentSplices(text, [row]);
+		return moved.reduce((now, one) => now.slice(0, one.pos) + one.inserted + now.slice(one.pos + one.removed.length), text.slice(0, at[i]) + joined);
+	});
+}
 export function mergeText(base, ours, theirs, options = {}) {
 	canonicalNote(ours); canonicalNote(theirs); if (base !== null) canonicalNote(base);
 	if (ours === theirs) return mergeCore(base, ours, theirs, options);
 	if (willMergeConflict(base, ours, theirs) || base === ours || base === theirs) return mergeCore(base, ours, theirs, options);
+	const recorded = base === null ? null : joinedWordRecords([base, ours, theirs]);
+	if (recorded) return mergeText(...recorded, options);
 	if (base !== null) {
 		const commented = mergeDerivedComments(base, ours, theirs, options);
 		if (commented) return commented;

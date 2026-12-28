@@ -5,7 +5,7 @@ import {isInkClose, isPageBreakLine, matchInkOpen} from './md-marks.mjs';
 import {pageFrontMatter} from './document-settings.mjs';
 import {parseLayout} from './md-layout.mjs';
 import {willMarkerOf} from '../agent/will.mjs';
-import {WORD_SIDECAR_OPEN, isWordSidecarBlock} from './word-sidecar.mjs';
+import {isWordSidecarBlock, wordRecordAt} from './word-sidecar.mjs';
 import {wordRecordLast} from './word-record.mjs';
 
 const EMPTY = '<!-- -->';
@@ -18,7 +18,7 @@ export function withoutRecords(source) {
   source = wordRecordLast(source);
   const {record} = parseComments(source);
   if (record) source = source.slice(0, record.start) + source.slice(record.end);
-  const at = source.lastIndexOf('\n' + WORD_SIDECAR_OPEN), offset = markdownBodyOffset(source);
+  const at = wordRecordAt(source, '\n'), offset = markdownBodyOffset(source);
   if (at < 0 || !isWordSidecarBlock(source.slice(at + 1))) return source;
   const line = source.slice(offset, at + 1).split('\n').length - 1;
   return markdownParser().parse(source.slice(offset), {}).some(token => token.type === 'html_block' && !token.level && token.map[0] === line) ? source.slice(0, at + 1) : source;
@@ -27,7 +27,7 @@ export function withoutRecords(source) {
 export function sourceForOthers(source) {
   const {record} = parseComments(source);
   if (record) source = source.slice(0, record.start) + source.slice(record.end);
-  const at = source.lastIndexOf('\n' + WORD_SIDECAR_OPEN), offset = markdownBodyOffset(source);
+  const at = wordRecordAt(source, '\n'), offset = markdownBodyOffset(source);
   if (!offset && !source.includes('<!') && !source.includes('<?') && !source.includes(']:')) return source;
   const front = offset ? pageFrontMatter(source) : '';
   const body = source.slice(offset), env = {}, tokens = markdownParser().parse(body, env), starts = [0];

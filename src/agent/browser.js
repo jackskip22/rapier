@@ -1068,6 +1068,7 @@
     if (request.signal?.aborted) return fail('cancelled');
     if (!visible() || editing() || drawingContext()?.open || notesFact()?.busy || _rapierUiViewTransition.busy) return fail('human_edit_in_progress', 'yielded');
     if (!['formatted', 'source', 'notes'].includes(request.view)) return fail('view_invalid', 'invalid');
+    if (apps && request.view === 'notes') return fail('view_unavailable');
     if (viewMode() === request.view) return {ok: true};
     const answer = await invitation(request.view, false, request.id ? 'mode:' + request.id : '');
     const refused = invitationRefused(answer);
@@ -1132,9 +1133,9 @@
     return await drainView();
   }
 
-  async function invitation(kind, looking, key = '', until = 0) {
+  async function invitation(kind, looking, key = '', until = 0, stays = false) {
     if (typeof _rapierAgentInvite !== 'function') return 'following';
-    const answer = await _rapierAgentInvite(kind, {looking, key, until});
+    const answer = await _rapierAgentInvite(kind, {looking, key, until, stays});
     if (answer === 'accepted' && kind !== 'notes' && kind !== 'note' && notesFact()?.open && typeof _rapierNotesClose === 'function') _rapierNotesClose();
     return answer;
   }
@@ -1916,7 +1917,7 @@
   }
 
   const part = async id => { if (_rapierPartAvailable(id)) await RapierParts.need(id); };
-  const notesDoor = async () => { if (!globalThis.rapierNotesHost) await part('notes'); return globalThis.rapierNotesHost; };
+  const notesDoor = async () => { if (apps) return undefined; if (!globalThis.rapierNotesHost) await part('notes'); return globalThis.rapierNotesHost; };
   async function convertPictures(input, who) {
     if (!_rapierPartAvailable('jxl') || !await _rapierPartReady('jxl') || !globalThis.RapierJxlConvert) return fail('convert_unavailable');
     const C = globalThis.RapierJxlConvert, taken = new Set(), rows = [], made = [], assets = globalThis.RapierImageAssets;
@@ -2144,7 +2145,9 @@
     for (const until = Date.now() + OPENING_WAIT_MS; documentOpening();) {
       if (signal?.aborted) return fail('cancelled');
       if (Date.now() >= until) return {...fail('document_opening'),
-        hint: 'The document is still opening in this view, so nothing was read or changed. Make the same call again. If it says this twice, call open {document} again.'};
+        hint: window.parent === window
+          ? 'This page does not have its document yet, so nothing was read or changed. If it shows a code, this browser is not let in: the person gives the code to the assistant that opened the document and allows it here. Then make the same call again.'
+          : 'The document is still opening in this view, so nothing was read or changed. Make the same call again. If it says this twice, call open {document} again.'};
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     return null;
@@ -2510,6 +2513,7 @@
   async function syncComparison(value) {
     const compare = value.compare;
     if (!compare) {
+      if (invitedComparison) { invitedComparison = null; if (_rapierAgentInvitation.current?.stays || _rapierAgentInvitation.waiting) _rapierAgentInviteAside(true); }
       if (remoteComparison) {
         const result = await closeComparison({documentId: value.documentId, principal: comparisonOwner});
         return {...result, visible: !!rapier.compare?.active};
@@ -2528,7 +2532,7 @@
     if (!rapier.compare?.active && typeof _rapierAgentFollowing === 'function' && !_rapierAgentFollowing()) {
       if (invitedComparison !== compare.id) {
         invitedComparison = compare.id;
-        void invitation('comparison', false, 'compare:' + compare.id).then(async answer => {
+        void invitation('comparison', false, 'compare:' + compare.id, 0, true).then(async answer => {
           if (answer === 'typing') { invitedComparison = null; return; }
           if (answer !== 'accepted' || remoteComparison === compare.id) return;
           const shown = await showComparison({...request, revision: Number(rapier.revision.settled), invited: true});
@@ -3004,7 +3008,7 @@
         try { carriedLedger = remoteLedger(value, null); }
         catch (_) { return fail('snapshot_history_invalid', 'invalid'); }
         const loaded = await rapierLoad(value.text, value.filename, {documentAuthority: value.documentId,
-          documentKind: value.docKind, expectedMutationStamp: stamp, returnReceipt: true, appsSnapshot: true, carriedLedger,
+          documentKind: value.docKind, expectedMutationStamp: stamp, returnReceipt: true, appsSnapshot: true, carriedLedger, firstLineByOpener: expected.firstLineByOpener === true,
           restore: globalThis.RAPIER_WORKSPACE === true,
           ...(typeof expected.beforeFirstPaint === 'function' ? {beforeFirstPaint: expected.beforeFirstPaint} : {})});
         if (!loaded) return fail('document_changed', 'conflict');
@@ -3525,6 +3529,7 @@
     undoDrawingChange, undoHistoryAct,
     remoteLedger, keepWoven, keepSigned, lastSigned, changeSigned, livePlace: Object.freeze({capture: capturePlace, restore: restorePlace, viewport: restoreViewport, pointer: livePointer}),
     viewPlace: Object.freeze({read: readViewPlace, apply: applyViewPlace, caret: applyViewCaret}),
+    firstLine: () => _rapierOpenEmptyFirstLine(_rapierCaptureLoadCommitReceipt()),
     prepareSave: () => _rapierDocumentFonts.prepare(),
     isSavePrepared: text => _rapierDocumentFonts.isPrepared(text),
     sheet: houseSheet,

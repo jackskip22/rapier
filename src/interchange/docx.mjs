@@ -9,7 +9,8 @@ import {readDocumentSettings, normalizeDocumentSpacing, documentSpacing, wordDoc
 import {writeFontAssets, documentFontUsage} from '../spec/document-fonts.mjs';
 import {DOCX_FONT_TYPE, writeDocxFonts, readDocxFontPart, obfuscateDocxFont} from './docx-fonts.mjs';
 import {frontMatterFrame} from '../spec/frontmatter.mjs';
-import {WORD_SIDECAR_OPEN} from '../spec/word-sidecar.mjs';
+import {WORD_SIDECAR_OPEN, wordRecordAt} from '../spec/word-sidecar.mjs';
+import {recordText} from '../spec/word-packed.mjs';
 import {alignedText, changeOf, editPairs, encodeWordRecord, standingChanges, wordRange, wordRecordLast, withoutTakenOut} from '../spec/word-record.mjs';
 import {initialRange} from '../layout/initial-range.mjs';
 import {willMarkerOf} from '../agent/will.mjs';
@@ -63,6 +64,42 @@ const descendants = function* (node, family, name) {
     const nested = item.children;
     if (nested.length) stack.push({nodes: nested, at: 0});
   }
+};
+const activeMcBranch = node => {
+  for (const ch of children(node, 'mc', 'Choice')) {
+    const req = (ch.getAttribute('Requires') || '').trim().split(/\s+/).filter(Boolean);
+    if (req.every(r => Object.hasOwn(NS, r))) return ch;
+  }
+  return child(node, 'mc', 'Fallback') || node.firstElementChild;
+};
+const activeDescendants = function* (node, family, name) {
+  if (!node?.children) return;
+  const stack = [{nodes: node.children, at: 0}];
+  while (stack.length) {
+    const frame = stack.at(-1), item = frame.nodes[frame.at++];
+    if (!item) { stack.pop(); continue; }
+    if (is(item, 'mc', 'AlternateContent')) {
+      const br = activeMcBranch(item);
+      if (br?.children?.length) stack.push({nodes: br.children, at: 0});
+      continue;
+    }
+    if (!family || is(item, family, name)) yield item;
+    const nested = item.children;
+    if (nested.length) stack.push({nodes: nested, at: 0});
+  }
+};
+const pageParagraphs = root => {
+  const rows = [];
+  const walk = (parent, host) => {
+    for (const node of is(parent, 'mc', 'AlternateContent') ? [activeMcBranch(parent)].filter(Boolean) : parent.children) {
+      if (is(node, 'w', 'p')) { const own = {node}; walk(node, own); if (!own.said) rows.push(node); continue; }
+      if (is(node, 'w') && ['del', 'moveFrom'].includes(node.localName)) { walk(node, null); continue; }
+      if (host && !host.said && (is(node, 'w', 't') && /\S/.test(node.textContent) || is(node, 'pic', 'pic') || is(node, 'v', 'imagedata') || is(node, 'm', 'oMath'))) { host.said = true; rows.push(host.node); }
+      walk(node, host);
+    }
+  };
+  walk(root, null);
+  return rows;
 };
 const MARKERS = ['bookmarkStart','bookmarkEnd','proofErr','permStart','permEnd','moveFromRangeStart','moveFromRangeEnd','moveToRangeStart','moveToRangeEnd','customXmlPr','smartTagPr'];
 const DETAILS_BOOKMARK = /^_RapierDetails_(open|closed|end)_(\d+)$/;
@@ -708,7 +745,7 @@ function sourceToken(source, visible = source) {
 }
 function blockToken(html) { return sourceToken(html, html.replace(/[ \t\r\n]/g, '\u00a0')); }
 function importedText(text) {
-  return String(text).split(/([\t\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])/u)
+  return String(text).replace(/(https?:\/\/[^\s<>"'\u00a0]+)\u00a0/gi, '$1 ').split(/([\t\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])/u)
     .map(part => /^[\t\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$/u.test(part)
       ? sourceToken('&#' + part.codePointAt(0) + ';') : escape(part)).join('');
 }
@@ -1783,7 +1820,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       let image = grouped?.member || child(data, 'pic', 'pic') || [...descendants(data || node, 'pic', 'pic')][0];
       if (!image && wsp) {
         const spPr = child(wsp, 'wps', 'spPr'), geom = child(spPr, 'a', 'prstGeom')?.getAttribute('prst');
-        if (geom === 'line' || geom === 'straightConnector1') return {rule: true, semantic: true};
+        if (geom === 'line' || geom === 'straightConnector1') return context.hasBoxInParagraph ? {html: ''} : {rule: true, semantic: true};
         if (!child(spPr, 'a', 'blipFill')) { warn('Decorative shapes without text were not imported.'); return {html: ''}; }
       }
       const chart = !image && !wsp && child(data, 'c', 'chart');
@@ -1855,7 +1892,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         }
       }
     } else {
-      if (child(node, 'v', 'line')) return {rule: true, semantic: true};
+      if (child(node, 'v', 'line')) return context.hasBoxInParagraph ? {html: ''} : {rule: true, semantic: true};
       const shape = child(node, 'v', 'shape') || child(node, 'v', 'rect') || child(node, 'v', 'oval') || child(node, 'v', 'roundrect') ||
         [...descendants(node, 'v')].find(candidate => child(candidate, 'v', 'imagedata'));
       const image = child(shape, 'v', 'imagedata');
@@ -2085,7 +2122,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     } catch (_) { work.check(); }
   }
   const bookmarkTargets = new Map(), bookmarkTexts = new Map(), bookmarkSpans = new WeakMap(), headingSlugs = Object.create(null), headingTargets = new WeakMap(), headingList = [];
-  for (const node of descendants(body, 'w', 'p')) {
+  for (const node of activeDescendants(body, 'w', 'p')) {
     const properties = child(node, 'w', 'pPr'), id = val(child(properties, 'w', 'pStyle')) || defaultStyle;
     const effective = {...defaultParagraph, ...style(id).p, ...paragraphProperties(properties)};
     const level = semanticHeadingLevel(id, effective, false);
@@ -2230,10 +2267,12 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       } else if (is(node, 'w', 'bookmarkStart') && bookmarkSpans.has(node)) {
         if (project) pieces.push({html: sourceToken('<span id="' + attributeText(bookmarkSpans.get(node)) + '"></span>'), semantic: true});
       } else if (is(node, 'w', 't') || is(node, 'w', 'delText')) {
-        if (context.fields?.some(field => field.inInstruction)) { context.fields.at(-1).instruction += node.textContent; continue; }
+        const cleanText = (node.textContent || '').replace(/[\r\n]+/g, ' ');
+        if (context.fields?.some(field => field.inInstruction)) { context.fields.at(-1).instruction += cleanText; continue; }
+        if (context.fields?.some(field => field.ffCheck)) continue;
         if (context.tocLevel && context.fields?.some(field => field.kind === 'PAGEREF')) continue;
         for (const f of context.fields || []) if (!f.inInstruction) f.emitted = (f.emitted || 0) + 1;
-        pieces.push(fieldText(await imported(node.textContent)));
+        pieces.push(fieldText(await imported(cleanText)));
       }
       else if (is(node, 'w', 'tab') || is(node, 'w', 'ptab')) {
         if (context.tocLevel) { if (!child(child(node.parentNode, 'w', 'rPr'), 'w', 'webHidden')) pieces.push(fieldText(' ')); continue; }
@@ -2294,9 +2333,16 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       } else if (is(node, 'w', 'sdt')) {
         const properties = child(node, 'w', 'sdtPr'), checkbox = child(properties, 'w14', 'checkbox');
         if (checkbox) {
-          const checked = attr(child(checkbox, 'w14', 'checked'), 'w14', 'val');
+          const chkNode = child(checkbox, 'w14', 'checked');
+          const checked = attr(chkNode, 'w14', 'val') ?? attr(chkNode, 'w', 'val') ?? chkNode?.getAttribute('w14:val') ?? chkNode?.getAttribute('val');
           if (checked != null && !['0','1','true','false','on','off'].includes(checked)) return fail('DOCX has an invalid checkbox value.');
-          pieces.push({html: '<input type="checkbox" disabled' + (['1','true','on'].includes(checked) ? ' checked' : '') + '>', semantic: true});
+          const isChecked = ['1','true','on'].includes(checked);
+          if (context.unmarkedList && !context.taskState?.done) {
+            context.taskState.done = true;
+            pieces.push({html: '<input type="checkbox" disabled' + (isChecked ? ' checked' : '') + '>', semantic: true});
+          } else {
+            pieces.push(fieldText(await imported(isChecked ? '\u2612' : '\u2610')));
+          }
         } else if (val(child(properties, 'w', 'tag')) === 'rapier-abbreviation') {
           const title = val(child(properties, 'w', 'alias')) ?? '';
           if (project) pieces.push({html: sourceToken('<abbr title="' + attributeText(title) + '">'), semantic: true});
@@ -2338,16 +2384,33 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       else if (is(node, 'w') && ['footnoteReference','endnoteReference','commentReference'].includes(node.localName)) pieces.push({html: await noteReference(node, context), semantic: true});
       else if (is(node, 'w') && ['instrText','delInstrText','fldChar'].includes(node.localName)) {
         const fields = context.fields || [], type = attr(node, 'w', 'fldCharType'), field = fields.at(-1);
-        if (type === 'begin') fields.push({instruction: '', inInstruction: true, emitted: 0});
+        if (type === 'begin') {
+          const ff = child(node, 'w', 'ffData'), info = ff && ffInfoOf(ff);
+          if (info?.sub === 'cb') {
+            fields.push({instruction: '', inInstruction: true, emitted: 1, ffCheck: true, ffInfo: info});
+            if (context.unmarkedList && !context.taskState?.done) {
+              context.taskState.done = true;
+              pieces.push({html: '<input type="checkbox" disabled' + (info.checked ? ' checked' : '') + '>', semantic: true});
+            } else {
+              pieces.push(fieldText(await imported(info.text)));
+            }
+          } else {
+            fields.push({instruction: '', inInstruction: true, emitted: 0, ...(info ? {ffInfo: info} : {})});
+          }
+        }
         else if (type === 'end') {
           if (field) {
             if (field.inInstruction) {
               field.inInstruction = false;
-              const resolved = resolveFieldInstruction(field.instruction);
-              if (resolved) Object.assign(field, resolved);
-              else warn('Fields became their stored displayed text.');
+              if (!field.ffInfo) {
+                const resolved = resolveFieldInstruction(field.instruction);
+                if (resolved) Object.assign(field, resolved);
+                else warn('Fields became their stored displayed text.');
+              }
             }
-            if (field.kind !== 'PAGEREF' && !field.emitted) {
+            if (field.ffInfo && !field.ffCheck && !field.emitted && field.ffInfo.text) {
+              pieces.push(fieldText(await imported(field.ffInfo.text)));
+            } else if (!field.ffInfo && field.kind !== 'PAGEREF' && !field.emitted) {
               const fallback = field.resolvedText ?? field.fallbackText;
               if (fallback) pieces.push(fieldText(escape(fallback)));
             }
@@ -2356,9 +2419,11 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         }
         else if (field && type === 'separate') {
           field.inInstruction = false;
-          const resolved = resolveFieldInstruction(field.instruction);
-          if (resolved) Object.assign(field, resolved);
-          else warn('Fields became their stored displayed text.');
+          if (!field.ffInfo) {
+            const resolved = resolveFieldInstruction(field.instruction);
+            if (resolved) Object.assign(field, resolved);
+            else warn('Fields became their stored displayed text.');
+          }
         } else if (field && !type) field.instruction += node.textContent;
       }
       else if (is(node, 'w') && ['commentRangeStart','commentRangeEnd'].includes(node.localName)) pieces.push({html: commentBoundary(node), semantic: true});
@@ -2413,8 +2478,11 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const written = rapierNativeExport && effective.align === 'center' && runs.length === 1 && Array.from(node.children).every(part => is(part, 'w', 'pPr') || part === runs[0])
       ? Array.from(runs[0].children).map(part => is(part, 'w', 't') ? part.textContent : is(part, 'w', 'br') && !attr(part, 'w', 'type') ? '\n' : is(part, 'w', 'rPr') ? '' : '\0').join('') : '';
     const formula = !written.includes('\0') && mathSourceParts(written)?.display ? written : null;
+    const hasBoxInParagraph = !descendants(node, 'w', 'txbxContent').next().done;
+    const unmarkedTask = Boolean(list?.unmarked && (!descendants(node, 'w14', 'checkbox').next().done || !descendants(node, 'w', 'checkBox').next().done));
+    if (unmarkedTask) list.task = true;
     const pieces = formula ? [{html: project ? account('<span class="math-rendered" data-math-src="' + escape(encodeURIComponent(formula)) + '">' + escape(formula) + '</span>') : 'x',
-      semantic: true, displayMath: true}] : await inline(node, {...context, fields: [], initial: !!effective.dropLines, wordHeading, wordHeadingTheme, tocLevel,
+      semantic: true, displayMath: true}] : await inline(node, {...context, fields: [], initial: !!effective.dropLines, wordHeading, wordHeadingTheme, tocLevel, unmarkedList: unmarkedTask, taskState: {done: false}, hasBoxInParagraph,
       structuralBold: !!named.structuralBold && !!inherited.bold && !!(inferredHeading || context.tableHeader)}, inherited), output = [];
     if (project) {
       const runs = pieces.filter(piece => piece.formatting);
@@ -2475,12 +2543,12 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       words(node);
       return {html: () => '', code, language: codeStyle[1] || '', list: null, quote};
     }
-    if (list?.unmarked) for (const item of descendants(node)) {
-      if (is(item, 'w14', 'checkbox')) { list.task = true; break; }
+    if (list?.unmarked && !list.task) for (const item of descendants(node)) {
+      if (is(item, 'w14', 'checkbox') || is(item, 'w', 'checkBox')) { list.task = true; break; }
       await work.checkpoint();
     }
     const section = child(properties, 'w', 'sectPr');
-    if (section && newPage(section)) pieces.push({pageBreak: true, semantic: true});
+    if (section && newPage(section) && !pieces.at(-1)?.pageBreak) pieces.push({pageBreak: true, semantic: true});
     if (effective.pageBreakBefore) pieces.unshift({pageBreak: true, semantic: true});
     const annotation = layout => {
       if (carried && !context.tableCell) return carried.marker ? ' data-md-layout="' + escape(encodeURIComponent(carried.marker)) + '"' : '';
@@ -3130,42 +3198,70 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     progress(1, 'complete');
     return {html: '', warnings: [], stats, canonical, ...(nativeLanguage ? {language: nativeLanguage} : {})};
   }
+  const leaveHidden = root => { let left = false; for (const run of [...descendants(root, 'w', 'r')]) {
+    const properties = child(run, 'w', 'rPr'), named = style(val(child(properties, 'w', 'rStyle')));
+    let line = run.parentNode; while (line && !is(line, 'w', 'p')) line = line.parentNode;
+    if (!{...mergeRunStyle(mergeRunStyle(defaultRun, style(val(child(child(line, 'w', 'pPr'), 'w', 'pStyle')) || defaultStyle).r), named.r), ...propertiesOf(properties)}.hidden) continue;
+    if (line && willMarkerOf([...descendants(line, 'w', 't')].map(text => text.textContent).join(''))) continue;
+    for (const part of Array.from(run.children)) if (!is(part, 'w') || !['rPr', 'fldChar', 'instrText'].includes(part.localName)) { part.remove(); left = true; }
+  } return left; };
+  leaveHidden(body);
+  const activeBodyParagraphs = stylesPath ? pageParagraphs(body) : [];
   const wordStyle = stylesPath ? {name: String(name).replace(/\.(?:docx|dotx)$/i, '') + '.dotx',
     styles: await xmlText(await files.read(stylesPath), work),
-    paragraphs: Array.from(descendants(body)).filter(node => is(node, 'w', 'p')).map(wordParagraph)} : null;
+    paragraphs: activeBodyParagraphs.map(wordParagraph)} : null;
   const wordPages = async () => {
-    const parts = [], media = [], known = new Map(), pictures = new Map(); let bytes = 0, whole = true;
+    const parts = [], media = [], known = new Map(), pictures = new Map(); let bytes = 0;
     const part = async id => {
       const link = (await relationships(mainPath)).get(id), kind = link?.kind;
       if (!['header', 'footer'].includes(kind) || link.external || !entries.has(link.path)) return null;
       if (known.has(link.path)) return known.get(link.path);
-      const xml = await xmlText(await files.read(link.path), work), links = [];
-      if ((bytes += xml.length) > PAGE_BYTES) whole = false;
-      for (const [name, row] of whole ? await relationships(link.path) : []) {
-        if (row.kind === 'image' && !row.external && entries.has(row.path)) {
-          if (!pictures.has(row.path)) {
-            const type = row.path.slice(row.path.lastIndexOf('.') + 1).toLowerCase();
-            if (!Object.hasOwn(PAGE_TYPES, type) || (bytes += entries.get(row.path).size) > PAGE_BYTES) { whole = false; break; }
-            const packed = await files.read(row.path); let text = '';
-            for (let at = 0; at < packed.length; at += 49152) text += btoa(String.fromCharCode(...packed.subarray(at, at + 49152)));
-            pictures.set(row.path, media.length); media.push({type, data: text});
+      const rawXml = await xmlText(await files.read(link.path), work);
+      const {xml, usedIds} = sanitizePagePartXml(rawXml, leaveHidden), links = [];
+      if (bytes + xml.length > PAGE_BYTES) return null;
+      let partOk = true;
+      for (const [name, row] of await relationships(link.path)) {
+        if (!usedIds.has(name)) continue;
+        if (row.kind === 'image' && !row.external) {
+          if (entries.has(row.path)) {
+            if (!pictures.has(row.path)) {
+              const type = row.path.slice(row.path.lastIndexOf('.') + 1).toLowerCase();
+              if (!Object.hasOwn(PAGE_TYPES, type) || bytes + xml.length + entries.get(row.path).size > PAGE_BYTES) { partOk = false; break; }
+              const packed = await files.read(row.path); let text = '';
+              for (let at = 0; at < packed.length; at += 49152) text += btoa(String.fromCharCode(...packed.subarray(at, at + 49152)));
+              bytes += entries.get(row.path).size;
+              pictures.set(row.path, media.length); media.push({type, data: text});
+            }
+            links.push([name, pictures.get(row.path)]);
+          } else {
+            const missKey = '__missing_page_dot__';
+            if (!pictures.has(missKey)) { pictures.set(missKey, media.length); media.push({type: 'png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='}); }
+            links.push([name, pictures.get(missKey)]);
           }
-          links.push([name, pictures.get(row.path)]);
         } else if (row.kind === 'hyperlink' && row.external && PAGE_LINKS.test(row.target)) links.push([name, row.target]);
-        else whole = false;
+        else { partOk = false; break; }
       }
-      if (!whole || !admitPagePart(xml, kind, new Set(links.map(row => row[0])))) { whole = false; return null; }
+      if (!partOk || !admitPagePart(xml, kind, new Set(links.map(row => row[0])))) { known.set(link.path, null); return null; }
+      bytes += xml.length;
       known.set(link.path, parts.length); parts.push({kind, xml, links}); return known.get(link.path);
     };
-    const paragraphs = new Map(Array.from(descendants(body, 'w', 'p')).map((node, i) => [node, i])), made = [];
+    const paragraphs = new Map(activeBodyParagraphs.map((node, i) => [node, i])), made = [];
     for (const node of sections) {
-      if (node.parentNode !== body && !paragraphs.has(node.parentNode?.parentNode)) continue;
+      const hostP = node.parentNode === body ? null : node.parentNode?.parentNode;
+      if (node.parentNode !== body && !paragraphs.has(hostP)) continue;
       const refs = [];
-      for (const ref of [...children(node, 'w', 'headerReference'), ...children(node, 'w', 'footerReference')]) { const at = whole ? await part(attr(ref, 'r', 'id')) : null; if (at !== null) refs.push([attr(ref, 'w', 'type') || 'default', at]); }
-      made.push({end: node.parentNode === body ? paragraphs.size : paragraphs.get(node.parentNode.parentNode), pr: sectionProperties(node), refs});
+      for (const ref of [...children(node, 'w', 'headerReference'), ...children(node, 'w', 'footerReference')]) { const at = await part(attr(ref, 'r', 'id')); if (at !== null) refs.push([attr(ref, 'w', 'type') || 'default', at]); }
+      let sectEnd = paragraphs.size;
+      if (hostP) {
+        sectEnd = paragraphs.get(hostP);
+        for (const subP of activeDescendants(hostP, 'w', 'p')) {
+          const idx = paragraphs.get(subP);
+          if (idx !== undefined && idx > sectEnd) sectEnd = idx;
+        }
+      }
+      made.push({end: sectEnd, pr: sectionProperties(node), refs});
     }
     if (made.at(-1)?.end !== paragraphs.size) return null;
-    if (!whole) { for (const row of made) row.refs = []; parts.length = media.length = 0; }
     return {sections: made, parts, media, ...(on(child(nativeSettings, 'w', 'evenAndOddHeaders')) ? {even: true} : {})};
   };
   const wordTheme = await related(mainPath, 'theme');
@@ -3181,8 +3277,12 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     }
   }
   if (wordStyle && wordTables.length) wordStyle.tables = wordTables;
-  const tableLooks = wordStyle && wordTableLooks(body);
+  const tableLooks = wordStyle && wordTableLooks(body, activeBodyParagraphs);
   if (tableLooks) wordStyle.looks = tableLooks;
+  const formFields = wordStyle && wordFieldsOf(body, activeBodyParagraphs);
+  if (formFields) wordStyle.fields = formFields;
+  const boxes = wordStyle && await wordBoxesOf(body, activeBodyParagraphs, entries, files, mainPath, relationships);
+  if (boxes) wordStyle.boxes = boxes;
   const pages = wordStyle && await wordPages();
   if (pages) wordStyle.pages = pages;
   if (headed && !pages?.parts.length) warn('Headers and footers were not imported.');
@@ -3675,16 +3775,76 @@ export const useXmlParser = Parser => { hostXmlParser = Parser; };
 const xmlParser = () => new (typeof DOMParser === 'function' ? DOMParser : hostXmlParser)();
 const wordXml = node => node ? '<' + node.nodeName + Array.from(node.attributes || [], a => ' ' + a.name + '="' + escape(a.value) + '"').join('') + '>' +
   Array.from(node.childNodes || [], n => n.nodeType === 1 ? wordXml(n) : n.nodeType === 3 ? escape(n.nodeValue ?? n.textContent) : '').join('') + '</' + node.nodeName + '>' : '';
-function wordText(node) {
-  if (is(node, 'w') && ['pPr','rPr','del','moveFrom'].includes(node.localName)) return '';
-  if (is(node, 'w', 't') || is(node, 'w', 'delText')) return node.textContent;
-  if (is(node, 'w', 'tab')) return '\t';
+function ffInfoOf(ff) {
+  if (!ff) return null;
+  const cb = child(ff, 'w', 'checkBox');
+  if (cb) {
+    const chk = child(cb, 'w', 'checked') || child(cb, 'w', 'default');
+    const checked = chk ? !['0', 'false', 'off'].includes(val(chk)) : false;
+    return {sub: 'cb', checked, text: checked ? '\u2612' : '\u2610'};
+  }
+  const dd = child(ff, 'w', 'ddList');
+  if (dd) {
+    const entries = children(dd, 'w', 'listEntry').map(e => val(e) ?? '');
+    const res = child(dd, 'w', 'result') || child(dd, 'w', 'default');
+    const idx = integer(val(res), 0, 0, Math.max(0, entries.length - 1));
+    return {sub: 'dd', entries, text: entries[idx] ?? entries[0] ?? ''};
+  }
+  const ti = child(ff, 'w', 'textInput');
+  return {sub: 'ti', text: val(child(ti, 'w', 'default')) ?? ''};
+}
+function sdtCheckboxGlyph(sdtNode) {
+  const cb = child(child(sdtNode, 'w', 'sdtPr'), 'w14', 'checkbox');
+  if (!cb) return null;
+  const chkNode = child(cb, 'w14', 'checked');
+  const raw = attr(chkNode, 'w14', 'val') ?? attr(chkNode, 'w', 'val') ?? chkNode?.getAttribute('w14:val') ?? chkNode?.getAttribute('val');
+  return ['1', 'true', 'on'].includes(raw) ? '\u2612' : '\u2610';
+}
+function wordNodeText(node, state) {
+  if (is(node, 'w') && ['pPr','rPr','del','moveFrom','instrText','delInstrText'].includes(node.localName)) return '';
+  if (is(node, 'w', 'sdt')) {
+    const glyph = sdtCheckboxGlyph(node);
+    if (glyph !== null) return glyph;
+  }
+  if (is(node, 'w', 'fldChar')) {
+    const ft = attr(node, 'w', 'fldCharType');
+    if (ft === 'begin') {
+      const info = ffInfoOf(child(node, 'w', 'ffData'));
+      if (state) state.stack.push({inInst: true, emitted: 0, info});
+      return info?.sub === 'cb' ? info.text : '';
+    }
+    if (ft === 'separate') {
+      const top = state?.stack.at(-1);
+      if (top) top.inInst = false;
+      return '';
+    }
+    if (ft === 'end') {
+      const top = state?.stack.pop();
+      if (top?.info && top.info.sub !== 'cb' && !top.emitted) return top.info.text || '';
+      return '';
+    }
+    return '';
+  }
+  if (is(node, 'w', 't') || is(node, 'w', 'delText')) {
+    if (state?.stack.some(f => f.inInst || f.info?.sub === 'cb')) return '';
+    const v = (node.textContent || '').replace(/[\r\n]+/g, ' ');
+    if (state) for (const f of state.stack) if (!f.inInst) f.emitted++;
+    return v;
+  }
+  if (is(node, 'w', 'tab')) return state?.stack.some(f => f.inInst || f.info?.sub === 'cb') ? '' : '\t';
+  if (is(node, 'mc', 'AlternateContent')) {
+    const br = activeMcBranch(node);
+    return br ? wordNodeText(br, state) : '';
+  }
   if (is(node, 'w', 'br') || is(node, 'w', 'cr')) return '\n';
   if (is(node, 'w') && ['drawing','pict','object','footnoteReference','endnoteReference'].includes(node.localName) || is(node, 'm', 'oMath')) return '\uFFFC';
-  return Array.from(node.children || [], wordText).join('');
+  return Array.from(node.children || [], c => wordNodeText(c, state)).join('');
+}
+function wordText(node) {
+  return wordNodeText(node, is(node, 'w', 'p') ? {stack: []} : null);
 }
 function wordParagraph(node) {
-  const runs = []; let text = '';
+  const runs = [], state = {stack: []}; let text = '';
   const properties = node => {
     if (!node) return '';
     const copy = node.cloneNode(true);
@@ -3693,9 +3853,22 @@ function wordParagraph(node) {
   };
   const walk = parent => {
     for (const n of parent.children) {
-      if (is(n, 'w') && ['del','moveFrom','pPr'].includes(n.localName)) continue;
+      if (is(n, 'w') && ['del','moveFrom','pPr','txbxContent'].includes(n.localName) || is(n, 'v', 'textbox')) continue;
+      if (is(n, 'mc', 'AlternateContent')) {
+        const br = activeMcBranch(n);
+        if (br) walk(br);
+        continue;
+      }
+      if (is(n, 'w', 'sdt') && sdtCheckboxGlyph(n) !== null) {
+        const value = sdtCheckboxGlyph(n), firstR = descendants(n, 'w', 'r').next().value;
+        runs.push({from: text.length, to: text.length + value.length, pr: properties(child(firstR, 'w', 'rPr'))});
+        text += value;
+        continue;
+      }
       if (is(n, 'w', 'r')) {
-        const value = wordText(n); runs.push({from: text.length, to: text.length + value.length, pr: properties(child(n, 'w', 'rPr'))}); text += value;
+        const value = wordNodeText(n, state);
+        runs.push({from: text.length, to: text.length + value.length, pr: properties(child(n, 'w', 'rPr'))});
+        text += value;
       } else walk(n);
     }
   };
@@ -3719,10 +3892,11 @@ function wordPart(source, kind) {
   walk(root, 1); return root;
 }
 const TABLE_ORDER = {tblPr: 'tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook tblCaption tblDescription',
+  tblPrEx: 'tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook',
   trPr: '', tcPr: 'cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark'};
 const ownTable = node => { for (let at = node.parentNode; at; at = at.parentNode) if (is(at, 'w', 'tbl')) return at; return null; };
 const rowsOf = table => children(table, 'w', 'tr'), cellsOf = row => children(row, 'w', 'tc');
-function wordTableLooks(body) {
+function wordTableLooks(body, paragraphs) {
   const looks = [], known = new Map(), frames = [], seats = [], index = new Map();
   const keep = (node, kind) => {
     if (!node) return 0;
@@ -3733,23 +3907,23 @@ function wordTableLooks(body) {
     if (!known.has(key)) { looks.push([kind, xml]); known.set(key, looks.length); }
     return known.get(key);
   };
-  for (const table of descendants(body, 'w', 'tbl')) {
+  for (const table of activeDescendants(body, 'w', 'tbl')) {
     const cols = children(child(table, 'w', 'tblGrid'), 'w', 'gridCol').map(col => integer(attr(col, 'w', 'w'), 0, 0, 3168000));
     if (cols.length > DOCX_LIMITS.tableColumns) continue;
     index.set(table, frames.length);
-    frames.push({cols, look: keep(child(table, 'w', 'tblPr'), 'tblPr'), rows: rowsOf(table).filter(row => !child(child(row, 'w', 'trPr'), 'w', 'del'))
-      .map(row => [keep(child(row, 'w', 'trPr'), 'trPr'), ...cellsOf(row).map(cell => keep(child(cell, 'w', 'tcPr'), 'tcPr'))])});
+    const liveRows = rowsOf(table).filter(row => !child(child(row, 'w', 'trPr'), 'w', 'del'));
+    const ex = liveRows.map(row => keep(child(row, 'w', 'tblPrEx'), 'tblPrEx'));
+    frames.push({cols, look: keep(child(table, 'w', 'tblPr'), 'tblPr'), ...(ex.some(Boolean) ? {ex} : {}),
+      rows: liveRows.map(row => [keep(child(row, 'w', 'trPr'), 'trPr'), ...cellsOf(row).map(cell => keep(child(cell, 'w', 'tcPr'), 'tcPr'))])});
   }
   if (!frames.length) return null;
-  let at = 0;
-  for (const node of descendants(body, 'w', 'p')) {
+  for (const [at, node] of paragraphs.entries()) {
     const table = ownTable(node);
     if (table && index.has(table)) {
       let row = node.parentNode; while (row && !is(row, 'w', 'tr')) row = row.parentNode;
       const place = rowsOf(table).filter(row => !child(child(row, 'w', 'trPr'), 'w', 'del')).indexOf(row);
       if (place >= 0) seats.push([at, index.get(table), place]);
     }
-    at++;
   }
   return {looks, frames, seats};
 }
@@ -3762,8 +3936,820 @@ function admitTableLooks(tables) {
   }
   let cells = 0;
   for (const frame of tables.frames) if (!frame || !Array.isArray(frame.cols) || frame.cols.length > DOCX_LIMITS.tableColumns || frame.cols.some(width => !count(width, 3168001)) || !count(frame.look, tables.looks.length + 1) ||
-    !Array.isArray(frame.rows) || frame.rows.some(row => !Array.isArray(row) || (cells += row.length) > DOCX_LIMITS.elements || row.some(look => !count(look, tables.looks.length + 1)))) return bad();
+    !Array.isArray(frame.rows) || frame.rows.some(row => !Array.isArray(row) || (cells += row.length) > DOCX_LIMITS.elements || row.some(look => !count(look, tables.looks.length + 1))) ||
+    frame.ex !== undefined && (!Array.isArray(frame.ex) || frame.ex.length !== frame.rows.length || frame.ex.some(look => !count(look, tables.looks.length + 1)))) return bad();
   for (const seat of tables.seats) if (!Array.isArray(seat) || !count(seat[0], Infinity) || !count(seat[1], tables.frames.length) || !count(seat[2], tables.frames[seat[1]]?.rows.length ?? 0)) return bad();
+}
+const FORM_NS = ['w', 'w14', 'w15'].map(name => [name, NS[name][0]]), FORM_DECL = FORM_NS.map(([name, uri]) => ' xmlns:' + name + '="' + uri + '"').join('');
+function declareWord(root, pairs) {
+  for (const [name, uri] of [...pairs, ['mc', NS.mc[0]]]) if (!root.hasAttribute('xmlns:' + name)) root.setAttribute('xmlns:' + name, uri);
+  const skipped = pairs.map(([name]) => name).filter(name => /^(?:w1\d\w*|wp14)$/.test(name));
+  root.setAttribute('mc:Ignorable', [...new Set([...(root.getAttribute('mc:Ignorable') || '').split(/\s+/).filter(Boolean), ...skipped])].join(' '));
+}
+function cleanFormPart(node, clearAttrs = []) {
+  if (!node) return '';
+  const copy = node.cloneNode(true);
+  for (const sub of [...descendants(copy)]) {
+    if (/Change$|^(?:entryMacro|exitMacro|ins|del|object|OLEObject|control|pict|drawing)$/.test(sub.localName) || !FORM_NS.some(([name, uri]) => sub.nodeName.startsWith(name + ':') && sub.namespaceURI === uri)) sub.remove();
+  }
+  for (const sub of [copy, ...descendants(copy)]) {
+    for (const a of [...(sub.attributes || [])]) {
+      if (!FORM_NS.some(([name]) => a.name.startsWith(name + ':')) || /^(?:href|src)$/i.test(a.localName) || clearAttrs.includes(a.localName)) sub.removeAttribute(a.name);
+    }
+  }
+  return Array.from(copy.children, wordXml).join('');
+}
+function isInternalSdt(node) {
+  const pr = child(node, 'w', 'sdtPr');
+  if (!pr) return false;
+  const tagVal = val(child(pr, 'w', 'tag')) || '', aliasVal = val(child(pr, 'w', 'alias')) || '';
+  return /^(?:rapier:|rapier-)/.test(tagVal) || /^(?:rapier:|rapier-)/.test(aliasVal);
+}
+function wordFieldsOf(body, paragraphs) {
+  const fields = [], pIndex = new Map(paragraphs.map((p, i) => [p, i]));
+  const blockWalk = parent => {
+    for (const node of parent?.children || []) {
+      if (is(node, 'mc', 'AlternateContent')) {
+        const ch = chooseAlternate(node);
+        if (ch) blockWalk(ch);
+        continue;
+      }
+      if (is(node, 'w', 'sdt') && !isInternalSdt(node)) {
+        const content = child(node, 'w', 'sdtContent');
+        const directBlock = Array.from(content?.children || []).some(c => is(c, 'w', 'p') || is(c, 'w', 'tbl') || is(c, 'w', 'tr') || is(c, 'w', 'tc') || is(c, 'w', 'sdt'));
+        if (directBlock) {
+          let lo = Infinity, hi = -1;
+          for (const d of descendants(content, 'w', 'p')) if (pIndex.has(d)) { const idx = pIndex.get(d); if (idx < lo) lo = idx; if (idx > hi) hi = idx; }
+          if (hi >= lo) fields.push({kind: 'sdtBlock', pFrom: lo, pTo: hi, pr: cleanFormPart(child(node, 'w', 'sdtPr'), ['lastValue', 'fullDate'])});
+          if (content) blockWalk(content);
+          continue;
+        }
+      }
+      if (!is(node, 'w', 'p')) blockWalk(node);
+      else for (const tx of descendants(node, 'w', 'txbxContent')) blockWalk(tx);
+    }
+  };
+  blockWalk(body);
+
+  paragraphs.forEach((p, pIdx) => {
+    let pos = 0, openBkm = null;
+    const state = {stack: []}, ffRecords = [];
+    const inlineWalk = parent => {
+      for (const node of parent?.children || []) {
+        if (is(node, 'w') && ['pPr','rPr','del','moveFrom','txbxContent'].includes(node.localName) || is(node, 'v', 'textbox')) continue;
+        if (is(node, 'mc', 'AlternateContent')) {
+          const ch = activeMcBranch(node);
+          if (ch) inlineWalk(ch);
+          continue;
+        }
+        if (is(node, 'w', 'bookmarkStart')) { openBkm = attr(node, 'w', 'name') || null; continue; }
+        if (is(node, 'w', 'bookmarkEnd')) { openBkm = null; continue; }
+        if (is(node, 'w', 'sdt') && !isInternalSdt(node)) {
+          const pr = child(node, 'w', 'sdtPr'), cb = child(pr, 'w14', 'checkbox');
+          const from = pos;
+          const textVal = cb ? sdtCheckboxGlyph(node) : wordNodeText(node, state);
+          pos += textVal.length;
+          fields.push({kind: 'sdt', p: pIdx, from, to: pos, pr: cleanFormPart(pr, ['lastValue', 'fullDate']), ...(cb ? {cb: true} : {})});
+          continue;
+        }
+        if (is(node, 'w', 'r')) {
+          for (const part of node.children) {
+            if (is(part, 'w', 'rPr')) continue;
+            if (is(part, 'w', 'fldChar')) {
+              const ft = attr(part, 'w', 'fldCharType');
+              if (ft === 'begin') {
+                const ff = child(part, 'w', 'ffData'), info = ffInfoOf(ff);
+                const startAt = pos;
+                const chunk = wordNodeText(part, state);
+                pos += chunk.length;
+                if (ff && info) {
+                  const fname = val(child(ff, 'w', 'name')) || '';
+                  ffRecords.push({ff: true, sub: info.sub, from: startAt, xml: cleanFormPart(ff), bkm: fname || openBkm || ''});
+                } else ffRecords.push({ff: false});
+              } else if (ft === 'separate') {
+                wordNodeText(part, state);
+                const top = ffRecords.at(-1);
+                if (top?.ff && top.sub !== 'cb') top.from = pos;
+              } else if (ft === 'end') {
+                const chunk = wordNodeText(part, state);
+                pos += chunk.length;
+                const top = ffRecords.pop();
+                if (top?.ff) {
+                  fields.push({kind: 'ff', sub: top.sub, p: pIdx, from: top.from, to: pos, xml: top.xml, ...(top.bkm ? {bkm: top.bkm} : {})});
+                }
+              }
+            } else {
+              pos += wordNodeText(part, state).length;
+            }
+          }
+          continue;
+        }
+        inlineWalk(node);
+      }
+    };
+    inlineWalk(p);
+  });
+  return fields.length ? fields : null;
+}
+function admitWordFields(fields) {
+  const bad = () => fail('Invalid Word form field record.', 'docx_template_invalid');
+  if (!Array.isArray(fields) || fields.length > DOCX_LIMITS.elements) return bad();
+  for (const fld of fields) {
+    if (!fld || typeof fld !== 'object') return bad();
+    if (fld.kind === 'sdtBlock') {
+      if (!Number.isSafeInteger(fld.pFrom) || !Number.isSafeInteger(fld.pTo) || fld.pFrom < 0 || fld.pTo < fld.pFrom || typeof fld.pr !== 'string') return bad();
+      wordPart('<w:sdtPr' + FORM_DECL + '>' + fld.pr + '</w:sdtPr>', 'sdtPr');
+    } else if (fld.kind === 'sdt') {
+      if (!Number.isSafeInteger(fld.p) || fld.p < 0 || !Number.isSafeInteger(fld.from) || !Number.isSafeInteger(fld.to) || fld.from < 0 || fld.to < fld.from || typeof fld.pr !== 'string') return bad();
+      wordPart('<w:sdtPr' + FORM_DECL + '>' + fld.pr + '</w:sdtPr>', 'sdtPr');
+    } else if (fld.kind === 'ff') {
+      if (!['cb', 'dd', 'ti'].includes(fld.sub) || !Number.isSafeInteger(fld.p) || fld.p < 0 || !Number.isSafeInteger(fld.from) || !Number.isSafeInteger(fld.to) || fld.from < 0 || fld.to < fld.from || typeof fld.xml !== 'string') return bad();
+      if (fld.bkm !== undefined && (typeof fld.bkm !== 'string' || fld.bkm.length > 255)) return bad();
+      wordPart('<w:ffData' + FORM_DECL + '>' + fld.xml + '</w:ffData>', 'ffData');
+    } else return bad();
+  }
+}
+function splitParagraphRunsAt(p, targetOffset) {
+  let pos = 0;
+  for (const node of [...p.children]) {
+    if (is(node, 'w') && ['pPr','del','moveFrom'].includes(node.localName)) continue;
+    if (pos === targetOffset) return node;
+    const len = wordText(node).length;
+    if (targetOffset > pos && targetOffset < pos + len && is(node, 'w', 'r')) {
+      const rPr = child(node, 'w', 'rPr');
+      const leftRun = xmlParser().parseFromString('<w:r xmlns:w="' + NS.w[0] + '"/>', 'application/xml').documentElement;
+      leftRun.removeAttribute('xmlns:w');
+      const rightRun = leftRun.cloneNode(false);
+      if (rPr) { leftRun.appendChild(rPr.cloneNode(true)); rightRun.appendChild(rPr.cloneNode(true)); }
+      let cur = pos;
+      for (const part of [...node.children]) {
+        if (is(part, 'w', 'rPr')) continue;
+        const pLen = wordText(part).length;
+        if (cur + pLen <= targetOffset) {
+          leftRun.appendChild(part.cloneNode(true));
+        } else if (cur >= targetOffset) {
+          rightRun.appendChild(part.cloneNode(true));
+        } else if (is(part, 'w', 't')) {
+          const cut = targetOffset - cur, txt = part.textContent || '';
+          const t1 = part.cloneNode(false); t1.textContent = txt.slice(0, cut); t1.setAttribute('xml:space', 'preserve');
+          const t2 = part.cloneNode(false); t2.textContent = txt.slice(cut); t2.setAttribute('xml:space', 'preserve');
+          leftRun.appendChild(t1); rightRun.appendChild(t2);
+        } else {
+          rightRun.appendChild(part.cloneNode(true));
+        }
+        cur += pLen;
+      }
+      p.insertBefore(leftRun, node);
+      p.insertBefore(rightRun, node);
+      node.remove();
+      return rightRun;
+    }
+    pos += len;
+  }
+  return null;
+}
+function restoreWordFields(documentXml, house) {
+  if (!house?.fields?.length) return documentXml;
+  const parsed = xmlParser().parseFromString(documentXml, 'application/xml'), root = parsed.documentElement;
+  declareWord(root, FORM_NS);
+  const paras = wordParagraphs(root);
+  const matches = completeParagraphMatches(wordMatches(house.paragraphs, paras), house.paragraphs.length, paras.length);
+  const origToCurr = new Map();
+  for (const [currIdx, origIdx] of matches) if (!origToCurr.has(origIdx)) origToCurr.set(origIdx, currIdx);
+
+  const makeFrag = xml => {
+    const wrap = xmlParser().parseFromString('<w:p' + FORM_DECL + '>' + xml + '</w:p>', 'application/xml').documentElement;
+    return [...wrap.children].map(el => { for (const [name] of FORM_NS) el.removeAttribute('xmlns:' + name); return el; });
+  };
+  let nextBkmId = 9000;
+  for (const bm of descendants(root, 'w', 'bookmarkStart')) {
+    const n = Number(attr(bm, 'w', 'id'));
+    if (Number.isFinite(n) && n >= nextBkmId) nextBkmId = n + 1;
+  }
+
+  const byPara = new Map(), blockFields = [];
+  for (const fld of house.fields) {
+    if (fld.kind === 'sdtBlock') { blockFields.push(fld); continue; }
+    const cIdx = origToCurr.get(fld.p);
+    if (cIdx === undefined) continue;
+    if (!byPara.has(cIdx)) byPara.set(cIdx, []);
+    byPara.get(cIdx).push(fld);
+  }
+
+  const spanMap = (oldT, newT, from, to) => {
+    if (oldT === newT) return [from, to];
+    const m = alignedText(oldT, newT);
+    let nf = 0;
+    if (from > 0) {
+      nf = newT.length;
+      for (let k = from - 1; k >= 0; k--) if (m[k] >= 0) { nf = m[k] + 1; break; }
+      if (nf === newT.length) for (let k = from; k < oldT.length; k++) if (m[k] >= 0) { nf = m[k]; break; }
+    }
+    let nt = newT.length;
+    if (to < oldT.length) {
+      for (let k = to; k < oldT.length; k++) if (m[k] >= 0) { nt = m[k]; break; }
+    }
+    if (nt < nf) nt = nf;
+    return [nf, nt];
+  };
+
+  for (const [cIdx, list] of byPara) {
+    const p = paras[cIdx];
+    const origP = house.paragraphs[list[0].p];
+    const oldText = origP?.text ?? '';
+    list.sort((a, b) => a.from - b.from || a.to - b.to);
+
+    const taskSdt = Array.from(p.children).find(n => is(n, 'w', 'sdt') && child(child(n, 'w', 'sdtPr'), 'w14', 'checkbox'));
+    if (taskSdt && list.length === 1 && (list[0].cb || list[0].sub === 'cb')) {
+      const fld = list[0];
+      const chkEl = child(child(child(taskSdt, 'w', 'sdtPr'), 'w14', 'checkbox'), 'w14', 'checked');
+      const rawChk = attr(chkEl, 'w14', 'val') ?? chkEl?.getAttribute('w14:val');
+      const isChecked = ['1','true','on'].includes(rawChk);
+      if (fld.kind === 'sdt') {
+        const [prNode] = makeFrag('<w:sdtPr>' + fld.pr + '</w:sdtPr>');
+        const cbNode = child(prNode, 'w14', 'checkbox');
+        if (cbNode) {
+          let chkNode = child(cbNode, 'w14', 'checked');
+          if (!chkNode) { [chkNode] = makeFrag('<w14:checked w14:val="0"/>'); cbNode.firstChild ? cbNode.insertBefore(chkNode, cbNode.firstChild) : cbNode.appendChild(chkNode); }
+          chkNode.setAttribute('w14:val', isChecked ? '1' : '0');
+        }
+        const oldPr = child(taskSdt, 'w', 'sdtPr');
+        if (oldPr) oldPr.replaceWith(prNode);
+      } else {
+        const [ffNode] = makeFrag('<w:ffData>' + fld.xml + '</w:ffData>');
+        const cbNode = child(ffNode, 'w', 'checkBox');
+        if (cbNode) {
+          let chkNode = child(cbNode, 'w', 'checked');
+          if (!chkNode) { [chkNode] = makeFrag('<w:checked w:val="0"/>'); cbNode.appendChild(chkNode); }
+          chkNode.setAttribute('w:val', isChecked ? '1' : '0');
+        }
+        const seq = makeFrag(
+          '<w:r><w:fldChar w:fldCharType="begin">' + wordXml(ffNode) + '</w:fldChar></w:r>' +
+          '<w:r><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r>' +
+          '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+        );
+        for (const n of seq) p.insertBefore(n, taskSdt);
+        taskSdt.remove();
+      }
+      continue;
+    }
+
+    const planned = [];
+    let cursor = 0;
+    const nowText = wordText(p);
+    for (const fld of list) {
+      let [nf, nt] = spanMap(oldText, nowText, fld.from, fld.to);
+      if (fld.cb || fld.sub === 'cb') {
+        let boxAt = -1;
+        for (let k = Math.max(cursor, Math.min(nf, Math.max(0, nowText.length - 1))); k < nowText.length; k++) {
+          if ('\u2610\u2611\u2612'.includes(nowText[k])) { boxAt = k; break; }
+        }
+        if (boxAt < 0) {
+          for (let k = Math.min(nf, nowText.length) - 1; k >= cursor; k--) {
+            if ('\u2610\u2611\u2612'.includes(nowText[k])) { boxAt = k; break; }
+          }
+        }
+        if (boxAt < 0) continue;
+        nf = boxAt; nt = boxAt + 1; cursor = nt;
+      } else {
+        if (nf < cursor) nf = cursor;
+        if (nt < nf) nt = nf;
+        cursor = nt;
+      }
+      planned.push({fld, nf, nt, slice: nowText.slice(nf, nt)});
+    }
+
+    for (let i = planned.length - 1; i >= 0; i--) {
+      const {fld, nf, nt, slice} = planned[i];
+      const endNode = splitParagraphRunsAt(p, nt);
+      const startNode = splitParagraphRunsAt(p, nf);
+      const between = [];
+      if (nf < nt) {
+        for (let cur = startNode; cur && cur !== endNode; cur = cur.nextElementSibling) {
+          if (!(is(cur, 'w') && ['pPr','del','moveFrom'].includes(cur.localName))) between.push(cur);
+        }
+      }
+      const putBeforeEnd = node => endNode ? p.insertBefore(node, endNode) : p.appendChild(node);
+      const firstRun = between.find(n => is(n, 'w', 'r'));
+      const leadRPr = firstRun ? child(firstRun, 'w', 'rPr') : null;
+      const rPrXml = leadRPr ? wordXml(leadRPr) : '';
+
+      if (fld.kind === 'sdt') {
+        const [sdtNode] = makeFrag('<w:sdt><w:sdtPr>' + fld.pr + '</w:sdtPr><w:sdtContent/></w:sdt>');
+        const prNode = child(sdtNode, 'w', 'sdtPr'), contentNode = child(sdtNode, 'w', 'sdtContent');
+        if (fld.cb) {
+          const isChecked = slice.includes('\u2611') || slice.includes('\u2612');
+          const cbNode = child(prNode, 'w14', 'checkbox');
+          if (cbNode) {
+            let chkNode = child(cbNode, 'w14', 'checked');
+            if (!chkNode) { [chkNode] = makeFrag('<w14:checked w14:val="0"/>'); cbNode.firstChild ? cbNode.insertBefore(chkNode, cbNode.firstChild) : cbNode.appendChild(chkNode); }
+            chkNode.setAttribute('w14:val', isChecked ? '1' : '0');
+          }
+          const [glyphRun] = makeFrag('<w:r>' + rPrXml + '<w:t>' + (isChecked ? '\u2612' : '\u2610') + '</w:t></w:r>');
+          contentNode.appendChild(glyphRun);
+          for (const b of between) b.remove();
+        } else {
+          const trimmed = slice.trim();
+          const dateNode = child(prNode, 'w', 'date');
+          if (dateNode && /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) dateNode.setAttribute('w:fullDate', trimmed + 'T00:00:00Z');
+          if (between.length) {
+            for (const b of between) contentNode.appendChild(b);
+          } else {
+            const [emptyRun] = makeFrag('<w:r>' + rPrXml + '<w:t/></w:r>');
+            contentNode.appendChild(emptyRun);
+          }
+        }
+        putBeforeEnd(sdtNode);
+      } else {
+        const [ffNode] = makeFrag('<w:ffData>' + fld.xml + '</w:ffData>');
+        const bkmId = fld.bkm ? nextBkmId++ : -1;
+        const bkmStart = bkmId >= 0 ? '<w:bookmarkStart w:id="' + bkmId + '" w:name="' + escape(fld.bkm) + '"/>' : '';
+        const bkmEnd = bkmId >= 0 ? '<w:bookmarkEnd w:id="' + bkmId + '"/>' : '';
+        if (fld.sub === 'cb') {
+          const isChecked = slice.includes('\u2611') || slice.includes('\u2612');
+          const cbNode = child(ffNode, 'w', 'checkBox');
+          if (cbNode) {
+            let chkNode = child(cbNode, 'w', 'checked');
+            if (!chkNode) { [chkNode] = makeFrag('<w:checked w:val="0"/>'); cbNode.appendChild(chkNode); }
+            chkNode.setAttribute('w:val', isChecked ? '1' : '0');
+          }
+          for (const b of between) b.remove();
+          const seq = makeFrag(
+            bkmStart +
+            '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="begin">' + wordXml(ffNode) + '</w:fldChar></w:r>' +
+            '<w:r>' + rPrXml + '<w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r>' +
+            '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="end"/></w:r>' +
+            bkmEnd
+          );
+          for (const n of seq) putBeforeEnd(n);
+        } else if (fld.sub === 'dd') {
+          const ddNode = child(ffNode, 'w', 'ddList');
+          if (ddNode) {
+            const entries = children(ddNode, 'w', 'listEntry').map(e => val(e) ?? '');
+            const trimmed = slice.trim();
+            const matchIdx = entries.findIndex(e => e === slice || e.trim() === trimmed);
+            if (matchIdx >= 0) {
+              let resNode = child(ddNode, 'w', 'result');
+              if (!resNode) { [resNode] = makeFrag('<w:result w:val="0"/>'); ddNode.firstChild ? ddNode.insertBefore(resNode, ddNode.firstChild) : ddNode.appendChild(resNode); }
+              resNode.setAttribute('w:val', String(matchIdx));
+            }
+          }
+          for (const b of between) b.remove();
+          const seq = makeFrag(
+            bkmStart +
+            '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="begin">' + wordXml(ffNode) + '</w:fldChar></w:r>' +
+            '<w:r>' + rPrXml + '<w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText></w:r>' +
+            '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="end"/></w:r>' +
+            bkmEnd
+          );
+          for (const n of seq) putBeforeEnd(n);
+        } else {
+          const tiNode = child(ffNode, 'w', 'textInput');
+          const defNode = child(tiNode, 'w', 'default');
+          if (defNode) {
+            const defVal = val(defNode) ?? '';
+            if (defVal && defVal !== slice) defNode.setAttribute('w:val', '');
+          }
+          const headSeq = makeFrag(
+            bkmStart +
+            '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="begin">' + wordXml(ffNode) + '</w:fldChar></w:r>' +
+            '<w:r>' + rPrXml + '<w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r>' +
+            '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="separate"/></w:r>'
+          );
+          const tailSeq = makeFrag('<w:r>' + rPrXml + '<w:fldChar w:fldCharType="end"/></w:r>' + bkmEnd);
+          const anchor = between[0] || endNode;
+          for (const n of headSeq) anchor ? p.insertBefore(n, anchor) : p.appendChild(n);
+          for (const n of tailSeq) putBeforeEnd(n);
+        }
+      }
+    }
+  }
+
+  for (let i = blockFields.length - 1; i >= 0; i--) {
+    const fld = blockFields[i];
+    let lo = Infinity, hi = -1;
+    for (let orig = fld.pFrom; orig <= fld.pTo; orig++) {
+      const c = origToCurr.get(orig);
+      if (c !== undefined) { if (c < lo) lo = c; if (c > hi) hi = c; }
+    }
+    if (hi < lo) continue;
+    let firstEl = paras[lo], lastEl = paras[hi];
+    if (!firstEl || !lastEl) continue;
+    const ancestors = [];
+    for (let a = firstEl; a; a = a.parentNode) ancestors.push(a);
+    let common = null;
+    for (let b = lastEl; b; b = b.parentNode) if (ancestors.includes(b)) { common = b; break; }
+    if (!common || common === firstEl || common === lastEl) common = firstEl.parentNode;
+    if (!common) continue;
+    while (firstEl.parentNode && firstEl.parentNode !== common) firstEl = firstEl.parentNode;
+    while (lastEl.parentNode && lastEl.parentNode !== common) lastEl = lastEl.parentNode;
+    if (firstEl.parentNode !== common || lastEl.parentNode !== common) continue;
+    const [sdtNode] = makeFrag('<w:sdt><w:sdtPr>' + fld.pr + '</w:sdtPr><w:sdtContent/></w:sdt>');
+    const prNode = child(sdtNode, 'w', 'sdtPr'), contentNode = child(sdtNode, 'w', 'sdtContent');
+    const dateNode = child(prNode, 'w', 'date');
+    if (dateNode) {
+      const blockText = wordText(firstEl).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(blockText)) dateNode.setAttribute('w:fullDate', blockText + 'T00:00:00Z');
+    }
+    common.insertBefore(sdtNode, firstEl);
+    let cur = firstEl;
+    while (cur) {
+      const nxt = cur === lastEl ? null : cur.nextElementSibling;
+      contentNode.appendChild(cur);
+      cur = nxt;
+    }
+  }
+
+  return wordXml(root);
+}
+const BOX_NS_PAIRS = [
+  ['w', NS.w[0]], ['r', NS.r[0]], ['wp', NS.wp[0]], ['a', NS.a[0]], ['pic', NS.pic[0]],
+  ['wps', NS.wps[0]], ['wpg', NS.wpg[0]], ['wpc', NS.wpc[0]], ['v', NS.v[0]], ['o', NS.o[0]],
+  ['mc', NS.mc[0]], ['w14', NS.w14[0]], ['w15', NS.w15[0]], ['a14', NS.a14[0]],
+  ['wp14', 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing'],
+  ['w10', 'urn:schemas-microsoft-com:office:word'],
+  ['w16cid', NS.w16cid[0]], ['w16cex', NS.w16cex[0]],
+  ['w16se', 'http://schemas.microsoft.com/office/word/2015/wordml/symex'],
+  ['a16', 'http://schemas.microsoft.com/office/drawing/2014/main'],
+  ['asvg', NS.svg[0]], ['svg', NS.svg[0]], ['m', NS.m[0]], ['c', NS.c[0]], ['thm15', NS.thm15[0]]
+];
+const BOX_NS_KNOWN = new Set(['xml', 'xmlns', ...BOX_NS_PAIRS.map(([k]) => k)]);
+const BOX_NS_DECL = BOX_NS_PAIRS.map(([k, u]) => ' xmlns:' + k + '="' + u + '"').join('');
+function isPureShapeUnit(node) {
+  if (!descendants(node, 'w', 'txbxContent').next().done) return false;
+  if (!descendants(node, 'pic', 'pic').next().done || !descendants(node, 'v', 'imagedata').next().done) return false;
+  if (!descendants(node, 'c', 'chart').next().done) return false;
+  return [...descendants(node)].some(d => ['wsp', 'shape', 'rect', 'roundrect', 'oval', 'line', 'polyline', 'arc', 'curve'].includes(d.localName));
+}
+async function wordBoxesOf(body, paragraphs, entries, files, mainPath, relationships) {
+  const pIndex = new Map(paragraphs.map((p, i) => [p, i]));
+  const items = [], media = [], links = [], mediaByPath = new Map(), linkByUrl = new Map();
+  let mediaBytes = 0;
+  const rels = await relationships(mainPath);
+  const insideTxbx = p => {
+    for (let cur = p.parentNode; cur && cur !== body; cur = cur.parentNode) {
+      if (is(cur, 'w', 'txbxContent') || is(cur, 'v', 'textbox')) return true;
+    }
+    return false;
+  };
+  const topTxbxs = root => [...descendants(root, 'w', 'txbxContent')].filter(tx => {
+    for (let cur = tx.parentNode; cur && cur !== root; cur = cur.parentNode) if (is(cur, 'w', 'txbxContent')) return false;
+    return true;
+  });
+
+  for (let hostIdx = 0; hostIdx < paragraphs.length; hostIdx++) {
+    const hostP = paragraphs[hostIdx];
+    if (insideTxbx(hostP) || descendants(hostP, 'w', 'txbxContent').next().done) continue;
+    const units = [];
+    const findUnits = parent => {
+      for (const node of parent?.children || []) {
+        if (is(node, 'w') && ['pPr','rPr','del','moveFrom'].includes(node.localName)) continue;
+        if (is(node, 'mc', 'AlternateContent')) {
+          const active = activeMcBranch(node);
+          if (active && (!descendants(active, 'w', 'txbxContent').next().done || isPureShapeUnit(active))) {
+            units.push(node);
+            continue;
+          }
+          if (active) findUnits(active);
+          continue;
+        }
+        if (is(node, 'w', 'drawing') || is(node, 'w', 'pict')) {
+          if (!descendants(node, 'w', 'txbxContent').next().done || isPureShapeUnit(node)) {
+            units.push(node);
+            continue;
+          }
+        }
+        if (!is(node, 'w', 'txbxContent') && !is(node, 'v', 'textbox')) findUnits(node);
+      }
+    };
+    findUnits(hostP);
+
+    for (const unit of units) {
+      const clone = unit.cloneNode(true);
+      for (const sub of [...descendants(clone)]) {
+        if (/Change$|^(?:OLEObject|control|altChunk|subDoc|attachedTemplate|entryMacro|exitMacro|script)$/.test(sub.localName)) sub.remove();
+      }
+      const activeClone = is(clone, 'mc', 'AlternateContent') ? activeMcBranch(clone) : clone;
+      const activeTxs = activeClone ? topTxbxs(activeClone) : [];
+      const slots = [];
+      for (let s = 0; s < activeTxs.length; s++) {
+        const tx = activeTxs[s];
+        tx.setAttribute('w:id', 'slot' + s);
+      }
+      const origActive = is(unit, 'mc', 'AlternateContent') ? activeMcBranch(unit) : unit;
+      const origTxs = origActive ? topTxbxs(origActive) : [];
+      for (let s = 0; s < origTxs.length; s++) {
+        const otx = origTxs[s];
+        const slotPs = [];
+        let hadWords = false;
+        for (const subP of activeDescendants(otx, 'w', 'p')) {
+          const idx = pIndex.get(subP);
+          if (idx !== undefined) {
+            slotPs.push(idx);
+            if (/\S/.test(wordText(subP).replace(/\uFFFC/g, ''))) hadWords = true;
+          }
+        }
+        slots.push({p: slotPs, hadWords});
+      }
+      for (let s = 0; s < activeTxs.length; s++) {
+        const tx = activeTxs[s];
+        while (tx.firstChild) tx.removeChild(tx.firstChild);
+      }
+      if (is(clone, 'mc', 'AlternateContent')) {
+        for (const br of clone.children) {
+          if (br === activeClone) continue;
+          const fbTxs = topTxbxs(br);
+          for (let s = 0; s < fbTxs.length; s++) {
+            const ftx = fbTxs[s];
+            ftx.setAttribute('w:id', 'slot' + Math.min(s, Math.max(0, activeTxs.length - 1)));
+            while (ftx.firstChild) ftx.removeChild(ftx.firstChild);
+          }
+        }
+      }
+
+      let unitOk = true;
+      for (const sub of [...descendants(clone)]) {
+        const ep = sub.nodeName.includes(':') ? sub.nodeName.split(':')[0] : '';
+        if (ep && !BOX_NS_KNOWN.has(ep) && !sub.hasAttribute('xmlns:' + ep)) sub.remove();
+      }
+      for (const sub of [clone, ...descendants(clone)]) {
+        for (const a of [...(sub.attributes || [])]) {
+          if (a.localName === 'gfxdata') { sub.removeAttribute(a.name); continue; }
+          const ap = a.name.includes(':') ? a.name.split(':')[0] : '';
+          if (ap && !BOX_NS_KNOWN.has(ap) && ap !== 'xmlns') { sub.removeAttribute(a.name); continue; }
+          if (NS.r.includes(a.namespaceURI)) {
+            const rel = rels.get(a.value);
+            if (!rel) { sub.removeAttribute(a.name); continue; }
+            if (rel.kind === 'image' && !rel.external) {
+              if (entries.has(rel.path)) {
+                if (!mediaByPath.has(rel.path)) {
+                  const ext = rel.path.slice(rel.path.lastIndexOf('.') + 1).toLowerCase();
+                  if (!Object.hasOwn(PAGE_TYPES, ext) || mediaBytes + entries.get(rel.path).size > PAGE_BYTES * 4) { unitOk = false; break; }
+                  const packed = await files.read(rel.path);
+                  let b64 = '';
+                  for (let at = 0; at < packed.length; at += 49152) b64 += btoa(String.fromCharCode(...packed.subarray(at, at + 49152)));
+                  mediaBytes += entries.get(rel.path).size;
+                  mediaByPath.set(rel.path, media.length);
+                  media.push({type: ext, data: b64});
+                }
+                sub.setAttribute(a.name, 'rIdWordBoxM' + mediaByPath.get(rel.path));
+              } else {
+                const missKey = '__missing_box_dot__';
+                if (!mediaByPath.has(missKey)) { mediaByPath.set(missKey, media.length); media.push({type: 'png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='}); }
+                sub.setAttribute(a.name, 'rIdWordBoxM' + mediaByPath.get(missKey));
+              }
+            } else if (rel.kind === 'hyperlink' && rel.external && PAGE_LINKS.test(rel.target)) {
+              if (!linkByUrl.has(rel.target)) { linkByUrl.set(rel.target, links.length); links.push(rel.target); }
+              sub.setAttribute(a.name, 'rIdWordBoxL' + linkByUrl.get(rel.target));
+            } else {
+              sub.removeAttribute(a.name);
+            }
+          } else if (/^(?:href|src)$/i.test(a.localName) && !PAGE_LINKS.test(a.value)) {
+            sub.removeAttribute(a.name);
+          }
+        }
+        if (!unitOk) break;
+      }
+      if (!unitOk) continue;
+      const item = {host: hostIdx, xml: wordXml(clone), slots};
+      if (soundBox(item, boxRelIds(media, links))) items.push(item);
+    }
+  }
+  return items.length ? {items, ...(media.length ? {media} : {}), ...(links.length ? {links} : {})} : null;
+}
+const boxRelIds = (media, links) => new Set([...media.map((_, i) => 'rIdWordBoxM' + i), ...links.map((_, i) => 'rIdWordBoxL' + i)]);
+function soundBox(item, relIds) {
+  if (!item || !Number.isSafeInteger(item.host) || item.host < 0 || typeof item.xml !== 'string' || item.xml.length > PAGE_BYTES || /<!\s*(?:DOCTYPE|ENTITY)\b/i.test(item.xml) || !Array.isArray(item.slots) || item.slots.length > 500 ||
+    item.slots.some(slot => !slot || !Array.isArray(slot.p) || slot.p.length > DOCX_LIMITS.paragraphs || slot.p.some(idx => !Number.isSafeInteger(idx) || idx < 0) || typeof slot.hadWords !== 'boolean')) return false;
+  const wrap = xmlParser().parseFromString('<w:r' + BOX_NS_DECL + '>' + item.xml + '</w:r>', 'application/xml').documentElement;
+  const shell = wrap?.firstElementChild; let count = 0;
+  if (!shell || wrap.children.length !== 1 || !(is(shell, 'mc', 'AlternateContent') || is(shell, 'w', 'drawing') || is(shell, 'w', 'pict'))) return false;
+  const walk = (node, depth) => ++count <= DOCX_LIMITS.elements && depth <= DOCX_LIMITS.depth &&
+    !/^(?:parsererror|object|OLEObject|altChunk|subDoc|attachedTemplate|control|script|iframe|embed|relIds|contentPart)$/.test(node.localName) &&
+    Array.from(node.attributes).every(a => (!NS.r.includes(a.namespaceURI) || !a.value || relIds.has(a.value)) && (!/^(?:href|src)$/i.test(a.localName) || PAGE_LINKS.test(a.value))) &&
+    Array.from(node.children).every(part => walk(part, depth + 1));
+  return walk(shell, 1);
+}
+function admitWordBoxes(boxes) {
+  const media = boxes?.media ?? [], links = boxes?.links ?? []; let bytes = 0;
+  if (!Array.isArray(boxes?.items) || boxes.items.length > DOCX_LIMITS.paragraphs || !Array.isArray(media) || media.length > 2000 || !Array.isArray(links) || links.length > 2000 ||
+    media.some(row => !row || !Object.hasOwn(PAGE_TYPES, row.type) || typeof row.data !== 'string' || (bytes += row.data.length) > PAGE_BYTES * 6 || !/^[A-Za-z0-9+/]*={0,2}$/.test(row.data)) ||
+    links.some(url => typeof url !== 'string' || url.length > 4096 || !PAGE_LINKS.test(url)) ||
+    !boxes.items.every((ids => item => soundBox(item, ids))(boxRelIds(media, links)))) return fail('Invalid Word text box record.', 'docx_template_invalid');
+}
+function removeSlotShape(txNode, shellRoot) {
+  let cur = txNode;
+  while (cur && cur.parentNode && cur.parentNode !== shellRoot) {
+    if (is(cur, 'wps', 'wsp') || is(cur, 'v') && ['shape', 'rect', 'roundrect', 'oval'].includes(cur.localName)) {
+      const parent = cur.parentNode;
+      cur.remove();
+      return parent;
+    }
+    cur = cur.parentNode;
+  }
+  txNode.remove();
+  return null;
+}
+function restoreWordBoxes(documentXml, house) {
+  if (!house?.boxes?.items?.length) return {xml: documentXml, usedMedia: false, usedLinks: false};
+  const parsed = xmlParser().parseFromString(documentXml, 'application/xml'), root = parsed.documentElement;
+  const body = child(root, 'w', 'body');
+  if (!body) return {xml: documentXml, usedMedia: false, usedLinks: false};
+
+  declareWord(root, BOX_NS_PAIRS);
+
+  const paras = wordParagraphs(root);
+  const hostBoxPs = new Map(), seenBoxP = new Set(), hostUnits = new Map();
+  for (const item of house.boxes.items) {
+    hostUnits.set(item.host, (hostUnits.get(item.host) || 0) + 1);
+    let list = hostBoxPs.get(item.host);
+    if (!list) { list = []; hostBoxPs.set(item.host, list); }
+    for (const slot of item.slots) for (const pIdx of slot.p) if (!seenBoxP.has(pIdx)) { seenBoxP.add(pIdx); list.push(pIdx); }
+  }
+  const normAlign = (str, stripObj) => {
+    const clean = stripObj ? String(str || '').replace(/\uFFFC/g, ' ') : String(str || '');
+    return clean.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
+  };
+  const flowBefore = house.paragraphs.flatMap(({text = ''}, origIdx) => {
+    const boxed = hostBoxPs.get(origIdx)?.length > 0;
+    return boxed && !/\S/.test(text.replace(/\uFFFC/g, '')) && (text.match(/\uFFFC/g) || []).length <= hostUnits.get(origIdx) ? [] : [{origIdx, text: normAlign(text, boxed)}];
+  });
+  const flowAfter = paras.map(p => ({text: normAlign(wordText(p), false)}));
+  const flowMatches = completeParagraphMatches(wordMatches(flowBefore, flowAfter), flowBefore.length, flowAfter.length);
+  const matches = new Map();
+  for (const [ci, fi] of flowMatches) if (flowBefore[fi]) matches.set(ci, flowBefore[fi].origIdx);
+  const origToCurr = new Map();
+  for (const [currIdx, origIdx] of matches) {
+    if (!origToCurr.has(origIdx)) origToCurr.set(origIdx, []);
+    origToCurr.get(origIdx).push(currIdx);
+  }
+
+  const blockIn = (node, home) => { while (node && node.parentNode !== home) node = node.parentNode; return node; };
+  const homeOf = node => { while (node && node !== body && !is(node, 'w', 'tc')) node = node.parentNode; return node; };
+  const seat = new Map(house.looks?.seats.map(([p, frame]) => [p, frame])), nowOf = idx => paras[origToCurr.get(idx)?.[0]];
+  const allBoxOrigPs = new Set();
+  for (const item of house.boxes.items) for (const slot of item.slots) for (const pIdx of slot.p) allBoxOrigPs.add(pIdx);
+
+  for (const [ci, oi] of matches) {
+    if (allBoxOrigPs.has(oi) || hostBoxPs.has(oi)) continue;
+    const pNode = paras[ci], prior = house.paragraphs[oi];
+    if (!pNode || pNode.parentNode !== body || !prior || prior.added) continue;
+    if (wordText(pNode).trim() || Array.from(pNode.children).some(c => !is(c, 'w', 'pPr'))) continue;
+    const oldPr = child(pNode, 'w', 'pPr');
+    if (child(oldPr, 'w', 'sectPr')) continue;
+    if (prior.pr) {
+      const freshPr = xmlParser().parseFromString('<w:p xmlns:w="' + NS.w[0] + '" xmlns:w14="' + NS.w14[0] + '">' + prior.pr + '</w:p>', 'application/xml').documentElement.firstElementChild;
+      if (freshPr) oldPr ? pNode.replaceChild(freshPr, oldPr) : pNode.appendChild(freshPr);
+    } else if (oldPr) {
+      oldPr.remove();
+    }
+  }
+
+  const makeRunWithShell = xml => {
+    const r = xmlParser().parseFromString('<w:r' + BOX_NS_DECL + '>' + xml + '</w:r>', 'application/xml').documentElement;
+    for (const [pfx] of BOX_NS_PAIRS) r.removeAttribute('xmlns:' + pfx);
+    return r;
+  };
+  const makeP = prXml => {
+    const p = xmlParser().parseFromString('<w:p xmlns:w="' + NS.w[0] + '" xmlns:w14="' + NS.w14[0] + '">' + (prXml || '') + '</w:p>', 'application/xml').documentElement;
+    p.removeAttribute('xmlns:w'); p.removeAttribute('xmlns:w14');
+    return p;
+  };
+  const putAfter = (ref, node) => ref.nextSibling ? ref.parentNode.insertBefore(node, ref.nextSibling) : ref.parentNode.appendChild(node);
+
+  const hostHolders = new Map(), holderAnchors = new Map();
+  for (const item of house.boxes.items) {
+    const slotBlocks = [], host = allBoxOrigPs.has(item.host) ? null : nowOf(item.host);
+    const home = homeOf(hostHolders.get(item.host) || host || item.slots.flatMap(slot => slot.p).filter(idx => seat.get(idx) === seat.get(item.host)).map(nowOf).find(Boolean)) || body;
+    let firstTopBlock = null;
+    for (let s = 0; s < item.slots.length; s++) {
+      const slot = item.slots[s];
+      if (slot.gone) { slotBlocks.push(null); continue; }
+      const cIndices = slot.p.flatMap(idx => origToCurr.get(idx) || []).sort((a, b) => a - b);
+      if (!cIndices.length) {
+        slotBlocks.push(slot.hadWords ? null : []);
+        continue;
+      }
+      const blocks = [], seen = new Set();
+      const lo = cIndices[0], hi = cIndices[cIndices.length - 1];
+      for (let ci = lo; ci <= hi; ci++) {
+        const mOrig = matches.get(ci);
+        if (mOrig !== undefined && !slot.p.includes(mOrig)) continue;
+        const top = blockIn(paras[ci], home);
+        if (top && !seen.has(top)) { seen.add(top); blocks.push(top); if (!firstTopBlock) firstTopBlock = top; }
+      }
+      const hasWordsNow = blocks.some(b => /\S/.test(wordText(b)));
+      if (slot.hadWords && !hasWordsNow) {
+        for (const b of blocks) b.remove();
+        if (home !== body && !is(home.lastElementChild, 'w', 'p')) home.appendChild(makeP(''));
+        slotBlocks.push(null);
+      } else {
+        slotBlocks.push(blocks);
+      }
+    }
+
+    if (item.slots.length && slotBlocks.every(b => b === null)) continue;
+
+    let holder = hostHolders.get(item.host) || null;
+    if (!holder && host?.parentNode === home && !slotBlocks.some(arr => arr?.includes(host))) holder = host;
+    if (!holder) {
+      holder = makeP(house.paragraphs[item.host]?.pr || '');
+      let insertBeforeNode = firstTopBlock;
+      if (!insertBeforeNode) {
+        for (let ci = 0; ci < paras.length; ci++) {
+          const mOrig = matches.get(ci);
+          if (mOrig !== undefined && mOrig > item.host) {
+            const candTop = blockIn(paras[ci], home);
+            if (candTop) { insertBeforeNode = candTop; break; }
+          }
+        }
+      }
+      const target = insertBeforeNode?.parentNode === home ? insertBeforeNode : child(home, 'w', 'sectPr');
+      target ? home.insertBefore(holder, target) : home.appendChild(holder);
+    }
+    hostHolders.set(item.host, holder);
+
+    let lastSectCarrier = holder;
+    for (const arr of slotBlocks) {
+      if (!arr) continue;
+      for (const blk of arr) {
+        const pPr = is(blk, 'w', 'p') ? child(blk, 'w', 'pPr') : null;
+        const sect = child(pPr, 'w', 'sectPr');
+        if (sect) {
+          sect.remove();
+          let hPr = child(lastSectCarrier, 'w', 'pPr');
+          if (!hPr) { hPr = makeP('<w:pPr/>').firstElementChild; lastSectCarrier.firstChild ? lastSectCarrier.insertBefore(hPr, lastSectCarrier.firstChild) : lastSectCarrier.appendChild(hPr); }
+          if (!child(hPr, 'w', 'sectPr')) {
+            hPr.appendChild(sect);
+          } else {
+            const extraP = makeP('<w:pPr/>');
+            putAfter(lastSectCarrier, extraP);
+            extraP.firstElementChild.appendChild(sect);
+            lastSectCarrier = extraP;
+          }
+        }
+      }
+    }
+
+    const runEl = makeRunWithShell(item.xml);
+    const shell = runEl.firstElementChild;
+    if (!shell) continue;
+    const activeBranch = is(shell, 'mc', 'AlternateContent') ? activeMcBranch(shell) : shell;
+    for (let s = 0; s < item.slots.length; s++) {
+      const blocks = slotBlocks[s];
+      const activeTx = [...descendants(activeBranch, 'w', 'txbxContent')].find(n => n.getAttribute('w:id') === 'slot' + s);
+      const fbTxs = is(shell, 'mc', 'AlternateContent')
+        ? [...descendants(shell, 'w', 'txbxContent')].filter(n => n !== activeTx && n.getAttribute('w:id') === 'slot' + s)
+        : [];
+      if (blocks === null) {
+        if (activeTx) removeSlotShape(activeTx, activeBranch);
+        for (const ftx of fbTxs) removeSlotShape(ftx, shell);
+        continue;
+      }
+      const prepared = blocks.length ? blocks : [makeP('')];
+      for (const b of prepared) b.remove();
+      if (activeTx) {
+        activeTx.removeAttribute('w:id');
+        for (const b of prepared) activeTx.appendChild(b);
+        if (!children(activeTx, 'w', 'p').length) activeTx.appendChild(makeP(''));
+      }
+      for (const ftx of fbTxs) {
+        ftx.removeAttribute('w:id');
+        for (const b of prepared) ftx.appendChild(b.cloneNode(true));
+        if (!children(ftx, 'w', 'p').length) ftx.appendChild(makeP(''));
+      }
+    }
+    if (!holderAnchors.has(holder)) holderAnchors.set(holder, Array.from(holder.children).find(c => !is(c, 'w', 'pPr')) || null);
+    const anchorNode = holderAnchors.get(holder);
+    anchorNode?.parentNode === holder ? holder.insertBefore(runEl, anchorNode) : holder.appendChild(runEl);
+  }
+
+  const outXml = wordXml(root);
+  return {
+    xml: outXml,
+    usedMedia: Boolean(house.boxes.media?.length && outXml.includes('rIdWordBoxM')),
+    usedLinks: Boolean(house.boxes.links?.length && outXml.includes('rIdWordBoxL'))
+  };
+}
+function completeParagraphMatches(matches, beforeLen, afterLen) {
+  const full = new Map(matches);
+  const used = new Set(full.values());
+  let prevAfter = -1, prevBefore = -1;
+  for (let a = 0; a <= afterLen; a++) {
+    if (a < afterLen && !full.has(a)) continue;
+    const nextBefore = a < afterLen ? full.get(a) : beforeLen;
+    const gapA = a - prevAfter - 1, gapB = nextBefore - prevBefore - 1;
+    if (gapA > 0 && gapA === gapB && nextBefore > prevBefore) {
+      for (let k = 1; k <= gapA; k++) {
+        const candB = prevBefore + k;
+        if (!used.has(candB)) { full.set(prevAfter + k, candB); used.add(candB); }
+      }
+    }
+    if (a < afterLen) {
+      if (nextBefore > prevBefore) { prevAfter = a; prevBefore = nextBefore; }
+    }
+  }
+  return full;
 }
 function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
   const {looks, frames, seats} = house.looks, seat = new Map(seats.map(([p, frame, row]) => [p, [frame, row]]));
@@ -3773,11 +4759,19 @@ function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
   });
   const shape = rows => rows.map(cells => cells.length).join(), shapes = tables => tables.map(table => shape(rowsOf(table).map(cellsOf)));
   const kept = frames.map(frame => shape(frame.rows.map(row => row.slice(1)))).join(';');
-  const place = (root, matches) => {
+  const place = (root, rawMatches) => {
+    const rootParas = wordParagraphs(root);
+    const matches = completeParagraphMatches(rawMatches, house.paragraphs.length, rootParas.length);
     const tables = tablesOf(root), found = new Map();
-    if (shapes(tables).join(';') === kept) { tables.forEach((table, i) => found.set(table, {frame: i, rows: rowsOf(table).map((row, r) => r)})); return found; }
+    if (shapes(tables).join(';') === kept) {
+      tables.forEach((table, i) => {
+        const rs = rowsOf(table).map((_, r) => r);
+        found.set(table, {frame: i, rows: rs, explicit: rs.map(() => true)});
+      });
+      return found;
+    }
     const votes = new Map(), rowVotes = new Map(), add = (map, key, value) => { const row = map.get(key) || map.set(key, new Map()).get(key); row.set(value, (row.get(value) || 0) + 1); };
-    wordParagraphs(root).forEach((node, i) => {
+    rootParas.forEach((node, i) => {
       const at = seat.get(matches.get(i)), table = at && ownTable(node); if (!table) return;
       let row = node.parentNode; while (!is(row, 'w', 'tr')) row = row.parentNode;
       add(votes, table, at[0]); add(rowVotes, row, at.join());
@@ -3786,8 +4780,27 @@ function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
     for (const table of tables) {
       const frame = best(votes.get(table)); if (frame === undefined || used.has(frame)) continue;
       used.add(frame);
+      const tRows = rowsOf(table), totalOrig = frames[frame].rows.length;
+      const voted = tRows.map(row => {
+        const raw = best(rowVotes.get(row));
+        if (!raw) return -1;
+        const [of, at] = raw.split(',').map(Number);
+        return of === frame && at >= 0 ? at : -1;
+      });
+      const explicit = voted.map(v => v >= 0);
+      let prevR = -1, prevAt = -1;
+      for (let r = 0; r <= tRows.length; r++) {
+        if (r < tRows.length && voted[r] < 0) continue;
+        const nextAt = r < tRows.length ? voted[r] : totalOrig;
+        const gapR = r - prevR - 1, gapAt = nextAt - prevAt - 1;
+        if (gapR > 0 && gapR === gapAt && nextAt > prevAt) {
+          for (let k = 1; k <= gapR; k++) { voted[prevR + k] = prevAt + k; explicit[prevR + k] = true; }
+        }
+        if (r < tRows.length && nextAt > prevAt) { prevR = r; prevAt = nextAt; }
+      }
       let last = 0;
-      found.set(table, {frame, rows: rowsOf(table).map(row => { const [of, at] = (best(rowVotes.get(row)) || '').split(',').map(Number); return last = of === frame && at >= 0 ? at : last; })});
+      const rows = voted.map(v => v >= 0 ? (last = v) : last);
+      found.set(table, {frame, rows, explicit});
     }
     return found;
   };
@@ -3806,28 +4819,73 @@ function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
   const ensure = (parent, kind) => {
     const found = child(parent, 'w', kind); if (found) return found;
     const made = wordPart('<w:' + kind + ' xmlns:w="' + NS.w[0] + '"></w:' + kind + '>', kind);
-    const after = kind === 'trPr' && child(parent, 'w', 'tblPrEx'); parent.insertBefore(made, after ? after.nextSibling : parent.firstChild); return made;
+    const after = kind === 'trPr' && child(parent, 'w', 'tblPrEx');
+    const target = kind === 'tblPrEx' ? parent.firstChild : after ? after.nextSibling : parent.firstChild;
+    target ? parent.insertBefore(made, target) : parent.appendChild(made);
+    return made;
   };
-  for (const [table, {frame: id, rows}] of now) {
+  const gridBeforeOf = rowLookId => {
+    if (!rowLookId) return 0;
+    const m = /<w:gridBefore\b[^>]*\bw:val="(\d+)"/.exec(looks[rowLookId - 1]?.[1] || '');
+    return m ? Number(m[1]) : 0;
+  };
+  for (const [table, {frame: id, rows, explicit}] of now) {
     const frame = frames[id], base = was.get(id), grid = children(child(table, 'w', 'tblGrid'), 'w', 'gridCol');
     look(frame.look, child(base?.table, 'w', 'tblPr'), ensure(table, 'tblPr'), 'tblPr');
     if (grid.length === frame.cols.length) grid.forEach((col, i) => { if (frame.cols[i]) col.setAttributeNS(NS.w[0], 'w:w', String(frame.cols[i])); });
     rowsOf(table).forEach((row, r) => {
-      const [rowLook, ...cellLooks] = frame.rows[rows[r]] || [0], cells = cellsOf(row);
-      const old = base && rowsOf(base.table)[base.rows.indexOf(rows[r])], olds = old ? cellsOf(old) : [];
-      if (cells.length !== cellLooks.length) return;
-      look(rowLook, old && ensure(old, 'trPr'), ensure(row, 'trPr'), 'trPr');
-      cells.forEach((cell, c) => look(cellLooks[c], olds.length === cells.length ? ensure(olds[c], 'tcPr') : null, ensure(cell, 'tcPr'), 'tcPr'));
+      const origR = rows[r];
+      const [rowLook, ...cellLooks] = frame.rows[origR] || [0], cells = cellsOf(row);
+      const old = base && rowsOf(base.table)[base.rows.indexOf(origR)], olds = old ? cellsOf(old) : [];
+      const exLook = explicit[r] && frame.ex ? frame.ex[origR] || 0 : 0;
+      if (exLook) look(exLook, old && child(old, 'w', 'tblPrEx'), ensure(row, 'tblPrEx'), 'tblPrEx');
+      if (cells.length === cellLooks.length) {
+        look(rowLook, old && ensure(old, 'trPr'), ensure(row, 'trPr'), 'trPr');
+        cells.forEach((cell, c) => look(cellLooks[c], olds.length === cells.length ? ensure(olds[c], 'tcPr') : null, ensure(cell, 'tcPr'), 'tcPr'));
+      } else if (cells.length > cellLooks.length && cellLooks.length > 0) {
+        const pad = Math.min(cells.length - cellLooks.length, gridBeforeOf(rowLook));
+        cellLooks.forEach((cLook, c) => {
+          const targetCell = cells[pad + c];
+          if (targetCell) look(cLook, olds.length === cells.length ? ensure(olds[pad + c], 'tcPr') : null, ensure(targetCell, 'tcPr'), 'tcPr');
+        });
+      }
     });
   }
 }
 const PAGE_BYTES = 1 << 20, PAGE_LINKS = /^(?:https?|mailto):/i, SECTION_ORDER = ('footnotePr endnotePr type pgSz pgMar paperSrc pgBorders lnNumType pgNumType cols formProt vAlign noEndnote titlePg textDirection bidi rtlGutter docGrid').split(' ');
-const PAGE_TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', svg: 'image/svg+xml', emf: 'image/x-emf', wmf: 'image/x-wmf'};
+const PAGE_TYPES = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', svg: 'image/svg+xml', emf: 'image/x-emf', wmf: 'image/x-wmf', pdf: 'application/pdf'};
 const sectionProperties = node => Array.from(node?.children || []).filter(part => is(part, 'w') && SECTION_ORDER.includes(part.localName)).map(part => {
   const copy = part.cloneNode(true);
   for (const row of Array.from(copy.attributes)) if (!row.name.startsWith('w:') && !row.name.startsWith('xmlns')) copy.removeAttribute(row.name);
   return wordXml(copy);
 }).join('');
+function sanitizePagePartXml(xml, leaveHidden) {
+  if (typeof xml !== 'string' || xml.length > PAGE_BYTES || /<!\s*(?:DOCTYPE|ENTITY)\b/i.test(xml)) return {xml, usedIds: new Set()};
+  const doc = xmlParser().parseFromString(xml, 'application/xml'), root = doc.documentElement;
+  if (!root || root.localName === 'parsererror') return {xml, usedIds: new Set()};
+  let touched = leaveHidden(root);
+  for (const obj of [...descendants(root, 'w', 'object')]) {
+    if (!descendants(obj, 'v', 'imagedata').next().done) {
+      const pict = xmlParser().parseFromString('<w:pict xmlns:w="' + NS.w[0] + '"/>', 'application/xml').documentElement;
+      pict.removeAttribute('xmlns:w');
+      for (const ch of [...obj.children]) {
+        if (ch.localName === 'OLEObject' || ch.localName === 'control') continue;
+        pict.appendChild(ch);
+      }
+      obj.replaceWith(pict);
+      touched = true;
+    }
+  }
+  const outXml = touched ? wordXml(root) : xml;
+  const checkRoot = touched ? xmlParser().parseFromString(outXml, 'application/xml').documentElement : root;
+  const usedIds = new Set();
+  for (const node of [checkRoot, ...descendants(checkRoot)]) {
+    for (const a of Array.from(node.attributes || [])) {
+      if (NS.r.includes(a.namespaceURI) && a.value) usedIds.add(a.value);
+    }
+  }
+  return {xml: outXml, usedIds};
+}
 function admitPagePart(xml, kind, ids) {
   if (typeof xml !== 'string' || xml.length > PAGE_BYTES || /<!\s*(?:DOCTYPE|ENTITY)\b/i.test(xml)) return false;
   const root = xmlParser().parseFromString(xml, 'application/xml').documentElement;
@@ -3879,17 +4937,39 @@ function restoreWordPages(current, baseline, house, matches) {
   const top = node => { while (node.parentNode !== body) node = node.parentNode; return node; };
   const breaks = node => is(node, 'w', 'p') && !wordText(node).trim() && Array.from(descendants(node, 'w', 'br')).some(br => attr(br, 'w', 'type') === 'page');
   const places = wordParagraphs(current).map((node, i) => [matches.get(i), node]).filter(([at, node]) => at !== undefined && !breaks(node)).sort((a, b) => a[0] - b[0]);
-  const starts = row => !/<w:type\b[^>]*w:val="(?:continuous|nextColumn)"/.test(row.pr), paper = row => /<w:pgSz\b[^>]*>/.exec(row.pr)?.[0] || '';
+  const starts = row => !/<w:type\b[^>]*w:val="(?:continuous|nextColumn)"/.test(row.pr), paper = row => { const m = /<w:pgSz\b[^>]*>/.exec(row.pr)?.[0]; return m ? [/\bw:w="([^"]*)"/.exec(m)?.[1] || '', /\bw:h="([^"]*)"/.exec(m)?.[1] || ''].join('x') : ''; };
+  const brokeAt = idx => starts(sections[idx + 1]) || Boolean(paper(sections[idx + 1]) && paper(sections[idx + 1]) !== paper(sections[idx]));
+  let lead = null;
   sections.slice(0, -1).forEach((row, i) => {
+    const madeBreak = brokeAt(i);
     const before = places.filter(([at]) => at <= row.end).at(-1), after = places.find(([at]) => at > row.end);
-    if (!before) return;
-    const last = top(before[1]), stop = after && top(after[1]); let turn = null;
-    for (let node = last.nextElementSibling; node && node !== stop && !is(node, 'w', 'sectPr'); node = node.nextElementSibling) if (breaks(node)) { turn = node; break; }
-    if (!turn && (starts(sections[i + 1]) || paper(sections[i + 1]) !== paper(row))) return;
-    let holder = turn ? turn.previousElementSibling : last;
-    if (!is(holder, 'w', 'p') || child(child(holder, 'w', 'pPr'), 'w', 'sectPr')) { const line = make('<w:p/>'); holder.parentNode.insertBefore(line, holder.nextSibling); holder = line; }
-    let pr = child(holder, 'w', 'pPr'); if (!pr) { pr = make('<w:pPr/>'); holder.insertBefore(pr, holder.firstChild); }
-    pr.insertBefore(section(row), child(pr, 'w', 'pPrChange'));
+    const stop = after && top(after[1]);
+    let turn = null;
+    if (madeBreak) {
+      const start = before ? top(before[1]).nextElementSibling : lead ? lead.nextElementSibling : body.firstElementChild;
+      for (let node = start; node && node !== stop && !is(node, 'w', 'sectPr'); node = node.nextElementSibling) if (breaks(node) && !child(child(node, 'w', 'pPr'), 'w', 'sectPr')) { turn = node; break; }
+      if (!turn) return;
+    }
+    let holder = turn ? turn.previousElementSibling : before ? top(before[1]) : null;
+    const laterTurn = !madeBreak && sections.slice(i + 1, -1).some((later, off) => (!after || later.end < after[0]) && brokeAt(i + 1 + off));
+    if (!madeBreak && !laterTurn && before && row.end > before[0]) {
+      for (let node = top(before[1]).nextElementSibling; node && node !== stop && !is(node, 'w', 'sectPr'); node = node.nextElementSibling)
+        if (breaks(node) && !child(child(node, 'w', 'pPr'), 'w', 'sectPr')) { holder = node; break; }
+    }
+    const putAfter = (ref, node) => ref.nextSibling ? ref.parentNode.insertBefore(node, ref.nextSibling) : ref.parentNode.appendChild(node);
+    if (!holder) {
+      holder = make('<w:p/>');
+      if (lead) putAfter(lead, holder);
+      else if (turn || body.firstElementChild) body.insertBefore(holder, turn || body.firstElementChild);
+      else body.appendChild(holder);
+    } else if (!is(holder, 'w', 'p') || child(child(holder, 'w', 'pPr'), 'w', 'sectPr')) {
+      const line = make('<w:p/>');
+      putAfter(holder, line);
+      holder = line;
+    }
+    if (!before) lead = holder;
+    let pr = child(holder, 'w', 'pPr'); if (!pr) { pr = make('<w:pPr/>'); holder.firstChild ? holder.insertBefore(pr, holder.firstChild) : holder.appendChild(pr); }
+    const chg = child(pr, 'w', 'pPrChange'); chg ? pr.insertBefore(section(row), chg) : pr.appendChild(section(row));
     turn?.remove();
   });
   body.replaceChild(section(sections.at(-1)), final);
@@ -3915,6 +4995,8 @@ function admitWordStyle(style) {
   }
   if (style.looks !== undefined) admitTableLooks(style.looks);
   if (style.pages !== undefined) admitWordPages(style.pages);
+  if (style.fields !== undefined) admitWordFields(style.fields);
+  if (style.boxes !== undefined) admitWordBoxes(style.boxes);
   if (style.tables !== undefined) {
     if (!Array.isArray(style.tables) || style.tables.length > DOCX_LIMITS.paragraphs)
       return fail('The carried Word template exceeds the table limit.', 'docx_template_invalid');
@@ -3928,7 +5010,7 @@ function admitWordStyle(style) {
 }
 function readWordSidecar(source) {
   source = wordRecordLast(source);
-  const at = source.lastIndexOf(WORD_SIDECAR);
+  const at = wordRecordAt(source, '\n\n');
   if (at < 0) return {body: source, record: null};
   const offset = markdownBodyOffset(source), line = source.slice(offset, at + 2).split('\n').length - 1;
   if (at + 2 < offset || !markdownParser().parse(source.slice(offset), {}).some(token =>
@@ -3936,7 +5018,7 @@ function readWordSidecar(source) {
   const tail = source.slice(at + WORD_SIDECAR.length).trimEnd() + '\n';
   if (!tail.endsWith('\n-->\n') || tail.length > ARCHIVE_LIMITS.bytes) return fail('The Word sidecar is incomplete.', 'docx_sidecar_invalid');
   let record;
-  try { record = JSON.parse(tail.slice(0, -5)); } catch (_) { return fail('The Word sidecar is invalid.', 'docx_sidecar_invalid'); }
+  try { record = JSON.parse(recordText(tail.slice(0, -5))); } catch (_) { return fail('The Word sidecar is invalid.', 'docx_sidecar_invalid'); }
   if (!record || typeof record !== 'object' || Array.isArray(record)) return fail('The Word sidecar is invalid.', 'docx_sidecar_invalid');
   if (at < offset) delete record.review;
   const from = Math.max(at, offset);
@@ -4103,7 +5185,7 @@ export function finishDocxMarkdown(source, result, options = {}) {
   };
   if (result.review && typeof options.convertHtml !== 'function') throw new TypeError('docx_review_writer_required');
   const accepted = strip(result.review ? options.convertHtml(result.review.acceptedHtml) + '\n' : source), finish = text => finishDocxText(text, result, options);
-  const before = typeof result.base === 'string' ? result.base.lastIndexOf(WORD_SIDECAR) : -1, ended = before < 0 ? '' : result.base.slice(before);
+  const before = typeof result.base === 'string' ? wordRecordAt(result.base, '\n\n') : -1, ended = before < 0 ? '' : result.base.slice(before);
   const project = text => {
     let body = text;
     if (result.wordStyle) {
@@ -4209,7 +5291,7 @@ function nativeWordDocument(source) {
   if (!is(root, 'w', 'document')) return fail('Invalid native Word projection.', 'docx_review_projection');
   return root;
 }
-const wordParagraphs = root => Array.from(descendants(root, 'w', 'p'));
+const wordParagraphs = root => Array.from(activeDescendants(root, 'w', 'p'));
 const wordOpen = node => '<' + node.nodeName + Array.from(node.attributes, a => ' ' + a.name + '="' + escape(a.value) + '"').join('') + '>';
 const wordParagraphNode = inner => xmlParser().parseFromString('<w:p ' + ['w','r','a','wp','pic','m','w14','mc'].map(key => 'xmlns:' + key + '="' + NS[key][0] + '"').join(' ') + '>' + inner + '</w:p>', 'application/xml').documentElement;
 const wordStream = rows => rows.map(row => typeof row.text === 'string' ? row.text : wordText(row)).join('\u2029');
@@ -4265,7 +5347,24 @@ function propertyDelta(original, before, after, kind) {
 }
 function restoreWordStyle(currentXml, baselineXml, house) {
   const current = nativeWordDocument(currentXml), after = wordParagraphs(current), baselineRoot = nativeWordDocument(baselineXml), baseline = wordParagraphs(baselineRoot);
-  const original = house.paragraphs, nativeMatches = wordMatches(original, after), baselineMatches = wordMatches(baseline, after);
+  const original = house.paragraphs;
+  let nativeMatches = wordMatches(original, after);
+  if (house.boxes?.items?.length && nativeMatches.size * 2 < after.length) {
+    const pick = new Map(), usedOrig = new Set(nativeMatches.values());
+    let oiStart = 0;
+    for (let ai = 0; ai < after.length; ai++) {
+      if (nativeMatches.has(ai)) { pick.set(ai, nativeMatches.get(ai)); oiStart = Math.max(oiStart, nativeMatches.get(ai) + 1); continue; }
+      const aw = wordText(after[ai]).replace(/[ \t\u00a0]+/g, ' ').trim();
+      if (!aw) continue;
+      for (let oi = oiStart; oi < Math.min(original.length, oiStart + 64); oi++) {
+        if (usedOrig.has(oi)) continue;
+        const ow = String(original[oi]?.text || '').replace(/\uFFFC/g, ' ').replace(/[ \t\u00a0]+/g, ' ').trim();
+        if (ow === aw) { pick.set(ai, oi); usedOrig.add(oi); oiStart = oi + 1; break; }
+      }
+    }
+    nativeMatches = completeParagraphMatches(pick, original.length, after.length);
+  }
+  const baselineMatches = wordMatches(baseline, after);
   for (let index = 0; index < after.length; index++) {
     const prior = original[nativeMatches.get(index)], baselineNode = baseline[baselineMatches.get(index)], node = after[index];
     if (!prior || prior.added || !baselineNode) continue;
@@ -5465,8 +6564,12 @@ async function carriedDocxListLayouts(source, records, files, main, mainPath, wo
     return new Map();
   }
 }
+function standingComments(source, parsed = parseComments(source)) {
+  const threads = commentThreads(source, parsed), kept = threads.length ? new Set(parseComments(withoutTakenOut(source)).threads.map(thread => thread.id)) : null;
+  return threads.filter(thread => kept.has(thread.id));
+}
 function projectDocxComments(root, model, canonical) {
-  const parsed = parseComments(canonical), threads = commentThreads(canonical, parsed);
+  const parsed = parseComments(canonical), threads = standingComments(canonical, parsed);
   if (!threads.length) return model;
   const references = documentAssets(canonical).references, render = (source, env = {}) => {
     env.references = {...references};
@@ -6129,7 +7232,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     delete model.comments; projectDocxComments(projection.root, model, canonical); projection.canonical = canonical;
   }
   const {blocks, refs, notes} = model;
-  const comments = model.comments || (typeof canonical === 'string' ? commentThreads(canonical).map((thread, id) =>
+  const comments = model.comments || (typeof canonical === 'string' ? standingComments(canonical).map((thread, id) =>
     ({id, resolved: thread.resolved, messages: thread.messages, attached: false})) : []);
   const authored = typeof canonical === 'string' ? readDocumentSettings(canonical) : null;
   const settings = wordLayout ? wordDocumentSettings(authored) : authored;
@@ -7207,6 +8310,23 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       }
       ownStyles = xml => !alias.size ? xml : xml.replace(/(<w:(?:pStyle|rStyle|tblStyle|basedOn|next|link)\b[^>]*\bw:val=")([^"]*)"/g,
         (tag, head, id) => head + (alias.get(id) ?? id) + '"');
+      if (house.fields?.length && get(entries, 'word/document.xml')) set('word/document.xml', restoreWordFields(get(entries, 'word/document.xml'), house));
+      if (house.boxes?.items?.length && get(entries, 'word/document.xml')) {
+        const boxed = restoreWordBoxes(get(entries, 'word/document.xml'), house);
+        set('word/document.xml', boxed.xml);
+        if (boxed.usedMedia && house.boxes.media?.length) {
+          const bMedia = house.boxes.media, bNames = bMedia.map((row, i) => 'media/box' + (i + 1) + '.' + row.type);
+          bMedia.forEach((row, i) => entries.push({name: 'word/' + bNames[i], bytes: fromBase64(row.data)}));
+          set('word/_rels/document.xml.rels', get(entries, 'word/_rels/document.xml.rels').replace('</Relationships>', bMedia.map((_, i) =>
+            '<Relationship Id="rIdWordBoxM' + i + '" Type="' + NS.r[0] + '/image" Target="' + bNames[i] + '"/>').join('') + '</Relationships>'));
+          const types = get(entries, '[Content_Types].xml'), more = [...new Set(bMedia.map(row => row.type))].filter(type => !types.includes('Extension="' + type + '"'));
+          if (more.length) set('[Content_Types].xml', types.replace(/(<Types\b[^>]*>)/, whole => whole + more.map(type => defaultType(type, PAGE_TYPES[type])).join('')));
+        }
+        if (boxed.usedLinks && house.boxes.links?.length) {
+          set('word/_rels/document.xml.rels', get(entries, 'word/_rels/document.xml.rels').replace('</Relationships>', house.boxes.links.map((url, i) =>
+            '<Relationship Id="rIdWordBoxL' + i + '" Type="' + NS.r[0] + '/hyperlink" Target="' + escape(url) + '" TargetMode="External"/>').join('') + '</Relationships>'));
+        }
+      }
       for (const part of ['document', 'footnotes', 'endnotes', 'comments']) if (get(entries, 'word/' + part + '.xml')) set('word/' + part + '.xml', ownStyles(get(entries, 'word/' + part + '.xml')));
       set('word/styles.xml', wordXml(template).replace(/<\/[^>]+>$/, ownStyles(extras.join('')) + '</' + template.nodeName + '>'));
       if (house.theme) {

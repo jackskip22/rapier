@@ -59,46 +59,6 @@ function safeCodeFence(body, authored = '```', info = '') {
 	return marker.repeat(size);
 }
 
-export {
-	SPACING_TYPES, SPACING_PRESETS, PAGE_SIZES, documentSpacing, documentSpacingCss, wordDocumentSettings,
-	createMathMatcher, installMathRules,
-	tableRowPipes,
-	safeCodeFence,
-	RAPIER_HIGHLIGHT_COLORS, RAPIER_MARKDOWN_SPEC, _rapierApplyMarkdownSpec as applyMarkdownSpec,
-	_rapierSourceCharEscaped as sourceCharEscaped, _rapierInstallMarkdownMath as installMarkdownMath,
-	_rapierSplitOpeningFrontmatter as splitOpeningFrontmatter,
-	_rapierReadDocumentSettings as readDocumentSettings, _rapierUpdateDocumentSettings as updateDocumentSettings, RAPIER_DOCUMENT_LEADING as DOCUMENT_LEADING, _rapierDocumentTitle as documentTitle,
-	_rapierDocumentLanguage as documentLanguage,
-	_rapierDocumentSettingsStyle as documentSettingsStyle, _rapierDocumentSettingsPageRule as documentSettingsPageRule,
-	_rapierDocumentFont as documentFont, _rapierWriteDocumentFontSetting as writeDocumentFontSetting, isTemplatePage,
-	rapierFontDataUrl as fontDataUrl, rapierFontAssetKey as fontAssetKey, rapierReadFontAssets as readFontAssets,
-	rapierWriteFontAssets as writeFontAssets, rapierSerializeFontAsset as serializeFontAsset,
-	rapierDocumentFontsCss as documentFontsCss, rapierDocumentFontUsage as documentFontUsage,
-	RAPIER_TEXT_COLOR_NAMES, RAPIER_PAGE_BREAK_MARKER, rapierFormatColorRun as formatColorRun,
-	rapierPairMarkers as pairMarkers, rapierQuotedWillSpan as quotedWillSpan,
-	RAPIER_FONT_STACKS, rapierTypography as typography, rapierTypographySourceRanges as typographySourceRanges, rapierCreateTypography as createTypography, rapierNormalizeFontFamily as normalizeFontFamily, rapierFontFamilyCss as fontFamilyCss, rapierHouseFontName as houseFontName,
-	rapierFormatFontRun as formatFontRun,
-	RAPIER_INK_KINDS, RAPIER_INK_CLOSE, RAPIER_INK_PATH_MAX, RAPIER_INK_INT_MAX,
-	RAPIER_INK_KINDS as INK_KINDS, RAPIER_INK_CLOSE as INK_CLOSE, RAPIER_INK_PATH_MAX as INK_PATH_MAX, RAPIER_INK_INT_MAX as INK_INT_MAX,
-	rapierFormatInkOpen as formatInkOpen, rapierFormatInkRun as formatInkRun,
-	rapierMatchInkOpen as matchInkOpen, rapierParseInkOpen as parseInkOpen,
-	rapierInkOpenBody as inkOpenBody, rapierParseInkBody as parseInkBody,
-	rapierIsInkClose as isInkClose, rapierScanInkMarkers as scanInkMarkers,
-	rapierPairInkMarkers as pairInkMarkers, rapierStripInkMarkers as stripInkMarkers,
-	rapierPairInkSpans as pairInkSpans, rapierSliceInkArrows as sliceInkArrows, rapierPrepareInkPaste as prepareInkPaste,
-	rapierHasInkMarker as hasInkMarker, RAPIER_INK_OPEN_PATTERN as INK_OPEN_PATTERN,
-	rapierReadInkMatch as readInkMatch, rapierFormatInkOpenFromBody as formatInkOpenFromBody,
-	rapierFormatPageBreak as formatPageBreak, rapierIsPageBreakLine as isPageBreakLine,
-	rapierIsPageBreakBlock as isPageBreakBlock,
-	rapierThematicBreak as thematicBreak, rapierHardBreak as hardBreak, rapierCellBreaks as cellBreaks, rapierParseCssColor as parseCssColor,
-	rapierHighlightOfStyle as highlightOfStyle, rapierHighlightRun as highlightRun, RAPIER_HIGHLIGHT_HEX, rapierHighlightOpen as highlightOpen,
-	rapierCellAlignment as cellAlignment, rapierDelimiterRow as delimiterRow, rapierHtmlBlockLines as htmlBlockLines,
-	rapierCodeLanguage as codeLanguage, rapierCodeBlock as codeBlock, rapierScriptRun as scriptRun,
-	rapierDefinitionList as definitionList, rapierDetailsBlock as detailsBlock, rapierOrderedListExpressible as orderedListExpressible,
-	rapierLinkTitle as linkTitle, rapierMarkRuns as markRuns,
-	rapierListIsLoose as listIsLoose,
-	rapierWordListLevel as wordListLevel, rapierWordListIsMarker as wordListIsMarker,
-	rapierWordListMarker as wordListMarker, rapierWordListTree as wordListTree,
-};
+export {SPACING_TYPES, SPACING_PRESETS, PAGE_SIZES, documentSpacing, documentSpacingCss, wordDocumentSettings, createMathMatcher, installMathRules, tableRowPipes, safeCodeFence, RAPIER_HIGHLIGHT_COLORS, RAPIER_MARKDOWN_SPEC, _rapierApplyMarkdownSpec as applyMarkdownSpec, _rapierSourceCharEscaped as sourceCharEscaped, _rapierInstallMarkdownMath as installMarkdownMath, _rapierSplitOpeningFrontmatter as splitOpeningFrontmatter, _rapierReadDocumentSettings as readDocumentSettings, _rapierUpdateDocumentSettings as updateDocumentSettings, RAPIER_DOCUMENT_LEADING as DOCUMENT_LEADING, _rapierDocumentTitle as documentTitle, _rapierDocumentLanguage as documentLanguage, _rapierDocumentSettingsStyle as documentSettingsStyle, _rapierDocumentSettingsPageRule as documentSettingsPageRule, _rapierDocumentFont as documentFont, _rapierWriteDocumentFontSetting as writeDocumentFontSetting, isTemplatePage, rapierFontDataUrl as fontDataUrl, rapierFontAssetKey as fontAssetKey, rapierReadFontAssets as readFontAssets, rapierWriteFontAssets as writeFontAssets, rapierSerializeFontAsset as serializeFontAsset, rapierDocumentFontsCss as documentFontsCss, rapierDocumentFontUsage as documentFontUsage, RAPIER_TEXT_COLOR_NAMES, RAPIER_PAGE_BREAK_MARKER, rapierFormatColorRun as formatColorRun, rapierPairMarkers as pairMarkers, rapierQuotedWillSpan as quotedWillSpan, rapierTypography as typography, rapierTypographySourceRanges as typographySourceRanges, rapierCreateTypography as createTypography, rapierNormalizeFontFamily as normalizeFontFamily, rapierFontFamilyCss as fontFamilyCss, rapierHouseFontName as houseFontName, rapierFormatFontRun as formatFontRun, RAPIER_INK_KINDS, RAPIER_INK_KINDS as INK_KINDS, RAPIER_INK_CLOSE as INK_CLOSE, RAPIER_INK_PATH_MAX as INK_PATH_MAX, RAPIER_INK_INT_MAX as INK_INT_MAX, rapierFormatInkOpen as formatInkOpen, rapierFormatInkRun as formatInkRun, rapierMatchInkOpen as matchInkOpen, rapierParseInkOpen as parseInkOpen, rapierInkOpenBody as inkOpenBody, rapierParseInkBody as parseInkBody, rapierIsInkClose as isInkClose, rapierScanInkMarkers as scanInkMarkers, rapierPairInkMarkers as pairInkMarkers, rapierStripInkMarkers as stripInkMarkers, rapierPairInkSpans as pairInkSpans, rapierSliceInkArrows as sliceInkArrows, rapierPrepareInkPaste as prepareInkPaste, rapierHasInkMarker as hasInkMarker, RAPIER_INK_OPEN_PATTERN as INK_OPEN_PATTERN, rapierReadInkMatch as readInkMatch, rapierFormatInkOpenFromBody as formatInkOpenFromBody, rapierFormatPageBreak as formatPageBreak, rapierIsPageBreakLine as isPageBreakLine, rapierIsPageBreakBlock as isPageBreakBlock, rapierThematicBreak as thematicBreak, rapierHardBreak as hardBreak, rapierCellBreaks as cellBreaks, rapierParseCssColor as parseCssColor, rapierHighlightOfStyle as highlightOfStyle, rapierHighlightRun as highlightRun, RAPIER_HIGHLIGHT_HEX, rapierHighlightOpen as highlightOpen, rapierCellAlignment as cellAlignment, rapierDelimiterRow as delimiterRow, rapierHtmlBlockLines as htmlBlockLines, rapierCodeLanguage as codeLanguage, rapierCodeBlock as codeBlock, rapierScriptRun as scriptRun, rapierDefinitionList as definitionList, rapierDetailsBlock as detailsBlock, rapierOrderedListExpressible as orderedListExpressible, rapierLinkTitle as linkTitle, rapierMarkRuns as markRuns, rapierListIsLoose as listIsLoose, rapierWordListLevel as wordListLevel, rapierWordListIsMarker as wordListIsMarker, rapierWordListMarker as wordListMarker, rapierWordListTree as wordListTree};
 
 export {mayRetireInk};

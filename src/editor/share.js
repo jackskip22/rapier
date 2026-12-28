@@ -286,9 +286,16 @@ async function _rapierBuildEditablePage(captured, options = {}) {
 	return page.write(options.include ? new Set(options.include) : page.needs);
 }
 
+async function _rapierWholeOfflineEditor(work = null) {
+	if (!globalThis.RAPIER_ASSET_BASE) return null;
+	const response = await fetch(new URL('/rapier.html', globalThis.RAPIER_ASSET_BASE), {signal: work?.signal}).catch(() => null);
+	return response?.ok ? response.text() : null;
+}
+
 async function _rapierPrepareEditablePage(captured, options = {}) {
 	const theme = document.body.classList.contains('light') ? 'light' : 'dark';
-	if (!globalThis.RapierPortableShell || !globalThis.RapierPortablePage)
+	const whole = globalThis.RapierPortableShell ? null : await _rapierWholeOfflineEditor(options.work);
+	if (!globalThis.RapierPortablePage || !globalThis.RapierPortableShell && !whole)
 		throw new Error('The offline editor package is unavailable on this host.');
 	const pictured = text => /!\[|<(?:img|image|source)\b/i.test(text);
 	let linked = 0, readableRoot = null;
@@ -307,7 +314,7 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 		await keepLinks(base.semanticRoot);
 	}
 	const linkedWords = linked ? (linked === 1 ? '1 picture stays a web link.' : linked + ' pictures stay web links.') : '';
-	const portable = await _rapierPortableChoices(captured.canonical,
+	const portable = whole ? {choices: [], needs: new Set(), assemble: () => whole} : await _rapierPortableChoices(captured.canonical,
 		{docKind: captured.metadata.docKind, base: captured.comparisonBase?.text, also: options.also,
 			agentHistory: captured.ledger?.records?.some(row => row.transaction?.actor?.kind === 'agent')});
 	const mark = captured.metadata.bom ? '\uFEFF' : '', text = mark + _rapierFileSource(captured.canonical, captured.metadata);

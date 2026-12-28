@@ -58,7 +58,7 @@ export async function fileRequest(request, secret, told, {read, call}) {
   } else if (!now.stamp) return say(now.status, now.why);
   else {
     const at = names(now.stamp);
-    if (at.fingerprint !== base.fingerprint) { if (at.fingerprint !== fingerprintOf(sourceHash(text))) return say(409, STALE); }
+    if (at.fingerprint !== base.fingerprint && now.held !== base.fingerprint) { if (at.fingerprint !== fingerprintOf(sourceHash(text))) return say(409, STALE); }
     revision = at.revision;
     if (text !== now.text) {
       const sent = await call('edit', {revision, changes: [{text: await fileAsShown(text, now.text, filename)}]});

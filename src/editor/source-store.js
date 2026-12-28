@@ -12,16 +12,30 @@ const PIECE_CHARS = 65536;
 const MERGE_CHARS = 4096;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const WORD_SEGMENT_SCRIPT = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Ethiopic}\p{sc=Tibetan}]/u;
-const CHAR_CLASS = (() => {
-	const table = new Uint8Array(65536);
-	for (let code = 0; code < 65536; code++) {
-		if (code >= 0xd800 && code <= 0xdfff) { table[code] = 4; continue; }
-		const ch = String.fromCharCode(code);
-		if (code === 0x1361 || /\s/.test(ch)) table[code] = 1;
-		else if (WORD_CHAR.test(ch)) table[code] = WORD_SEGMENT_SCRIPT.test(ch) ? 3 : 2;
+const ASCII_CHAR_CLASS = (() => {
+	const table = new Uint8Array(128);
+	for (let code = 0; code < 128; code++) {
+		if (code === 9 || code === 10 || code === 11 || code === 12 || code === 13 || code === 32) table[code] = 1;
+		else if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) table[code] = 2;
 	}
 	return table;
 })();
+let fullCharClass = null;
+function charClass(code) {
+	if (code < 128) return ASCII_CHAR_CLASS[code];
+	if (!fullCharClass) {
+		const table = new Uint8Array(65536);
+		table.set(ASCII_CHAR_CLASS);
+		for (let c = 128; c < 65536; c++) {
+			if (c >= 0xd800 && c <= 0xdfff) { table[c] = 4; continue; }
+			const ch = String.fromCharCode(c);
+			if (c === 0x1361 || /\s/.test(ch)) table[c] = 1;
+			else if (WORD_CHAR.test(ch)) table[c] = WORD_SEGMENT_SCRIPT.test(ch) ? 3 : 2;
+		}
+		fullCharClass = table;
+	}
+	return fullCharClass[code];
+}
 const MARKDOWN_SYNTAX_HINT = /[<$&[`~:\d]/;
 const MARKDOWN_ORDERED_HINT = /\d[.)]/;
 const MARKDOWN_ORDERED_RE = /^[\t >]*\d+[.)](?!\S)/gm;
@@ -66,7 +80,7 @@ function stripMathSpans(text) {
 			i += 2;
 			continue;
 		}
-		if (i + 1 >= len || CHAR_CLASS[text.charCodeAt(i + 1)] === 1) { i++; continue; }
+		if (i + 1 >= len || charClass(text.charCodeAt(i + 1)) === 1) { i++; continue; }
 		let close = -1;
 		for (let j = i + 1; j < len; j++) {
 			const c = text.charCodeAt(j);
@@ -79,7 +93,7 @@ function stripMathSpans(text) {
 				while (j + 1 < len && text.charCodeAt(j + 1) === 36) j++;
 				continue;
 			}
-			if (CHAR_CLASS[text.charCodeAt(j - 1)] === 1) continue;
+			if (charClass(text.charCodeAt(j - 1)) === 1) continue;
 			const next = j + 1 < len ? text.charCodeAt(j + 1) : 0;
 			if (next >= 48 && next <= 57) continue;
 			close = j;
@@ -98,12 +112,12 @@ function stripMathSpans(text) {
 function countPlainSpan(text, from, to) {
 	let words = 0, i = from;
 	while (i < to) {
-		while (i < to && CHAR_CLASS[text.charCodeAt(i)] === 1) i++;
+		while (i < to && charClass(text.charCodeAt(i)) === 1) i++;
 		if (i >= to) break;
 		const start = i;
 		let mask = 0;
 		while (i < to) {
-			const kind = CHAR_CLASS[text.charCodeAt(i)];
+			const kind = charClass(text.charCodeAt(i));
 			if (kind === 1) break;
 			mask |= 1 << kind;
 			i++;
@@ -128,11 +142,11 @@ function countPlainSpan(text, from, to) {
 function measurePieceWords(text, from, to) {
 	let first = -1;
 	for (let i = from; i < to; i++) {
-		if (CHAR_CLASS[text.charCodeAt(i)] === 1) { first = i; break; }
+		if (charClass(text.charCodeAt(i)) === 1) { first = i; break; }
 	}
 	if (first < 0) return { whole: text.slice(from, to), head: '', tail: '', midWords: 0 };
 	let last = to - 1;
-	while (last > first && CHAR_CLASS[text.charCodeAt(last)] !== 1) last--;
+	while (last > first && charClass(text.charCodeAt(last)) !== 1) last--;
 	return {
 		whole: null,
 		head: first > from ? text.slice(from, first) : '',

@@ -100,6 +100,7 @@ const LIVE_GRANT_RENEW_MS = 60 * 60 * 1000;
 export const LIVE_SOCKET_LIMITS = Object.freeze({peers: 32, joinsPerMinute: 64});
 export const PRESENCE_FANOUT_MS = 100;
 
+const listened = ({revision, agent, waiting, pairing}) => JSON.stringify([revision, agent, waiting, !!pairing]);
 export class LiveSessions {
   constructor(owner) { this.owner = owner; this.cached = null; this.prepared = new WeakMap(); this.joinWindow = {start: 0, count: 0}; this.nextPresenceFanout = 0; this.presenceTimer = null; this.asking = 0; this.newest = -1; this.left = 0; this.heard = 0; this.copies = []; }
 
@@ -396,7 +397,7 @@ export class LiveSessions {
       (attached.client || attached.helloBy >= now) ? attached : null;
     return attached && head && !head.liveStopped && head.agentAccess !== false && head.expiresAt > now && attached.capabilityHash === head.capabilityHash &&
       attached.root === sha256(this.owner.env.EDITOR_KEY_SECRET) && attached.expiresAt >= now &&
-      (attached.client || attached.helloBy >= now) ? attached : null;
+      (attached.client || attached.listens || attached.helloBy >= now) ? attached : null;
   }
 
   closeUnavailable(socket, head = this.owner.ctx.storage.kv.get('head'), reason = 'session_unavailable') {
@@ -523,6 +524,7 @@ export class LiveSessions {
     const value = this.notice(head, waiting), mark = sha256(JSON.stringify(value)).slice(0, 16);
     for (const socket of sockets) {
       const attached = this.valid(socket, head);
+      if (attached?.listens && attached.notice !== listened(value)) this.close(socket, 1000, 'changed');
       if (!attached?.client || attached.custody || attached.notice === mark && socket !== asked) continue;
       if (!this.send(socket, socket === asked ? {...value, check: true} : value)) continue;
       if (attached.notice !== mark) { attached.notice = mark; socket.serializeAttachment(attached); }
@@ -652,6 +654,21 @@ export class LiveSessions {
     const alarm = await this.owner.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.owner.ctx.storage.setAlarm(next);
     return new Response(null, {status: 101, webSocket: client, headers: {'Sec-WebSocket-Protocol': LIVE_PROTOCOL}});
+  }
+
+  async listen(request) {
+    const secret = this.owner.env.EDITOR_KEY_SECRET, said = name => request.headers.get('X-Rapier-Live-' + name) || '';
+    const way = await openWay(secret, said('Way')), verdict = way && await verifyEditorKey(secret, said('Key'), Date.now(), this.binding(way, way.grantRow ? ':' + way.grantRow.connection : ''));
+    if (!verdict?.ok || way.objectAddress && way.objectAddress !== said('Address') || way.grant && !await this.owner.grantCurrent(way.grant)) return new Response(null, {status: 403});
+    const head = this.owner.ctx.storage.kv.get('head'), [revision, line] = said('At').split(' ');
+    if (this.owner.ctx.keepsNothing !== true || this.owner.agentsOff?.shuts(way.capabilityHash) || head && (head.custody || head.capabilityHash !== way.capabilityHash || head.liveStopped || head.agentAccess === false)) return new Response(null, {status: 410});
+    if (head && (String(head.revision) !== revision || line && head.line !== line)) return new Response(null, {status: 409});
+    if (this.joinAdmission()) return new Response(null, {status: 429});
+    const [client, server] = Object.values(new WebSocketPair());
+    this.owner.ctx.acceptWebSocket(server);
+    server.serializeAttachment({listens: true, capabilityHash: way.capabilityHash, root: sha256(secret), ownerKey: way.ownerKey, prefix: way.prefix, client: null,
+      sentGen: Number(revision), line, expiresAt: verdict.issuedAt + EDITOR_KEY_LIFETIME_MS, notice: head ? listened(this.notice(head, this.owner.waiting())) : null});
+    return new Response(null, {status: 101, webSocket: client});
   }
 
   async hello(socket, message, state, head, attached) {
@@ -1005,7 +1022,7 @@ export class LiveSessions {
 
   nextAlarm() {
     const deadlines = this.sockets().map(socket => this.attachment(socket)).filter(Boolean)
-      .map(row => Math.min(row.client ? row.expiresAt : Math.min(row.expiresAt, row.helloBy),
+      .map(row => Math.min(row.client || row.listens ? row.expiresAt : Math.min(row.expiresAt, row.helloBy),
         this.owner.env.ACCESS_PROFILE === true ? this.owner.env.accessLease(row.access) || Date.now() : Infinity));
     return deadlines.length ? Math.min(...deadlines) : Infinity;
   }

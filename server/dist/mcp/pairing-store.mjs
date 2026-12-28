@@ -40,6 +40,7 @@ export class PairingStore {
     this.kv.put(this.phaseKey(row), {secretHash: row.secretHash, expiresAt: row.expiresAt});
     this.kv.put(this.expiryKey(row), {epoch: this.epoch, secretHash: row.secretHash, expiresAt: row.expiresAt});
   }
+  rows(now) { return [...this.kv.list({prefix: this.prefix('browser')})].map(([, row]) => row).filter(row => row.expiresAt > now); }
   expire(now) {
     let removed = 0;
     for (const [key, held] of this.kv.list({prefix: expiryPrefix, end: expiryPrefix + timeKey(now + 1), limit: PAIRING_EXPIRY_BATCH})) {
@@ -52,9 +53,10 @@ export class PairingStore {
   }
   waiting(now, limit = 8) {
     const rows = [];
-    for (const [, held] of this.kv.list({prefix: this.prefix('waiting'), start: this.prefix('waiting') + timeKey(now + 1), limit})) {
+    for (const [, held] of this.kv.list({prefix: this.prefix('waiting'), start: this.prefix('waiting') + timeKey(now + 1)})) {
+      if (rows.length === limit) break;
       const row = this.row(held.secretHash);
-      if (row && !row.confirmedAt && row.expiresAt > now) rows.push(row);
+      if (row && !row.confirmedAt && row.expiresAt > now && row.askedAt > now - 60000) rows.push(row);
     }
     return rows;
   }

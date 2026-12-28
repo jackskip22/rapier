@@ -257,7 +257,7 @@
       const currentSeen = rapier.review?.seen, currentSeenText = currentSeen ? _rapierReviewText(currentSeen) : null;
       const liveActive = _rapierLive.active();
       const who = (liveActive ? '1:' : '0:') + String((liveActive ? _rapierLive.author()?.id : (typeof _rapierLocalAuthor === 'function' ? _rapierLocalAuthor().id : 'local')) || '');
-      const hasWordReview = rapier.document.source.contains('<!-- rapier-word:v1\n');
+      const hasWordReview = rapier.document.source.contains('<!-- rapier-word:v');
       const sourceRootId = typeof rapier.document.source?.rootId === 'string' ? rapier.document.source.rootId : null;
       const tryFastOwn = () => {
         const prev = lastRefresh;

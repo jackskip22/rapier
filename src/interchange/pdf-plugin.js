@@ -10,6 +10,23 @@ globalThis.RapierPdfPlugin = (() => {
   const cache = RapierBundleIO.store('pdfjs');
   const key = 'pdfjs-' + version;
   const base = 'https://rapier.website/plugins/pdfjs-dist-' + version + '/';
+  const learn = () => {
+    globalThis.Iterator ??= {prototype: Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))};
+    const steps = Iterator.prototype;
+    steps.toArray ??= function() { return [...this]; };
+    steps.filter ??= function(test) { return [...this].filter(test).values(); };
+    for (const name of ['find', 'some']) steps[name] ??= function(test) { return [...this][name](test); };
+    for (const {prototype} of [Map, WeakMap]) {
+      prototype.getOrInsertComputed ??= function(key, make) { if (!this.has(key)) this.set(key, make(key)); return this.get(key); };
+      prototype.getOrInsert ??= function(key, value) { return this.getOrInsertComputed(key, () => value); };
+    }
+    Math.sumPrecise ??= numbers => { let sum = 0; for (const number of numbers) sum += number; return sum; };
+    ReadableStream.prototype[Symbol.asyncIterator] ??= async function*() {
+      const reader = this.getReader(); let ended = false;
+      try { for (let row; !(row = await reader.read()).done;) yield row.value; ended = true; }
+      finally { if (!ended) await reader.cancel(); reader.releaseLock(); }
+    };
+  };
   const decoder = new TextDecoder('utf-8', {fatal: true});
   const sessions = new Set();
   let files = null, api = null, reader = null, lastError = '';
@@ -78,6 +95,7 @@ globalThis.RapierPdfPlugin = (() => {
     if (loading) return loading;
     loading = (async () => {
       if (!await checkInstalled()) throw new Error('Download the PDF import plugin before opening a PDF.');
+      learn();
       const url = URL.createObjectURL(new Blob([files.get('build/pdf.mjs')], {type: 'text/javascript'}));
       const readerUrl = URL.createObjectURL(new Blob([files.get(readerFile)], {type: 'text/javascript'}));
       try {
@@ -125,7 +143,7 @@ globalThis.RapierPdfPlugin = (() => {
       if (source.indexOf(original) < 0 || source.indexOf(original) !== source.lastIndexOf(original))
         throw new Error('The pinned PDF decoder resource hook has changed.');
       source = source.replace(original, '_rapierPdfModuleUrl(this._noWasmFilename)');
-      const prelude = 'const _rapierPdfFallbacks=Object.freeze(' + JSON.stringify(fallback) + ');\n' +
+      const prelude = '(' + learn + ')();\nconst _rapierPdfFallbacks=Object.freeze(' + JSON.stringify(fallback) + ');\n' +
         'function _rapierPdfModuleUrl(name){if(!Object.hasOwn(_rapierPdfFallbacks,name))throw new Error("Unknown PDF decoder");return _rapierPdfFallbacks[name];}\n' +
         'globalThis.fetch=()=>Promise.reject(new Error("PDF import cannot access the network"));\n' +
         'globalThis.XMLHttpRequest=globalThis.WebSocket=globalThis.EventSource=class{constructor(){throw new Error("PDF import cannot access the network")}};\n';

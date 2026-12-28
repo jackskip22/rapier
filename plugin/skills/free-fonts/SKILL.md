@@ -8,8 +8,8 @@ description: "Typefaces only: two free fonts for websites, apps and documents. R
 Want a sans? **Rapier Sans**, weights 100 to 1000. Want a terminal font? **Gothic Web Mono**, 300 to 600. They share their numbers and signs. Free for any project (SIL OFL).
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/rapier-sans@0.5.0/rapier-sans.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gothic-web@1.5.0/gothic-web.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/rapier-sans@1.0.0/rapier-sans.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gothic-web@1.5.1/gothic-web.css">
 <style>
 body { font-family: 'Rapier Sans', sans-serif }
 code { font-family: 'Gothic Web Mono', monospace }

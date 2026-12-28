@@ -14,7 +14,7 @@ import {parseWill, willOffsetBefore as markerOffsetBefore, willMarkerOf, willGov
 import { diff } from '../packages/rapier-diff/index.mjs';
 import { summary as summarize } from '../packages/rapier-diff/summary.mjs';
 import { outlineMarkdown, structureMarkdown } from './markdown.mjs';
-import {WORD_SIDECAR_OPEN} from '../spec/word-sidecar.mjs';
+import {wordRecordAt} from '../spec/word-sidecar.mjs';
 import {documentAssets, markdownBodyOffset, markdownParser, normalizeLabel, createAsset, appendAsset, appendAssetText, escapeImageAlt, decodeDataImage, inspectSVG, editSVGNodes} from '../images/assets.mjs';
 import { RAPIER_DRAW_PAPERS, RAPIER_DRAW_NIB_DEFAULT, RAPIER_DRAW_SMOOTH_DEFAULT, _rapierDrawNormalizeAgentRecipe, _rapierDrawRecipeFault, _rapierDrawAdmitRecipe, _rapierDrawAssetGeneration, _rapierDrawMergeAgentRecipe, _rapierDrawUndoRecipe, _rapierDrawRecipeDelta, _rapierDrawBuildSVG, _rapierDrawTextAlternative, _rapierDrawNextAssetName, _rapierDrawApplyShapesPatch, _rapierDrawReadRecipeFromSVGText, _rapierDrawFigureFault } from '../draw/core.mjs';
 import { applyOperations } from '../draw/edit.mjs';
@@ -2636,9 +2636,9 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
 
   let wordRecordKnown = null;
   function wordRecordSpan(text) {
-    const start = text.lastIndexOf(WORD_SIDECAR_OPEN);
+    const start = wordRecordAt(text);
     if (start < 0 || start && text[start - 1] !== '\n') return null;
-    const block = /^<!-- rapier-word:v1\r?\n[^\r\n]*\r?\n-->(?=[ \t]*(?:\r?\n|$))/.exec(text.slice(start));
+    const block = /^<!-- rapier-word:v[12]\r?\n[^\r\n]*\r?\n-->(?=[ \t]*(?:\r?\n|$))/.exec(text.slice(start));
     if (!block) return null;
     const span = {start, end: start + block[0].length};
     if (/^[ \t\r\n]*(?:$|<!-- md-comments:)/.test(text.slice(span.end))) return span;
@@ -3671,7 +3671,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
     input = {...input, text: alternative.text};
     const compared = buildComparison(baseline, input.text, input.name, who, alternative.sourceSplices);
     if (compared.outcome) return compared;
-    const presentation = {presentation: {status: 'unconfirmed', acknowledged: false}};
+    const presentation = {presentation: {status: 'requested', acknowledged: false}};
     if (typeof host.compare === 'function') {
       const result = await host.compare({ documentId: state.documentId, revision: state.revision, compareId: compared.id,
         currentText: baseline, incomingText: input.text, currentName: state.filename, incomingName: compared.name,

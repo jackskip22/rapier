@@ -1,6 +1,6 @@
 # The Japanese fonts
 
-`headline-900.woff2` and `headline-200.woff2` ("Rapier Japanese Headline") are Gothic Web, our own drawing: Black for the open tab, Light for the
+`headline-600.woff2` and `headline-300.woff2` ("Rapier Japanese Headline") are Gothic Web Mono, our own drawing: SemiBold for the open tab, Light for the
 closed ones, one width in both. Copyright 2026 The Gothic Web Project Authors, SIL Open Font License 1.1. `tools/title-fonts.py` cuts them.
 `small.woff2` ("Rapier Japanese") is cut from M PLUS U 1.000 by Coji Morishita, the M+ FONTS Project Authors, https://mplusfonts.github.io, weights 400 to
 600: the Japanese letters and marks of the converter's lists. A new word needs `tools/japanese-font.py` again. It keeps only the letters we use and gives

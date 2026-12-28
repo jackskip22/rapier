@@ -1,12 +1,12 @@
 html.rapier-draw-open{overscroll-behavior:none}
 .rapier-draw-surface{
-	--draw-safe-top:max(env(safe-area-inset-top,0px),var(--native-inset-top,0px));
-	--draw-safe-right:max(env(safe-area-inset-right,0px),var(--native-inset-right,0px));
-	--draw-safe-bottom:max(env(safe-area-inset-bottom,0px),var(--native-inset-bottom,0px));
-	--draw-safe-left:max(env(safe-area-inset-left,0px),var(--native-inset-left,0px));
+	--draw-safe-top:var(--edge-top);
+	--draw-safe-right:var(--edge-right);
+	--draw-safe-bottom:var(--edge-bottom);
+	--draw-safe-left:var(--edge-left);
 	--draw-safe-width:calc(100vw - var(--draw-safe-left) - var(--draw-safe-right));
 }
-.rapier-draw-surface{position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;padding:0 var(--draw-safe-right) 0 var(--draw-safe-left);background:var(--color-bg);touch-action:none;overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;--draw-cell:44px;--draw-gap:var(--space-1);--draw-tool-w:72px}
+.rapier-draw-surface{position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;background:var(--color-bg);touch-action:none;overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;--draw-cell:44px;--draw-gap:var(--space-1);--draw-tool-w:72px}
 .rapier-draw-stage,.rapier-draw-hint,.rapier-draw-handles,.rapier-draw-menu{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .rapier-draw-surface input,.rapier-draw-surface textarea{-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
 .rapier-draw-surface[hidden],.rapier-draw-surface [hidden]{display:none!important}
@@ -16,6 +16,9 @@ html.rapier-draw-open{overscroll-behavior:none}
 .rapier-draw-surface--leave{opacity:0}
 .rapier-draw-surface--closed{pointer-events:none}
 @media(prefers-reduced-motion:reduce){.rapier-draw-surface--notes{transition:none}}
+.rapier-draw-head,.rapier-draw-settings,.rapier-draw-options,.rapier-draw-panels{border:0 solid transparent;border-width:0 var(--draw-safe-right) 0 var(--draw-safe-left)}
+.rapier-draw-btn--done{position:relative}
+.rapier-draw-btn--done::after{content:"";position:absolute;inset:0 auto 0 100%;width:var(--draw-safe-right);background:inherit}
 .rapier-draw-toolbar{position:relative;flex:none;padding:var(--draw-safe-top) 0 0;background:var(--color-surface-2)}
 .rapier-draw-toolbar>.agent-note{position:absolute;left:0;right:0;top:calc(100% + var(--draw-cell) + 2 * var(--space-1));bottom:auto;max-width:none;height:var(--draw-cell);transform:none}
 .rapier-draw-head{anchor-name:--rapier-draw-head;--draw-history:48px;--draw-canvas-gap:calc((var(--draw-cell) + 2 * var(--space-1)) / 2 - 11.8px - (var(--draw-history) - 24px) / 2 - .2px);--draw-tool-w:clamp(36px,calc((var(--draw-safe-width) - 2 * var(--draw-history)) / 2 - var(--draw-history) - var(--draw-canvas-gap)),72px);display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;height:calc(var(--draw-cell) + 2 * var(--space-1))}
@@ -122,7 +125,7 @@ html.rapier-draw-open{overscroll-behavior:none}
 @starting-style{.rapier-draw-panels>*,.rapier-draw-tool-menu{opacity:0;transform:translateY(-8px)}}
 @media(prefers-reduced-motion:reduce){.rapier-draw-panels>*,.rapier-draw-tool-menu{transition:none}}
 .rapier-draw-viewport-probe{position:absolute;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none}
-.rapier-draw-stage{position:absolute;left:var(--draw-safe-left);right:var(--draw-safe-right);bottom:var(--draw-safe-bottom);top:calc(var(--draw-safe-top) + var(--draw-cell) + 2 * var(--space-1));background:color-mix(in srgb,var(--draw-paper,var(--color-bg)) 86%,var(--draw-paper-ink,var(--color-text)))}
+.rapier-draw-stage{position:absolute;overflow:clip;left:0;right:0;bottom:var(--draw-safe-bottom);top:calc(var(--draw-safe-top) + var(--draw-cell) + 2 * var(--space-1));background:color-mix(in srgb,var(--draw-paper,var(--color-bg)) 86%,var(--draw-paper-ink,var(--color-text)))}
 .rapier-draw-surface--ios.rapier-draw-surface--native-chrome{padding:0}
 .rapier-draw-surface--ios.rapier-draw-surface--native-chrome>.rapier-draw-stage{inset:0}
 .rapier-draw-canvas{width:100%;height:100%;display:block;touch-action:none;color:var(--color-text);-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
@@ -369,8 +372,10 @@ html.rapier-draw-open{overscroll-behavior:none}
 .rapier-draw-chip--glyph img.rapier-draw-glyph--paint{width:48px;height:30px;display:block;margin:auto;background:#fff}
 .rapier-draw-brushes .rapier-draw-chip--icon{flex:none}
 .rapier-draw-chip--own:not([aria-checked="true"]){background:color-mix(in srgb,var(--color-accent) 22%,transparent)}
-.rapier-draw-paint-live{position:absolute;left:0;top:0;pointer-events:none;image-rendering:auto}
-.rapier-draw-canvas[data-paper-ground] foreignObject[data-water]{mix-blend-mode:multiply}
+.rapier-draw-paint-live{pointer-events:none;image-rendering:auto}
+.rapier-draw-placed{overflow:visible;transform:var(--rapier-draw-view-back)}
+.rapier-draw-placed>canvas{display:block;transform-origin:0 0}
+.rapier-draw-canvas[data-paper-ground] foreignObject[data-water],.rapier-draw-canvas[data-paper-ground] foreignObject[data-water]>canvas{mix-blend-mode:multiply}
 .rapier-paint-head-overlay{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;contain:layout style;will-change:transform}
 .rapier-draw-outline{fill:none;stroke:#fff;stroke-width:1px;vector-effect:non-scaling-stroke;pointer-events:none;filter:drop-shadow(0 0 1px rgba(0,0,0,.85))}
 .rapier-draw-chip--angle svg{width:28px;height:22px;display:block;margin:auto}

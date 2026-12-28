@@ -5,36 +5,38 @@ import {FONT_CUTS} from '../shell/fonts/cuts.mjs';
 export {FONT_CUTS};
 
 export const HOUSE_FONTS = Object.freeze([
-	Object.freeze({name: 'Gothic Web', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web', slants: true, word: true, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-4950b14d.woff2', weight: '1 1000', range: 'U+0-33FF,U+A000-F8FF,U+FB00-10FFFF', base: true}),
-		Object.freeze({path: 'fonts/house/gothic-web-kanji-efe4f0b4.woff2', weight: '1 1000', range: 'U+3400-9FFF,U+F900-FAFF'}),
+	Object.freeze({name: 'Gothic Web', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web', faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-23247cc9.woff2', weight: '1 1000', range: 'U+0-33FF,U+A000-ABFF,U+D7B0-F8FF,U+FB00-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-kanji-d6866af1.woff2', weight: '1 1000', range: 'U+3400-9FFF,U+F900-FAFF'}),
+		Object.freeze({path: 'fonts/house/gothic-web-korean-7a1fd5af.woff2', weight: '1 1000', range: 'U+AC00-D7AF'}),
 	])}),
-	Object.freeze({name: 'Gothic Web Edge', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-edge', slants: true, word: true, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-edge-79dcc24f.woff2', weight: '400'}),
+	Object.freeze({name: 'Gothic Web Edge', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-edge', faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-edge-fcd8ae8d.woff2', weight: '400', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-edge-korean-3651d647.woff2', weight: '400', range: 'U+AC00-D7AF'}),
 	])}),
-	Object.freeze({name: 'Gothic Web Blade', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-blade', slants: true, word: true, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-blade-09ac5039.woff2', weight: '400'}),
+	Object.freeze({name: 'Gothic Web Blade', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-blade', faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-blade-ab932d8f.woff2', weight: '400', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-blade-korean-99e1e6a1.woff2', weight: '400', range: 'U+AC00-D7AF'}),
 	])}),
-	Object.freeze({name: 'Gothic Web Shadow', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-shadow', slants: true, word: true, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-shadow-95002577.woff2', weight: '400'}),
+	Object.freeze({name: 'Gothic Web Shadow', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-shadow', faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-shadow-d2db5ee7.woff2', weight: '400', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-shadow-korean-d0cc0191.woff2', weight: '400', range: 'U+AC00-D7AF'}),
 	])}),
-	Object.freeze({name: 'Gothic Web Neon', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-neon', slants: true, word: true, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-neon-7c8e904a.woff2', weight: '400'}),
+	Object.freeze({name: 'Gothic Web Neon', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-neon', faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-neon-ff9e2982.woff2', weight: '400', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-neon-korean-7c23075f.woff2', weight: '400', range: 'U+AC00-D7AF'}),
 	])}),
-	Object.freeze({name: 'Gothic Web Retro', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-retro', slants: true, word: true, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-retro-7655089d.woff2', weight: '400'}),
+	Object.freeze({name: 'Gothic Web Retro', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-retro', faces: Object.freeze([
+		Object.freeze({path: 'fonts/house/gothic-web-retro-7ccb0e3e.woff2', weight: '400', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
+		Object.freeze({path: 'fonts/house/gothic-web-retro-korean-8d3f5577.woff2', weight: '400', range: 'U+AC00-D7AF'}),
 	])}),
-	Object.freeze({name: 'Gothic Web Mono', units: 1000, ascent: 1.005, descent: .295, id: 'letters:gothic-web-mono', slants: true, word: false, declared: true, faces: Object.freeze([
+	Object.freeze({name: 'Gothic Web Mono', units: 1000, ascent: 1.005, descent: .295, id: 'letters:gothic-web-mono', declared: true, faces: Object.freeze([
 		Object.freeze({path: 'page:Gothic Web Mono', weight: '1 1000'}),
 	])}),
-	Object.freeze({name: 'KIMM', units: 1000, ascent: .82, descent: .18, id: 'letters:kimm', slants: false, word: false, faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/kimm-light-4ad29686.woff2', weight: '1 500'}),
-		Object.freeze({path: 'fonts/house/kimm-bold-c9ba881d.woff2', weight: '501 1000'}),
-	])}),
-	Object.freeze({name: '851 Gothic Cut', units: 1024, ascent: .78125, descent: .1953125, chip: '851', id: 'letters:gothic-cut', slants: true, word: true, faces: Object.freeze([
+	Object.freeze({name: '851 Gothic Cut', units: 1024, ascent: .78125, descent: .1953125, chip: '851', id: 'letters:gothic-cut', faces: Object.freeze([
 		Object.freeze({path: 'fonts/house/851-gothic-cut-87552b1f.woff2', weight: '400'}),
 	])}),
-	Object.freeze({name: 'M PLUS U', units: 1000, ascent: 1.16, descent: .288, id: 'letters:mplus', slants: true, word: true, faces: Object.freeze([
+	Object.freeze({name: 'M PLUS U', units: 1000, ascent: 1.16, descent: .288, id: 'letters:mplus', faces: Object.freeze([
 		Object.freeze({path: 'fonts/house/mplus-u-regular-af3f39a1.woff2', weight: '1 500'}),
 		Object.freeze({path: 'fonts/house/mplus-u-bold-eaafff11.woff2', weight: '501 1000'}),
 	])}),
@@ -139,11 +141,12 @@ export async function readHouseFace(bytes) {
 	});
 }
 
-export function faceHolds(face, text) {
-	if (!face.range) return true;
+export function faceLetters(face, text) {
+	if (!face.range) return Array.from(String(text));
 	const spans = face.range.split(',').map(span => span.slice(2).split('-').map(end => parseInt(end, 16)));
-	return Array.from(String(text), c => c.codePointAt(0)).some(point => spans.some(([first, last = first]) => point >= first && point <= last));
+	return Array.from(String(text)).filter(c => spans.some(([first, last = first]) => c.codePointAt(0) >= first && c.codePointAt(0) <= last));
 }
+export const faceHolds = (face, text) => !face.range || faceLetters(face, text).length > 0;
 function facePaths(font, bold, text) {
 	if (!font.faces[0].range) return [font.faces[bold && font.faces[1] ? 1 : 0].path];
 	return font.faces.filter((face, index) => !index || faceHolds(face, text)).map(face => face.path);

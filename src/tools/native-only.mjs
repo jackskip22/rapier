@@ -228,6 +228,26 @@ function transformWaterPro(text) {
 	return out;
 }
 
+function transformPlatformWeb(text) {
+	let out = text;
+	for (const [fn, body] of [
+		['_windowsReadWaterPalettes', '{ return { revision: "win-0", palettes: [] }; }'],
+		['_windowsWriteWaterPalettes', '{ return next; }'],
+		['_nativeApplyAccent', '{}'],
+		['_validWindowsICloudToken', '{ return false; }'],
+		['_readWindowsICloudStored', '{ return null; }'],
+		['_writeWindowsICloudStored', '{ return null; }'],
+		['_windowsICloudTarget', '{ return Promise.resolve(null); }'],
+		['_parseWindowsICloudReturn', '{ return []; }'],
+		['_onWindowsICloudSignedIn', '{}'],
+		['_windowsICloudSignIn', '{ return Promise.resolve(null); }'],
+		['_windowsICloudFetch', '{ return Promise.reject(new Error("unavailable")); }'],
+	]) {
+		out = replaceFnBody(out, fn, body);
+	}
+	return out;
+}
+
 export function isNativeAppsEnabled(env = process.env) {
 	return env?.[NATIVE_ONLY_SWITCH] === '1';
 }
@@ -244,6 +264,7 @@ export function nativeOnlyShell(path, text) {
 	if (rel === 'draw/water-video.mjs') return VIDEO_SHELL;
 	if (rel === 'draw/water-mp4.mjs') return MP4_SHELL;
 	if (rel === 'draw/water-pro.js') return transformWaterPro(text);
+	if (rel === 'shell/platform.js') return transformPlatformWeb(text);
 	return text;
 }
 

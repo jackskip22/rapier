@@ -79,7 +79,6 @@ async function _rapierPrepareInterchangeContext(options, captured, progress = nu
   return context;
 }
 
-function _rapierImageSources(...args) { return _rapierRenderModule('render')._rapierImageSources(...args); }
 
 function _rapierImageReferences(source, context = source, includeLinks = false) {
   const env = globalThis.RapierImageAssets.imageEnvironment(context), ids = new Set();
@@ -96,78 +95,7 @@ function _rapierImageReferences(source, context = source, includeLinks = false) 
 
 function _rapierImageDestinations(...args) { return _rapierRenderModule('render')._rapierImageDestinations(...args); }
 
-function _rapierApplyImageDestinationEdits(source, edits) {
-  let end = source.length;
-  const parts = [];
-  for (const edit of [...edits].sort((left, right) => right.start - left.start)) {
-    if (!Number.isSafeInteger(edit.start) || !Number.isSafeInteger(edit.end) || edit.start < 0 ||
-        edit.end < edit.start || edit.end > end || source.slice(edit.start, edit.end) !== edit.source)
-      throw new Error('An image source range could not be preserved');
-    parts.push(source.slice(edit.end, end), String(edit.text));
-    end = edit.start;
-  }
-  parts.push(source.slice(0, end));
-  return parts.reverse().join('');
-}
 
-function _rapierAssertTextPackResources(source, files, parsed, htmlOnly = false) {
-  const resource = value => {
-    const raw = String(value || '').trim();
-    if (!raw || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) return null;
-    try {
-      const path = decodeURIComponent(new URL(raw, 'https://rapier-textpack.invalid/').pathname.slice(1));
-      return files.has(path) ? path : null;
-    } catch (_) { return null; }
-  };
-  const reject = path => { throw new Error('Unsupported package resource: ' + path + '. Its link cannot be preserved in self-contained Markdown.'); };
-  const html = [];
-  const inspectLinks = tokens => {
-    for (const token of tokens || []) {
-      if (token.type === 'link_open') {
-        const path = resource(token.attrGet('href'));
-        if (path) reject(path);
-      }
-      if (htmlOnly && (token.type === 'html_block' || token.type === 'html_inline')) html.push(token.content);
-      if (token.type !== 'image' && token.children) inspectLinks(token.children);
-    }
-  };
-  inspectLinks(parsed.tokens);
-
-  const template = document.createElement('template');
-  template.innerHTML = _rapierRenderModule('render-sanitize').sanitizeRapierHtml(htmlOnly ? html.join('\n') : md.renderer.render(parsed.tokens, md.options, parsed.env), 'export');
-  for (const element of template.content.querySelectorAll('img,[data-rapier-remote-src]')) {
-    const label = element.getAttribute('data-rapier-asset');
-    const destination = element.getAttribute('data-rapier-image-url') || element.getAttribute('data-rapier-remote-src') || element.getAttribute('src') ||
-      (label ? parsed.assets.assets.get(label)?.url : '') || '';
-    if (!_rapierRenderModule('render-sanitize')._rapierSafeRasterDataUrl(destination))
-      throw new Error('An image resource cannot be embedded from this bundle');
-  }
-  const attributes = ['src', 'href', 'poster', 'xlink:href', 'data-rapier-remote-src'];
-  for (const element of template.content.querySelectorAll('[src],[href],[srcset],[poster],[xlink\\:href],[data-rapier-remote-src]')) {
-    if (element.closest('pre,code')) continue;
-    for (const attribute of attributes) {
-      const path = resource(element.getAttribute(attribute));
-      if (path) reject(path);
-    }
-    const srcset = element.getAttribute('srcset') || '';
-    for (let at = 0; at < srcset.length;) {
-      while (at < srcset.length && /[\t\n\f\r ,]/.test(srcset[at])) at++;
-      const start = at;
-      while (at < srcset.length && !/[\t\n\f\r ]/.test(srcset[at])) at++;
-      const value = srcset.slice(start, at);
-      const path = resource(value.replace(/,+$/, ''));
-      if (path) reject(path);
-      if (value.endsWith(',')) continue;
-      let depth = 0;
-      while (at < srcset.length) {
-        const character = srcset[at++];
-        if (character === '(') depth++;
-        else if (character === ')' && depth) depth--;
-        else if (character === ',' && !depth) break;
-      }
-    }
-  }
-}
 
 function _rapierCompleteImageExcerpt(excerpt, source) {
   const assets = globalThis.RapierImageAssets;
@@ -268,96 +196,3 @@ async function _rapierAppendImportedImageAssets(source, pending, work) {
   return {source, assets};
 }
 
-async function _rapierReadTextPackDocument(file, options = {}) {
-  if (!globalThis.RapierImageArchive && typeof RapierParts !== 'undefined') {
-    if (typeof _rapierPartReady === 'function') { if (!await _rapierPartReady('archive', 'Archive')) throw new DOMException('Import canceled', 'AbortError'); }
-    else await RapierParts.need('archive');
-  }
-  const {profile} = options;
-  const work = options.work || globalThis.RapierImageArchive.createImportWork(options);
-  const bundle = await globalThis.RapierImageArchive.openTextBundle(file, {work});
-  try {
-    const textOptions = {bomSeparated: true, signal: work.signal, yield: () => work.checkpoint()};
-    let source = await RapierTextCodec.normalizeDocumentAsync(bundle.markdown, undefined, textOptions);
-    await work.checkpoint();
-    const env = {}, tokens = md.parse(source, env), originalAssets = globalThis.RapierImageAssets.documentAssets(source);
-    const body = _rapierSplitOpeningFrontmatter(source).body, bodyEnv = body === source ? env : {};
-    _rapierAssertTextPackResources(source, bundle.assets,
-      {tokens: body === source ? tokens : md.parse(body, bodyEnv), env: bodyEnv, assets: originalAssets}, true);
-    const replacements = [], embedded = [], converted = new Map(), needed = new Map();
-    const localAsset = destination => {
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(destination)) return null;
-      const suffix = destination.search(/[?#]/), bare = suffix >= 0 ? destination.slice(0, suffix) : destination;
-      let path;
-      try { path = decodeURIComponent(bare).replace(/^\.\//, ''); }
-      catch (_) { throw new Error('Invalid bundle image path'); }
-      if (!bundle.assets.has(path)) throw new Error('Image bytes are missing from the bundle: ' + path);
-      if (suffix >= 0) throw new Error('A bundle image query or fragment cannot be preserved when embedding: ' + path);
-      if (!needed.has(path)) needed.set(path, {path});
-      return needed.get(path);
-    };
-    for (const destination of _rapierImageSources(tokens)) {
-      if (_rapierRenderModule('render-sanitize')._rapierSafeRasterDataUrl(destination)) continue;
-      if (!localAsset(destination)) throw new Error('The bundle does not contain bytes for an external image');
-    }
-    const destinations = _rapierImageDestinations(source, destination => !!localAsset(destination));
-    for (const record of needed.values()) {
-      const bytes = await bundle.readAsset(record.path);
-      record.mime = [...RAPIER_RASTER_MIMES, 'image/svg+xml'].find(type => _rapierRenderModule('render-sanitize')._rapierVerifyRasterBytes(bytes, type));
-      if (!record.mime) throw new Error('Unsupported bundle image: ' + record.path);
-      const owner = globalThis.RapierImageAssets;
-      if (!bytes.length || bytes.length > owner.PICTURE_BYTES) throw new Error('Images must be smaller than 16 MiB.');
-      record.isJxl = record.mime === 'image/jxl';
-      record.info = record.mime === 'image/svg+xml' ? owner.inspectSVG(bytes) : record.isJxl ? owner.inspectJPEGXL(bytes, false, {animatedPixels: owner.PLAYBACK_PIXELS}) : owner.inspectRaster(bytes, {maximumPixels: owner.ASSET_PIXELS});
-      await work.checkpoint();
-    }
-    await bundle.verify();
-    await work.checkpoint();
-    const ready = [], aliases = new Map([...originalAssets.assets.values()].map(row => [row.url + '\n' + row.title, row.label]));
-    let completed = 0;
-    for (const image of destinations) {
-      await work.checkpoint();
-      const record = localAsset(image.destination), {path, mime} = record, title = image.image?.title || '';
-      const key = path + '\n' + title;
-      if (!converted.has(key)) {
-        const input = {...record, bytes: await bundle.readAsset(path)};
-        const conversion = {input, title, signal: work.signal,
-          progress: fraction => { work.check(); work.onProgress?.({fraction: .2 + .6 * (completed + fraction) / destinations.length}); }};
-        if ((mime === 'image/svg+xml' ? typeof _rapierNormaliseVector : typeof _rapierNormaliseRaster) !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
-        const normalized = mime === 'image/svg+xml' ? await _rapierNormaliseVector(null, conversion) :
-          await _rapierNormaliseRaster(null, profile, null, conversion);
-        const {id, label, url, title: assetTitle} = normalized.asset;
-        converted.set(key, {dataUrl: normalized.dataUrl, reference: normalized.reference, asset: {id, label, url, title: assetTitle}});
-        await work.checkpoint();
-      }
-      const normalized = converted.get(key);
-      ready.push({image, normalized});
-      if (!image.image) {
-        replacements.push({...image, text: normalized.dataUrl});
-        aliases.set(normalized.dataUrl + '\n' + image.title, image.reference);
-      }
-      work.onProgress?.({fraction: .2 + .6 * ++completed / destinations.length});
-    }
-    for (const {image, normalized} of ready) {
-      if (!image.image) continue;
-      const key = normalized.dataUrl + '\n' + (normalized.asset.title || '');
-      let label = aliases.get(key);
-      if (!label) { label = normalized.reference; aliases.set(key, label); embedded.push(normalized.asset); }
-      const start = image.image.altEnd + 1, end = image.image.tokenEnd;
-      replacements.push({start, end, source: source.slice(start, end), text: '[' + label + ']'});
-    }
-    source = _rapierApplyImageDestinationEdits(source, replacements);
-    const assembled = await _rapierAppendImportedImageAssets(source, embedded, work);
-    source = await RapierTextCodec.normalizeDocumentAsync(assembled.source, undefined, textOptions);
-    await work.checkpoint();
-    const finalEnv = {}, finalTokens = md.parse(source, finalEnv);
-    if ([..._rapierImageSources(finalTokens)].some(destination => !_rapierRenderModule('render-sanitize')._rapierSafeRasterDataUrl(destination)))
-      throw new Error('Some bundle images could not be embedded without changing source');
-    const finalBody = _rapierSplitOpeningFrontmatter(source).body, finalBodyEnv = finalBody === source ? finalEnv : {};
-    _rapierAssertTextPackResources(source, bundle.assets,
-      {tokens: finalBody === source ? finalTokens : md.parse(finalBody, finalBodyEnv), env: finalBodyEnv, assets: assembled.assets});
-    await work.checkpoint();
-    work.onProgress?.({fraction: 1});
-    return source;
-  } finally { bundle.close(); }
-}

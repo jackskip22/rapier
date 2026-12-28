@@ -5,7 +5,7 @@ import {readDocumentSettings} from '../spec/document-settings.mjs';
 import {parseLayout} from '../spec/md-layout.mjs';
 import {codeFence} from './lines.mjs';
 
-const OWN_NOTES = new RegExp(/^<!-- rapier-word:v1\r?\n\{.*\}\r?\n-->[ \t]*$|(!\[[^\]\n]*\](?:\[[^\]\n]*\]|\([^)\n]*\)))?[ \t]*(<!--md-layout:v1[^>\n]*-->)/.source + '|^' + PAGE_BREAK_MARKER + '[ \\t]*$', 'gm');
+const OWN_NOTES = new RegExp(/^<!-- rapier-word:v[12]\r?\n.*\r?\n-->[ \t]*$|(!\[[^\]\n]*\](?:\[[^\]\n]*\]|\([^)\n]*\)))?[ \t]*(<!--md-layout:v1[^>\n]*-->)/.source + '|^' + PAGE_BREAK_MARKER + '[ \\t]*$', 'gm');
 
 export function drawnMarkdown(markdown) {
 	const source = String(markdown || ''), {frontmatter, body} = splitOpeningFrontmatter(source);

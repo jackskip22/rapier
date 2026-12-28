@@ -5,16 +5,7 @@ import { FIND_KINDS } from './structure-request.mjs';
 
 import { _rapierOutlineHeadingLevel, _rapierOutlineTrimmedEnd, _rapierSourcePassagesOf, _rapierScanSourceHeadings } from './markdown-headings.mjs';
 
-function _rapierOutlineHeadingLabel(raw, parserFactory = globalThis.markdownit) {
-	if (String(raw || '').includes('md-layout:') && typeof parserFactory === 'function') {
-		const entry = outlineMarkdown(raw, {limit: 1}, parserFactory).entries[0];
-		if (entry) return entry.label;
-	}
-	const lines = String(raw || '').split('\n');
-	const atx = /^ {0,3}#{1,6}(?:[ \t]+([^\n]*?))?[ \t]*$/.exec(lines[0]);
-	if (atx) return String(atx[1] || '').replace(/[ \t]+#+[ \t]*$/, '').trim();
-	return (lines.length > 1 ? lines.slice(0, -1).join(' ') : lines[0]).trim();
-}
+
 
 function imageMetadata(image, assets) {
 	const destination = image.attrGet('src') || '', data = dataImage(destination);
@@ -422,13 +413,4 @@ function structureMarkdown(request, parserFactory) {
 		truncated: !complete, matches, counted: found.length, matchOffset: offset, remaining, windowed: true, overflow: remaining > 0};
 }
 
-export {
-	_rapierOutlineHeadingLevel,
-	_rapierOutlineHeadingLabel,
-	_rapierOutlineTrimmedEnd,
-	_rapierSourcePassagesOf,
-	_rapierScanSourceHeadings,
-	markdownBlocks,
-	outlineMarkdown,
-	structureMarkdown
-};
+export {_rapierOutlineHeadingLevel, _rapierOutlineTrimmedEnd, _rapierSourcePassagesOf, _rapierScanSourceHeadings, markdownBlocks, outlineMarkdown, structureMarkdown};

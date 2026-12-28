@@ -124,6 +124,18 @@ function _rapierNotesShowDoors() {
 	void RapierParts.need('notes').catch(() => {});
 }
 if (typeof window !== 'undefined') window.addEventListener('rapier:platform-state', () => { if (_rapierNotesDoorsShown) _rapierNotesShowDoors(); });
+function _rapierNotesLeadOut() {
+	if (globalThis.RAPIER_APPS_HOST !== true) return false;
+	try { const overlay = _rapierUi?.refs?.settingsOverlay; if (overlay) closeDialog(overlay); } catch (_) {}
+	void Promise.resolve(globalThis.RapierMcpApp?.openExternalLink('https://rapier.website/notes')).then(opened => { if (!opened) showToast("Couldn't open link", 'error'); });
+	return true;
+}
+globalThis._rapierNotesLeadOut = _rapierNotesLeadOut;
+if (globalThis.RAPIER_APPS_HOST === true) document.addEventListener('click', event => {
+	const button = event.target.closest?.('[data-action="notes-open"], [data-action^="notes-sync"]');
+	if (!button || button.getAttribute('aria-disabled') === 'true') return;
+	event.preventDefault(); event.stopImmediatePropagation(); _rapierNotesLeadOut();
+}, true);
 const _rapierNotesDoor = (() => {
 	if (!_rapierPartAvailable('notes') || globalThis.RapierBenchSession?.active === true) return;
 	let born = false;

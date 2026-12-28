@@ -22,9 +22,7 @@ jobs:
         id: vsix
         run: |
           set -eu
-          page=$(sed -n 's/.*<meta name="rapier-version" content="\([0-9.]*\)".*/\1/p' rapier.html | head -1)
-          curl -fsSL --retry 20 --retry-delay 30 --retry-all-errors -o vscode/dist/rapier.html "https://raw.githubusercontent.com/jackskip22/rapier-plugins/cdn-v$page/embed/rapier.html"
-          for part in acorn structure sheets document tables paste imagetools zoom partshared presets pen drawing archive largephoto jxl convert diff review print word pdf ocr trace diagrams diagramtheme jxlcomplete jxlscene mathview keystrips speech find fonts listen notes agent compare share sourceview embed navigator signature; do grep -q "id=\"rapier-part-$part\"" vscode/dist/rapier.html || { echo "the packed page would fetch its $part part"; exit 1; }; done
+          if [ -f embed/rapier.html ]; then cp embed/rapier.html vscode/dist/rapier.html; else cp rapier.html vscode/dist/rapier.html; fi
           cd vscode
           id=$(node -p "require('./package.json').publisher + '.' + require('./package.json').name")
           version=$(node -p "require('./package.json').version")

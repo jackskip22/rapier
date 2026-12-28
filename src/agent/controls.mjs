@@ -32,13 +32,16 @@ export const RAPIER_WATERCOLOR_LOCKED_ACTS = Object.freeze([
 	'timelapse',
 ]);
 
-const pngCodec = createPaintPNGCodec();
+let pngCodec = null;
 const brushPreviewCache = new Map();
 
 function deepFreeze(value) {
 	if (value && typeof value === 'object' && !Object.isFrozen(value)) {
 		Object.freeze(value);
-		for (const item of Object.values(value)) deepFreeze(item);
+		for (const key of Object.getOwnPropertyNames(value)) {
+			const desc = Object.getOwnPropertyDescriptor(value, key);
+			if (desc && 'value' in desc) deepFreeze(desc.value);
+		}
 	}
 	return value;
 }
@@ -62,7 +65,7 @@ export function waterBrushPreview(brushOrTip, size = 28) {
 			data[i * 4 + 2] = 30;
 			data[i * 4 + 3] = alpha;
 		}
-		const url = pngCodec.encode({width: tip.width, height: tip.height, data});
+		const url = (pngCodec || (pngCodec = createPaintPNGCodec())).encode({width: tip.width, height: tip.height, data});
 		brushPreviewCache.set(cacheKey, url);
 		return url;
 	}
@@ -78,7 +81,7 @@ export function waterBrushPreview(brushOrTip, size = 28) {
 			data[i * 4 + 2] = 30;
 			data[i * 4 + 3] = alpha;
 		}
-		return pngCodec.encode({width, height, data});
+		return (pngCodec || (pngCodec = createPaintPNGCodec())).encode({width, height, data});
 	}
 	return '';
 }
@@ -203,22 +206,29 @@ export function buildWatercolorControls({
 	];
 
 	const brushOptions = [
-		...watercolorBrushesOrdered(brushes).map(row => ({
-			id: row.id,
-			label: row.name,
-			preview: waterBrushPreview(row.id),
-			specialty: false,
-			custom: false,
-			free: freeBrushes.has(row.id),
-		})),
-		...customBrushes.map(row => ({
-			id: row.id,
-			label: row.name,
-			preview: row.preview || waterBrushPreview(row.water?.tip || row.tip),
-			specialty: false,
-			custom: true,
-			free: false,
-		})),
+		...watercolorBrushesOrdered(brushes).map(row => {
+			const entry = {
+				id: row.id,
+				label: row.name,
+				specialty: false,
+				custom: false,
+				free: freeBrushes.has(row.id),
+			};
+			Object.defineProperty(entry, 'preview', {enumerable: true, get: () => waterBrushPreview(row.id)});
+			return entry;
+		}),
+		...customBrushes.map(row => {
+			const entry = {
+				id: row.id,
+				label: row.name,
+				specialty: false,
+				custom: true,
+				free: false,
+			};
+			if (row.preview) entry.preview = row.preview;
+			else Object.defineProperty(entry, 'preview', {enumerable: true, get: () => waterBrushPreview(row.water?.tip || row.tip)});
+			return entry;
+		}),
 	];
 
 	const paperOptions = [

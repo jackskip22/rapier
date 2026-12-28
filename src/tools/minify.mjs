@@ -130,13 +130,20 @@ export function scriptMinifier(sources, keepsComment) {
     }
     tree = null;
     before.clear();
-    const {code, ast} = ['rapier-shared.js', 'rapier-editor.js', 'rapier-loader.js'].includes(filename) || /^rapier-part-[a-z]+-shared\.js$/.test(filename)
+    let {code, ast} = ['rapier-shared.js', 'rapier-editor.js', 'rapier-loader.js'].includes(filename) || /^rapier-part-[a-z]+-shared\.js$/.test(filename)
       ? await compileProgram(source, localNames, format, options)
       : await minify(source, {
       compress: {reduce_vars: false, reduce_funcs: false, collapse_vars: false, inline: false, hoist_funs: false, hoist_vars: false, unused: false, keep_fnames: true, keep_classnames: true},
       mangle: {keep_classnames: true, reserved: [...reserved]},
       format: {...format, ast: true},
     });
+    let kept = 0;
+    ast.walk({_visit(node, descend) {
+      const made = node.TYPE === 'Call' && node.expression.TYPE === 'Assign' && node.expression.right;
+      if (made && ['Arrow', 'Function'].includes(made.TYPE)) { made.needs_parens = () => true; kept++; }
+      if (descend) descend.call(node);
+    }});
+    if (kept) code = ast.print_to_string(format);
     new vm.Script(code, {filename});
     const after = reflectedFunctions(parse(code), localNames);
     for (const [name, refs] of free) {

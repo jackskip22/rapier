@@ -2,10 +2,11 @@
 :root[lang=ko]{--font-sans:var(--latin),'Rapier Korean',system-ui,sans-serif;--font-mono:var(--latin),'Rapier Korean',system-ui,sans-serif;--track-caps:0;--track-caps-ui:0}
 :root[lang=ko] .md-render{--md-font-sans:var(--rapier-doc-face,var(--latin),system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Gothic Web Mono',monospace)}
 :root[lang=ko] body{word-break:keep-all;overflow-wrap:break-word;line-break:strict}
-@font-face{font-family:'Rapier Korean Titles';font-weight:400;unicode-range:U+AC00-D7A3;src:url(korean-titles.woff2)}
-@font-face{font-family:'Rapier Korean Titles';font-weight:560;unicode-range:U+AC00-D7A3;src:url(korean-tiles.woff2)}
+@font-face{font-family:'Rapier Korean Titles';font-weight:400;size-adjust:86%;src:url(korean-titles.woff2)}
+@font-face{font-family:'Rapier Korean Tiles';font-weight:600;src:url(korean-tiles.woff2)}
 :root[lang=ko] .settings-section__title:not(#confirm-title,#restore-modal-title,.rapier-pop__title){font-family:var(--latin),'Rapier Korean Titles','Rapier Korean',system-ui,sans-serif;font-weight:400}
-:root[lang=ko] .mode-switch__btn{font-family:var(--latin),'Rapier Korean Titles','Rapier Korean',system-ui,sans-serif;font-weight:560}
+:root[lang=ko] .mode-switch__btn{font-family:var(--latin),'Rapier Korean Tiles','Rapier Korean',system-ui,sans-serif;font-weight:600}
+:root[lang=ko] .mode-switch__btn[data-mode=jxl]{font-weight:480}
 :root[lang=ko] :is(#confirm-title,#restore-modal-title,.rapier-pop__title){font-weight:600}
 :root[lang=ko] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-family:var(--latin),'Rapier Korean Titles','Rapier Korean',system-ui,sans-serif;font-weight:400;font-size:3.125rem;letter-spacing:0}
 :root[lang=ko] :is(.md-render,.rapier-notes-card,input,textarea,[contenteditable]){--font-sans:var(--latin),system-ui,sans-serif;--font-mono:var(--latin),system-ui,sans-serif}

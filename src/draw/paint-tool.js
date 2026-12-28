@@ -76,9 +76,9 @@ async function _rapierPaintOilReady(settings, surface = null) {
 async function _rapierPaintBrushesReady(settings, surface = null) {
  if (!(settings.definition?.rapier?.rapier_ribbon > 0)) return;
  const remote = surface?.remote || _rapierPaintRemoteNow(settings.mode || 'paint');
- if (!remote?.client) throw Object.assign(new Error('Flat and Smudge need WebGPU.'), {code: 'BRUSHES_GPU_REQUIRED', recoverable: true});
+ if (!remote?.client) { _rapierPaintNoRibbon(); throw Object.assign(new Error('Flat and Smudge need WebGPU.'), {code: 'BRUSHES_GPU_REQUIRED', recoverable: true}); }
  try { await remote.client.request('brushesReady', surface ? {surfaceId: surface.id} : {}); }
- catch (error) { if (/^BRUSHES_GPU_(REQUIRED|SIZE|LOST)$/.test(error?.code || '')) error.recoverable = true; throw error; }
+ catch (error) { if (error?.code === 'BRUSHES_GPU_REQUIRED') _rapierPaintNoRibbon(); if (/^BRUSHES_GPU_(REQUIRED|SIZE|LOST)$/.test(error?.code || '')) error.recoverable = true; throw error; }
 }
 function _rapierPaintRememberedSet() { try { const set = localStorage.getItem(RAPIER_PAINT_SET_KEY); return ['oil', 'acrylic'].includes(set) ? set : 'brushes'; } catch (_) { return 'brushes'; } }
 function _rapierPaintSetIs(set) { return (_rapierDrawState.paintSet || (_rapierDrawState.paintSet = _rapierPaintRememberedSet())) === set; }
@@ -102,7 +102,17 @@ function _rapierPaintSizesRead() { try { const raw = JSON.parse(localStorage.get
 function _rapierPaintSizeFor(id) { const own = _rapierPaintSizesRead()[id]; const n = Number(own); return Number.isFinite(n) ? _rapierDrawClamp(Math.round(n), 0, 100) : _rapierPaintSizeDefault(id); }
 const RAPIER_PAINT_ERASER_ID = 'rapier/eraser', RAPIER_PAINT_ERASER_LOGR = 2.85;
 function _rapierPaintToolPaints(tool = _rapierDrawTool()) { return tool === 'paint' || tool === 'water' || tool === 'erase'; }
-function _rapierPaintDefaultId() { const entries = _rapierPaintEntries().filter(entry => _rapierPaintInSet(entry.id)); return entries.find(entry => entry.id === RAPIER_PAINT_DEFAULT_ID)?.id || entries[0]?.id; }
+function _rapierPaintPaintsHere(entry) { return !(entry?.myb?.settings?.rapier_ribbon?.base_value > 0) || !!globalThis.navigator?.gpu && !_rapierDrawState.paintNoRibbon; }
+function _rapierPaintNoRibbon() {
+	_rapierDrawState.paintNoRibbon = true;
+	if (!_rapierPaintPaintsHere(_rapierPaintEntry(_rapierPaintBrushId()))) _rapierPaintSetBrush(_rapierPaintDefaultId());
+}
+function _rapierPaintAskRibbon() {
+	if (_rapierDrawState.paintNoRibbon != null) return;
+	_rapierDrawState.paintNoRibbon = false;
+	Promise.resolve(globalThis.navigator?.gpu?.requestAdapter?.()).then(adapter => { if (!adapter) _rapierPaintNoRibbon(); }, () => {});
+}
+function _rapierPaintDefaultId() { const entries = _rapierPaintEntries().filter(entry => _rapierPaintInSet(entry.id) && _rapierPaintPaintsHere(entry)); return entries.find(entry => entry.id === RAPIER_PAINT_DEFAULT_ID)?.id || entries[0]?.id; }
 const RAPIER_PAINT_OWN_FILE_MAX = 256 * 1024;
 const RAPIER_PAINT_ICON_GAUGE_FIRM = RAPIER_DRAW_ICON_WRAP('<path d="M4 16a8 8 0 0 1 16 0"></path><line x1="12" y1="16" x2="16" y2="9"></line><circle cx="12" cy="16" r="1.3" fill="currentColor" stroke="none"></circle>');
 const RAPIER_PAINT_ICON_GAUGE_LIGHT = RAPIER_DRAW_ICON_WRAP('<path d="M4 16a8 8 0 0 1 16 0"></path><line x1="12" y1="16" x2="8" y2="10"></line><circle cx="12" cy="16" r="1.3" fill="currentColor" stroke="none"></circle>');
@@ -259,7 +269,7 @@ function _rapierPaintExportBrush(id) {
 }
 function _rapierPaintRememberedBrush() {
 	if (!_rapierPaintSetIs('brushes')) return _rapierPaintSetIs('acrylic') ? 'rapier/acrylic' : 'rapier/oil';
-	try { const id = localStorage.getItem(RAPIER_PAINT_BRUSH_KEY), entry = _rapierPaintEntry(id); return entry && entry.selectable !== false && _rapierPaintInSet(id) ? id : _rapierPaintDefaultId(); } catch (_) { return _rapierPaintDefaultId(); }
+	try { const id = localStorage.getItem(RAPIER_PAINT_BRUSH_KEY), entry = _rapierPaintEntry(id); return entry && entry.selectable !== false && _rapierPaintInSet(id) && _rapierPaintPaintsHere(entry) ? id : _rapierPaintDefaultId(); } catch (_) { return _rapierPaintDefaultId(); }
 }
 function _rapierPaintRememberedSize() {
 	try { return _rapierPaintSizeFor(_rapierPaintRememberedBrush()); } catch (_) { return RAPIER_PAINT_SIZE_DEFAULT; }
@@ -640,7 +650,7 @@ function _rapierPaintPainterLost(holder, error) {
 	_rapierDrawRenderAll();
 	for (const layer of closing) {
 		layer.raster = _rapierDrawShapeById(layer.id).raster; layer.decoding = null;
-		_rapierPaintPositionMount(layer.mount, layer.id);
+		_rapierPaintPositionMount(layer.mount, layer.id, layer.canvas);
 		state.svg?.querySelector('[data-shape-id="' + layer.id + '"]')?.setAttribute('data-paint-live', '');
 		_rapierPaintFinishClose(layer);
 	}
@@ -2140,16 +2150,14 @@ function _rapierPaintSweepBrushes(keep = _rapierDrawState.gesture?.paint?.brush 
 }
 function _rapierPaintMountLive(canvas, atShapeId) {
 	const mount = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
-	mount.setAttribute('x', '0'); mount.setAttribute('y', '0');
-	mount.style.overflow = 'visible';
+	mount.setAttribute('class', 'rapier-draw-placed');
 	if (canvas.getAttribute?.('data-water') != null) mount.setAttribute('data-water', '');
-	canvas.style.display = 'block';
 	if (canvas.getAttribute?.('data-water') != null && _rapierWaterFixSwitch() === 'direct' && _rapierWaterDirectHost()) {
 		_rapierWaterDirectHost().appendChild(canvas);
 		mount.remove = function () { canvas.remove(); Element.prototype.remove.call(this); };
 	}
 	else mount.appendChild(canvas);
-	_rapierPaintPositionMount(mount, atShapeId);
+	_rapierPaintPositionMount(mount, atShapeId, canvas);
 	return mount;
 }
 function _rapierWaterDirectHost() {
@@ -2159,7 +2167,8 @@ function _rapierWaterDirectHost() {
 	if (!host) { host = document.createElement('div'); host.className = 'rapier-water-direct'; host.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;mix-blend-mode:multiply'; stage.appendChild(host); }
 	return host;
 }
-function _rapierPaintPositionMount(mount, id) {
+function _rapierPaintPositionMount(mount, id, canvas) {
+	_rapierDrawPlacedView(mount);
 	const host = _rapierDrawState.svg, at = id != null ? host?.querySelector('[data-shape-id="' + id + '"]') : null;
 	const parent = at ? at.parentNode : host?.querySelector('[data-rapier-effect-scene]') || host;
 	if (at ? at.nextSibling !== mount : parent && (mount.parentNode !== parent || parent.lastChild !== mount)) {
@@ -2177,13 +2186,13 @@ function _rapierPaintPositionMount(mount, id) {
 		} else if (at) at.after(mount); else parent?.appendChild(mount);
 	}
 	const shape = id != null ? _rapierDrawShapeById(id) : null;
-	if (shape?.opacity != null && !mount.closest('[data-rapier-effect-layer]')) mount.setAttribute('opacity', String(shape.opacity));
-	else mount.removeAttribute('opacity');
+	const opacity = shape?.opacity != null && !mount.closest('[data-rapier-effect-layer]') ? String(shape.opacity) : '';
+	if (canvas.style.opacity !== opacity) canvas.style.opacity = opacity;
 }
 function _rapierPaintReattachLive() {
 	for (const layer of _rapierPaintRevisionLayers()) {
 		if (!layer.mount || !layer.canvas) continue;
-		_rapierPaintPositionMount(layer.mount, layer.id);
+		_rapierPaintPositionMount(layer.mount, layer.id, layer.canvas);
 		_rapierPaintShowLive(layer.liveWanted ?? layer.canvas.style.visibility !== 'hidden', layer);
 	}
 }
@@ -2289,8 +2298,6 @@ function _rapierPaintPlaceLive(layer = _rapierDrawState.paintLayer) {
 		const dx = display.toothOX - layer.surface.toothOX, dy = display.toothOY - layer.surface.toothOY;
 		matrix[4] += dx * matrix[0] + dy * matrix[2]; matrix[5] += dx * matrix[1] + dy * matrix[3];
 	}
-	const nextTransform = 'matrix(' + matrix.map(n => (Number.isFinite(n) ? n : 0)).join(',') + ')';
-	if (mount.getAttribute('transform') !== nextTransform) mount.setAttribute('transform', nextTransform);
 	if (canvas.parentNode?.classList?.contains('rapier-water-direct')) {
 		const svg = _rapierDrawState.svgRoot, ctm = svg?.getScreenCTM(), stage = canvas.parentNode.getBoundingClientRect();
 		if (ctm) {
@@ -2302,7 +2309,10 @@ function _rapierPaintPlaceLive(layer = _rapierDrawState.paintLayer) {
 			const nextCssTransform = 'matrix(' + [m.a, m.b, m.c, m.d, m.e, m.f].join(',') + ')';
 			if (canvas.style.transform !== nextCssTransform) canvas.style.transform = nextCssTransform;
 		}
+		return;
 	}
+	const nextTransform = 'var(--rapier-draw-view) matrix(' + matrix.map(n => (Number.isFinite(n) ? n : 0)).join(',') + ')';
+	if (canvas.style.transform !== nextTransform) canvas.style.transform = nextTransform;
 }
 function _rapierPaintWatchOverlay(layer) {
 	const canvas = layer.canvas;
@@ -4115,6 +4125,7 @@ function _rapierPaintWarmTarget() {
 	if (!state.open || !['paint', 'water'].includes(_rapierDrawTool()) || state.gesture || state.paintEraseFan || _rapierPaintLayerValid()) return;
 	const target = _rapierPaintTarget();
 	if (target && _rapierPaintHistoryFor(target)) return;
+	if (_rapierDrawTool() === 'paint') _rapierPaintAskRibbon();
 	if (!_rapierPaintRemoteNow()) { _rapierPaintStartPainter().then(() => _rapierPaintWarmTarget(), () => {}); return; }
 	if (_rapierDrawTool() === 'water' && !target) return;
 	if (target) { _rapierPaintRehydrateFor(target); return; }

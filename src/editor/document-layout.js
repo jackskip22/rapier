@@ -207,11 +207,11 @@ const _rapierWordTemplateProjection = (() => {
 		if (Array.isArray(blocks)) {
 			for (let i = blocks.length - 1; i >= 0; i--) {
 				const raw = String(blocks[i]?.raw || '');
-				if (raw.startsWith('<!-- rapier-word:v1')) return raw;
+				if (raw.startsWith('<!-- rapier-word:v')) return raw;
 			}
 		}
 		const source = typeof _rapierSourceText === 'function' ? String(_rapierSourceText() || '') : '';
-		const at = source.lastIndexOf('<!-- rapier-word:v1\n');
+		const at = source.lastIndexOf('<!-- rapier-word:v');
 		return at >= 0 ? source.slice(at) : '';
 	}
 	function modelOf(raw) {
@@ -221,7 +221,7 @@ const _rapierWordTemplateProjection = (() => {
 		const firstNl = raw.indexOf('\n'), endAt = raw.lastIndexOf('\n-->');
 		if (firstNl < 0 || endAt <= firstNl) { cachedModel = null; return null; }
 		let style = null;
-		try { style = JSON.parse(raw.slice(firstNl + 1, endAt))?.style || null; }
+		try { style = JSON.parse(RapierWordRecord.recordText(raw.slice(firstNl + 1, endAt)))?.style || null; }
 		catch (_) { cachedModel = null; return null; }
 		if (!style || typeof style.styles !== 'string') { cachedModel = null; return null; }
 		const stylesRoot = parseXml(style.styles);

@@ -5,7 +5,7 @@ import {prepareParagraphCandidateSteps, createParagraphObserver} from './prepare
 
 const documents = new WeakMap(), faces = new WeakMap(), paragraphs = new WeakMap();
 let faceId = 0, generation = 0, language;
-const descriptors = ['family', 'style', 'weight', 'stretch', 'unicodeRange', 'status',
+const descriptors = ['family', 'style', 'weight', 'stretch', 'unicodeRange',
   'featureSettings', 'variationSettings', 'display', 'sizeAdjust', 'ascentOverride',
   'descentOverride', 'lineGapOverride'];
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -20,9 +20,10 @@ export function captureFontAuthority(document = globalThis.document) {
   const entries = [];
   try {
     for (const face of document.fonts || []) {
-      if (!faces.has(face)) faces.set(face, ++faceId);
-      declared.add(familyName(face.family));
-      entries.push([faces.get(face), ...descriptors.map(name => String(face[name] ?? ''))]);
+      let known = faces.get(face);
+      if (!known) faces.set(face, known = {family: familyName(face.family), entry: [++faceId, ...descriptors.map(name => String(face[name] ?? ''))].join()});
+      declared.add(known.family);
+      entries.push(known.entry, face.status);
     }
   } catch (_) { entries.push(['unavailable']); }
   const ratio = document.defaultView?.devicePixelRatio ?? 1;
@@ -57,9 +58,9 @@ export function fontReady(document, font, text = ' ') {
     if (!parts) return false;
     const style = parts[1] || 'normal', weight = Number(parts[2] || 400);
     const names = (parts[3].match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,]+/g) || []).map(familyName);
-    const declared = documents.get(document)?.declared || new Set(), faces = [...document.fonts];
+    const declared = documents.get(document)?.declared || new Set(), fonts = [...document.fonts];
     for (const name of names) {
-      const own = faces.filter(face => familyName(face.family) === name);
+      const own = fonts.filter(face => (faces.get(face)?.family ?? familyName(face.family)) === name);
       if (!own.length) return !declared.has(name);
       const fitting = own.filter(face => {
         const [low, high = low] = String(face.weight).split(/\s+/).map(Number);

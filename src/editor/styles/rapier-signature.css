@@ -25,7 +25,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 6px;
-	padding: calc(6px + var(--native-inset-top, env(safe-area-inset-top, 0px))) 6px 6px;
+	padding: calc(6px + var(--edge-top)) 6px 6px;
 	background: color-mix(in srgb, var(--color-bg) 88%, transparent);
 }
 .rapier-signature-topbar[hidden] {
@@ -65,7 +65,7 @@
 }
 .rapier-signature-head {
 	flex: none;
-	padding: calc(var(--space-4) + var(--native-inset-top, env(safe-area-inset-top, 0px))) var(--space-4) var(--space-2);
+	padding: calc(var(--space-4) + var(--edge-top)) var(--space-4) var(--space-2);
 }
 .rapier-signature-head__inner {
 	display: flex;
@@ -174,7 +174,7 @@
 	min-height: 0;
 	overflow-y: auto;
 	overflow-x: hidden;
-	padding: 16px 16px calc(32px + var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)));
+	padding: 16px 16px calc(32px + var(--edge-bottom));
 }
 .rapier-signature-compose[hidden] {
 	display: none;
@@ -804,7 +804,7 @@
 	display: flex;
 	justify-content: center;
 	gap: 6px;
-	padding: 6px 6px calc(6px + var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)));
+	padding: 6px 6px calc(6px + var(--edge-bottom));
 	background: color-mix(in srgb, var(--color-bg) 88%, transparent);
 }
 .rapier-signature-bar:has(> .rapier-signature-bar-note:not([hidden])) {
@@ -932,7 +932,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	padding: 6px 6px calc(6px + var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)));
+	padding: 6px 6px calc(6px + var(--edge-bottom));
 	background: var(--color-bg);
 	animation: rapier-signature-rise 160ms ease-out;
 }
@@ -1048,8 +1048,8 @@
 @media (max-width: 440px) {
 	.rapier-signature-topbar {
 		gap: 4px;
-		padding-left: max(4px, var(--native-inset-left, env(safe-area-inset-left, 0px)));
-		padding-right: max(4px, var(--native-inset-right, env(safe-area-inset-right, 0px)));
+		padding-left: max(4px, var(--edge-left));
+		padding-right: max(4px, var(--edge-right));
 	}
 	.rapier-signature-topbar-group {
 		flex-shrink: 0;

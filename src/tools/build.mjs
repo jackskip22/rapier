@@ -11,7 +11,8 @@ import {searchCacheVersion} from './search-cache-version.mjs';
 import {stripperFor} from './strip-comments.mjs';
 import {identityStyles} from './bench-identity.mjs';
 import {hostUseSource} from './host-uses.mjs';
-import {BROTLI_SETTINGS, FAST_PACK} from './zopfli.mjs';
+import {BROTLI_SETTINGS, FAST_PACK, zopfliGzip} from './zopfli.mjs';
+import {encodeBase124} from './base124.mjs';
 import vm from 'node:vm';
 import {scriptMinifier, reflectedNames} from './minify.mjs';
 import acorn from '../agent/vendor/acorn.mjs';
@@ -1304,11 +1305,12 @@ if (editorSlices.parts.has('fonts')) {
 }
 const jxlPack = packedSpans('rapier-jxl-worker', 'application/rapier-jxl-worker', JXL_PAGE_FILES.map(name => ({name, source: jxlVendored[name]})));
 const packedParts = watercolorManifest ? PARTS.filter(part => watercolorManifest.parts.includes(part.id)) : PARTS;
-const partPacks = Promise.all(packedParts.map(part => packedSpans('rapier-part-' + part.id, 'application/rapier-runtime', [
+const partSpans = part => [
   {name: 'rapier-part-' + part.id + '-shared.js', source: partShared.get(part.id)},
   {name: 'rapier-part-' + part.id + '-styles.json', source: JSON.stringify(partStyles.get(part.id))},
   {name: 'rapier-part-' + part.id + '.js', source: editorSlices.parts.get(part.id)},
-])));
+];
+const partPacks = Promise.all(packedParts.map(part => packedSpans('rapier-part-' + part.id, 'application/rapier-runtime', partSpans(part))));
 for (const [at, packed] of (await vendorPacks).entries()) html = html.replace(vendorElement(vendorIds[at]), () => packed);
 const codecScript = '<!-- RAPIER_JXL_BEGIN -->\n' + await jxlPack + '<!-- RAPIER_JXL_END -->\n';
 const partFiles = [];
@@ -1357,22 +1359,25 @@ const platformSpans = [];
   const platformScript = '<!-- RAPIER_PLATFORM_BEGIN -->\n' + await packedSpans('rapier-platform-runtime', 'application/rapier-runtime', platformSpans) + '<!-- RAPIER_PLATFORM_END -->\n';
   html = html.replace(slot, () => platformScript);
 }
-let appsScript = null;
+let appsScript = null, appsSource = null;
  if (PROFILE === 'full' && !IOS_RAPIER) {
   const files = (await read('agent/host-files.mjs')).replace(/^export /gm, '');/* RAPIER_IOS_END */
   const hostFiles = 'globalThis.RapierHostFiles = (() => {\n' + files + '\nreturn Object.freeze({fileInput, readHostFile, readHostBytes, createHostFileBinding});\n})();\n';
-  const apps = await lean(hostFiles + await read('agent/apps.js'), 'rapier-apps.js');
-  new vm.Script(apps, {filename: 'rapier-apps.js'});
-  appsScript = await packedScript('rapier-apps-runtime', 'application/rapier-runtime', 'rapier-apps.js', apps);
+  appsSource = await lean(hostFiles + await read('agent/apps.js'), 'rapier-apps.js');
+  new vm.Script(appsSource, {filename: 'rapier-apps.js'});
+  appsScript = await packedScript('rapier-apps-runtime', 'application/rapier-runtime', 'rapier-apps.js', appsSource);
 }
 const base124Source = (await read('tools/base124.mjs')).replace(/^export /gm, '');
  const startupRelease = (await read('tools/startup-release.js')).replace('__RAPIER_PWA_ENABLED__', String(PROFILE === 'full' && !IOS_RAPIER));/* RAPIER_IOS_END */
 const recoveryModules = await bundleModules({root, entries: {RapierBootRecovery: 'shell/boot-recovery.mjs'},
-  used: new Map([['RapierBootRecovery', null]])});
+  used: new Map([['RapierBootRecovery', new Set(['collect', 'saveFileBytes'])]])});
  const rawStartupRescue = '(() => {\n' + (IOS_RAPIER ? recoveryModules.text.replaceAll('globalThis.RAPIER_APPS_HOST === true', 'false').replaceAll('globalThis.RAPIER_APPS_HOST', 'false') : recoveryModules.text) + ';\n' + await read('tools/startup-rescue.js') + ';\nglobalThis._rapierRescueStartupImpl = _rapierRescueStartup;\n})();';/* RAPIER_IOS_END */
 const leanedRescue = await lean(rawStartupRescue, 'rapier-boot-rescue.js');
 new vm.Script(leanedRescue, {filename: 'rapier-boot-rescue.js'});
-html = html.replace('<!-- RAPIER_PLATFORM_BEGIN -->\n', () => '<!-- RAPIER_PLATFORM_BEGIN -->\n<script type="text/rapier-rescue" id="rapier-boot-rescue">' + safeScript(leanedRescue) + '</script>\n');
+const rescueB124 = encodeBase124(await zopfliGzip(Buffer.from(leanedRescue, 'utf8'))).replaceAll('\\', '\\\\').replaceAll('`', '\\`').replaceAll('$' + '{', '\\$' + '{');
+const packedRescue = '(()=>{' + "const u=s=>{if(typeof _rapierBase124==='object'&&_rapierBase124?.decodeBase124)return _rapierBase124.decodeBase124(s);const D=new Int16Array(128).fill(-1),T=140**7-2**49;for(let c=1,n=0;c<128;c++)if(c!==10&&c!==13&&c!==60)D[c]=n++;const r=new Uint8Array(s.length*3+16),g=new Uint16Array(7);let b=0,k=0,a=0,d=0;const e=(v,n)=>{const l=v>>>0,h=(v/4294967296)|0,w0=(b|(l<<k))>>>0,w1=((k?l>>>(32-k):0)|(h<<k))>>>0;r[a++]=w0;r[a++]=w0>>>8;r[a++]=w0>>>16;r[a++]=w0>>>24;r[a++]=w1;r[a++]=w1>>>8;b=w1>>>16;k+=n-48;if(k>=8){r[a++]=b&255;b>>>=8;k-=8}},p=x=>{g[d++]=x;if(d===7){const v=(((g[6]*140+g[5])*140+g[4])*384160000)+(((g[3]*140+g[2])*140+g[1])*140+g[0]);if(v<T*2){const m=v&1;e((v-m)/2+m*2**49,50)}else e(v-T,49);d=0}};for(let i=0;i<s.length;i++){let c=s.charCodeAt(i);if(c<128){if(c!==10&&c!==13)p(D[c])}else if(c<2048){c-=128;if(c>=1820)p(124+c-1820);else{p(124+(c/140|0));p(c%140)}}else{if(c>=65008)c-=32;if(c>=57344)c-=2048;if(c>=8234)c-=2;c-=2048;if(c>=58800){c-=58800;p(137+(c/140|0));p(c%140)}else{const z=c%140,q=(c-z)/140;p(137+(q/140|0));p(q%140);p(z)}}}while(k>0){r[a++]=b&255;b>>>=8;k-=8}let o=0,L=0,f=0;while(o<a){const y=r[o++];L+=(y&127)*2**f;if(!(y&128))break;f+=7}return r.subarray(o,o+L)};" + 'const w=async(...a)=>{let f=globalThis.__rapierRescueReal;if(!f){const b=u(`' + rescueB124 + '`),s=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text();if(typeof _rapierExecuteVendorSource==="function")_rapierExecuteVendorSource("rapier-boot-rescue.js",s);else{const e=document.createElement("script");e.textContent=s;(document.head||document.documentElement).appendChild(e);e.remove()}if(globalThis._rapierRescueStartupImpl!==w)f=globalThis.__rapierRescueReal=globalThis._rapierRescueStartupImpl}return f?.(...a)};globalThis._rapierRescueStartupImpl=w})();';
+new vm.Script(packedRescue, {filename: 'rapier-boot-rescue.js'});
+html = html.replace('<' + '!-- RAPIER_PLATFORM_BEGIN -->\n', () => '<' + '!-- RAPIER_PLATFORM_BEGIN -->\n<script type="text/rapier-rescue" id="rapier-boot-rescue">' + safeScript(packedRescue) + '</script>\n');
 const startupRescue = 'async function _rapierRescueStartup() { if (!globalThis._rapierRescueStartupImpl) { const el = document.getElementById("rapier-boot-rescue"); if (el?.textContent) _rapierExecuteVendorSource("rapier-boot-rescue.js", el.textContent); } return globalThis._rapierRescueStartupImpl?.(); }';
 let phoneBenchScript = '', phoneBenchSpans = [];
 let phoneBenchReceipt = null;
@@ -1663,13 +1668,59 @@ if (PROFILE === 'full') {
     await writeFile(resolve(assetDirectory, asset.file), asset.body);
     appAssets.push({id: asset.id, path: 'editor-assets/' + asset.file, bytes: Buffer.byteLength(asset.body), sha256: checksum(asset.body), sri: asset.sri});
   }
-  await writeFile(resolve(destination, '_headers'), '/editor-assets/*\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n  Cross-Origin-Resource-Policy: cross-origin\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=31536000, immutable\n' + PAIRED_SHELL_HEADERS + DOOR_DISCOVERY_HEADERS);
+  await writeFile(resolve(destination, '_headers'), '/editor-assets/*\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n  Cross-Origin-Resource-Policy: cross-origin\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=31536000, immutable\n/editor-assets/*.js\n  ! Content-Type\n  Content-Type: text/javascript; charset=utf-8\n/rapier.html\n  Access-Control-Allow-Origin: *\n  Cross-Origin-Resource-Policy: cross-origin\n/rapier\n  Access-Control-Allow-Origin: *\n  Cross-Origin-Resource-Policy: cross-origin\n' + PAIRED_SHELL_HEADERS + DOOR_DISCOVERY_HEADERS);
   const viewWords = wordFiles(appHtml, [], lean.symbols, null, {more: true}).map(file => ({...file, name: 'rapier-words-' + file.name.slice(6).replace('.json', '.txt')}));
   for (const file of viewWords) {
     await writeFile(resolve(assetDirectory, file.name), file.bytes);
     appAssets.push({id: 'words-' + file.language, path: 'editor-assets/' + file.name, bytes: file.bytes.length, sha256: checksum(file.bytes), sri: file.integrity});
   }
   appHtml = appHtml.replace(/<meta name="rapier-words" content="[^"]*">\n/, () => wordsMeta(viewWords));
+  const VIEW_FILES_HEAD = `(() => {
+  const at = file => new URL(file, RAPIER_ASSET_BASE).href, ask = (file, integrity) => fetch(at(file), {integrity}).then(answer => { if (!answer.ok) throw new Error(file); return answer; });
+  const get = (file, integrity) => ask(file, integrity).catch(() => new Promise(again => setTimeout(again, 1000)).then(() => ask(file, integrity)));
+  const start = get(...__START__).then(answer => answer.json());
+  start.catch(() => {});
+  globalThis.RapierViewFiles = Object.fromEntries(__IDS__.map(id => { const spans = start.then(all => all[id]); spans.catch(() => {}); return [id, spans]; }));
+  const held = new Map();
+  globalThis.RapierViewFetch = (file, integrity) => held.get(file) || get(file, integrity);
+  for (const [file, integrity] of __SCRIPTS__) {
+    if (!globalThis.RAPIER_PAIRED_DOCUMENT) document.head.append(Object.assign(document.createElement('link'), {rel: 'preload', as: 'script', crossOrigin: 'anonymous', integrity, href: at(file)}));
+    else { held.set(file, get(file, integrity)); held.get(file).catch(() => {}); }
+  }
+  document.currentScript.remove();
+})()`;
+  const viewSpans = {
+    'rapier-platform-runtime': platformSpans,
+    'rapier-editor-runtime': [{name: 'rapier-ui.html', source: appsUi}, {name: 'rapier-shared.js', source: bundleText}, {name: 'rapier-editor.js', source}],
+    ...Object.fromEntries(vendorIds.map((id, at) => [id, vendorGroupSpans[at]])),
+    ...Object.fromEntries(appPartIds.map(id => ['rapier-part-' + id, partSpans({id})])),
+    'rapier-apps-runtime': [{name: 'rapier-apps.js', source: appsSource}],
+  };
+  const hostedFile = async (id, body, end = '.txt') => {
+    const file = id + '-' + checksum(body).slice(0, 16) + end, sri = 'sha384-' + createHash('sha384').update(body).digest('base64');
+    await writeFile(resolve(assetDirectory, file), body);
+    appAssets.push({id, path: 'editor-assets/' + file, bytes: Buffer.byteLength(body), sha256: checksum(body), sri});
+    return [file, sri];
+  };
+  const viewScripts = [];
+  for (const [id, spans] of Object.entries(viewSpans)) for (const [at, {name, source}] of spans.entries()) {
+    if (id === 'rapier-platform-runtime' || vendorIds.includes(id) || !name.endsWith('.js') || source.length < 50000) continue;
+    const [file, integrity] = await hostedFile('rapier-view-' + name.slice(7, -3), source + '\n;document.currentScript._rapierExecuted = true;\n//# sourceURL=' + name, '.js');
+    viewScripts.push([file, integrity]); spans[at] = {name, file, integrity};
+  }
+  const viewStart = await hostedFile('rapier-view-start', JSON.stringify(viewSpans));
+  const taken = id => {
+    const element = new RegExp('<script [^>]*\\bid="' + id + '"[^>]*>[^<]*</script>\\n').exec(appHtml)?.[0];
+    if (!element) throw new Error('The Apps copy has no ' + id);
+    appHtml = appHtml.replace(element, () => vendorIds.includes(id) ? '<script type="text/rapier-vendor" id="' + id + '"></script>\n' : '');
+    return element;
+  };
+  const lateGroups = [['rapier-jxl-worker'], ['rapier-platform-runtime', ...vendorIds, 'rapier-editor-runtime']];
+  const late = [];
+  for (const ids of lateGroups) late.push([...await hostedFile(ids.length > 1 ? 'rapier-packed-editor' : ids[0], ids.map(taken).join('')), ...ids]);
+  for (const id of ['rapier-apps-runtime', ...appPartIds.map(id => 'rapier-part-' + id)]) taken(id);
+  appHtml = appHtml.replace(/<script>globalThis\.RAPIER_APPS_HOST = true;<\/script>/, flag => flag + '\n' + late.map(row => '<meta name="rapier-late-file" content="' + row.join(' ') + '">').join('\n') +
+    '\n<script>' + VIEW_FILES_HEAD.replace('__START__', JSON.stringify(viewStart)).replace('__IDS__', JSON.stringify(Object.keys(viewSpans))).replace('__SCRIPTS__', JSON.stringify(viewScripts)) + '</script>');
   await writeFile(resolve(destination, 'rapier-app.html'), appHtml);
   await writeFile(resolve(destination, PAIRED_SHELL_FILE), pairedShell(appHtml));
   await writeFile(resolve(destination, '_redirects'), PAIRED_SHELL_REDIRECTS + DOOR_DISCOVERY_REDIRECTS);

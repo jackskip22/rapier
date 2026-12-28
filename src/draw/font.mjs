@@ -22,7 +22,7 @@ async function loadZipReader() {
 	}
 	return import('../notes/zip-reader.mjs');
 }
-export const FONT_LIMITS = Object.freeze({bytes: FONT_FILE_BYTES, total: FONT_BATCH_BYTES, count: 1024});
+const FONT_LIMITS = Object.freeze({bytes: FONT_FILE_BYTES, total: FONT_BATCH_BYTES, count: 1024});
 const FONT_ID = /^f[0-9a-f]{24}$/;
 const parsed = new WeakMap();
 const webAssets = new WeakMap();

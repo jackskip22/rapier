@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests, fontSource} from '../kit/export-fonts.mjs';
 import {documentFontUsage, readFontAssets} from '../spec/document-fonts.mjs';
-import {HOUSE_FONTS, FONT_CUTS, faceHolds} from '../draw/house.mjs';
+import {HOUSE_FONTS, FONT_CUTS, faceHolds, faceLetters} from '../draw/house.mjs';
 import {materializeDocumentFonts, materializeComparisonFonts} from './document-fonts.mjs';
 import {importFonts, printFont, fontSession, fontFaceFamily, fontDataURL} from '../draw/font.mjs';
 import {unpackFonts} from '../draw/font-format.mjs';
@@ -34,8 +34,7 @@ export async function houseFontCss(source, {parser, subset, read = readFontFile,
       catch (_) {}
       if (!used || used === bytes && !print) continue;
       const data = fontSource(used);
-      for (const style of font.slants ? ['normal'] : ['normal', 'italic'])
-        rules.push("@font-face{font-family:'" + font.name + "';font-style:" + style + ';font-weight:' + face.weight + ';src:' + data + (face.range ? ';unicode-range:' + face.range : '') + '}');
+      rules.push("@font-face{font-family:'" + font.name + "';font-style:normal;font-weight:" + face.weight + ';src:' + data + (face.range ? ';unicode-range:' + face.range : '') + '}');
     }
   }
   return rules.join('');
@@ -46,7 +45,7 @@ export async function houseWordFonts(source, {parser, subset, read = readFontFil
   const usage = documentFontUsage(source, parser, undefined, {house: true}), own = carriedFamilies(source, parser), faces = [];
   for (const font of HOUSE_FONTS.filter(font => !font.declared)) {
     const text = [...usage].filter(([family]) => family.toLowerCase() === font.name.toLowerCase()).map(row => row[1]).join('');
-    if (!font.word || !text || own.has(font.name.toLowerCase())) continue;
+    if (!text || own.has(font.name.toLowerCase())) continue;
     const words = text + text.toUpperCase(), ranged = !!font.faces[0].range, parts = [];
     for (const [index, face] of font.faces.entries()) {
       if (!faceHolds(face, words)) continue;
@@ -67,7 +66,12 @@ export async function houseWordFonts(source, {parser, subset, read = readFontFil
 }
 
 async function readCuts(text, read, wanted = () => true) {
-  const cuts = await Promise.all(FONT_CUTS.filter(cut => wanted(cut) && faceHolds(cut, text)).map(async cut => ({...cut, bytes: await read(cut.path).catch(() => null)})));
+  const left = {}, needed = FONT_CUTS.toReversed().filter(cut => {
+    const key = cut.family + cut.style, rest = left[key] ??= new Set(text), has = wanted(cut) ? faceLetters(cut, [...rest].join('')) : [];
+    for (const letter of has) rest.delete(letter);
+    return has.length;
+  }).reverse();
+  const cuts = await Promise.all(needed.map(async cut => ({...cut, bytes: await read(cut.path).catch(() => null)})));
   return cuts.filter(cut => cut.bytes);
 }
 

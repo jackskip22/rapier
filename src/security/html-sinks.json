@@ -296,13 +296,6 @@
 				"reason": "A sleeping block is read through the canonical renderBlock(block.raw) renderer and sanitizer, or that renderer's _rapierRenderBlocksBatched sanitized batch, before its HTML enters a detached template. The transient tree supplies semantic text only, registers no resource observers, and never authorizes a source mutation."
 			}
 		},
-		"images/interchange.js": {
-			"_rapierAssertTextPackResources": {
-				"count": 1,
-				"kind": "sanitized-document",
-				"reason": "template.innerHTML = sanitizeRapierHtml(md.render(markdown, {}), 'export'); the template's content is additionally inert and only queried for img/data-rapier-remote-src elements, never attached."
-			}
-		},
 		"interchange/docx.mjs": {
 			"carriedDocxListLayouts": {
 				"count": 1,
@@ -325,6 +318,11 @@
 				"count": 2,
 				"kind": "untrusted-parse",
 				"reason": "The image-custody visitors parse either a whole-table source accepted by _rapierSourceTokenValue or Markdown HTML tokens containing img into detached template.content. Neither fragment is attached or executed. Only image source/order is read, and each source must be an admitted embedded data image or an asset label resolved through the existing map."
+			},
+			"_rapierAssertTextPackResources": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "template.innerHTML = sanitizeRapierHtml(md.render(markdown, {}), 'export'); the template's content is additionally inert and only queried for img/data-rapier-remote-src elements, never attached."
 			}
 		},
 		"layout/browser.js": {

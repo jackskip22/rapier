@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.20/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.21/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
@@ -145,7 +145,7 @@ const RapierParts = (() => {
 			if (seen.has(id)) continue;
 			seen.add(id);
 			const req = pins.get(id);
-			if (!req || runs.has(id) || (sealed() && !carried(req))) continue;
+			if (!req || runs.has(id) || (sealed() && !carried(req)) || globalThis.RapierViewFiles?.['rapier-part-' + id]) continue;
 			body(req).catch(() => {});
 			if (req.needs) queue.push(...req.needs);
 		}
@@ -153,7 +153,8 @@ const RapierParts = (() => {
 	}
 	async function run(pin) {
 		const letters = warmNeeds(pin);
-		const text = await body(pin);
+		const beside = globalThis.RapierViewFiles?.['rapier-part-' + pin.id];
+		const text = beside ? '' : await body(pin);
 		say(pin.id, 'installing');
 		if ((pin.bytes || 0) > 100000 && document.querySelector('.rapier-progress')) {
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
@@ -242,7 +243,7 @@ const RapierParts = (() => {
 	}
 	async function keepSmall() {
 		const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
-		if (local() || sealed() || [...pins.values()].some(carried) || (typeof navigator !== 'undefined' && navigator.onLine === false) || (conn && (conn.saveData || conn.type === 'cellular'))) return;
+		if (local() || sealed() || globalThis.RAPIER_ASSET_BASE !== undefined || [...pins.values()].some(carried) || (typeof navigator !== 'undefined' && navigator.onLine === false) || (conn && (conn.saveData || conn.type === 'cellular'))) return;
 		const wanted = new Set();
 		for (const pin of pins.values()) if (pin.keep) wanted.add(pin.id);
 		for (let grew = true; grew;) { grew = false; for (const id of [...wanted]) for (const req of pins.get(id)?.needs || []) if (pins.has(req) && !wanted.has(req)) { wanted.add(req); grew = true; } }

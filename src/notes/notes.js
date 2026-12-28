@@ -4121,6 +4121,7 @@ async function _rapierNotesOpenById(id, section = '') {
 	} finally { _rapierLive.restored(id, opened); }
 }
 async function _rapierNotesOpenNote(...args) {
+	if (globalThis.RAPIER_APPS_HOST === true) return false;
 	const state = _rapierNotes;
 	if (!_rapierNotesStore.folder) await _rapierNotesStore.kind();
 	const folder = _rapierNotesStore.folder, bytes = _rapierNotesStore.bytes;
@@ -4277,7 +4278,9 @@ async function _rapierNotesOpenAsDocument(file) {
 	if (_rapierNotesIsLocked()) throw Object.assign(new Error('Locked notes cannot be shared or opened as a document.'), {code: 'notes_locked'});
 	if (typeof rapierOpenPlatformPayload !== 'function') return false;
 	_rapierNotesCloseSheet();
+	const id = _rapierNotes.index?.notes?.[file]?.id;
 	try { await _rapierNotesFlush(); } catch (_) { return false; }
+	if (id && _rapierNotes.index.notes[file]?.id !== id) file = Object.keys(_rapierNotes.index.notes).find(name => _rapierNotes.index.notes[name].id === id) || file;
 	const text = await _rapierNotesFileWords(file);
 	if (typeof text !== 'string') { showToast('Couldn’t read the note.', 'error'); return false; }
 	const host = _rapierNotesBesideHost();
@@ -9045,6 +9048,7 @@ function _rapierNotesReturnToCards() {
 	return true;
 }
 async function _rapierNotesOpen(capture = false, {unseen = false, guard, departure} = {}) {
+	if (globalThis.RAPIER_APPS_HOST === true) return false;
 	if (guard && !guard()) return false;
 	if (_rapierNotesIsLocked() && (_rapierNotes.open || _rapierNotes.mode && _rapierNotes.current)) {
 		if (!_rapierNotes.open) { try { await _rapierNotesFlush({replacing: true}); } catch (_) { return false; } }
@@ -10066,3 +10070,9 @@ function _rapierIsolationHolds(node) {
 	return !!record && record.inert === false;
 }
 
+function rapierInsertPhoto() {
+    if (_rapierUserMutationBlocked()) return;
+    const target = _rapierImageInsertionTarget();
+    if (typeof _rapierChooseRasterFile === 'function') _rapierChooseRasterFile(target, undefined, {camera: true});
+    else void _rapierPartReady('imagetools').then(ready => { if (ready) _rapierChooseRasterFile(target, undefined, {camera: true}); });
+}

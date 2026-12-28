@@ -53,6 +53,7 @@
 		if (typeof _rapierNotesPart === 'object' && (_rapierNotesPart?.state?.open || _rapierNotesPart?.currentFile?.())) void _rapierNotesPart.editor();
 	}
 	async function switchMode(mode, row) {
+		if (mode === 'notes' && globalThis._rapierNotesLeadOut?.()) return;
 		if (typeof row?._rapierBeforeSwitch === 'function') {
 			const proceed = await row._rapierBeforeSwitch(mode);
 			if (proceed === false) return;

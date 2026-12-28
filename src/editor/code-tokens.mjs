@@ -161,9 +161,7 @@ function _rapierCodeCommentMarks(text) {
 	return {hashOnly: hash && !slash, dash};
 }
 
-function _rapierCodeSpans(text) {
-	return _rapierRunSpans(_rapierCodeSpanRuns(text));
-}
+
 function _rapierCodeSpanRuns(text) {
 	return _rapierFinishWork(_rapierCodeSpanWork(text, Infinity));
 }
@@ -328,9 +326,7 @@ function* _rapierCodeSpanWork(text, slice) {
 	return finish();
 }
 
-function _rapierDiffTokens(text) {
-	return _rapierRunSpans(_rapierDiffRuns(text));
-}
+
 function _rapierDiffRuns(text) {
 	const n = text.length, {colour, finish, lineEnd} = _rapierCodeSpanList(text);
 	for (let at = 0; at < n;) {
@@ -342,9 +338,7 @@ function _rapierDiffRuns(text) {
 	return finish();
 }
 
-function _rapierMarkdownTokens(text, depth) {
-	return _rapierRunSpans(_rapierMarkdownRuns(text, depth));
-}
+
 function _rapierMarkdownRuns(text, depth) {
 	const n = text.length, {colour, finish, next, lineEnd} = _rapierCodeSpanList(text);
 	const embed = (from, to, language) => {
@@ -517,10 +511,4 @@ function _rapierCodeHtml(source, language) {
 	return html;
 }
 
-export { RAPIER_CODE_COLOUR_MAX_CHARS, _RAPIER_CODE_PART_CHARS, _rapierCodePartsHtml, _rapierRunsPartPieces, _rapierFinishWork, _rapierCodeSpanWork, _RAPIER_HIGHLIGHT_SLAB_MAX_CHARS, _RAPIER_HIGHLIGHT_LINE_MAX_CHARS,
-	_rapierHighlightLinesAdmitted, _rapierHighlightAdmitted, _RAPIER_CODE_WORDS, _RAPIER_CODE_SQL_WORDS, _RAPIER_CODE_CONSTANTS, _RAPIER_CODE_TYPES, _RAPIER_CODE_PLAIN, _RAPIER_CODE_STRING_PREFIXES,
-	_RAPIER_CODE_DEFINERS, _RAPIER_CODE_LABELLERS, _RAPIER_CODE_OPERATORS, _RAPIER_CODE_REGEX_BEFORE, _RAPIER_CODE_REGEX_AFTER, _RAPIER_CODE_REGEX_FLAGS, _RAPIER_CODE_CLASS, _RAPIER_CODE_CLASS_WORDS, _RAPIER_CODE_CLASS_BITS,
-	_RAPIER_CODE_CLASS_SLOTS, _rapierCodeWordHash, _RAPIER_CODE_CLASS_LENGTHS, _rapierCodeWordClass, _RAPIER_CODE_OPERATOR_TABLE, _RAPIER_CODE_PLAIN_TABLE,
-	_RAPIER_TOKEN_TYPES, _RAPIER_TOKEN_KIND, _rapierCodeReading, tokenizeCode, _rapierCodeRuns, _rapierCodeRunsWork, _rapierRunSpans, _rapierCodeSpanList, _rapierCodeWordChar, _rapierCodeBreakChar,
-	_rapierCodeCommentMarks, _rapierCodeSpans, _rapierCodeSpanRuns, _rapierDiffTokens, _rapierDiffRuns, _rapierMarkdownTokens, _rapierMarkdownRuns,
-	_RAPIER_TOKEN_OPEN, _RAPIER_TOKEN_OPEN_BY_KIND, _rapierHtmlWriter, _rapierTokensHtml, _rapierCodeHtml };
+export {RAPIER_CODE_COLOUR_MAX_CHARS, _RAPIER_CODE_PART_CHARS, _rapierCodePartsHtml, _rapierRunsPartPieces, _rapierFinishWork, _rapierCodeSpanWork, _RAPIER_HIGHLIGHT_SLAB_MAX_CHARS, _RAPIER_HIGHLIGHT_LINE_MAX_CHARS, _rapierHighlightLinesAdmitted, _rapierHighlightAdmitted, _RAPIER_CODE_WORDS, _RAPIER_CODE_SQL_WORDS, _RAPIER_CODE_CONSTANTS, _RAPIER_CODE_TYPES, _RAPIER_CODE_PLAIN, _RAPIER_CODE_STRING_PREFIXES, _RAPIER_CODE_DEFINERS, _RAPIER_CODE_LABELLERS, _RAPIER_CODE_OPERATORS, _RAPIER_CODE_REGEX_BEFORE, _RAPIER_CODE_REGEX_AFTER, _RAPIER_CODE_REGEX_FLAGS, _RAPIER_CODE_CLASS, _RAPIER_CODE_CLASS_WORDS, _RAPIER_CODE_CLASS_BITS, _RAPIER_CODE_CLASS_SLOTS, _rapierCodeWordHash, _RAPIER_CODE_CLASS_LENGTHS, _rapierCodeWordClass, _RAPIER_CODE_OPERATOR_TABLE, _RAPIER_CODE_PLAIN_TABLE, _RAPIER_TOKEN_TYPES, _RAPIER_TOKEN_KIND, _rapierCodeReading, tokenizeCode, _rapierCodeRuns, _rapierCodeRunsWork, _rapierRunSpans, _rapierCodeSpanList, _rapierCodeWordChar, _rapierCodeBreakChar, _rapierCodeCommentMarks, _rapierCodeSpanRuns, _rapierDiffRuns, _rapierMarkdownRuns, _RAPIER_TOKEN_OPEN, _RAPIER_TOKEN_OPEN_BY_KIND, _rapierHtmlWriter, _rapierTokensHtml, _rapierCodeHtml};

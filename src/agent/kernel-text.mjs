@@ -1,7 +1,8 @@
 import {_rapierFindLiteralHits as findLiteralHits} from '../kit/find-fold.mjs';
 
-const graphemes = new Intl.Segmenter('und', {granularity: 'grapheme'});
-const collator = new Intl.Collator('und', {numeric: true});
+let _graphemes = null, _collator = null;
+const graphemes = () => _graphemes ||= new Intl.Segmenter('und', {granularity: 'grapheme'});
+const collator = () => _collator ||= new Intl.Collator('und', {numeric: true});
 
 function locateGrapheme(text, at) {
   let radius = 64;
@@ -11,7 +12,7 @@ function locateGrapheme(text, at) {
     while (from >= 2 && text.charCodeAt(from - 2) === 0xd83c && text.charCodeAt(from - 1) >= 0xdde6 && text.charCodeAt(from - 1) <= 0xddff) from -= 2;
     let to = Math.min(text.length, at + radius);
     if (to < text.length && (text.charCodeAt(to - 1) & 0xfc00) === 0xd800 && (text.charCodeAt(to) & 0xfc00) === 0xdc00) to++;
-    const hit = graphemes.segment(text.slice(from, to)).containing(at - from);
+    const hit = graphemes().segment(text.slice(from, to)).containing(at - from);
     if (!hit) return {start: at, end: at};
     if ((hit.index === 0 && from > 0 || hit.index + hit.segment.length === to - from && to < text.length) && radius < text.length) {
       radius *= 4;
@@ -52,7 +53,7 @@ export function clipCodePoints(text, maxPoints) {
   if (!(maxPoints > 0) || !text.length) return '';
   if (text.length <= maxPoints) return text;
   let points = 0, end = 0;
-  for (const {segment} of graphemes.segment(text)) {
+  for (const {segment} of graphemes().segment(text)) {
     let step = 0;
     for (const _ of segment) step++;
     if (points + step > maxPoints) break;
@@ -96,4 +97,4 @@ export function findWholeMatches(text, query, {start = 0, end = text.length, cas
   return found;
 }
 
-export const compareNames = (a, b) => collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+export const compareNames = (a, b) => collator().compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);

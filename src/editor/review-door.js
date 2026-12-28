@@ -46,7 +46,7 @@
         const actor = record?.transaction?.actor;
         return actor?.kind === 'agent' || otherHuman(actor);
       })) return true;
-      if (rapier.document.source?.contains?.('<!-- rapier-word:v1\n') || rapier.document.source?.contains?.('md-comments:')) return true;
+      if (rapier.document.source?.contains?.('<!-- rapier-word:v') || rapier.document.source?.contains?.('md-comments:')) return true;
       if (rapier.review?.moved?.size > 0) return true;
       if (rapier.review?.seen && typeof _rapierReviewText === 'function' && typeof _rapierSourceText === 'function') {
         const localHumanOnly = !rapier.review.seen.restored && Array.isArray(ledger) && ledger.length > 0 &&

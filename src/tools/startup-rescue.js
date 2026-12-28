@@ -69,8 +69,40 @@ async function _rapierRescueStartup() {
       status.textContent = 'Saved work could not be read: ' + String(error?.message || error);
     } finally { if (born === generation) retry.disabled = false; }
   };
+  if (globalThis.RAPIER_APPS_HOST === true && window.parent !== window) _rapierChatWords(row => { if (plain?.offer(row, true)) section.hidden = true; });
   retry.addEventListener('click', read); addEventListener('pagehide', releaseUrls, {once: true});
   await read();
+}
+
+function _rapierChatWords(show) {
+  const send = message => window.parent.postMessage({jsonrpc: '2.0', ...message}, '*');
+  addEventListener('message', event => {
+    const value = event.data;
+    if (event.source !== window.parent || value?.jsonrpc !== '2.0') return;
+    if (value.id === 'rapier-rescue' && value.result) {
+      send({method: 'ui/notifications/initialized', params: {}});
+      const height = Math.max(560, document.documentElement.scrollHeight);
+      send({method: 'ui/notifications/size-changed', params: {height}});
+      try { window.openai?.notifyIntrinsicHeight?.(height); } catch (_) {}
+    }
+    const given = value.method === 'ui/notifications/tool-result' && value.params?._meta?.rapier?.snapshot;
+    if (typeof given?.text !== 'string') return;
+    const row = (text, name) => ({text, name: name || given.filename || 'document.md', encoding: 'utf-8', bom: false});
+    show(row(given.text));
+    const open = indexedDB.open('rapier-paired-copy', 1);
+    open.onupgradeneeded = () => open.transaction.abort();
+    open.onsuccess = () => {
+      const asked = open.result.transaction('copies').objectStore('copies').getAll();
+      asked.onsuccess = () => {
+        const later = asked.result.filter(each => each?.documentId === given.documentId && typeof each.text === 'string' && !each.aside
+          && (each.acts ? each.acts.length : each.revision >= given.revision)).sort((a, b) => a.keptAt - b.keptAt).at(-1);
+        if (later) show(row(later.text, later.filename));
+        open.result.close();
+      };
+    };
+  });
+  send({id: 'rapier-rescue', method: 'ui/initialize', params: {appInfo: {name: 'Rapier', version: document.querySelector('meta[name="rapier-version"]').content},
+    appCapabilities: {}, protocolVersion: '2026-01-26'}});
 }
 
 async function _rapierAppFiles(...names) {
@@ -95,8 +127,8 @@ function _rapierPlainEditor(panel, controls) {
   const title = panel.querySelector('.rapier-boot-failure__title, h1'), detail = document.getElementById('rapier-boot-failure-detail');
   const reason = detail ? (/Startup resource: (.*)$/s.exec(detail.textContent)?.[1] || '') : '';
   if (title) title.textContent = 'Rapier opened in plain text';
-  if (detail) detail.textContent = carried
-    ? 'The full editor could not start. ' + name + ' is below exactly as saved: edit it, then Save. Reload to try the full editor again.'
+  const below = name => 'The full editor could not start. ' + name + ' is below exactly as saved: edit it, then Save. Reload to try the full editor again.';
+  if (detail) detail.textContent = carried ? below(name)
     : 'The full editor could not start. Write below and Save, or download your saved documents. Reload to try the full editor again.';
   const editor = document.createElement('section'), area = document.createElement('textarea'), row = document.createElement('div');
   const save = document.createElement('button'), copy = document.createElement('button'), note = document.createElement('p');
@@ -162,11 +194,13 @@ function _rapierPlainEditor(panel, controls) {
       + '#rapier-plain-editor button:focus-visible{outline:none;text-decoration-thickness:3px}';
   if (!controls.isConnected) panel.append(controls);
   let offered = null;
-  const offer = row => {
-    if (carried || !row || row === offered || edited || area.value !== shown()) return;
+  const offer = (row, saved) => {
+    if (carried || !row || row === offered || edited || area.value !== shown()) return false;
     offered = row; text = row.text; crlf = crlfOf(text); name = row.name; encoding = row.encoding; bom = row.bom;
     area.value = shown(); area.setAttribute('aria-label', name); area.placeholder = '';
-    if (detail) detail.textContent = 'The full editor could not start. Your last draft, ' + name + ', is below: edit it, then Save. Reload to try the full editor again.';
+    if (detail) detail.textContent = saved ? below(name)
+      : 'The full editor could not start. Your last draft, ' + name + ', is below: edit it, then Save. Reload to try the full editor again.';
+    return true;
   };
   return {offer};
 }

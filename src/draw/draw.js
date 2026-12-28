@@ -1527,8 +1527,8 @@ function _rapierDrawReplayResolve(replay) {
 	if (!sheet.el || sheet.el.parentNode !== layer) {
 		const f = sheet.frame, m = [(f[1][0] - f[0][0]) / sheet.w, (f[1][1] - f[0][1]) / sheet.w, (f[3][0] - f[0][0]) / sheet.h, (f[3][1] - f[0][1]) / sheet.h, f[0][0], f[0][1]];
 		const holder = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
-		holder.setAttribute('width', sheet.w); holder.setAttribute('height', sheet.h); holder.setAttribute('transform', 'matrix(' + m.join(' ') + ')');
 		const canvas = document.createElement('canvas'); canvas.width = sheet.w; canvas.height = sheet.h;
+		_rapierDrawPlaceCanvas(holder, canvas, sheet.w, sheet.h, m);
 		holder.appendChild(canvas); layer.replaceChildren(holder);
 		sheet.el = holder; sheet.ctx = canvas.getContext('2d');
 	}
@@ -4657,6 +4657,7 @@ function _rapierDrawCameraMove() {
 		svg.style.width = r.width + 2 * M + 'px'; svg.style.height = r.height + 2 * M + 'px'; svg.style.margin = -M + 'px 0 0 ' + -M + 'px';
 		svg.style.transformOrigin = '0 0'; svg.style.willChange = 'transform';
 		svg.setAttribute('viewBox', _rapierDrawFmt(vb.x - M / t0) + ' ' + _rapierDrawFmt(vb.y - M / t0) + ' ' + _rapierDrawFmt(vb.width + 2 * M / t0) + ' ' + _rapierDrawFmt(vb.height + 2 * M / t0));
+		_rapierDrawViewCss(svg, {width: r.width + 2 * M, height: r.height + 2 * M}, svg.viewBox.baseVal);
 	}
 	const base = _rapierDrawViewBase(), t = live.rect.width / (base.w / v.k), s = t / live.t0, M = live.M;
 	const tx = M - s * M + t * (live.vb.x - v.x), ty = M - s * M + t * (live.vb.y - v.y);
@@ -4678,6 +4679,7 @@ function _rapierDrawApplyView() {
 	const extent = _rapierDrawPaperView(recipe, state.resize?.frame || recipe.frame);
 	const box = _rapierDrawFmt(v.x) + ' ' + _rapierDrawFmt(v.y) + ' ' + _rapierDrawFmt(w) + ' ' + _rapierDrawFmt(h);
 	if (svg.getAttribute('viewBox') !== box) svg.setAttribute('viewBox', box);
+	_rapierDrawViewCss(svg, rect, svg.viewBox.baseVal);
 	const paper = svg.querySelector('.rapier-draw-paper');
 	if (paper) for (const [key, value] of Object.entries({ x: extent.x, y: extent.y, width: extent.w, height: extent.h })) if (paper.getAttribute(key) !== String(value)) paper.setAttribute(key, value);
 	if (typeof _rapierDrawBackgroundSync === 'function') _rapierDrawBackgroundSync();
@@ -4685,6 +4687,20 @@ function _rapierDrawApplyView() {
 	_rapierDrawResizeDraw();
 	if (_rapierCopier.live.size) { clearTimeout(_rapierCopier.timer); _rapierCopier.timer = setTimeout(() => _rapierDrawCopierSync(), 220); }
 	globalThis.RapierChanges?.locate();
+}
+function _rapierDrawViewCss(svg, size, vb) {
+	const { scale, offX, offY } = _rapierDrawViewTransform(size, vb), view = 'matrix(' + [scale, 0, 0, scale, offX - vb.x * scale, offY - vb.y * scale].join(',') + ')';
+	if (_rapierDrawState.placedView?.view === view) return;
+	_rapierDrawState.placedView = { view, back: 'matrix(' + [1 / scale, 0, 0, 1 / scale, vb.x - offX / scale, vb.y - offY / scale].join(',') + ')' };
+	for (const mount of svg.getElementsByClassName('rapier-draw-placed')) _rapierDrawPlacedView(mount);
+}
+function _rapierDrawPlacedView(mount) {
+	const placed = _rapierDrawState.placedView;
+	if (placed) { mount.style.setProperty('--rapier-draw-view', placed.view); mount.style.setProperty('--rapier-draw-view-back', placed.back); }
+}
+function _rapierDrawPlaceCanvas(mount, canvas, w, h, m) {
+	mount.setAttribute('class', 'rapier-draw-placed'); mount.setAttribute('width', w); mount.setAttribute('height', h); _rapierDrawPlacedView(mount);
+	canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; canvas.style.transform = 'var(--rapier-draw-view) matrix(' + m.join(',') + ')';
 }
 function _rapierDrawViewTransform(rect, vb) {
 	if (!vb.width || !vb.height || !rect.width || !rect.height) return { scale: 1, offX: 0, offY: 0 };
@@ -6590,6 +6606,7 @@ function _rapierDrawBuildSurface() {
 		state.stageSize = null;
 		if (!state.open) return;
 		if (_rapierDrawViewFollowStage()) _rapierDrawApplyView();
+		else if (!state.cameraLive) _rapierDrawViewCss(state.svgRoot, state.svgRoot.getBoundingClientRect(), state.svgRoot.viewBox.baseVal);
 		if (!state.gesture) { _rapierDrawFollowStage(); _rapierDrawUpdateMenu(); _rapierDrawUpdateHandles(); _rapierDrawPlaceTextInput(); _rapierPaintPlaceLive(); _rapierDrawFlushGeometry(); }
 	};
 	window.addEventListener('resize', reposition); window.visualViewport?.addEventListener('resize', reposition); window.visualViewport?.addEventListener('scroll', reposition);
@@ -9431,3 +9448,10 @@ _rapierDrawPart = Object.freeze({
 	keys: _rapierDrawPersonalKeys, applied: _rapierDrawPersonalApplied, fits: value => _rapierPaintAdoptFits(value),
 	brushes: (keep, brushes) => _rapierPaintAdoptBrushes(keep, brushes), ownBrushes: () => _rapierPaintOwnBrushes(),
 });
+
+async function _rapierHouseBytes(path) {
+	if (path.startsWith('page:')) return globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.find(font => font.family === path.slice(5) && font.weight === 400).read();
+	const response = await fetch(new URL(_rapierFontBase + path, document.baseURI));
+	if (!response.ok) throw new Error('font_unavailable');
+	return new Uint8Array(await response.arrayBuffer());
+}

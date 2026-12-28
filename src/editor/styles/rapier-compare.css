@@ -23,7 +23,7 @@ html:not([data-compare="on"]) .compare-mode { display: none !important; }
 	overscroll-behavior-y: contain;
 	scrollbar-width: none;
 	padding: var(--space-6) 0
-		calc(var(--space-8) + var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)));
+		calc(var(--space-8) + var(--edge-bottom));
 	background: var(--color-bg);
 	color: var(--color-text);
 }

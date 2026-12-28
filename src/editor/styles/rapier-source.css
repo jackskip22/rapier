@@ -93,7 +93,7 @@ html[data-linenumbers="on"] #source-mode:not(.source-mode--prose) .source-stack 
 .embed-status,
 .embed-refused {
 	position: fixed;
-	inset: calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px))) 0 0;
+	inset: calc(var(--top-bar-h) + var(--edge-top)) 0 0;
 	z-index: 145;
 	display: flex;
 	flex-direction: column;
@@ -121,7 +121,7 @@ html[data-linenumbers="on"] #source-mode:not(.source-mode--prose) .source-stack 
 .scroll-fab {
 	position: fixed;
 	right: -9px;
-	top: calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px)) + 8px);
+	top: calc(var(--top-bar-h) + var(--edge-top) + 8px);
 	width: 60px;
 	height: 60px;
 	border-radius: 50%;
@@ -412,9 +412,9 @@ html[data-compare="on"] #source-mode { display: none !important; }
 }
 .settings-panel {
 	position: fixed;
-	inset: var(--native-inset-top, env(safe-area-inset-top, 0px)) var(--native-inset-right, env(safe-area-inset-right, 0px)) var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)) auto;
-	width: min(360px, calc(100vw - var(--native-inset-left, env(safe-area-inset-left, 0px)) - var(--native-inset-right, env(safe-area-inset-right, 0px))));
-	max-height: calc(100dvh - var(--native-inset-top, env(safe-area-inset-top, 0px)) - var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)));
+	inset: var(--edge-top) var(--edge-right) var(--edge-bottom) auto;
+	width: min(360px, calc(100vw - var(--edge-left) - var(--edge-right)));
+	max-height: calc(100dvh - var(--edge-top) - var(--edge-bottom));
 	background: var(--color-surface);
 	display: flex;
 	flex-direction: column;
@@ -470,9 +470,9 @@ dialog.settings-overlay.open {
 
 .settings-edge-swipe {
 	position: fixed;
-	top: calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px)));
-	right: var(--native-inset-right, env(safe-area-inset-right, 0px));
-	bottom: var(--native-inset-bottom, env(safe-area-inset-bottom, 0px));
+	top: calc(var(--top-bar-h) + var(--edge-top));
+	right: var(--edge-right);
+	bottom: var(--edge-bottom);
 	z-index: 149;
 	width: 22px;
 	pointer-events: none;
@@ -1771,7 +1771,7 @@ html[data-readonly="on"] .editor-area--read .block-read { cursor: default; }
 @media (hover:hover) and (pointer:fine){.command-palette__close:hover{color:var(--color-accent-text);background:transparent}}
 .command-palette__list{
 	min-height:88px;overflow:auto;overscroll-behavior:contain;
-	padding:2px 12px calc(12px + var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)));
+	padding:2px 12px calc(12px + var(--edge-bottom));
 	display:grid;align-content:start;gap:6px;scrollbar-width:none
 }
 .command-palette__list::-webkit-scrollbar{display:none;width:0;height:0}
@@ -1890,7 +1890,8 @@ html[data-arian-mode] :is(#document-main, input, textarea, [contenteditable="tru
 
 @media (max-width: 22rem){.filename-normal{flex-wrap:wrap;overflow:visible}}
 .filename-ext-dot{margin-right:0;margin-inline-end:0}
-.settings-panel{width:min(22.5rem,calc(100% - var(--native-inset-left,env(safe-area-inset-left,0px)) - var(--native-inset-right,env(safe-area-inset-right,0px))));max-height:calc(100% - var(--native-inset-top,env(safe-area-inset-top,0px)) - var(--native-inset-bottom,env(safe-area-inset-bottom,0px)))}
+.settings-panel{width:min(22.5rem,calc(100% - var(--edge-left) - var(--edge-right)));max-height:calc(100% - var(--edge-top) - var(--edge-bottom))}
+.settings-panel:not(.rapier-pop){right:0;width:min(calc(22.5rem + var(--edge-right)),calc(100% - var(--edge-left)));border:0 solid transparent;border-right-width:var(--edge-right)}
 .settings-panel.rapier-pop{max-width:calc(100% - var(--space-4))}
 .settings-panel__header{height:auto;min-height:52px;padding-block:var(--space-1);gap:var(--space-2)}
 .settings-panel__header,.settings-panel__body{padding-inline:min(var(--space-6),8%)}

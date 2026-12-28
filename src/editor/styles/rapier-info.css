@@ -1,4 +1,4 @@
-.info-action-overlay{--control-target:48px;--top:max(env(safe-area-inset-top,0px),var(--native-inset-top,0px));--bottom:max(env(safe-area-inset-bottom,0px),var(--native-inset-bottom,0px));}
+.info-action-overlay{--control-target:48px;--top:var(--edge-top);--bottom:var(--edge-bottom);}
 .info-action-overlay .icon{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
 .info-action-overlay{position:fixed;inset:0 0 var(--bottom) 0;z-index:2100;display:flex;align-items:flex-end;background:transparent;color:#fff;opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--dur-enter) var(--ease-out),visibility 0s linear var(--dur-enter);}
 .info-action-overlay::backdrop{background:rgba(0,0,0,.46);}

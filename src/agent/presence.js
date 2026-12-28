@@ -245,7 +245,7 @@ const _RAPIER_AGENT_INVITE_MS = 8000;
 const _RAPIER_AGENT_INVITE_SAID = Object.freeze({ drawing: 'is drawing', painting: 'is painting', comparison: 'has a comparison',
 	passage: 'is showing a passage', pointer: 'is pointing at a passage', note: 'opened a note', notes: 'is in Notes',
 	source: 'is in the source', formatted: 'is in the formatted view' });
-const _rapierAgentInvitation = Object.seal({ current: null, declined: new Set(), keyAt: 0 });
+const _rapierAgentInvitation = Object.seal({ current: null, waiting: null, declined: new Set(), keyAt: 0 });
 
 function _rapierAgentFollowing() {
 	try { return localStorage.getItem('rapier:agent-follow') === '1'; } catch (_) { return false; }
@@ -265,22 +265,38 @@ function _rapierAgentFollowRender() {
 function _rapierAgentTyping() {
 	return _rapierNow() - _rapierAgentInvitation.keyAt < 2000 || !!(rapier.composition.block || rapier.composition.source);
 }
-function _rapierAgentInvite(kind, { looking = false, key = '', go = null, signal = null, until = 0 } = {}) {
+function _rapierAgentInvite(kind, { looking = false, key = '', go = null, signal = null, until = 0, stays = false } = {}) {
 	const invitation = _rapierAgentInvitation;
 	if (_rapierAgentFollowing()) return Promise.resolve('following');
 	if (looking) return Promise.resolve('looking');
 	if (key && invitation.declined.has(key)) return Promise.resolve('declined');
 	if (_rapierAgentTyping()) return Promise.resolve('typing');
-	_rapierAgentInviteEnd('declined');
+	_rapierAgentInviteAside(stays);
 	return new Promise(resolve => {
-		const row = { kind, key, go, resolve, timer: 0 };
+		const row = { kind, key, go, resolve, timer: 0, stays, identity: _rapierDocumentIdentity() };
 		invitation.current = row;
 		const lifetime = until ? Math.min(_RAPIER_AGENT_INVITE_MS, until - Date.now() - 1000) : _RAPIER_AGENT_INVITE_MS;
-		row.timer = setTimeout(() => _rapierAgentInviteEnd('declined', row), Math.max(1500, lifetime));
+		if (!stays) row.timer = setTimeout(() => _rapierAgentInviteEnd('declined', row), Math.max(1500, lifetime));
 		signal?.addEventListener?.('abort', () => _rapierAgentInviteEnd('declined', row), { once: true });
 		_rapierAgentNoteSet(_RAPIER_AGENT_INVITE_SAID[kind] || 'is elsewhere', 'invite');
 		_rapierAgentNoteShow();
 	});
+}
+function _rapierAgentInviteAside(ended = false) {
+	const invitation = _rapierAgentInvitation;
+	if (ended) { const row = invitation.waiting; invitation.waiting = null; row?.resolve('declined'); }
+	if (ended || !invitation.current?.stays) { _rapierAgentInviteEnd('declined'); return; }
+	invitation.waiting = invitation.current; invitation.current = null;
+}
+function _rapierAgentInviteBack() {
+	const invitation = _rapierAgentInvitation, row = invitation.waiting;
+	if (!row || invitation.current) return;
+	invitation.waiting = null;
+	if (!_rapierIdentityIsCurrent(row.identity)) { row.resolve('declined'); return; }
+	invitation.current = row;
+	_rapierAgentNoteSet(_RAPIER_AGENT_INVITE_SAID[row.kind], 'invite');
+	_rapierAgentSpell.pending = true;
+	_rapierAgentBarRenderSoon();
 }
 function _rapierAgentInviteEnd(answer, row = _rapierAgentInvitation.current) {
 	const invitation = _rapierAgentInvitation;

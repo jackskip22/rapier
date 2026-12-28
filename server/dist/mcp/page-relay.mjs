@@ -92,7 +92,7 @@ export class PageRelay {
       ...(head.rotations ? {rotations: head.rotations} : {}),
       ...(head.pairedAt ? {pairedAt: head.pairedAt} : {}),
       ...(head.objectAddress ? {objectAddress: head.objectAddress} : {}),
-      ...lineOfHead(head), ...(head.notKept ? {notKept: head.notKept} : {}),
+      ...lineOfHead(head), ...(head.notKept ? {notKept: head.notKept} : {}), ...(Number.isSafeInteger(head.restoredRevision) ? {restoredRevision: head.restoredRevision} : {}),
       ...(head.notesGrantId ? {notesGrantId: head.notesGrantId, notesGrantHad: true} : head.notesGrantHad ? {notesGrantHad: true} : {}),
       ...(head.syncedNote ? {syncedNote: head.syncedNote} : {}),
       ...(hash ? {hash} : {})};
@@ -161,6 +161,7 @@ export class PageRelay {
         ...(saved.rotations ? {rotations: saved.rotations} : {}),
         ...(saved.pairedAt ? {pairedAt: saved.pairedAt} : {}),
         ...(saved.notKept ? {notKept: saved.notKept} : {}),
+        ...(Number.isSafeInteger(saved.restoredRevision) ? {restoredRevision: saved.restoredRevision} : {}),
         ...(saved.notesGrantId ? {notesGrantId: saved.notesGrantId, notesGrantHad: true} : saved.notesGrantHad ? {notesGrantHad: true} : {}),
         ...(saved.syncedNote ? {syncedNote: saved.syncedNote} : {}),
         createdAt: saved.createdAt || now,
@@ -306,7 +307,7 @@ export class PageRelay {
       this.owner.live.close(old, 1012, 'custody_resumed'); this.disconnected(old);
     }
     if (page) attached.page = page;
-    if (this.owner.live.sockets().some(other => other !== socket && this.attachment(other)?.client)) return refuse('custody_shared');
+    if (this.owner.live.sockets().some(other => other !== socket && (this.attachment(other)?.client || this.attachment(other)?.listens))) return refuse('custody_shared');
     if (head.custody) {
       if (!this.holder(head) && typeof this.owner.recoverCustody === 'function') {
         const kept = await this.owner.recoverCustody(head);
@@ -436,6 +437,12 @@ export class PageRelay {
     const conflict = queuedConflict(this.owner.ctx.storage.kv, {operationId: input.operationId,
       agent: {principal: this.bind.caller(input).principal}, same: {operation: input.operation, args: input.args}});
     if (conflict) return this.bind.envelope(input.operation, conflict, current);
+    if (handBackOpen && args.documentId === current.documentId && args.revision > this.memory?.rev && this.memory.rev === current.restoredRevision) {
+      if (!await this.recall()) return this.bind.envelope(input.operation, unavailable, current);
+      const {revision, journal} = this.owner.readState(this.head());
+      if (revision && (journal[0]?.baseRevision !== 0 || journal.some(row => row.actor !== 'agent'))) input.behind = true;
+      return null;
+    }
     if (input.operation === 'edit') this.editedAt = Date.now();
     return this.turn(socket, input, current, signal);
   }

@@ -120,7 +120,7 @@ export function Equation({source, displayMode = false}) {
 `;
 }
 
-const VUE_TEMPLATE = `<script setup>
+const vueTemplate = ts => `<script setup${ts ? ' lang="ts"' : ''}>
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {render, observe} from 'rapier-math';
 
@@ -129,7 +129,7 @@ const props = defineProps({
   displayMode: {type: Boolean, default: false},
 });
 
-const root = ref(null);
+const root = ref${ts ? '<HTMLElement | null>' : ''}(null);
 let stop = () => {};
 
 const svg = computed(() => {
@@ -155,13 +155,12 @@ onBeforeUnmount(() => { stop(); stop = () => {}; });
 </template>
 `;
 
-function svelteTemplate(svelte5) {
-  if (svelte5) return `<script>
-  import {onMount} from 'svelte';
+function svelteTemplate(svelte5, ts) {
+  if (svelte5) return `<script${ts ? ' lang="ts"' : ''}>
   import {render, observe} from 'rapier-math';
 
   let {source = '', displayMode = false} = $props();
-  let root = $state(null);
+  let root${ts ? ': HTMLElement | undefined' : ''} = $state();
   let svg = $derived.by(() => {
     try {
       const result = render(source, {displayMode});
@@ -169,7 +168,7 @@ function svelteTemplate(svelte5) {
     } catch { return null; }
   });
 
-  onMount(() => {
+  $effect(() => {
     if (root && svg) return observe(root);
   });
 </script>
@@ -294,15 +293,16 @@ function plannedFiles(directory, place, {deps, isTs}) {
   }
   if (place === 'vue') {
     const prefix = hasSrc ? 'src/components/' : 'components/';
-    return [{rel: prefix + 'Equation.vue', bytes: Buffer.from(VUE_TEMPLATE, 'utf8'),
-      removeCandidates: ['src/components/Equation.vue', 'components/Equation.vue']}, ...list];
+    return [{rel: prefix + 'Equation.vue', bytes: Buffer.from(vueTemplate(isTs), 'utf8'),
+      removeCandidates: ['src/components/Equation.vue', 'components/Equation.vue'],
+      matchers: [vueTemplate(true), vueTemplate(false)]}, ...list];
   }
   if (place === 'svelte') {
     const svelte5 = /^\D*5\b/.test(String(deps.svelte || ''));
     const prefix = existsSync(join(directory, 'src/lib')) || deps['@sveltejs/kit'] ? 'src/lib/' : hasSrc ? 'src/' : '';
-    return [{rel: prefix + 'Equation.svelte', bytes: Buffer.from(svelteTemplate(svelte5), 'utf8'),
+    return [{rel: prefix + 'Equation.svelte', bytes: Buffer.from(svelteTemplate(svelte5, svelte5 && isTs), 'utf8'),
       removeCandidates: ['src/lib/Equation.svelte', 'src/Equation.svelte', 'Equation.svelte'],
-      matchers: [svelteTemplate(true), svelteTemplate(false)]}, ...list];
+      matchers: [svelteTemplate(true, true), svelteTemplate(true), svelteTemplate(false)]}, ...list];
   }
   return [{rel: 'src/components/Equation.astro', bytes: Buffer.from(ASTRO_TEMPLATE, 'utf8'),
     removeCandidates: ['src/components/Equation.astro', 'components/Equation.astro']}, ...list];
@@ -328,7 +328,8 @@ async function installDependency(directory, ownPkg, fromSpec) {
     : existsSync(join(directory, 'yarn.lock')) ? ['yarn', ['add', spec]]
     : existsSync(join(directory, 'bun.lock')) || existsSync(join(directory, 'bun.lockb')) ? ['bun', ['add', spec]]
     : ['npm', ['install', '--no-audit', '--no-fund', spec]];
-  const run = spawnSync(cmd, args, {cwd: directory, encoding: 'utf8'});
+  const run = process.platform === 'win32' ? spawnSync([cmd, ...args.map(arg => `"${arg}"`)].join(' '), {cwd: directory, encoding: 'utf8', shell: true})
+    : spawnSync(cmd, args, {cwd: directory, encoding: 'utf8'});
   if (run.status !== 0)
     throw fault('MATH_INSTALL', (run.stderr || run.stdout || cmd + ' failed').trim().split('\n').slice(-4).join(' '),
       'Check network access or pass a local tarball with `--from <path>`.');
@@ -420,7 +421,8 @@ async function main(argv) {
   const json = argv.includes('--json');
   try {
     const [command, ...rest] = argv;
-    if (command === 'add') await add(rest);
+    if (argv.includes('--help')) console.log(usage);
+    else if (command === 'add') await add(rest);
     else if (command === 'remove') await remove(rest);
     else throw fault('MATH_OPTIONS', usage, 'Run `npx rapier-math add` in your project directory.');
   } catch (error) {

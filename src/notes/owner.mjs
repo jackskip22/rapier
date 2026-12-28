@@ -440,14 +440,20 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			await previous.catch(() => {});
 			const abort = new AbortController();
 			const {promise: admission, resolve: ready, reject: refuse} = Promise.withResolvers();
-			const timer = timers.setTimeout(() => { if (!granted) abort.abort(); }, timeoutMs);
-			settled = Promise.resolve().then(() => locks.request('rapier-notes:' + scope, {mode: 'exclusive', signal: abort.signal}, async lock => {
+			const name = 'rapier-notes:' + scope; let timer, turns = 0, over = false;
+			const look = async () => {
+				const held = locks.query && ++turns < 20 ? (await locks.query().catch(() => null))?.held : null;
+				if (granted || over) return;
+				if (held && !held.some(lock => lock.name === name)) timer = timers.setTimeout(look, timeoutMs); else abort.abort();
+			};
+			timer = timers.setTimeout(look, timeoutMs);
+			settled = Promise.resolve().then(() => locks.request(name, {mode: 'exclusive', signal: abort.signal}, async lock => {
 				if (!lock) throw fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.');
 				granted = true; timers.clearTimeout(timer); ready(); await held;
 			})).catch(error => {
 				if (!granted) refuse(error?.name === 'AbortError' ? fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.') : error);
 				else throw error;
-			}).finally(() => timers.clearTimeout(timer));
+			}).finally(() => { over = true; timers.clearTimeout(timer); });
 			try { await admission; } catch (error) { unlock(); throw error; }
 		} else {
 			const previous = localTail;

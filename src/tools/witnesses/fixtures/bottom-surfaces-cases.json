@@ -33,7 +33,7 @@
           },
           {
             "property": "bottom",
-            "value": "calc(var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)) + var(--rapier-toast-lift, 0px))",
+            "value": "calc(var(--edge-bottom) + var(--rapier-toast-lift, 0px))",
             "important": false
           },
           {
@@ -193,7 +193,7 @@
           },
           {
             "property": "bottom",
-            "value": "var(--native-inset-bottom,env(safe-area-inset-bottom,0px))",
+            "value": "var(--edge-bottom)",
             "important": false
           }
         ]
@@ -308,12 +308,12 @@
           },
           {
             "property": "left",
-            "value": "var(--draw-safe-left)",
+            "value": "0",
             "important": false
           },
           {
             "property": "right",
-            "value": "var(--draw-safe-right)",
+            "value": "0",
             "important": false
           },
           {
@@ -799,7 +799,7 @@
           },
           {
             "property": "bottom",
-            "value": "var(--native-inset-bottom, env(safe-area-inset-bottom, 0px))",
+            "value": "var(--edge-bottom)",
             "important": false
           }
         ]
@@ -993,12 +993,12 @@
           },
           {
             "property": "left",
-            "value": "var(--notes-safe-left)",
+            "value": "0",
             "important": false
           },
           {
             "property": "right",
-            "value": "var(--notes-safe-right)",
+            "value": "0",
             "important": false
           },
           {
@@ -1148,7 +1148,7 @@
           },
           {
             "property": "inset",
-            "value": "calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px))) 0 0",
+            "value": "calc(var(--top-bar-h) + var(--edge-top)) 0 0",
             "important": false
           }
         ]
@@ -1179,7 +1179,7 @@
           },
           {
             "property": "inset",
-            "value": "calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px))) 0 0",
+            "value": "calc(var(--top-bar-h) + var(--edge-top)) 0 0",
             "important": false
           }
         ]
@@ -1215,7 +1215,7 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px)) + 8px)",
+            "value": "calc(var(--top-bar-h) + var(--edge-top) + 8px)",
             "important": false
           }
         ]
@@ -1362,7 +1362,7 @@
           },
           {
             "property": "inset",
-            "value": "var(--native-inset-top, env(safe-area-inset-top, 0px)) var(--native-inset-right, env(safe-area-inset-right, 0px)) var(--native-inset-bottom, env(safe-area-inset-bottom, 0px)) auto",
+            "value": "var(--edge-top) var(--edge-right) var(--edge-bottom) auto",
             "important": false
           },
           {
@@ -1398,17 +1398,17 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--top-bar-h) + var(--native-inset-top, env(safe-area-inset-top, 0px)))",
+            "value": "calc(var(--top-bar-h) + var(--edge-top))",
             "important": false
           },
           {
             "property": "right",
-            "value": "var(--native-inset-right, env(safe-area-inset-right, 0px))",
+            "value": "var(--edge-right)",
             "important": false
           },
           {
             "property": "bottom",
-            "value": "var(--native-inset-bottom, env(safe-area-inset-bottom, 0px))",
+            "value": "var(--edge-bottom)",
             "important": false
           }
         ]
@@ -1825,7 +1825,7 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--native-inset-top,env(safe-area-inset-top,0px)) + 58px)",
+            "value": "calc(var(--edge-top) + 58px)",
             "important": false
           }
         ]
@@ -2057,7 +2057,7 @@
           },
           {
             "property": "top",
-            "value": "var(--rapier-now-top,calc(56px + var(--native-inset-top,env(safe-area-inset-top,0px))))",
+            "value": "var(--rapier-now-top,calc(56px + var(--edge-top)))",
             "important": false
           }
         ]

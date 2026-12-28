@@ -16,7 +16,7 @@ GUST Font License.
 | Original GUST Font License | `2bd69affc3da00715116f713f57eab9707e96daf3562ad0215987b15b9c16f73` |
 | LPPL 1.3c | `3d262cdf34dafa6955f703c634a8c238ec44109bc8dd6ef34fb7aa54809f7e66` |
 | Combined `FONT-LICENSE.txt` | `fb1f153e363d003180781b4a043f34ab76d17f1c338de9229c40149b52cfdf2f` |
-| Rapier Sans 0.4.0, weight axis 100–1000 | `9d91991e8b34bf8dae996457ba1629571dea79d437c5cc368802fc5823de7c99` |
+| Rapier Sans 0.5.0, weight axis 100–1000 | `569303c6d53b8e71cd1334ad1b9b1cd7f47cfb882ebf2a9f36e0bc37de8d956b` |
 
 The [complete original font package](https://mirrors.ctan.org/fonts/lm-math.zip) is available from CTAN.
 The generator's font and GUST license URLs are under
@@ -33,7 +33,7 @@ the plug-in and its license sheet. Preserve this notice when packaging. The conv
 and identifies its changes. The original font authors do not maintain it. Rapier's separate typesetter is MIT.
 
 The calibration font is the editor's exact Rapier Sans file, from the pinned public source at
-<https://cdn.jsdelivr.net/npm/rapier-sans@0.4.0/fonts/webfonts/RapierSans.woff2>.
+<https://cdn.jsdelivr.net/npm/rapier-sans@0.5.0/fonts/webfonts/RapierSans.woff2>.
 Only its numeric height measurements enter the math asset. Rapier Sans outlines are not included in the math plug-in.
 
 ## Rebuild

@@ -5,8 +5,8 @@ function _rapierHouseShadow(assets, welcome = _rapierIsBuiltInWelcomeDocument())
 }
 const _rapierFontBase = globalThis.RAPIER_FONT_BASE ??= globalThis.location?.pathname?.startsWith('/embed/') ? '../' : '';
 if (typeof FontFace === 'function' && globalThis.__rapierServerRenderHost !== true && globalThis.location?.protocol !== 'file:') for (const font of (globalThis.RapierDrawHouse?.HOUSE_FONTS || []).filter(font => !font.declared))
-	for (const face of font.faces) for (const style of font.slants ? ['normal'] : ['normal', 'italic'])
-		_rapierHouseFaces.push([font.name.toLowerCase(), new FontFace(font.name, 'url(' + _rapierFontBase + face.path + ')', {weight: face.weight, style, display: 'swap', ...(face.range ? {unicodeRange: face.range} : {})})]);
+	for (const face of font.faces)
+		_rapierHouseFaces.push([font.name.toLowerCase(), new FontFace(font.name, 'url(' + _rapierFontBase + face.path + ')', {weight: face.weight, display: 'swap', ...(face.range ? {unicodeRange: face.range} : {})})]);
 if (_rapierHouseFaces.length) {
 	const cuts = new Map();
 	for (const cut of globalThis.RapierDrawHouse.FONT_CUTS) for (const {family, also, weight} of globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS)
@@ -19,12 +19,6 @@ if (_rapierHouseFaces.length) {
 		const lost = new Set(event.fontfaces.map(face => cuts.get(face)).filter(Boolean));
 		for (let at = _rapierHouseFaces.length; lost.size && at--;) if (lost.has(cuts.get(_rapierHouseFaces[at][1]))) document.fonts.delete(_rapierHouseFaces.splice(at, 1)[0][1]);
 	});
-}
-async function _rapierHouseBytes(path) {
-	if (path.startsWith('page:')) return globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.find(font => font.family === path.slice(5) && font.weight === 400).read();
-	const response = await fetch(new URL(_rapierFontBase + path, document.baseURI));
-	if (!response.ok) throw new Error('font_unavailable');
-	return new Uint8Array(await response.arrayBuffer());
 }
 function _rapierHouseChipCss(name) { return "'" + name + " name',sans-serif"; }
 _rapierHouseShadow([], true);

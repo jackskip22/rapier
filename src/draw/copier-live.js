@@ -54,7 +54,7 @@ async function _rapierDrawCopierRender(live, ticket) {
 function _rapierDrawCopierShow(live) {
 	if (live.plain || !live.drawn) return;
 	const { region } = live.drawn;
-	for (const [name, value] of [['x', region.minX], ['y', region.minY], ['width', region.maxX - region.minX], ['height', region.maxY - region.minY]]) live.mount.setAttribute(name, _rapierDrawFmt(value));
+	_rapierDrawPlaceCanvas(live.mount, live.canvas, region.maxX - region.minX, region.maxY - region.minY, [1, 0, 0, 1, region.minX, region.minY]);
 	live.mount.style.display = 'inline'; live.mount.style.visibility = 'visible';
 }
 function _rapierDrawCopierSync() {
@@ -71,7 +71,7 @@ function _rapierDrawCopierSync() {
 		if (!live) {
 			const canvas = document.createElement('canvas'), gpu = globalThis.RapierDrawCopier.CopierGPU.create(canvas);
 			if (!gpu) { _rapierCopier.failed = true; _rapierDrawCopierStop(); return; }
-			canvas.setAttribute('aria-hidden', 'true'); canvas.style.cssText = 'display:block;width:100%;height:100%';
+			canvas.setAttribute('aria-hidden', 'true');
 			canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); _rapierCopier.lost = true; _rapierDrawCopierStop(); if (_rapierDrawState.open) _rapierDrawRenderAll(); if (typeof _rapierDrawGpuLost === 'function') _rapierDrawGpuLost(); }, { once: true });
 			live = { key, canvas, gpu };
 			_rapierCopier.live.set(key, live);

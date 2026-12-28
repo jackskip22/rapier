@@ -1053,3 +1053,7 @@ if (typeof window !== 'undefined') {
 	if (_rapierInkHost()) _rapierInkPenBoot();
 	else if (typeof _rapierBootFactsPublished !== 'undefined') _rapierBootFactsPublished.then(_rapierInkPenBoot, () => {});
 }
+
+function _rapierRenderedInkProbe(raw) {
+	return _rapierRenderedColorProbe(raw, root => { _rapierTrimProjectionEdgeWhitespace(root); return _rapierInkRuns(root); });
+}
