@@ -5752,7 +5752,7 @@ function rapierWelcomeMarkdown() {
 		"",
 		"- **[The Rapier app for Android.](https://play.google.com/store/apps/details?id=app.rapier)** The best way to use Rapier. It has no internet permission and is under 5 MB.",
 		"- **[rapier.website](https://rapier.website)** Rapier is phone-first but is designed to work well on any device with a browser. On a phone, tap **Install** or **Add to home screen** to use it like an app, offline.",
-		"- **[Rapier for Windows](https://apps.microsoft.com/detail/9NMW4RS5L2PL)** and **[Rapier for Linux (beta)](https://github.com/jackskip22/rapier/raw/main/rapier-linux)**",
+		"- **[Rapier for Windows](https://apps.microsoft.com/detail/9NMW4RS5L2PL)** and **[Rapier for Linux](https://github.com/jackskip22/rapier/raw/main/rapier-linux)**",
 		"- **[Rapier for VS Code.](https://marketplace.visualstudio.com/items?itemName=rapier.rapier)**",
 		"- **[The Rapier ChatGPT plugin,](https://chatgpt.com/plugins/plugin_asdk_app_6abea42e87d08191b8c4419228822259)** or use `mcp.rapier.website/mcp` with any agent.",
 		"",
@@ -25009,7 +25009,7 @@ async function rapierNewDocument(filename = 'untitled.md') {
 	await _rapierAwaitPaste({ cancelPrecommit: true });
 	const admitted = await _rapierWithSettledExternalDocument(
 		() => ({
-			dirty: _rapierIsDirty() && !rapier.identity.virtualKind,
+			dirty: _rapierIsDirty() && rapier.identity.virtualKind !== 'welcome',
 			transitionGuard: Object.freeze(_rapierMutationStamp()),
 		}),
 		{ quiet: true },

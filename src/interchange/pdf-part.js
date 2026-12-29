@@ -4,7 +4,7 @@ async function _rapierEnsurePdfImportPlugin(run) {
   const plugin = globalThis.RapierPdfPlugin;
   if (!plugin) throw new Error('The PDF import plugin is unavailable.');
   if (!await plugin.checkInstalled()) {
-    const wished = typeof _rapierPersonal !== 'undefined' && _rapierPersonal?.pluginWished?.('pdf') === true;
+    const wished = run.wished || typeof _rapierPersonal !== 'undefined' && _rapierPersonal?.pluginWished?.('pdf') === true;
     if (_rapierUiAndroid()) {
       const resources = globalThis.RapierPlatform?.resources;
       if (typeof resources?.ensure !== 'function') throw new Error('Google Play cannot bring the PDF reader on this device.');

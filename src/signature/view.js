@@ -1274,7 +1274,7 @@
 		const stem = String(name || 'document').replace(/\.[^.]+$/, '') || 'document';
 		const base = await runtime().renderMarkdownBasePdf(markdown, null, {title: stem});
 		Object.assign(ensureShell(), {lettersBase: {bytes: base.pdfBytes, boxed: base.boxed, pictures: base.pictures || charts}, lettersKey: ''});
-		return openPdf(base.pdfBytes, stem + '.pdf', {flow, presetBoxes: base.placements});
+		return openPdf(base.pdfBytes, stem + '.pdf', {flow, presetBoxes: base.placements, written: true});
 	}
 
 	function closePdfSession() {
@@ -3512,14 +3512,14 @@
 		return true;
 	}
 
-	async function ensurePdfReaderReady() {
+	async function ensurePdfReaderReady(written) {
 		if (!globalThis.RapierPdfPlugin && typeof _rapierPartReady === 'function') {
 			if (!await _rapierPartReady('pdf', 'PDF reader')) return false;
 		}
 		const plugin = globalThis.RapierPdfPlugin;
 		if (!plugin) throw new Error('The PDF reader is unavailable.');
 		if (!await plugin.checkInstalled()) {
-			const run = {controller: new AbortController(), banner: null};
+			const run = {controller: new AbortController(), banner: null, wished: written && globalThis.__RAPIER_NATIVE_PLATFORM_ID === 'linux'};
 			if (typeof _rapierEnsurePdfImportPlugin === 'function') {
 				if (!await _rapierEnsurePdfImportPlugin(run, false)) return false;
 			} else {
@@ -3534,7 +3534,7 @@
 		const rt = runtime();
 		const self = ensureShell();
 		const flow = options.flow || 'none';
-		if (!await ensurePdfReaderReady()) {
+		if (!await ensurePdfReaderReady(options.written)) {
 			if (!self.open) showSurface('empty');
 			return false;
 		}

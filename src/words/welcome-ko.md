@@ -10,7 +10,7 @@
 
 - **[Android용 Rapier 앱](https://play.google.com/store/apps/details?id=app.rapier)** Rapier를 쓰는 가장 좋은 방법입니다. 인터넷 권한이 없고 5 MB도 안 됩니다.
 - **[rapier.website](https://rapier.website)** 휴대폰에 먼저 맞췄지만 브라우저가 있으면 어디서나 잘 됩니다. 휴대폰에서 **설치**나 **홈 화면에 추가**를 탭하면 앱처럼 오프라인으로 쓸 수 있습니다.
-- **[Windows용 Rapier](https://apps.microsoft.com/detail/9NMW4RS5L2PL)**, **[Linux용 Rapier(베타)](https://github.com/jackskip22/rapier/raw/main/rapier-linux)**
+- **[Windows용 Rapier](https://apps.microsoft.com/detail/9NMW4RS5L2PL)**, **[Linux용 Rapier](https://github.com/jackskip22/rapier/raw/main/rapier-linux)**
 - **[VS Code용 Rapier](https://marketplace.visualstudio.com/items?itemName=rapier.rapier)**
 - **[Rapier ChatGPT 플러그인](https://chatgpt.com/plugins/plugin_asdk_app_6abea42e87d08191b8c4419228822259)** 다른 에이전트에서는 `mcp.rapier.website/mcp`를 쓰세요.
 

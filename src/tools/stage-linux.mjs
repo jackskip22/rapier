@@ -13,6 +13,7 @@ import {appSet} from './app-sets.mjs';
 import {checkBuildInputs} from './build-reuse.mjs';
 import {namedWords} from './words-meta.mjs';
 import {stripJs} from './strip-comments.mjs';
+import {checkNativeOnlyApp} from './check-native-only.mjs';
 import {digestRecords, treeRecords} from './release-digest.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,6 +38,7 @@ async function pageFiles() {
   const page = await readFile(join(root, 'rapier.html'));
   if (sha256(page) !== built.sha256 || page.length !== built.bytes)
     throw new Error('refused: the page differs from its full build receipt');
+  checkNativeOnlyApp(join(root, 'rapier.html'));
   const files = [{name: 'rapier.html', bytes: page}];
   const folder = join(root, PART_DIRECTORY);
   for (const id of appSet('linux').parts) {

@@ -531,6 +531,7 @@ void window_event(const char *session, const char *method, const Json *params) {
     else if (!strcmp(method, "Runtime.executionContextsCleared")) {
         windows_quit_cancel();
         window_reset(w);
+        open_again(w);
     } else if (!strcmp(method, "Runtime.executionContextCreated")) {
         if (!json_true(params, "context.auxData.isDefault") || strcmp(json_text(params, "context.auxData.frameId"), w->target) ||
             strcmp(json_text(params, "context.origin"), WINDOW_ORIGIN)) return;

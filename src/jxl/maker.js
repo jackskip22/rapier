@@ -502,7 +502,7 @@
 		else self.line.removeAttribute('data-running');
 	}
 
-	const TABS = Object.freeze([['still', 'still'], ['animated', 'animated'], ['xr', 'xr'], ['glitch', 'glitch']]);
+	const TABS = Object.freeze([['still', 'still'], ['animated', 'animated'], ['xr', 'XR'], ['glitch', 'glitch']]);
 	function tabs(body, still, xr = []) {
 		const list = make('div', 'rapier-jxl-tabs'), panels = [];
 		list.setAttribute('role', 'tablist'); list.setAttribute('aria-label', 'JPEG XL');

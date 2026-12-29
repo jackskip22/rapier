@@ -10,7 +10,7 @@
 
 - **[Android版Rapier](https://play.google.com/store/apps/details?id=app.rapier)** いちばんのおすすめです。インターネット権限なし、5 MB未満。
 - **[rapier.website](https://rapier.website)** スマホを第一に作っていますが、ブラウザがあればどの端末でも快適です。スマホでは**インストール**か**ホーム画面に追加**をタップすると、アプリのようにオフラインで使えます。
-- **[Windows版Rapier](https://apps.microsoft.com/detail/9NMW4RS5L2PL)**と**[Linux版Rapier(ベータ)](https://github.com/jackskip22/rapier/raw/main/rapier-linux)**
+- **[Windows版Rapier](https://apps.microsoft.com/detail/9NMW4RS5L2PL)**と**[Linux版Rapier](https://github.com/jackskip22/rapier/raw/main/rapier-linux)**
 - **[VS Code版Rapier](https://marketplace.visualstudio.com/items?itemName=rapier.rapier)**
 - **[ChatGPTのRapierプラグイン](https://chatgpt.com/plugins/plugin_asdk_app_6abea42e87d08191b8c4419228822259)** 他のAIエージェントでは`mcp.rapier.website/mcp`を使います。
 

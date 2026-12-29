@@ -1,6 +1,6 @@
 # rapier for Linux
 
-`rapier-linux` is one file with the whole app: the editor, Notes, drawing, painting, math, PDF and the JPEG XL converter. It opens its window in the Chromium-based browser you already have and works offline.
+`rapier-linux` is one file with the whole app: the editor, Notes, drawing, painting, math, PDF and the JPEG XL converter. It opens its window in the Chromium-based browser you already have.
 
 ```sh
 chmod +x rapier-linux
@@ -43,10 +43,6 @@ Notes and unsaved words are in `~/.local/share/rapier`. With a Flatpak browser t
 
 Sync is free. In Notes, open the settings and choose OneDrive, GitHub, S3, WebDAV or a folder on this computer. You sign in with your own browser. Your notes go to your own storage and nowhere else.
 
-## Network
-
-Rapier starts with the network off, and only Sync goes out, once you have chosen where. `--online` turns the network on for everything.
-
 ## Look
 
 Light and dark follow your desktop. On Omarchy the theme's colors and font are followed as well, and a theme change shows at once.
@@ -64,8 +60,8 @@ On Omarchy `xdg-open file.md` needs `perl-file-mimeinfo` to know Markdown. The A
 You need the Node version in `tools/toolchain.json`, a C compiler and GLib's development files.
 
 ```sh
-RAPIER_PROFILE=reader node tools/build.mjs
-node tools/build.mjs
+RAPIER_NATIVE_APPS=1 RAPIER_PROFILE=reader node tools/build.mjs
+RAPIER_NATIVE_APPS=1 node tools/build.mjs
 node tools/stage-linux.mjs --single dist/linux/rapier-linux
 node tools/stage-linux.mjs --verify
 ```
