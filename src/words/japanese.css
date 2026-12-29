@@ -3,7 +3,7 @@
 :root[lang=ja] .md-render{--md-font-sans:var(--rapier-doc-face,var(--latin),system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Gothic Web Mono',monospace)}
 :root[lang=ja] body{word-break:normal;overflow-wrap:anywhere;line-break:strict}
 :root[lang=ja] :is(button,.settings-action-btn,h1,h2,h3,.link-dialog__title,.settings-section__title){word-break:auto-phrase}
-:root[lang=ja] :is(button,button *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
+:root[lang=ja] :is(button,button *,.theme-switcher__selection *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
 :root[lang=ja] :is(.md-render,.rapier-notes-card,input,textarea,[contenteditable]){--font-sans:var(--latin),system-ui,sans-serif;--font-mono:var(--latin),system-ui,sans-serif}
 :root[lang=ja] :is(.rapier-notes-card,input,textarea){font-family:var(--font-sans)}
 :root[lang=ja][lang] #document-main :is(.rapier-notes-title.block-wrapper--empty>.block-edit,.rapier-notes-slot--title)::before{content:'タイトル'}

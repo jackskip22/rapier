@@ -2,9 +2,9 @@
   "version": 1,
   "limits": {
     "mutableRoots": 68,
-    "domSinks": 33,
+    "domSinks": 31,
     "storageKeys": 6,
-    "remainderBytes": 54768
+    "remainderBytes": 54763
   },
   "engineRoots": {
     "_pendingLeaves@module/iife1": {

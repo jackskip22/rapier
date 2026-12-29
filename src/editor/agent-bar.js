@@ -34,7 +34,7 @@ function _rapierOutlineDisplayLabel(label) {
 }
 const _RAPIER_REVEAL_ALIGN_FRAMES = 6;
 function _rapierScrollResolvedIntoView(resolved) {
-	const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+	const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 	if (resolved.kind === 'document-range') {
 		const textarea = document.getElementById('source-textarea');
 		if (!textarea) return { reason: 'surface_missing' };
@@ -411,7 +411,7 @@ function _rapierAgentPresenceLine(word) {
 }
 function _rapierAgentBarRenderSoon() {
 	if (_rapierAgentBar.renderFrame) return;
-	const later = typeof requestAnimationFrame === 'function' && !document.hidden
+	const later = !document.hidden
 		? requestAnimationFrame : (fn => setTimeout(fn, 16));
 	_rapierAgentBar.renderFrame = later(() => {
 		_rapierAgentBar.renderFrame = 0;

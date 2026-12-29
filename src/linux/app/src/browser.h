@@ -14,3 +14,4 @@ char *browser_missing(void);
 
 const char *browser_window(void);
 char *browser_flatpak(void);
+gboolean browser_snap(void);

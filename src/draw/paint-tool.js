@@ -2006,6 +2006,12 @@ function _rapierPaintWaterTargetUnion(target, frame, members) {
 			x1 = Math.max(x1, entry.sheet.width - entry.crop[0]); y1 = Math.max(y1, entry.sheet.height - entry.crop[1]);
 		}
 	}
+	for (const room of [_rapierPaintStageUnion(_rapierDrawState.recipe), {x0:-RAPIER_PAINT_EDGE_PAD, y0:-RAPIER_PAINT_EDGE_PAD, w:_rapierDrawState.recipe.canvas.w + RAPIER_PAINT_EDGE_PAD * 2, h:_rapierDrawState.recipe.canvas.h + RAPIER_PAINT_EDGE_PAD * 2}]) {
+		const left = Math.min(x0, Math.floor((room.x0 - frame.c0[0]) * frame.scale)), top = Math.min(y0, Math.floor((room.y0 - frame.c0[1]) * frame.scale));
+		const right = Math.max(x1, Math.ceil((room.x0 + room.w - frame.c0[0]) * frame.scale)), bottom = Math.max(y1, Math.ceil((room.y0 + room.h - frame.c0[1]) * frame.scale));
+		if ((right - left) * (bottom - top) > RAPIER_WATER_SHEET_PIXELS || !globalThis.RapierDrawWater.waterHandSheetFits(right - left, bottom - top, 0)) continue;
+		x0 = left; y0 = top; x1 = right; y1 = bottom; break;
+	}
 	return {x0:frame.c0[0]+x0/frame.scale, y0:frame.c0[1]+y0/frame.scale, w:(x1-x0)/frame.scale, h:(y1-y0)/frame.scale};
 }
 function _rapierPaintLayerValid(forMaterialTool = false, geom = null, mode = _rapierPaintMode()) {
@@ -3921,7 +3927,7 @@ function _rapierPaintReplayAt(layer, records, box) {
 	return replay;
 }
 function _rapierPaintLayerSnapshot(defer = false) {
-	const layer = _rapierPaintLayer(); if (!layer || !layer.surface) return null;
+	const layer = _rapierPaintLayer(); if (!layer || !layer.surface || _rapierPaintOnlyReopening(layer)) return null;
 	if (!defer) _rapierPaintDropSnapshots(layer);
 	const surface = layer.surface;
 	if (!defer || surface._wetWork) surface.finishWetWork();

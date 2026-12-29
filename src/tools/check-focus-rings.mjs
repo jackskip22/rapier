@@ -3,6 +3,7 @@ import {readFileSync, readdirSync} from 'node:fs';
 import {join, dirname, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import parseCSS from './vendor/postcss-parse.cjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, readGateTextSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = [
@@ -33,7 +34,16 @@ export function focusRings(css, file = '') {
 }
 
 export function checkFocusRings() {
-  const found = SOURCES.flatMap(path => focusRings(readFileSync(path, 'utf8'), relative(root, path)));
+  const rows = SOURCES.map(path => {
+    const file = relative(root, path), {text: css, hash} = readGateTextSync(path);
+    return {file, css, hash};
+  });
+  const key = stepKey('focus-rings', {tool: cachedCodeIdentitySync([import.meta.url]), runtime: runtimeIdentitySync(), files: rows.map(r => [r.file, r.hash])});
+  let found = cachedStepSync(key, Array.isArray);
+  if (!found) {
+    found = rows.flatMap(({css, file}) => focusRings(css, file));
+    keepStepSync(key, found);
+  }
   if (found.length) throw new Error('A focused control draws a ring or box (focus shows inside the control):\n' + found.join('\n'));
   return SOURCES.length;
 }

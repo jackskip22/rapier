@@ -74,13 +74,12 @@ async function inflate(id, text, codecs, bytesOnly = false) {
       }
     };
   }
-  return {inflate, encodeBase124, decodeBase124, install};
+  return {inflate, decodeBase124, install};
 }
 const _rapierPacked = _rapierPackedReader();
 const _rapierBase124 = _rapierPacked;
 let _rapierRuntimeReady, _rapierCodecsReady, _rapierCodecsSource;
-let _rapierUnpackWorker = null, _rapierUnpackSerial = 0, _rapierUnpackIdle = 0;
-const _rapierUnpackRequests = new Map();
+let _rapierUnpackShared = null, _rapierUnpackIdle = 0;
 const _rapierStoredVendorsPending = new Map();
 let _rapierWords = null, _rapierWordsLate = false, _rapierWordsUsed = false, _rapierWordsWaitOver = null, _rapierEarlyLanguage = '', _rapierEarlyOpening = null;
 const _rapierWordsReady = (() => {
@@ -98,7 +97,7 @@ const _rapierWordsReady = (() => {
     if (!known) return text;
     if (Object.hasOwn(said, known)) return value.replace(known, () => said[known]);
     shapes ||= Object.entries(said).filter(([english]) => english.includes('{')).map(([english, words]) => ({words, names: [...english.matchAll(/\{(\w+)\}/g)].map(match => match[1]),
-      shape: new RegExp('^' + english.split(/\{\w+\}/).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)') + '$'), fixed: english.replace(/\{\w+\}/g, '').length})).sort((a, b) => b.fixed - a.fixed);
+      shape: new RegExp('^' + english.split(/\{\w+\}/).map(part => RegExp.escape(part)).join('(.+?)') + '$'), fixed: english.replace(/\{\w+\}/g, '').length})).sort((a, b) => b.fixed - a.fixed);
     for (const {shape, words, names} of shapes) { const found = shape.exec(known); if (found) return words.replace(/\{(\w+)\}/g, (hole, name) => found[names.indexOf(name) + 1] ?? hole); }
     return text;
   };
@@ -164,8 +163,8 @@ const _rapierRuntimeFiles = (() => {
   if (!metas.length) return null;
   for (const meta of metas) meta.remove();
   const parsed = document.readyState === 'loading' ? new Promise(done => document.addEventListener('DOMContentLoaded', done, {once: true})) : null;
-  let begin;
-  const begun = new Promise(done => { begin = after => Promise.resolve(after).catch(() => {}).then(shown => shown && new Promise(painted => {
+  const {promise: begun, resolve: doneBegun} = Promise.withResolvers();
+  const begin = after => Promise.resolve(after).catch(() => {}).then(shown => shown && new Promise(painted => {
     const shownAt = performance.now();
     let observer = null;
     const go = () => { observer?.disconnect(); painted(); };
@@ -174,7 +173,7 @@ const _rapierRuntimeFiles = (() => {
       observer.observe({type: 'largest-contentful-paint', buffered: true});
     } catch (_) { requestAnimationFrame(() => requestAnimationFrame(go)); }
     setTimeout(go, 500);
-  })).then(done); });
+  })).then(doneBegun);
   const RELOADED = 'rapier:runtime-reload';
   const reload = file => async error => {
     let tried = null;
@@ -214,8 +213,8 @@ const _rapierRuntimeFiles = (() => {
     const descriptor = document.querySelector('body > script[type="application/speedracer-app+json"]');
     if (descriptor) descriptor.before(...elements); else document.body.append(...elements);
   };
-  let ready, ask;
-  const rest = new Promise(go => { ask = go; ready = () => setTimeout(go, 10000); });
+  const {promise: rest, resolve: ask} = Promise.withResolvers();
+  const ready = () => setTimeout(ask, 10000);
   let after = begun;
   const files = metas.map((meta, index) => {
     const [file, integrity, ...ids] = meta.content.split(' ');
@@ -264,35 +263,11 @@ async function _rapierInflateVendor(id, text, bytesOnly = false) {
   const beside = !text && _rapierViewFile(id);
   if (beside) return beside;
   const codecs = await _rapierLoadCodecs();
+  const own = id === 'rapier-editor-runtime' && _rapierUnpackShared?.waiting.size ? _rapierUnpacker(codecs) : null;
+  const unpacker = own || (_rapierUnpackShared ||= _rapierUnpacker(codecs));
+  const spans = await unpacker.ask({name: id, text, bytesOnly}).finally(() => own?.end());
   clearTimeout(_rapierUnpackIdle);
-  if (!_rapierUnpackWorker) {
-    const worker = _rapierUnpackWorker = codecs.modules['shell/worker-execution.mjs'].createWorkerExecution({
-      name: 'rapier-unpack',
-      source: () => _rapierCodecsSource + '\n(' + _rapierPackedReader.toString() + ')().install(self, globalThis.RapierCodecs);',
-      install: scope => _rapierPacked.install(scope, codecs),
-    });
-    worker.onmessage = ({data}) => {
-      const pending = _rapierUnpackRequests.get(data.id);
-      if (!pending) return;
-      _rapierUnpackRequests.delete(data.id);
-      if (data.error) pending.reject(new Error(pending.name, {cause: new Error(data.error)}));
-      else pending.resolve(data.spans);
-      if (!_rapierUnpackRequests.size) _rapierUnpackIdle = setTimeout(() => {
-        worker.terminate(); if (_rapierUnpackWorker === worker) _rapierUnpackWorker = null;
-      }, 30000);
-    };
-    worker.onerror = worker.onmessageerror = event => {
-      worker.terminate(); if (_rapierUnpackWorker === worker) _rapierUnpackWorker = null;
-      for (const pending of _rapierUnpackRequests.values()) pending.reject(new Error(pending.name, {cause: event.error || new Error(event.message)}));
-      _rapierUnpackRequests.clear();
-    };
-  }
-  const worker = _rapierUnpackWorker, request = ++_rapierUnpackSerial;
-  const spans = await new Promise((resolve, reject) => {
-    _rapierUnpackRequests.set(request, {resolve, reject, name: id});
-    try { worker.postMessage({id: request, name: id, text, bytesOnly}); }
-    catch (error) { _rapierUnpackRequests.delete(request); reject(error); }
-  });
+  _rapierUnpackIdle = setTimeout(() => { if (!_rapierUnpackShared?.waiting.size) _rapierUnpackShared?.end(); }, 30000);
   if (id === 'rapier-jxl-worker' && spans.some(row => row.source?.startsWith('/* RAPIER_SHARED_WORKER_SOURCE */\n'))) {
     if (!globalThis.RapierAndroidWorkerSources) throw new Error('Missing bundled JPEG worker reader');
     return globalThis.RapierAndroidWorkerSources(spans);
@@ -458,9 +433,10 @@ function _rapierKeepPortableTemplate() {
 }
 
 function _rapierRetireSiteHeading() {
-  const mounted = document.querySelectorAll('#editor-blocks h1, .rapier-draw-hint h1');
+  const mounted = [...document.querySelectorAll('#editor-blocks h1, .rapier-draw-hint h1')];
   if (!mounted.length) return true;
-  if (mounted.length === 1) for (const node of document.querySelectorAll('#rapier-seo > h1:not(.rapier-page-id), #rapier-seo > article')) node.remove();
+  const name = document.querySelector('#rapier-seo > h1')?.textContent;
+  if (mounted.some(heading => heading.textContent.trim() === name)) for (const node of document.querySelectorAll('#rapier-seo > :is(h1, article)')) node.remove();
   return false;
 }
 (function _rapierWatchSiteHeading() {
@@ -550,7 +526,7 @@ const _rapierFirstVisitEligible = (() => {
 })();
 
 const _rapierFirstEarlyStorage = (async () => {
-  if (!_rapierFirstVisitEligible || typeof indexedDB?.databases !== 'function') return false;
+  if (!_rapierFirstVisitEligible) return false;
   return (await indexedDB.databases()).every(row => row.name === 'rapier:cache');
 })().catch(() => false);
 let _rapierFirstEarlyClosed = false;
@@ -562,12 +538,12 @@ const _RAPIER_EARLY_HELD = ['clientX', 'clientY', 'screenX', 'screenY', 'button'
   'pressure', 'tiltX', 'tiltY', 'twist', 'width', 'height', 'shiftKey', 'ctrlKey', 'altKey', 'metaKey'];
 
 const _RAPIER_EARLY_CONTROL = 'button,summary,[role="button"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"]';
-const _rapierEarlyActs = {rows: [], marks: [], over: new AbortController(), linked: false, coming: false, pasting: false};
+const _rapierEarlyActs = {rows: [], marks: [], over: new AbortController(), linked: false, coming: false, pasting: false, down: null};
 const _rapierEarlyName = control => [control.dataset.action || control.getAttribute('aria-label') || control.textContent.trim(), control.dataset.value || control.dataset.mode || ''].join(' ');
 function _rapierEarlyControlAt(event) {
   const held = [...document.querySelectorAll('[data-rapier-early],[data-rapier-early-inert]')].filter(node => node.inert);
   for (const node of held) node.inert = false;
-  const at = event.detail ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
+  const at = event.detail || event.type !== 'click' ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
   for (const node of held) node.inert = true;
   return at?.closest?.('a[href],label,input,textarea,select,' + _RAPIER_EARLY_CONTROL);
 }
@@ -598,12 +574,14 @@ function _rapierEarlyAct(event) {
   if (!event.isTrusted || _rapierEarlyPicture || globalThis.RapierBenchRoute === true || document.body?.matches('.rapier-boot-failed')) return;
   const {type, target} = event, {rows} = _rapierEarlyActs;
   if (!/^dr/.test(type) && target.closest?.('#toast-root,#confirm-overlay,input:not([type="file"]),textarea,select')) return;
-  if (type === 'click') {
+  if (type === 'click' || type === 'pointerup') {
     const control = _rapierEarlyControlAt(event);
     if (!control?.matches(_RAPIER_EARLY_CONTROL)) return;
     const name = _rapierEarlyName(control);
-    _rapierEarlyTap.last = null; _rapierQueueHeldKeys();
-    if (rows.at(-1)?.name !== name) { rows.push({type, name, x: event.clientX, y: event.clientY}); _rapierEarlyMark(control); }
+    const alone = () => { _rapierEarlyTap.last = null; _rapierQueueHeldKeys(); };
+    if (type === 'click') alone(); else setTimeout(alone);
+    if (rows.at(-1)?.name !== name) { rows.push({type: 'click', name, x: event.clientX, y: event.clientY}); _rapierEarlyMark(control); }
+    if (type === 'pointerup') return true;
   } else {
     if (type !== 'paste' && target.closest?.('[data-rapier-early-part="jxl"]')) return;
     if (type === 'dragenter' || type === 'dragover') { event.preventDefault(); return; }
@@ -614,6 +592,24 @@ function _rapierEarlyAct(event) {
   event.preventDefault(); event.stopImmediatePropagation();
 }
 for (const type of ['click', 'paste', 'dragenter', 'dragover', 'drop']) window.addEventListener(type, _rapierEarlyAct, {capture: true, signal: _rapierEarlyActs.over.signal});
+const _rapierEarlyFinger = {signal: _rapierEarlyActs.over.signal, capture: true};
+window.addEventListener('pointerdown', event => {
+  if (!event.isTrusted || !event.isPrimary || event.button || _rapierEarlyPicture) return;
+  const control = _rapierEarlyControlAt(event);
+  _rapierEarlyActs.down = {id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, name: control?.matches(_RAPIER_EARLY_CONTROL) && _rapierEarlyName(control)};
+}, _rapierEarlyFinger);
+window.addEventListener('pointercancel', () => { _rapierEarlyActs.down = null; }, true);
+window.addEventListener('pointerup', event => {
+  const {down, over, rows} = _rapierEarlyActs, late = over.signal.aborted;
+  if (!down || down.id !== event.pointerId) return;
+  _rapierEarlyActs.down = null;
+  if ((event.clientX - down.x) ** 2 + (event.clientY - down.y) ** 2 > 100 || event.timeStamp - down.at > 2000 || !(late ? down.name : _rapierEarlyAct(event))) return;
+  const own = click => { if (click.isTrusted && over.signal.aborted) { click.preventDefault(); click.stopImmediatePropagation(); } };
+  window.addEventListener('click', own, true); setTimeout(() => window.removeEventListener('click', own, true), 400);
+  if (!late) return;
+  rows.push({type: 'click', name: down.name, x: down.x, y: down.y});
+  void _rapierEarlyActsPlay();
+}, true);
 function _rapierDropOnGone(event) {
   if (event.currentTarget.isConnected) return;
   event.preventDefault();
@@ -623,12 +619,12 @@ function _rapierDropOnGone(event) {
 for (const type of ['dragenter', 'dragover']) window.addEventListener(type, event => event.target.addEventListener('drop', _rapierDropOnGone), true);
 const _RAPIER_STARTING = '.rapier-jxl-start,.rapier-notes-start,.rapier-draw-start,.rapier-signature-start,.rapier-diff-start,.rapier-math-start';
 
-globalThis._rapierEarlyKeys = [];
+globalThis._rapierEarlyKeys = globalThis._rapierFirstKeys || []; globalThis._rapierFirstKeys = null;
 const _rapierHoldEarlyLoader = (row, event) => {
   if (globalThis._rapierEditorKeysLive || globalThis._rapierEditorKeysOwned) return;
   const target = event.target;
   if (target && target.closest) {
-    if (target.closest('input, textarea, select, [role="dialog"]')) return;
+    if (target.closest('input, textarea, select, dialog, [role="dialog"]')) return;
     const host = document.getElementById('editor-blocks');
     const editable = target.isContentEditable === true || target.closest('[contenteditable]');
     if (editable && !(host && (target === host || host.contains(target)))) return;
@@ -659,8 +655,8 @@ document.addEventListener('compositionend', event => {
 (async () => {
   _rapierKeepPortableTemplate();
   if (!_rapierFirstVisitEligible) _rapierRuntimeFiles?.begin(false);
-  let publishRuntime;
-  _rapierRuntimeReady = new Promise(resolve => { publishRuntime = resolve; });
+  const {promise: runtimeReady, resolve: publishRuntime} = Promise.withResolvers();
+  _rapierRuntimeReady = runtimeReady;
   try {
     if (globalThis.RapierBenchRoute === true || globalThis.RapierBenchSession?.active === true) {
       try { await _rapierWhenRuntime('rapier-phone-bench-runtime'); }
@@ -696,6 +692,35 @@ document.addEventListener('compositionend', event => {
 })();
 
 // RAPIER_PACKED_STARTUP
+
+function _rapierUnpacker(codecs) {
+  const waiting = new Map();
+  let serial = 0;
+  const worker = codecs.modules['shell/worker-execution.mjs'].createWorkerExecution({
+    name: 'rapier-unpack',
+    source: () => _rapierCodecsSource + '\n(' + _rapierPackedReader.toString() + ')().install(self, globalThis.RapierCodecs);',
+    install: scope => _rapierPacked.install(scope, codecs),
+  });
+  const end = () => { worker.terminate(); if (_rapierUnpackShared?.waiting === waiting) _rapierUnpackShared = null; };
+  worker.onmessage = ({data}) => {
+    const pending = waiting.get(data.id);
+    if (!pending) return;
+    waiting.delete(data.id);
+    if (data.error) pending.reject(new Error(pending.name, {cause: new Error(data.error)}));
+    else pending.resolve(data.spans);
+  };
+  worker.onerror = worker.onmessageerror = event => {
+    end();
+    for (const pending of waiting.values()) pending.reject(new Error(pending.name, {cause: event.error || new Error(event.message)}));
+    waiting.clear();
+  };
+  const ask = request => new Promise((resolve, reject) => {
+    const id = ++serial;
+    waiting.set(id, {resolve, reject, name: request.name});
+    worker.postMessage({id, ...request});
+  });
+  return {waiting, ask, end};
+}
 function _rapierSayEarly() {
   const early = _rapierEarlyLanguage && document.getElementById('rapier-first-early');
   if (!early) return;
@@ -727,7 +752,13 @@ async function _rapierSayOpening(early) {
   document.head.append(wait);
   setTimeout(show, 1500);
   fetch(new URL(_rapierEarlyOpening.opening, location.href), {integrity: _rapierEarlyOpening.seal}).then(answer => answer.json()).then(rows => {
-    if (wait.isConnected) blocks.forEach((block, index) => { const words = rows[index] && block.querySelector('.block-read'); if (words) words.innerHTML = rows[index]; });
+    if (wait.isConnected) blocks.forEach((block, index) => {
+      const said = rows[index], picture = block.querySelector('img');
+      if (!said) return;
+      if (!picture) return void (block.querySelector('.block-read').innerHTML = said);
+      picture.alt = said.slice(2, said.indexOf(']'));
+      picture.setAttribute('data-rapier-image-source', encodeURIComponent(said));
+    });
     show(true);
   }).catch(() => show());
 }
@@ -893,6 +924,7 @@ function _rapierExecuteBootSource({name, source, bytes, file, integrity}, mountI
   return new Promise((resolve, reject) => {
     const element = document.createElement('script');
     element._rapierExecuted = false;
+    element.async = false;
     const url = beside || URL.createObjectURL(new Blob([bytes ?? source, _rapierScriptEnd(name)], {type: 'text/javascript;charset=utf-8'}));
     if (beside) { element.crossOrigin = 'anonymous'; element.integrity = integrity; }
     let thrown = null;
@@ -1056,7 +1088,7 @@ async function _rapierShowFirstEarly(fonts) {
       document.head.append(style);
     }
     host.append(early.content);
-    host.setAttribute('data-rapier-early-source', _rapierEarlyOpening ? '' : view.mark);
+    host.setAttribute('data-rapier-early-source', _rapierEarlyOpening ? 'said' : view.mark);
     _rapierRetireSiteHeading();
   }
   screen.inert = true;
@@ -1072,6 +1104,19 @@ async function _rapierShowFirstEarly(fonts) {
   return true;
 }
 
+function _rapierShowBarEarly() {
+  try {
+    if (_rapierFirstVisitEligible || window.self !== window.top || window.RapierHost || !/^https?:$/.test(location.protocol) ||
+        !/^(?:(?:www\.)?rapier\.website|127\.0\.0\.1|localhost)$/.test(location.hostname) || location.pathname !== '/' || location.search || !/^(?:#d\/|$)/.test(location.hash) ||
+        document.getElementById('rapier-document') || !['editor', null].includes(JSON.parse(localStorage.getItem('rapier:preference:notes-start')))) return;
+  } catch (_) { return; }
+  const screen = document.getElementById('rapier-first-screen'), sheet = document.createElement('style');
+  sheet.textContent = 'html.rapier-script body:not(.rapier-first-ready):not(.rapier-boot-failed) #rapier-first-screen>.top-bar{opacity:1;pointer-events:auto;& .top-bar__left{visibility:hidden}}';
+  document.head.append(sheet);
+  screen.inert = true;
+  screen.dataset.rapierEarly = '';
+}
+
 async function _rapierStartRuntime() {
     const unpack = (id, bytesOnly = false) => {
       const pending = (globalThis.RapierViewFiles?.[id] ? Promise.resolve() : _rapierWhenRuntime(id)).then(() => _rapierInflateVendor(id, document.getElementById(id)?.textContent, bytesOnly));
@@ -1082,7 +1127,7 @@ async function _rapierStartRuntime() {
     const platformPending = unpack('rapier-platform-runtime');
     let reloaded = null;
     try { reloaded = sessionStorage.getItem('rapier:runtime-reload'); } catch (_) {}
-    const splitCanvasFirst = !reloaded && globalThis.RapierWords?.turned?.drawing !== true && !!_rapierRuntimeFiles && !document.getElementById('rapier-document') && !window.RapierHost &&
+    const splitCanvasFirst = !reloaded && globalThis.RapierWords?.turned?.drawing !== true && !document.getElementById('rapier-document') && !window.RapierHost &&
       globalThis.RAPIER_APPS_HOST !== true && typeof globalThis.RAPIER_PAIRED_DOCUMENT !== 'string' &&
       !/^#v\/notes\/?$/.test(String(location.hash || '')) &&
       (/^#v\/(draw|watercolor|paint)\/?$/.test(String(location.hash || '')) || /^\/(draw|watercolor|paint)\/?$/.test(String(location.pathname || '')));
@@ -1092,6 +1137,7 @@ async function _rapierStartRuntime() {
     const shown = document.getElementById('rapier-first-early')
       ? _rapierShowFirstEarly(fonts).catch(error => console.warn('[rapier] early first screen skipped', error))
       : Promise.resolve(false);
+    _rapierShowBarEarly();
     if (!splitCanvasFirst) _rapierRuntimeFiles?.begin(shown);
     if (_rapierWordsReady) {
       await Promise.race([_rapierWordsReady, new Promise(done => { if (_rapierWordsLate) done(); else _rapierWordsWaitOver = done; }), (editorPending || platformPending).catch(() => {}).then(() => typeof globalThis.RAPIER_ASSET_BASE === 'string' ? null : new Promise(done => setTimeout(done, 3000)))]);
@@ -1117,10 +1163,10 @@ async function _rapierStartRuntime() {
       RapierParts.warm('canvas', true);
       RapierParts.warm(doorPart, true);
       if (doorPart === 'drawing' && typeof RapierBundledPlugins !== 'undefined') RapierBundledPlugins.need('letters').catch(() => {});
-      let kickEditor = null;
-      const waitKick = new Promise(resolve => { kickEditor = resolve; setTimeout(resolve, 1200); });
+      const {promise: waitKick, resolve: kickEditor} = Promise.withResolvers();
+      setTimeout(kickEditor, 1200);
       globalThis._rapierEditorRestReady = _rapierRuntimeReady.then(ok => ok ? _rapierBootFactsPublished : Promise.reject(new Error('Editor runtime did not start')));
-      globalThis._rapierNeedEditorRest = () => { kickEditor?.(); return _rapierRuntimeFiles.need(globalThis._rapierEditorRestReady); };
+      globalThis._rapierNeedEditorRest = () => { kickEditor(); return _rapierRuntimeFiles ? _rapierRuntimeFiles.need(globalThis._rapierEditorRestReady) : globalThis._rapierEditorRestReady; };
       await Promise.all([shown, Promise.race([fonts, new Promise(resolve => setTimeout(resolve, 1500))])]);
       _rapierFirstEarlyClosed = true;
       if (await RapierParts.need('canvas').then(() => true, () => false)) {
@@ -1145,11 +1191,17 @@ async function _rapierStartRuntime() {
       }
     }
     for (const id of /* RAPIER_STARTUP_VENDORS */ []) _rapierStoredVendorsPending.set(id, unpack(id));
-    await _rapierExecuteBootSource(editor[1]);
-    /* RAPIER_BUILTIN_PLUGINS_READY */
+    let sharedRan = false;
+    const shared = (async () => { const running = _rapierExecuteBootSource(editor[1]); if (running) await running; sharedRan = true; })();
+    shared.catch(() => {});
+    if (editorTail || editor[2].file || /* RAPIER_BUILTIN_PLUGINS_CARRIED */ false) {
+      await shared;
+      /* RAPIER_BUILTIN_PLUGINS_READY */
+    }
     const template = document.createElement('template');
     template.innerHTML = _rapierSaid(editor[0].name, editor[0].source);
     const mountInterface = () => {
+      if (!sharedRan) throw new Error('The shared runtime did not finish');
       if (!document.getElementById(sheets[0].id)) {
         const boot = document.getElementById('rapier-boot-style');
         if (boot) boot.after(...sheets);
@@ -1173,7 +1225,7 @@ async function _rapierStartRuntime() {
     } else {
       await Promise.race([fonts, new Promise(resolve => setTimeout(resolve, 1500))]);
       _rapierFirstEarlyClosed = true;
-      await _rapierExecuteBootSource(editor[2], mountInterface);
+      await Promise.all([shared, _rapierExecuteBootSource(editor[2], mountInterface)]);
     }
     if (globalThis.RAPIER_APPS_HOST === true || typeof globalThis.RAPIER_PAIRED_DOCUMENT === 'string') {
       await RapierParts.need('agent');

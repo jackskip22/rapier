@@ -19,6 +19,7 @@ const sideBySide = ({kind, writes = []}) => kind === 'import' || kind === 'canon
 const syncStateFile = file => file === '.rapier-sync.json';
 const own = (object, key) => Object.hasOwn(object, key);
 const fail = (code, message) => Object.assign(new Error(message), {code});
+const heldElsewhere = () => Object.assign(fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.'), {elsewhere: true});
 const digestOf = async bytes => bytes == null ? null : sha256Yielding(bytes);
 const SAVE_STAGE_BYTES = 256 * 1024;
 const saveStageName = digest => '.rapier-save-stage-' + digest + '.tmp';
@@ -146,6 +147,21 @@ function requestedBodies({bodies = []} = {}) {
 	if (files.some(file => !isNoteFile(file))) throw fail('name', 'A body read may name only notes in this folder.');
 	return files;
 }
+function listByGivenNames(store) {
+	const given = new Map(), proven = new Set(), list = store.list;
+	const place = name => { const cut = name.lastIndexOf('/'); return cut < 0 ? '' : name.slice(0, cut).normalize('NFC').toLowerCase() + name.slice(cut); };
+	store.list = async function(...asked) {
+		const names = await list.apply(this, asked); if (asked[0]) return names;
+		let out = names, here = null;
+		for (let i = 0; i < names.length; i++) {
+			const name = names[i], want = name.includes('/') ? given.get(place(name)) : undefined; if (!want || want === name || (here ||= new Set(names)).has(want)) continue;
+			if (!proven.has(want)) { if (await store.read(want) == null) continue; proven.add(want); }
+			if (out === names) out = names.slice(); out[i] = want;
+		}
+		return out;
+	};
+	return notes => { for (const name of Object.keys(notes)) if (name.includes('/') && isNoteFile(name)) given.set(place(name), name); };
+}
 function repairListing(index, files, clock) {
 	const fixed = reconcile(index, files), missing = inheritJSON({...index.missingFiles}, index.missingFiles);
 	for (const file of fixed.dropped) missing[file] = {entry: index.notes[file], noticedAt: clock()};
@@ -160,7 +176,7 @@ export function folderGeneration(index) {
 }
 
 export function createOwner({store, locks, channel, shared = true, timeoutMs = 1500, clock = Date.now, onInvalidate = () => {}, onPending, admissionGuard, recover: repair, deleteKeep = null, timers = {setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id)}} = {}) {
-	let contentGeneration = 0;
+	const giveNames = listByGivenNames(store); let contentGeneration = 0;
 	const bumpContent = kind => { if (kind !== "sync-core-bytes" && kind !== "sync-state") contentGeneration++; };
 	let asideCounter = 0;
 	const setAsideBytes = async (stem, ext, bytes) => {
@@ -329,7 +345,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 		if (bytes != null) { try { text = decode(bytes); } catch (_) { throw fail('corrupt', 'The notes index is not UTF-8 text.'); } }
 		const index = freezeReading(parseIndex(text));
 		if (!index.ownerNotice && bytes) { lastPublishedGen = folderGeneration(index); lastPublishedSize = bytes.length; }
-		indexReading = {bytes: bytes?.slice() ?? null, index, digest: null, canonical: false, sortedFiles: Object.freeze(Object.keys(index.notes).sort())};
+		indexReading = {bytes: bytes?.slice() ?? null, index, digest: null, canonical: false, sortedFiles: Object.freeze(Object.keys(index.notes).sort())}; giveNames(index.notes);
 		return index;
 	};
 	const readIndex = async (immutable = false) => {
@@ -448,10 +464,10 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 			};
 			timer = timers.setTimeout(look, timeoutMs);
 			settled = Promise.resolve().then(() => locks.request(name, {mode: 'exclusive', signal: abort.signal}, async lock => {
-				if (!lock) throw fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.');
+				if (!lock) throw heldElsewhere();
 				granted = true; timers.clearTimeout(timer); ready(); await held;
 			})).catch(error => {
-				if (!granted) refuse(error?.name === 'AbortError' ? fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.') : error);
+				if (!granted) refuse(error?.name === 'AbortError' ? heldElsewhere() : error);
 				else throw error;
 			}).finally(() => { over = true; timers.clearTimeout(timer); });
 			try { await admission; } catch (error) { unlock(); throw error; }
@@ -1273,6 +1289,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 					if (digest !== row.before && digest !== row.digest) drop(row.file, digest);
 				}
 				for (const row of journal.removes) { if (caseMoves.some(move => move.caseSource === row.file)) continue; const digest = await removalDigest(row.file); if (digest != null && digest !== row.digest) drop(row.file, digest); }
+				giveNames(Object.fromEntries(caseMoves.filter(row => row.file.slice(row.file.lastIndexOf('/')) !== row.caseSource.slice(row.caseSource.lastIndexOf('/'))).map(row => [row.file, true])));
 				for (const row of caseMoves) {
 					const aliases = (await store.list()).filter(name => name.normalize('NFC').toLowerCase() === row.file.normalize('NFC').toLowerCase());
 					if (aliases.length > 1 || aliases.length === 1 && ![row.caseSource, row.file].includes(aliases[0])) throw fail('changed', 'The rename destination changed. Its bytes and the staged note were kept.');
@@ -1364,7 +1381,7 @@ export function createOwner({store, locks, channel, shared = true, timeoutMs = 1
 					await writeVerified(name, row.bytes);
 					kept.push({file: row.file, name});
 				}
-				const postListing = await store.list();
+				giveNames(journal.after.notes); const postListing = await store.list();
 				const fastClean = !!ours && !dropped.length && !kept.length && !journal.after.missingFiles && sameNoteListing(journal.after.notes, postListing);
 				const fixed = fastClean ? {index: journal.after, added: [], dropped: []} : repairListing(journal.after, postListing.filter(isNoteFile), clock);
 				if (fastClean) journal._advanceReading = true;

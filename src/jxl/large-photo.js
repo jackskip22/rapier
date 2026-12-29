@@ -40,7 +40,7 @@
 			const id = ++serial, titleId = 'rapier-large-photo-title-' + id;
 			const overlay = make('dialog', 'link-dialog__overlay');
 			overlay.style.setProperty('z-index', '2150');
-			overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', titleId);
+			overlay.setAttribute('aria-labelledby', titleId);
 			const dialog = make('div', 'link-dialog');
 
 			const head = make('div');
@@ -92,7 +92,7 @@
 				if (settled) return;
 				settled = true;
 				signal?.removeEventListener('abort', onAbort);
-				if (overlay.open) overlay.close?.();
+				if (overlay.open) overlay.close();
 				overlay.remove();
 				try { priorFocus?.focus?.({preventScroll: true}); } catch (_) {}
 				resolve(answer);
@@ -101,10 +101,10 @@
 			signal?.addEventListener('abort', onAbort, {once: true});
 			shut.addEventListener('click', () => finish(null));
 			overlay.addEventListener('pointerdown', event => { if (event.target === overlay) finish(null); });
-			overlay.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
+			overlay.addEventListener('close', () => finish(null));
 			go.addEventListener('click', () => { writePref(toggle.checked); finish({downsize: toggle.checked}); });
 			document.body.append(overlay);
-			overlay.showModal?.();
+			overlay.showModal();
 			go.focus({preventScroll: true});
 		});
 	}
@@ -133,7 +133,7 @@
 			if (!at || box.getUint32(4) === 0x6d657461) parts.push(file.slice(at, at + size));
 			at += size;
 		}
-		return new Uint8Array(await new Blob(parts).arrayBuffer());
+		return new Blob(parts).bytes();
 	}
 	function trimPngHead(head) {
 		if (head.length < 33 || head[0] !== 137 || head[1] !== 80 || head[2] !== 78 || head[3] !== 71) return null;
@@ -156,7 +156,7 @@
 		if (!assets) return null;
 		const limits = {maximumPixels: L.PIXELS, maximumBytes: L.PIXELS * 8};
 		try {
-			const head = new Uint8Array(await file.slice(0, Math.min(file.size, 524288)).arrayBuffer());
+			const head = await file.slice(0, Math.min(file.size, 524288)).bytes();
 			if (assets.isJxl(head)) return null;
 			let info = null;
 			try { info = assets.inspectRaster(head, limits); }
@@ -165,8 +165,8 @@
 				else {
 					const pngCut = trimPngHead(head);
 					if (pngCut) info = assets.inspectRaster(pngCut, limits);
-					else if (file.size > head.length && typeof file.arrayBuffer === 'function') {
-						const full = new Uint8Array(await file.arrayBuffer());
+					else if (file.size > head.length && typeof file.bytes === 'function') {
+						const full = await file.bytes();
 						info = assets.inspectRaster(full, limits);
 					}
 				}

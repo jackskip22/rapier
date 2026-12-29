@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {crc32} from './crc32.mjs';
 
 const u16 = (b, at) => b[at] << 8 | b[at + 1];
 const u32 = (b, at) => (b[at] << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 3]) >>> 0;
@@ -211,17 +212,12 @@ function codeLeft(b, at, start) {
 	return zeros >= SECTOR || code > SPARE && b[at + 1] !== 0xD9 || code + zeros > SPARE && zeroRun(b, start, at, HOLE) ? -1 : Math.min(at, b.length);
 }
 
-const CRC = Uint32Array.from({length: 256}, (_, value) => { for (let i = 0; i < 8; i++) value = value & 1 ? value >>> 1 ^ 0xEDB88320 : value >>> 1; return value; });
 function pngBroken(b) {
 	for (let at = 8; at + 8 <= b.length;) {
 		const end = at + 8 + u32(b, at), kind = name(b, at + 4);
 		if (kind === 'IEND') return false;
 		if (end + 4 > b.length) return true;
-		if (kind < 'a' || kind[1] === 'd') {
-			let crc = -1;
-			for (let i = at + 4; i < end; i++) crc = CRC[(crc ^ b[i]) & 255] ^ crc >>> 8;
-			if (~crc >>> 0 !== u32(b, end)) return true;
-		}
+		if ((kind < 'a' || kind[1] === 'd') && crc32(b.subarray(at + 4, end)) !== u32(b, end)) return true;
 		at = end + 4;
 	}
 	return true;

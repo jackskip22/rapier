@@ -3,10 +3,10 @@
   "packageBundle": "dist/rapier-math.js",
   "version": "3.1.1",
   "license": "MIT AND LicenseRef-GUST-Font-License",
-  "bytes": 721889,
-  "gzipBytes": 411930,
-  "sha256": "cf8174ca40aec34b52dc74beae467407c83835c3cc09a5d1cc7593581c49d2d2",
-  "sha384": "G8KBNuKsG/STrlQ+vXpak+ZGt+fojEwogiJ4IXe7x0apfdN/ii0WCYPpM4fDpm1m",
+  "bytes": 722622,
+  "gzipBytes": 412094,
+  "sha256": "784121601c05868747c7fec5f810593b2877c43436182138a44765f64dce6610",
+  "sha384": "fOZFS2mrkbXkDoFGRNq5McaAqQmHqlpWjmpct5elvxfLhZR5Q0GmstcnRkyCN6Ev",
   "sources": [
     {
       "file": "math/font.js",
@@ -23,8 +23,8 @@
     {
       "file": "math/parser.js",
       "packageFile": "src/math/parser.js",
-      "bytes": 119323,
-      "sha256": "54588e48d48d4ff2daed2c6231621366de973373fd2fba8d4d623344f1f606f7"
+      "bytes": 119494,
+      "sha256": "16be152bba9a1feda40fb0b62ec1bd7faa3c280fa072faa7adeed9af0d088b6e"
     },
     {
       "file": "math/source.js",
@@ -41,8 +41,8 @@
     {
       "file": "math/layout.js",
       "packageFile": "src/math/layout.js",
-      "bytes": 50343,
-      "sha256": "c7b2fc4dd14550cfb636485014c7722a4c2770fe07080dfbd0cf4546d6da3e4d"
+      "bytes": 50905,
+      "sha256": "e5a754298db7adebe14c7ac885380cf169d650346e54e96babf8fd0d6d97ce5c"
     },
     {
       "file": "math/fallbacks.js",
@@ -97,14 +97,14 @@
     {
       "file": "math/build-font.py",
       "packageFile": "src/math/build-font.py",
-      "bytes": 31478,
-      "sha256": "545615e615db61db477e615b41e26d1658b62bf1645d7a88b3d290b78860f652"
+      "bytes": 31423,
+      "sha256": "c625bb87aea8931457edfe1bae9c0a4d4d387298d3ed1b2987de32ba644e4c2d"
     },
     {
       "file": "math/FONT-SOURCE.md",
       "packageFile": "docs/font-source.md",
-      "bytes": 12635,
-      "sha256": "18d22cc21724f7d150ea4642dc95a280966392303f1b6f42d7a0f407c0178e98"
+      "bytes": 12596,
+      "sha256": "8eab4d02acc4af36d1c07eed2bd5630374be96f2ae32774280f76cfefca26716"
     },
     {
       "file": "math/FONT-LICENSE.txt",
@@ -121,8 +121,8 @@
     {
       "file": "tools/build-math.mjs",
       "packageFile": "src/tools/build-math.mjs",
-      "bytes": 11545,
-      "sha256": "72fb9e25ae21f1405f4a94b6dc4f1aba65ae7a703963cab2ba12191d129b9be7"
+      "bytes": 11685,
+      "sha256": "060fc52b4b517935f8a17b8246837ef6a6e6022836412c3fe04f5019bd6d312f"
     },
     {
       "file": "math/LICENSE-MIT",
@@ -145,8 +145,8 @@
     {
       "file": "math/package-layout.mjs",
       "packageFile": "src/math/package-layout.mjs",
-      "bytes": 921,
-      "sha256": "9a60ef7f3b51255670a0d92d6e4153186179a7f6d566479cb8b8ebcb741820b5"
+      "bytes": 961,
+      "sha256": "3a992bd95e53098ddba0e3e7b762a6f0d878961b29e2f84318711e4cc6620b26"
     },
     {
       "file": "math/package-check.mjs",
@@ -187,8 +187,14 @@
     {
       "file": "math/cli.mjs",
       "packageFile": "dist/cli.mjs",
-      "bytes": 19467,
-      "sha256": "b0648fadc58f4b309d6428f1e22098367ccb256566c62adeabe28099315b7fc5"
+      "bytes": 6235,
+      "sha256": "53c0a947185072f0badf788c21780a3ae7c3a64f7cc52831c5f1ad55e4aecdf8"
+    },
+    {
+      "file": "packages/add.mjs",
+      "packageFile": "dist/add.mjs",
+      "bytes": 11929,
+      "sha256": "4229d8f7841586aa2039103d375c626978399150b03b7cc84abfa1ca7e6c260b"
     },
     {
       "file": "math/skills/rapier-math/SKILL.md",

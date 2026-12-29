@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 function _rapierEnsureDocxOverlay() {
-	const dlg = _rapierPopPrompt('docx', () => _rapierUiDocx.dismiss());
+	const dlg = _rapierPopPrompt('docx');
 	const refs = _rapierUi?.refs;
 	if (dlg && refs) {
 		refs.docxOverlay = dlg;
@@ -280,7 +280,7 @@ async function _rapierConvertPortableHtmlToDocx(prepared) {
 	}
 	if (prepared.canonical && !globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
 	if (prepared.canonical && globalThis.RapierExportFonts) {
-		houseFonts.push(...await globalThis.RapierExportFonts.cutWordFonts(prepared.canonical, globalThis.RapierDocxFonts.DOCX_FONTS, {subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)}).catch(() => []));
+		houseFonts.push(...await globalThis.RapierExportFonts.cutWordFonts(prepared.canonical, globalThis.RapierDocxFonts.DOCX_FONTS, {subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)}));
 	}
 	const packed = await docx.writeDocx(prepared.blocks, {houseFonts, convertImage: _rapierDocxRasterImage, canonical: prepared.canonical, bom: prepared.bom, work: prepared.work, wordLayout: prepared.wordLayout,
 		comparison: prepared.comparison, onReview: prepared.onReview,
@@ -342,7 +342,7 @@ async function _rapierCreateDocxArtifact(suppliedCapture = null) {
 		const message = String(error && error.message || error || 'unknown error');
 		if (error.code === 'DOCX_IMAGE_SIZE_LIMIT') showToast(message, 'error');
 		else if (/memory|allocation|out of memory/i.test(message)) showToast('Out of memory. Try smaller pictures.', 'error');
-		else showToast('Couldn’t create the Word file.', 'error');
+		else showToast('Couldn’t create the Word file.', 'error', null, error);
 		return null;
 	}).finally(() => {
 		_rapierDocxRuntime.generationPromise = null;
@@ -376,13 +376,13 @@ async function _rapierPerformDocxAction() {
 		task.check();
 		if (!artifact) return false;
 		task.end();
-		const saved = exportTo ? _rapierExportOutcome(await exportTo(artifact.blob, {check: task.check})) : await _download(artifact.blob, artifact.filename);
+		const place = {}, saved = exportTo ? _rapierExportOutcome(await exportTo(artifact.blob, {check: task.check}), place) : await _download(artifact.blob, artifact.filename, place);
 		if (saved !== true) {
 			if (saved === null) showToast('Couldn’t save the Word file.', 'error');
 			return false;
 		}
 		const summary = _rapierDocxIssueSummary(artifact.issues);
-		showToast((summary ? 'Saved ' + artifact.filename + ' · ' + summary : 'Saved ' + artifact.filename), summary ? 'info' : 'success');
+		showToast('Saved ' + (place.name || artifact.filename) + (summary ? ' · ' + summary : ''), summary ? 'info' : 'success');
 		return true;
 	} catch (error) {
 		if (error?.name !== 'AbortError' && error?.code !== 'cancelled' || !current()) showToast('Couldn’t export.', 'error', null, error);

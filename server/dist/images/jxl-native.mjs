@@ -38,17 +38,16 @@ export async function readNativeJXL(bytes, route, {limit = LIMIT, pixels = true,
 }
 const REFUSALS = ['EncodingError', 'RangeError', 'InvalidStateError'];
 function refusal(error) {
-	if (REFUSALS.includes(error?.name)) throw Object.assign(new Error(String(error.message || error.name)), {name: error.name, jxlRefusal: true, cause: error});
+	if (REFUSALS.includes(error?.name)) throw Object.assign(new Error(String(error.message || error.name), {cause: error}), {name: error.name, jxlRefusal: true});
 	throw error;
 }
 export const jxlRefused = error => error?.jxlRefusal === true && error.name === 'EncodingError';
 const declined = error => error?.jxlRefusal === true;
 async function measureRoute(route, bytes, want) {
-	if (route === 'decoder' ? typeof ImageDecoder !== 'function' || !await ImageDecoder.isTypeSupported('image/jxl').catch(() => false)
-		: typeof createImageBitmap !== 'function') return null;
+	if (route === 'decoder' && (typeof ImageDecoder !== 'function' || !await ImageDecoder.isTypeSupported('image/jxl').catch(() => false))) return null;
 	const refuses = async input => { try { await readNativeJXL(input, route, {pixels: false}); return false; } catch (error) { return declined(error); } };
 	let got = null;
-	try { got = await readNativeJXL(bytes, route, {pixels: typeof VideoFrame === 'function' || route === 'decoder'}); } catch { return null; }
+	try { got = await readNativeJXL(bytes, route, {pixels: true}); } catch { return null; }
 	const exact = !!got?.data && got.data.length === want.length && got.data.every((v, at) => v === want[at]);
 	const short = bytes.slice(0, -1); short[11] -= 4;
 	return {exact, cut: await refuses(bytes.subarray(0, bytes.length - 1)), short: await refuses(short)};

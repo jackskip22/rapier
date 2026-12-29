@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {Script} from 'node:vm';
 import {checkMarkdownVendors} from '../kit/markdown-vendor.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 const {minify_sync} = createRequire(import.meta.url)('./vendor/terser/bundle.min.js');
 
 export const BROWSER_ENTITIES = JSON.parse(readFileSync(new URL('../agent/vendor/BROWSER-ENTITIES.json', import.meta.url), 'utf8'));
@@ -85,12 +86,24 @@ export function deriveEntities(source, {drop = null} = {}) {
 export function entitiesVendor(name, source) {
   const pin = BROWSER_ENTITIES.vendors.find(row => row.upstream.name === name);
   if (!pin) return null;
-  if (sha256(source) !== pin.upstream.sha256) throw new Error(name + ' is not the upstream agent/vendor/BROWSER-ENTITIES.json pins: prove its entity and parser equivalence, then pin both ends');
+  const sourceHash = sha256(source);
+  if (sourceHash !== pin.upstream.sha256) throw new Error(name + ' is not the upstream agent/vendor/BROWSER-ENTITIES.json pins: prove its entity and parser equivalence, then pin both ends');
+  const key = stepKey('entities-vendor', {
+    tool: cachedCodeIdentitySync([import.meta.url, new URL('../agent/vendor/BROWSER-ENTITIES.json', import.meta.url)]),
+    runtime: runtimeIdentitySync(),
+    name,
+    source: sourceHash,
+  });
+  const hit = cachedStepSync(key, value => value && value.name === pin.derived.name && typeof value.source === 'string' &&
+    sha256(value.source) === pin.derived.sha256 && Buffer.byteLength(value.source) === pin.derived.bytes);
+  if (hit) return hit;
   const {names, legacy} = entityTable(source);
   if (names.size !== pin.entities.names || legacy.size !== pin.entities.legacy) throw new Error(name + ': the trie holds ' + names.size + ' names and ' + legacy.size + ' legacy forms, not the pinned ' + pin.entities.names + ' and ' + pin.entities.legacy);
   const text = deriveEntities(source);
   if (sha256(text) !== pin.derived.sha256 || Buffer.byteLength(text) !== pin.derived.bytes) throw new Error(pin.derived.name + ' came out as bytes nobody proved: prove their entity and parser equivalence, then pin them');
-  return {name: pin.derived.name, source: text};
+  const result = {name: pin.derived.name, source: text};
+  keepStepSync(key, result);
+  return result;
 }
 
 export const SHARED_MARKDOWN_MODULES = Object.freeze(['agent/vendor/markdown-runtime.mjs', 'agent/vendor/markdown-plugins.mjs']);

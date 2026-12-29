@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import parseCSS from './vendor/postcss-parse.cjs';
 import {documentSpacingCss} from '../spec/document-settings.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, runtimeIdentitySync, sha256, stepKey} from './build-cache.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -11,6 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // copyright statement ("Copyright (c)", "Copyright ©" or a year) or a licence grant ("Licensed
 // under", "Permission is hereby granted") -- or a `# sourceURL`/`# sourceMappingURL` directive. A
 export const keepsComment = value => /^(?:!|[#@]\s*source)|@license|@preserve|SPDX-License-Identifier|\bcopyright\s*(?:\(c\)|©|\d{4})|\blicen[sc]ed under\b|\bpermission is hereby granted\b/i.test(value);
+keepsComment[Symbol.for('rapier.defaultKeepsComment')] = true;
 
 export function packStyleWhitespace(source) {
   const tree = parseCSS(source, {from: 'rapier-build.css'});
@@ -32,6 +35,19 @@ export function inlineFonts(css, path) {
   for (const [url, file] of new Map([...css.matchAll(/url\('([\w./-]+\.woff2)'\)/g)].map(m => [m[0], m[1]])))
     css = css.replaceAll(url, "url('data:font/woff2;base64," + readFileSync(resolve(root, dirname(path), file)).toString('base64') + "')");
   return css;
+}
+
+export function hashedFontCss(base = root) {
+  let css = stripStyleComments(readFileSync(resolve(base, 'shell/fonts/fonts.css'), 'utf8')).trim();
+  const files = [];
+  for (const [url, file] of new Map([...css.matchAll(/url\('([\w./-]+\.woff2)'\)/g)].map(m => [m[0], m[1]]))) {
+    const bytes = readFileSync(resolve(base, 'shell/fonts', file));
+    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+    const staged = 'shell/fonts/' + file.replace(/\.woff2$/, '-' + hash + '.woff2');
+    files.push({source: 'shell/fonts/' + file, staged, bytes});
+    css = css.replaceAll(url, "url('/" + staged + "')");
+  }
+  return {css, files};
 }
 
 export function stripStyleComments(source) {
@@ -58,6 +74,23 @@ export function stripStyleComments(source) {
 }
 
 export function styleText(path) {
+  const raw = readFileSync(resolve(root, path), 'utf8');
+  const stripped = stripStyleComments(raw);
+  const fontRefs = [...new Map([...stripped.matchAll(/url\('([\w./-]+\.woff2)'\)/g)].map(m => [m[0], m[1]]))];
+  const fontBuffers = fontRefs.map(([url, file]) => [url, file, readFileSync(resolve(root, dirname(path), file))]);
+  const key = stepKey('style-text', {
+    tool: cachedCodeIdentitySync([import.meta.url]),
+    runtime: runtimeIdentitySync(),
+    path,
+    raw: sha256(raw),
+    fonts: fontBuffers.map(([, file, bytes]) => [file, sha256(bytes)]),
+  });
+  const hit = cachedStepSync(key, value => typeof value === 'string');
+  if (hit !== null) return hit;
+  let css = stripped;
+  for (const [url, , bytes] of fontBuffers) css = css.replaceAll(url, "url('data:font/woff2;base64," + bytes.toString('base64') + "')");
   const spacing = path === 'spec/markdown-style.css' ? documentSpacingCss(null, '.md-render', true) : '';
-  return packStyleWhitespace(inlineFonts(stripStyleComments(readFileSync(resolve(root, path), 'utf8')), path) + spacing);
+  const result = packStyleWhitespace(css + spacing);
+  keepStepSync(key, result);
+  return result;
 }

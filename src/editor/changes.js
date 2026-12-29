@@ -669,7 +669,7 @@
       for (const text of texts) { if (at <= text.length) return [text, at]; at -= text.length; }
       return [node, node.childNodes.length];
     };
-    for (const edit of edits.slice().reverse()) {
+    for (const edit of edits.toReversed()) {
       const [from, to] = edit.before, inserted = current.slice(...edit.after);
       const range = document.createRange(); range.setStart(...point(from)); range.setEnd(...point(to));
       if (from !== to) {
@@ -793,7 +793,7 @@
     const target = place.kind === 'drawing' ? globalThis.RapierChangesDraw.undoTarget(place)
       : place.turnId ? {turnId: place.turnId, actorId: place.actor?.id, actorKind: place.actor?.kind} : {actId: place.actId};
     if (place.kind !== 'drawing' && active) close();
-    const selection = globalThis.getSelection?.();
+    const selection = globalThis.getSelection();
     if (selection?.rangeCount && !document.querySelector('.block-wrapper--editing') &&
       document.getElementById('editor-blocks')?.contains(selection.anchorNode)) selection.removeAllRanges();
     let result;
@@ -801,7 +801,7 @@
     const took = value => ['applied', 'unchanged'].includes(value?.outcome) &&
       undone.push(...(value.undoneChangeIds || value.act?.reverses || []), value.undoneChangeId);
     const separately = async () => {
-      for (const actId of (place.actIds || [place.actId]).slice().reverse()) {
+      for (const actId of (place.actIds || [place.actId]).toReversed()) {
         result = await rapier.undo.undoAct({actId}); took(result);
         if (!['applied', 'unchanged'].includes(result?.outcome) || id !== identity()) break;
       }

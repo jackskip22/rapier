@@ -450,15 +450,11 @@ async function _rapierWaterAddBrush(file) {
 async function _rapierWaterSaveBrush() {
 	const settings=_rapierWaterState(), text=JSON.stringify({name:settings.tipName || _rapierWaterEngine().WATER_BRUSHES.find(row=>row.id===settings.brush)?.name,definition:_rapierWaterDefinition(),tip:settings.tip});
 	const name=(settings.tipName||settings.brush.split('/').at(-1)) + '.water.json', blob=new Blob([text],{type:'application/json'});
-	const reserve=globalThis.RapierPlatform?.files?.prepareExportArtifact;
-	if (typeof reserve==='function') {
-		const reserved=await reserve(name);
-		if (reserved===null) return false;
-		if (typeof reserved==='function') { await reserved(blob,{}); return true; }
-	}
-	if (typeof _rapierAppsHostSave==='function') { const handed=await _rapierAppsHostSave(blob,name); if (handed!==undefined) return handed===true; }
-	const url=URL.createObjectURL(blob), link=document.createElement('a'); link.href=url; link.download=name; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
-	return true;
+	const reserve=globalThis.RapierPlatform?.files?.prepareExportArtifact, reserved=typeof reserve==='function' ? await reserve(name) : undefined;
+	if (reserved===null) return false;
+	const saved=reserved ? _rapierExportOutcome(await reserved(blob,{})) : await _download(blob,name);
+	if (saved===null) showToast('Couldn’t save the file.','error');
+	return saved===true;
 }
 
 

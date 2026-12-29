@@ -4,7 +4,7 @@ import {authoredPlacements} from '../kit/ledger/transport.mjs';
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
 const same = (a, b) => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
 const refuse = (code, message) => { throw Object.assign(new Error(message), {code}); };
-const canonicalPrefix = (a, b) => a.documentAuthority === b.documentAuthority && same(a.start, b.start) &&
+export const canonicalPrefix = (a, b) => a.documentAuthority === b.documentAuthority && same(a.start, b.start) &&
 	a.records.length <= b.records.length && a.records.every((row, i) => same(row, b.records[i]));
 const inverseTargets = tx => [...new Set(tx.sourceTransactionIds || (tx.sourceTransactionId ? [tx.sourceTransactionId] : tx.reverts || tx.reapplies ? [tx.reverts || tx.reapplies] : []))].sort();
 function actProvenance(row, authored) {

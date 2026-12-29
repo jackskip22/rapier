@@ -245,8 +245,8 @@ function _rapierHandOffFocusToImageTools() {
 function _rapierOpenImagePreview() { if (_rapierSheetsPart) _rapierSheetsPart.imagePreview(); else void _rapierPartReady('sheets').then(ready => { if (ready) _rapierSheetsPart.imagePreview(); }); }
 
 async function _rapierChooseRasterFile(target, defaultAlt, options) {
-	if (_rapierUserMutationBlocked()) return false;
-	const stamp = _rapierMutationStamp();
+	if (_rapierPictureBlocked()) return false;
+	const stamp = _rapierMutationStamp(), loadToken = rapier.identity.loadToken, words = rapier.document.source.read();
 	const input = document.createElement('input');
 	input.type = 'file';
 	input.accept = 'image/png,image/jpeg,image/webp,image/gif,.gif,image/jxl,.jxl,image/avif,.avif,image/heic,image/heif,.heic,.heif,image/svg+xml,.svg';
@@ -256,7 +256,10 @@ async function _rapierChooseRasterFile(target, defaultAlt, options) {
 	input.addEventListener('change', async () => {
 		const file = input.files && input.files[0];
 		try {
-			if (file && !_rapierMutationStampFollowed(stamp)) showToast('Document changed. Choose the picture again.', 'info');
+			const active = document.activeElement;
+			if (file && (active?.isContentEditable || active?.id === 'source-textarea')) { active.blur(); _rapierCheckpointPendingTyping(); }
+			const same = () => _rapierMutationStampSharesDocument(stamp) && loadToken === rapier.identity.loadToken && rapier.document.source.read() === words;
+			if (file && !_rapierMutationStampFollowed(stamp) && !same()) showToast('Document changed. Choose the picture again.', 'info');
 			else if (file) {
 				const options = {...target, ...(defaultAlt != null ? {defaultAlt: String(defaultAlt)} : {})};
 				await (_rapierIsVectorFile(file) ? _rapierPasteVectorImage(file, options) : _rapierPasteRasterImage(file, options));
@@ -288,7 +291,7 @@ function _rapierRunImageAction(action) {
     if (action === 'close') { _rapierCloseImageTools(); return; }
     if (record?.image.htmlBlock) {
         if (action === 'edit') { _rapierCloseImageTools(); _enterBlockEditAtOffset(record.block.id, 0); return; }
-        if (['view', 'draw', 'trace', 'download'].includes(action)) return;
+        if (['view', 'draw', 'trace', 'words', 'download'].includes(action)) return;
         if (['size', 'smaller', 'larger'].includes(action)) {
             const stamp = _rapierMutationStamp();
             const setHeight = async height => {
@@ -355,6 +358,7 @@ function _rapierRunImageAction(action) {
     }
     if (action === 'edit') _rapierEditSelectedImage();
     if (action === 'trace') { _rapierTraceSelectedImage(); return; }
+    if (action === 'words') { void _rapierPartReady('words', RAPIER_EDITABLE_WORD).then(ready => { if (ready) return globalThis.RapierPictureWords.selected(); }); return; }
     if (action === 'draw' && _rapierDrawOffered()) {
         const ours = _rapierDrawImageIsOurs(_rapierImageRuntime.image);
         void _rapierPartReady('drawing').then(ready => { if (ready) { if (ours) _rapierDrawPart.edit(); else void _rapierDrawPart.onPicture(); } });
@@ -362,15 +366,29 @@ function _rapierRunImageAction(action) {
     if (action === 'delete') void globalThis.RapierImageFlow?.remove?.();
 }
 
+async function _rapierPictureWithoutPlace(bytes, signal) {
+    const {withoutLocation} = globalThis.RapierPicturePlace, codec = globalThis.RapierEmbeddedImages.codec;
+    try {
+        if (globalThis.RapierImageAssets.isJxl(bytes)) try {
+            const jpeg = withoutLocation(await codec('restore', bytes.slice(), {}, {signal}));
+            return jpeg.removed ? await codec('recompress', jpeg.bytes, {effort: 7}, {signal}) : bytes;
+        } catch (error) { if (error?.name === 'AbortError') throw error; }
+        return withoutLocation(bytes)?.bytes || bytes;
+    } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        console.warn('[rapier] the place could not be taken out', error);
+        return bytes;
+    }
+}
+
 async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, options = {}) {
     const controller = new AbortController(), supplied = options;
-    const abort = () => controller.abort(supplied.signal.reason);
-    if (supplied.signal?.aborted) abort(); else supplied.signal?.addEventListener('abort', abort, {once: true});
+    const signal = supplied.signal ? AbortSignal.any([controller.signal, supplied.signal]) : controller.signal;
     const popup = typeof supplied.progress === 'function' ? null : _rapierProgressOpen({
         label: 'Opening image…', after: 500, cancel: () => controller.abort(),
     });
     let fraction = 0;
-    options = {...supplied, signal: controller.signal,
+    options = {...supplied, signal,
         progress(value) {
             if (!Number.isFinite(value)) return;
             fraction = Math.max(fraction, Math.min(1, Math.max(0, value)));
@@ -446,7 +464,7 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
                                 let encoded = await globalThis.RapierEmbeddedImages.codec('encode', input,
                                     {fidelity: {quality: 90}, effort: 7},
                                     {signal: options.signal, progress: value => options.progress(0.05 + value * 0.9)});
-                                encoded = heic.carryHeicMetadata(encoded, {exif: hd.exif, xmp: hd.xmp});
+                                encoded = globalThis.RapierPicturePlace.withoutLocation(heic.carryHeicMetadata(encoded, {exif: hd.exif, xmp: hd.xmp})).bytes;
                                 check();
                                 options.status?.('Preparing the embedded image…');
                                 return await finish(encoded, hd.width, hd.height);
@@ -528,20 +546,14 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
             if (canvas) { canvas.width = 0; canvas.height = 0; }
         }
     } finally {
-        popup?.end(); supplied.signal?.removeEventListener('abort', abort);
+        popup?.end();
     }
 }
 
 async function _rapierRasterAsIs(read, error) {
     if (read.converted || error?.name === 'AbortError' || error?.code === 'IMAGE_DAMAGED') return null;
     try {
-        let bytes = read.bytes;
-        if (RapierPreferences.read('jxlRemoveLocation') === true) {
-            if (!await _rapierPartReady('jxl')) return null;
-            try { bytes = globalThis.RapierJxlConvert.withoutLocation(bytes)?.bytes || bytes; }
-            catch (cannot) { console.warn('[rapier] the location could not be taken out', cannot); }
-        }
-        const asset = await globalThis.RapierImageAssets.createAsset(bytes, null, {title: ''});
+        const asset = await globalThis.RapierImageAssets.createAsset(read.bytes, null, {title: ''});
         console.warn('[rapier] the picture is kept as it is', error);
         return {asset, reference: asset.label, dataUrl: asset.url, bytes: asset.byteLength, width: asset.width, height: asset.height};
     } catch (_) { return null; }
@@ -560,7 +572,7 @@ function _rapierImageDescription(file, target) {
 
 async function _rapierPasteRasterImage(file, target = {}) {
     try { if (_rapierEmbed.active) _rapierEmbedPictureLimit(file.size); } catch (error) { showToast(error.message, 'error'); return false; }
-    if (_rapierUserMutationBlocked()) return false;
+    if (_rapierPictureBlocked()) return false;
     if (rapier.document.docKind !== 'markdown') { showToast('Pictures work only in Markdown.', 'info'); return false; }
 
     const opening = target.direct?.progress ? null : _rapierProgressOpen({label: 'Opening image', after: 500});
@@ -721,6 +733,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
             inNoteReference = normalized.reference;
             _rapierSettleInput();
             if (!holds() || _rapierUserMutationBlocked()) {
+                showToast('Document changed. Choose the picture again.', 'info');
                 if (nativeIntake?.purpose === 'clipboard' || inNote) await retireOriginal(true);
                 if (typeof target.deliver === 'function') target.deliver(null);
                 return;
@@ -768,7 +781,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
     async function previewChoices() {
         if (dialog.signal.aborted || dialog.advanced.getAttribute('aria-expanded') !== 'true') return;
         const version = ++previewVersion, profile = dialog.inputs[1].checked ? 'original' : _rapierDefaultImageProfile();
-        const ordered = choices.slice().sort((a, b) => Number(b.checked) - Number(a.checked));
+        const ordered = choices.toSorted((a, b) => Number(b.checked) - Number(a.checked));
         for (const choice of choices) detail(choice, prepared.get(choiceKey(profile, choice.value)));
         for (const choice of ordered) {
             const popup = prepared.has(choiceKey(profile, choice.value)) ? null : dialog.progress({label: 'Checking sizes', after: 500});
@@ -810,7 +823,7 @@ async function _rapierNormaliseVector(file, options = {}) {
 
 async function _rapierPasteVectorImage(file, target = {}) {
     try { if (_rapierEmbed.active) _rapierEmbedPictureLimit(file.size); } catch (error) { showToast(error.message, 'error'); return false; }
-    if (_rapierUserMutationBlocked()) return false;
+    if (_rapierPictureBlocked()) return false;
     if (rapier.document.docKind !== 'markdown') { showToast('Pictures work only in Markdown.', 'info'); return false; }
 
     const reading = _rapierReadVectorFile(file).then(value => ({value}), error => ({error}));
@@ -860,6 +873,7 @@ async function _rapierPasteVectorImage(file, target = {}) {
         async onOk(values, normalized) {
             _rapierSettleInput();
             if (!holds() || _rapierUserMutationBlocked()) {
+                showToast('Document changed. Choose the picture again.', 'info');
                 await retire(true);
                 if (typeof target.deliver === 'function') target.deliver(null);
                 return;

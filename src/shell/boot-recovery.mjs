@@ -79,15 +79,14 @@ async function openDatabase(name) {
 	const factory = globalThis.indexedDB, nativeHost = isNativeRecoveryHost();
 	if (!factory) throw new Error((nativeHost ? 'This device' : 'This browser') + ' does not allow saved storage to be read.');
 	return new Promise((resolve, reject) => {
-		let request, settled = false, absent = false;
+		let request, settled = false;
 		const done = (error, db) => { if (settled) { db?.close(); return; } settled = true; clearTimeout(timer); error ? reject(error) : resolve(db); };
 		const timer = setTimeout(() => done(new Error('Saved storage did not answer. Close other Rapier ' + (nativeHost ? 'windows' : 'tabs') + ' and try again.')), 5000);
 		(async () => {
-			if (typeof factory.databases === 'function' && !(await factory.databases()).some(row => row.name === name)) return done(null, null);
+			if (!(await factory.databases()).some(row => row.name === name)) return done(null, null);
 			request = factory.open(name);
-			request.onupgradeneeded = () => { absent = true; request.transaction.abort(); };
 			request.onsuccess = () => done(null, request.result);
-			request.onerror = () => absent ? done(null, null) : done(request.error || new Error('Saved storage could not be read.'));
+			request.onerror = () => done(request.error || new Error('Saved storage could not be read.'));
 			request.onblocked = () => done(new Error('Saved storage is held by another ' + (nativeHost ? 'window' : 'tab') + '. Close it and try again.'));
 		})().catch(done);
 	});
@@ -272,7 +271,7 @@ async function notesArchive(files, {appVersion, stamp}, errors) {
 		const hash = sha256State();
 		put(localHeader(f)); put(nameBytes);
 		for (let start = 0; start < file.blob.size; start += 65536) {
-			const bytes = new Uint8Array(await file.blob.slice(start, Math.min(file.blob.size, start + 65536)).arrayBuffer());
+			const bytes = await file.blob.slice(start, Math.min(file.blob.size, start + 65536)).bytes();
 			if (bytes.length !== Math.min(65536, file.blob.size - start)) throw new Error('A saved Notes file changed during export: ' + file.name);
 			f.crc = crc32(bytes, f.crc); hash.update(bytes); put(bytes);
 		}

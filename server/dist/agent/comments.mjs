@@ -6,9 +6,9 @@ import {_rapierTransformSplices as transformSplices} from '../kit/ledger/journal
 import {createCommentText, createCommentBlocks} from './comment-index.mjs';
 import {MARKER, validAnchor, validData, encodeCommentValue, encodeCommentRecord, freezeCommentRecord,
   createCommentSourceOwner, validCommentTimestamp, validCommentDate, commentDigest,
-  commentProjectionParts, commentSourceRange, commentAnchor, serializeComments, transport, findCommentWords, remarkComment} from '../spec/md-comments.mjs';
+  commentProjectionParts, commentSourceRange, commentAnchor, serializeComments, threadsWithout, transport, findCommentWords, remarkComment} from '../spec/md-comments.mjs';
 export {validCommentTimestamp, validCommentDate, commentDigest, commentProjectionParts,
-  commentSourceRange, commentAnchor, serializeComments};
+  commentSourceRange, commentAnchor, serializeComments, threadsWithout};
 
 const sourceComments = createCommentSourceOwner({readDrawing: url =>
   _rapierDrawReadRecipeFromSVGText(new TextDecoder().decode(decodeDataImage(url)))});

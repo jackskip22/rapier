@@ -16,8 +16,13 @@ static char *place(const char *name) {
     return g_build_filename(g_get_user_data_dir(), name, NULL);
 }
 
+static char *window_name(void) {
+    return g_strconcat(browser_window(), WINDOW, NULL);
+}
+
 static char *place_entry(const char *name) {
-    g_autofree char *flatpak = browser_flatpak(), *whole = flatpak ? g_strconcat(flatpak, ".", name, NULL) : g_strdup(name);
+    g_autofree char *flatpak = browser_flatpak(), *window = window_name();
+    g_autofree char *whole = flatpak ? g_strconcat(flatpak, ".", name, NULL) : g_strdup(browser_snap() && !strcmp(name, "rapier") ? window : name);
     g_autofree char *file = g_strconcat("applications/", whole, ".desktop", NULL);
     return place(file);
 }
@@ -80,6 +85,7 @@ static GKeyFile *own_entry(const char *window) {
         g_key_file_set_string(entry, groups[i], "Exec", own);
     }
     g_key_file_set_string(entry, GROUP, "StartupWMClass", window);
+    if (browser_snap()) g_key_file_remove_key(entry, GROUP, "StartupWMClass", NULL);
     return entry;
 }
 
@@ -107,23 +113,19 @@ static void tell_kde(const char *window, const char *entry) {
     put_entry(rules, path, NULL);
 }
 
-static char *window_name(void) {
-    return g_strconcat(browser_window(), WINDOW, NULL);
-}
-
 void install_window_icon(void) {
     const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
     if (g_file_test("/usr/share/applications/rapier.desktop", G_FILE_TEST_EXISTS)) return;
     g_autofree char *window = window_name(), *path = place_entry("rapier"), *command = own_command();
     g_autoptr(GKeyFile) there = g_key_file_new();
     g_autofree char *line = g_key_file_load_from_file(there, path, G_KEY_FILE_NONE, NULL) ? g_key_file_get_string(there, GROUP, "Exec", NULL) : NULL;
-    gboolean installed = line && g_str_has_prefix(line, command);
+    gboolean installed = line && g_str_has_prefix(line, command) && !g_key_file_get_boolean(there, GROUP, "NoDisplay", NULL);
     if (installed) {
         g_autoptr(GKeyFile) entry = own_entry(window);
         put_entry(entry, path, NULL);
     }
-    put_window_entry(window, NULL);
     g_autofree char *hidden = place_entry(window);
+    if (!installed || strcmp(hidden, path)) put_window_entry(window, NULL);
     if (strstr(desktop ? desktop : "", "KDE")) tell_kde(window, installed ? path : hidden);
 }
 
@@ -145,7 +147,7 @@ static void set_defaults(gboolean install) {
     for (guint i = 0; i < G_N_ELEMENTS(TYPES); i++) {
         g_autofree char *now = g_key_file_get_string(list, "Default Applications", TYPES[i], NULL);
         if (install && !now) g_key_file_set_string(list, "Default Applications", TYPES[i], entry);
-        if (!install && now && (g_str_has_prefix(now, "rapier.desktop") || strstr(now, ".rapier.desktop"))) g_key_file_remove_key(list, "Default Applications", TYPES[i], NULL);
+        if (!install && now && (g_str_has_prefix(now, "rapier.desktop") || strstr(now, ".rapier.desktop") || strstr(now, WINDOW ".desktop"))) g_key_file_remove_key(list, "Default Applications", TYPES[i], NULL);
     }
     put_entry(list, path, NULL);
 }
@@ -153,7 +155,7 @@ static void set_defaults(gboolean install) {
 gboolean install_app(GError **error) {
     g_autofree char *window = window_name(), *path = place_entry("rapier"), *self = own_path();
     g_autoptr(GKeyFile) entry = own_entry(window);
-    if (!put_entry(entry, path, error) || !put_window_entry(window, error) || !put_resource("rapier-mime.xml", "mime/packages/rapier.xml", error)) return FALSE;
+    if (!put_window_entry(window, error) || !put_entry(entry, path, error) || !put_resource("rapier-mime.xml", "mime/packages/rapier.xml", error)) return FALSE;
     refresh();
     set_defaults(TRUE);
     g_print("Rapier is in your app launcher and opens Markdown and .rapier.html files.\n"

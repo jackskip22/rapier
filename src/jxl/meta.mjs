@@ -162,7 +162,6 @@ function webpChunks(bytes) {
 }
 
 async function inflateZlib(part, limit = 16 << 20) {
-	if (typeof DecompressionStream !== 'function') return null;
 	const reader = new ReadableStream({start(c) { c.enqueue(part); c.close(); }}).pipeThrough(new DecompressionStream('deflate')).getReader();
 	const parts = [];
 	let total = 0;
@@ -350,7 +349,7 @@ function makePngChunk(type, data) {
 	return out;
 }
 
-const packed = async bytes => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+const packed = bytes => new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
 
 function displayP3Icc() {
 	const words = said => { const out = new Uint8Array(28 + said.length * 2), v = new DataView(out.buffer); out.set(textBytes('mluc')); v.setUint32(8, 1); v.setUint32(12, 12); out.set(textBytes('enUS'), 16); v.setUint32(20, said.length * 2); v.setUint32(24, 28); [...said].forEach((c, i) => v.setUint16(28 + i * 2, c.charCodeAt(0))); return out; };
@@ -397,7 +396,7 @@ export async function encodeRgbaPng(width, height, samples, colors = []) {
 		}
 		c.enqueue(chunk);
 	}}).pipeThrough(new CompressionStream('deflate'));
-	const idat = new Uint8Array(await new Response(stream).arrayBuffer());
+	const idat = await new Response(stream).bytes();
 	return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), makePngChunk('IHDR', ihdr), ...colors, makePngChunk('IDAT', idat), makePngChunk('IEND', new Uint8Array(0))]);
 }
 

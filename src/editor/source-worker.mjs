@@ -319,7 +319,7 @@ function blockParser(md, work, control = null) {
     for (;;) {
       const stop = until === prior.length ? source.length : prior[until].start + delta;
       const oldStop = until === prior.length ? old.source.length : prior[until].start;
-      const fragment = source.slice(start, stop);
+      const fragment = structuredClone(source.slice(start, stop));
       if (old.source.slice(start, oldStop).includes(']:') || fragment.includes(']:')) return full('definitions');
       const env = {...old.env, references: {...old.env.references}, __rapierInlineCandidates: []};
       if (old.env.abbreviations) env.abbreviations = {...old.env.abbreviations};
@@ -465,8 +465,8 @@ function blockParser(md, work, control = null) {
 export async function requestSourceWork(source, request, {createWorker, signal, onProgress, yield: pause} = {}) {
   if (signal?.aborted) throw Object.assign(new Error('Canceled'), {name: 'AbortError'});
   const worker = createWorker();
-  let settle, fail, finished = false;
-  const completion = new Promise((resolve, reject) => { settle = resolve; fail = reject; });
+  let finished = false;
+  const {promise: completion, resolve: settle, reject: fail} = Promise.withResolvers();
   const abort = () => { finished = true; fail(Object.assign(new Error('Canceled'), {name: 'AbortError'})); };
   signal?.addEventListener('abort', abort, {once: true});
   worker.onmessage = event => {

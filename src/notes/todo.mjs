@@ -70,7 +70,6 @@ function checklistOutdent(line, width) {
 	while (at < line.length && removed < width && /[ \t]/.test(line[at])) { removed += line[at++] === '\t' ? 4 - removed % 4 : 1; }
 	return ' '.repeat(Math.max(0, removed - width)) + line.slice(at);
 }
-export function hasChecks(text) { return checklistSource(text).tasks.some(Boolean); }
 export function uncheckAll(text) {
 	const {pieces, tasks} = checklistSource(text);
 	for (let i = 0; i < pieces.length; i++) if (tasks[i] && tasks[i][3] !== ' ') {

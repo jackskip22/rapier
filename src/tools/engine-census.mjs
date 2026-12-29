@@ -1,7 +1,7 @@
 import {readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, existsSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import acorn from '../agent/vendor/acorn.mjs';
+import {locationAt, parseTree, parseWithComments} from './parse-cache.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_DIRS = ['editor', 'draw', 'layout', 'images', 'interchange', 'agent', 'shell', 'security'];
@@ -50,10 +50,10 @@ function* sourceFiles() {
 const propertyName = node => node.computed ? literalString(node.property) : node.property.name;
 const isHtmlMime = node => /^text\/html$/i.test(literalString(node) || '');
 
-function ownerName(ancestors) {
+function ownerName(ancestors, source) {
 	for (let index = ancestors.length - 1; index >= 0; index--) {
 		const node = ancestors[index];
-		if (FN_TYPES.has(node.type) && functionSelfName(node, ancestors[index - 1])) return functionOwnerId(node, ancestors[index - 1]);
+		if (FN_TYPES.has(node.type) && functionSelfName(node, ancestors[index - 1])) return functionOwnerId(node, ancestors[index - 1], source);
 	}
 	return '(top level)';
 }
@@ -67,11 +67,16 @@ function functionSelfName(node, parent) {
 	return null;
 }
 
-function functionOwnerId(node, parent) {
-	return `${functionSelfName(node, parent)}@${node.loc.start.line}:${node.loc.start.column}`;
+function functionOwnerId(node, parent, source) {
+	const loc = node.loc?.start ?? locationAt(source, node.start);
+	return `${functionSelfName(node, parent)}@${loc.line}:${loc.column}`;
 }
 
-function lexicalBindings(ast) {
+let lastLexAst0 = null, lastLexSrc0 = null, lastLexVal0 = null;
+let lastLexAst1 = null, lastLexSrc1 = null, lastLexVal1 = null;
+function lexicalBindings(ast, source = null) {
+	if (ast === lastLexAst0 && source === lastLexSrc0) return lastLexVal0;
+	if (ast === lastLexAst1 && source === lastLexSrc1) return lastLexVal1;
 	const scopes = new WeakMap(), parents = new WeakMap(), declarations = new WeakSet();
 	const bindings = [], nodes = [], root = {kind: 'program', parent: null, bindings: new Map(), top: true, path: 'module', wrappers: 0};
 	const makeScope = (kind, parent, top = false) => ({kind, parent, bindings: new Map(), top,
@@ -82,7 +87,8 @@ function lexicalBindings(ast) {
 			declarations.add(pattern);
 			let binding = scope.bindings.get(pattern.name);
 			if (!binding) {
-				binding = {name: pattern.name, kind, scope, line: pattern.loc.start.line, init, path, writes: []};
+				const line = pattern.loc ? pattern.loc.start.line : source ? locationAt(source, pattern.start).line : 0;
+				binding = {name: pattern.name, kind, scope, line, init, path, writes: []};
 				scope.bindings.set(pattern.name, binding); bindings.push(binding);
 			}
 			return;
@@ -117,8 +123,10 @@ function lexicalBindings(ast) {
 			for (const row of node.declarations) declare(row.id, target, node.kind, row.init);
 		}
 		if (node.type === 'ImportDeclaration') for (const item of node.specifiers) declare(item.local, scope, 'import');
-		for (const value of Object.values(node)) {
-			if (Array.isArray(value)) { for (const child of value) if (child?.type) visit(child, node, scope); }
+		for (const key in node) {
+			if (key === 'start' || key === 'end' || key === 'type' || key === 'loc') continue;
+			const value = node[key];
+			if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) { const child = value[i]; if (child?.type) visit(child, node, scope); } }
 			else if (value?.type) visit(value, node, scope);
 		}
 	}
@@ -139,7 +147,10 @@ function lexicalBindings(ast) {
 			(parent?.type?.startsWith('Import') && parent.type !== 'ImportExpression')) return false;
 		return true;
 	};
-	return {ast, nodes, scopes, parents, bindings, bindingAt, isReference};
+	const result = {ast, nodes, scopes, parents, bindings, bindingAt, isReference};
+	lastLexAst1 = lastLexAst0; lastLexSrc1 = lastLexSrc0; lastLexVal1 = lastLexVal0;
+	lastLexAst0 = ast; lastLexSrc0 = source; lastLexVal0 = result;
+	return result;
 }
 
 const SINK_PROPERTIES = new Set(['innerHTML', 'outerHTML', 'srcdoc']);
@@ -172,9 +183,10 @@ function literalString(node) {
 }
 
 function scanFile(source, sourceType, file = OWNER_DETAIL_FILE, {root = ROOT} = {}) {
-	const comments = [];
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType, locations: true, allowReturnOutsideFunction: true, onComment: comments});
-	const lexical = lexicalBindings(ast);
+	const {tree: ast, comments} = parseWithComments(source, {sourceType, relaxed: true});
+	const lexical = lexicalBindings(ast, source);
+	const lineOf = node => node.loc ? node.loc.start.line : locationAt(source, node.start).line;
+	const endLineOf = node => node.loc ? node.loc.end.line : locationAt(source, node.end).line;
 	const hits = [];
 	const letVarNames = new Map();
 	const objectRootCandidates = new Map();
@@ -223,22 +235,22 @@ function scanFile(source, sourceType, file = OWNER_DETAIL_FILE, {root = ROOT} = 
 		if (!node || typeof node.type !== 'string') return;
 		const here = [...ancestors, node];
 		const parent = ancestors[ancestors.length - 1];
-		const owner = () => ownerName(ancestors);
+		const owner = () => ownerName(ancestors, source);
 
 		if (FN_TYPES.has(node.type)) {
 			const name = functionSelfName(node, parent);
-			if (name) extents.push({name, id: functionOwnerId(node, parent), start: node.start, end: node.end, startLine: node.loc.start.line, endLine: node.loc.end.line});
+			if (name) extents.push({name, id: functionOwnerId(node, parent, source), start: node.start, end: node.end, startLine: lineOf(node), endLine: endLineOf(node)});
 		}
 
 		if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression' || node.type === 'UnaryExpression' && node.operator === 'delete') {
 			const target = node.type === 'AssignmentExpression' ? node.left : node.argument;
-			if (target.type === 'Identifier') recordMutation(target, owner(), node.loc.start.line, true);
-			else if (target.type === 'MemberExpression') recordMutation(target, owner(), node.loc.start.line);
+			if (target.type === 'Identifier') recordMutation(target, owner(), lineOf(node), true);
+			else if (target.type === 'MemberExpression') recordMutation(target, owner(), lineOf(node));
 			else if (target.type === 'ObjectPattern' || target.type === 'ArrayPattern') {
 				const visitTarget = item => {
 					if (!item) return;
-					if (item.type === 'Identifier') recordMutation(item, owner(), node.loc.start.line, true);
-					else if (item.type === 'MemberExpression') recordMutation(item, owner(), node.loc.start.line);
+					if (item.type === 'Identifier') recordMutation(item, owner(), lineOf(node), true);
+					else if (item.type === 'MemberExpression') recordMutation(item, owner(), lineOf(node));
 					else if (item.type === 'AssignmentPattern') visitTarget(item.left);
 					else if (item.type === 'RestElement') visitTarget(item.argument);
 					else if (item.type === 'ObjectPattern') for (const field of item.properties) visitTarget(field.value || field.argument);
@@ -249,71 +261,71 @@ function scanFile(source, sourceType, file = OWNER_DETAIL_FILE, {root = ROOT} = 
 		}
 
 		if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression' && SINK_PROPERTIES.has(propertyName(node.left))) {
-			push('domSink', propertyName(node.left), propertyName(node.left), owner(), node.loc.start.line);
+			push('domSink', propertyName(node.left), propertyName(node.left), owner(), lineOf(node));
 		}
 
 		if (node.type === 'CallExpression') {
 			const callee = node.callee;
 			if (callee.type === 'MemberExpression') {
 				const name = propertyName(callee);
-				if (MUTATOR_METHODS.has(name)) recordMutation(callee.object, owner(), node.loc.start.line);
+				if (MUTATOR_METHODS.has(name)) recordMutation(callee.object, owner(), lineOf(node));
 				if (callee.object.type === 'Identifier' && ['Object', 'Reflect'].includes(callee.object.name) &&
 					!lexical.bindingAt(callee.object.name, callee.object) && OBJECT_MUTATORS.has(name) && node.arguments[0])
-					recordMutation(node.arguments[0], owner(), node.loc.start.line);
-				if (SINK_CALLS.has(name) && (name !== 'write' && name !== 'writeln' || callee.object.type === 'Identifier' && callee.object.name === 'document')) push('domSink', name, name, owner(), node.loc.start.line);
-				if (name === 'parseFromString' && isHtmlMime(node.arguments[1])) push('domSink', 'parseFromString', 'parseFromString', owner(), node.loc.start.line);
+					recordMutation(node.arguments[0], owner(), lineOf(node));
+				if (SINK_CALLS.has(name) && (name !== 'write' && name !== 'writeln' || callee.object.type === 'Identifier' && callee.object.name === 'document')) push('domSink', name, name, owner(), lineOf(node));
+				if (name === 'parseFromString' && isHtmlMime(node.arguments[1])) push('domSink', 'parseFromString', 'parseFromString', owner(), lineOf(node));
 
 				if (DOM_QUERY_METHODS.has(name)) {
 					const sel = literalString(node.arguments[0]);
-					if (sel !== null) push('domReach', name, sel, owner(), node.loc.start.line);
+					if (sel !== null) push('domReach', name, sel, owner(), lineOf(node));
 				}
 
 				if (STORAGE_OBJECTS.has(globalName(callee.object)) && STORAGE_METHODS.has(name)) {
 					const key = literalString(node.arguments[0]);
-					if (key !== null) push('storage', `${globalName(callee.object)}.${name}`, key, owner(), node.loc.start.line);
+					if (key !== null) push('storage', `${globalName(callee.object)}.${name}`, key, owner(), lineOf(node));
 				}
 				if (globalName(callee.object) === 'indexedDB' && name === 'open') {
 					const key = literalString(node.arguments[0]);
-					if (key !== null) push('storage', 'indexedDB.open', key, owner(), node.loc.start.line);
+					if (key !== null) push('storage', 'indexedDB.open', key, owner(), lineOf(node));
 				}
 
-				if (!callee.computed && callee.object.type === 'Identifier' && callee.object.name === 'navigator' && name === 'sendBeacon') push('network', 'navigator.sendBeacon', 'navigator.sendBeacon', owner(), node.loc.start.line);
-				if (!callee.computed && callee.object.type === 'Identifier' && callee.object.name === 'scheduler' && (name === 'yield' || name === 'postTask')) push('timer', `scheduler.${name}`, `scheduler.${name}`, owner(), node.loc.start.line);
+				if (!callee.computed && callee.object.type === 'Identifier' && callee.object.name === 'navigator' && name === 'sendBeacon') push('network', 'navigator.sendBeacon', 'navigator.sendBeacon', owner(), lineOf(node));
+				if (!callee.computed && callee.object.type === 'Identifier' && callee.object.name === 'scheduler' && (name === 'yield' || name === 'postTask')) push('timer', `scheduler.${name}`, `scheduler.${name}`, owner(), lineOf(node));
 
 				if (name === 'addEventListener' && !callee.computed) {
 					const target = source.slice(callee.object.start, callee.object.end).replace(/\s+/g, ' ');
 					const event = literalString(node.arguments[0]) ?? '(dynamic)';
-					push('listener', target, `${target}:${event}`, owner(), node.loc.start.line);
+					push('listener', target, `${target}:${event}`, owner(), lineOf(node));
 				}
 
 				if (!callee.computed && name === 'postMessage' && callee.object.type === 'MemberExpression' && !callee.object.computed
 					&& callee.object.property.name === 'parent' && callee.object.object.type === 'Identifier' && callee.object.object.name === 'window') {
-					push('bridge', 'window.parent.postMessage', 'window.parent.postMessage', owner(), node.loc.start.line);
+					push('bridge', 'window.parent.postMessage', 'window.parent.postMessage', owner(), lineOf(node));
 				}
 				if (!callee.computed && callee.object.type === 'Identifier' && callee.object.name === 'window' && PICKER_METHODS.has(name)) {
-					push('bridge', name, name, owner(), node.loc.start.line);
+					push('bridge', name, name, owner(), lineOf(node));
 				}
 			} else if (callee.type === 'Identifier') {
-				if (callee.name === 'fetch') push('network', 'fetch', 'fetch', owner(), node.loc.start.line);
-				if (callee.name === 'importScripts') push('worker', 'importScripts', 'importScripts', owner(), node.loc.start.line);
-				if (TIMER_CALLS.has(callee.name)) push('timer', callee.name, callee.name, owner(), node.loc.start.line);
-				if (PICKER_METHODS.has(callee.name)) push('bridge', callee.name, callee.name, owner(), node.loc.start.line);
+				if (callee.name === 'fetch') push('network', 'fetch', 'fetch', owner(), lineOf(node));
+				if (callee.name === 'importScripts') push('worker', 'importScripts', 'importScripts', owner(), lineOf(node));
+				if (TIMER_CALLS.has(callee.name)) push('timer', callee.name, callee.name, owner(), lineOf(node));
+				if (PICKER_METHODS.has(callee.name)) push('bridge', callee.name, callee.name, owner(), lineOf(node));
 			}
 		}
 
 		if (node.type === 'NewExpression' && node.callee.type === 'Identifier') {
-			if (NETWORK_NEW.has(node.callee.name)) push('network', node.callee.name, node.callee.name, owner(), node.loc.start.line);
-			if (WORKER_NEW.has(node.callee.name)) push('worker', node.callee.name, node.callee.name, owner(), node.loc.start.line);
+			if (NETWORK_NEW.has(node.callee.name)) push('network', node.callee.name, node.callee.name, owner(), lineOf(node));
+			if (WORKER_NEW.has(node.callee.name)) push('worker', node.callee.name, node.callee.name, owner(), lineOf(node));
 		}
 
 		if (node.type === 'MemberExpression' && globalName(node.object) === 'RapierStorage' && propertyName(node) !== null)
-			push('storage', 'RapierStorage', propertyName(node), owner(), node.loc.start.line);
+			push('storage', 'RapierStorage', propertyName(node), owner(), lineOf(node));
 		if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
-			if (node.object.type === 'Identifier' && node.object.name === 'RapierPlatform') push('bridge', 'RapierPlatform', `RapierPlatform.${node.property.name}`, owner(), node.loc.start.line);
-			if (node.object.type === 'Identifier' && node.object.name === 'globalThis' && /^Rapier[A-Z]/.test(node.property.name)) push('bridge', 'globalThis.Rapier*', `globalThis.${node.property.name}`, owner(), node.loc.start.line);
+			if (node.object.type === 'Identifier' && node.object.name === 'RapierPlatform') push('bridge', 'RapierPlatform', `RapierPlatform.${node.property.name}`, owner(), lineOf(node));
+			if (node.object.type === 'Identifier' && node.object.name === 'globalThis' && /^Rapier[A-Z]/.test(node.property.name)) push('bridge', 'globalThis.Rapier*', `globalThis.${node.property.name}`, owner(), lineOf(node));
 			if (node.object.type === 'MemberExpression' && !node.object.computed && node.object.property.name === 'clipboard'
 				&& node.object.object.type === 'Identifier' && node.object.object.name === 'navigator') {
-				push('bridge', 'navigator.clipboard', `navigator.clipboard.${node.property.name}`, owner(), node.loc.start.line);
+				push('bridge', 'navigator.clipboard', `navigator.clipboard.${node.property.name}`, owner(), lineOf(node));
 			}
 		}
 
@@ -332,7 +344,7 @@ function scanFile(source, sourceType, file = OWNER_DETAIL_FILE, {root = ROOT} = 
 		if (markers.length !== 1) { moduleProblems.push(`Duplicate module slot ${slot}`); continue; }
 		if (!existsSync(join(root, module))) { moduleProblems.push(`Module slot ${slot} has no ${module}`); continue; }
 		const marker = markers[0], name = `module:${module}`;
-		extents.push({name, id: name, start: marker.start, end: marker.end, startLine: marker.loc.start.line, endLine: marker.loc.end.line, module});
+		extents.push({name, id: name, start: marker.start, end: marker.end, startLine: lineOf(marker), endLine: endLineOf(marker), module});
 	}
 	return {hits, letVarNames, objectRootCandidates, extents, lexical, moduleProblems, comments};
 }
@@ -562,7 +574,7 @@ const DRAW_PRESENCE_PREDICATE = '_rapierDrawPresent';
 const ENCODER_PRESENCE_PREDICATE = '_rapierJxlEncoderPresent';
 
 function topLevelFunctionNames(source) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'script'});
+	const ast = parseTree(source, 'script');
 	const names = new Set();
 	for (const node of ast.body) if (node.type === 'FunctionDeclaration' && node.id?.name) names.add(node.id.name);
 	return names;
@@ -586,7 +598,7 @@ export function checkProfileSeams() {
 	for (const rel of ALWAYS_BUNDLED_FILES) {
 		const path = join(ROOT, rel);
 		const source = readFileSync(path, 'utf8');
-		const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: /\.mjs$/.test(rel) ? 'module' : 'script', locations: true});
+		const ast = parseTree(source, /\.mjs$/.test(rel) ? 'module' : 'script');
 		const walk = (node, ancestors) => {
 			if (!node || typeof node.type !== 'string') return;
 			const here = [...ancestors, node];
@@ -601,7 +613,7 @@ export function checkProfileSeams() {
 				const guardedByBranch = ancestors.some(a => (a.type === 'ConditionalExpression' || a.type === 'IfStatement') &&
 					node.start >= a.consequent.start && node.end <= a.consequent.end && /\b_rapierDraw(?:Offered|Present)\(/.test(source.slice(a.test.start, a.test.end)));
 				if (!guardedByPredicate && !guardedByTypeof && !guardedByTry && !guardedByBranch) {
-					problems.push(`${rel}:${node.loc.start.line}: unguarded call to Draw-only \`${name}\` -- add a ${DRAW_PRESENCE_PREDICATE}() or typeof guard`);
+					problems.push(`${rel}:${locationAt(source, node.start).line}: unguarded call to Draw-only \`${name}\` -- add a ${DRAW_PRESENCE_PREDICATE}() or typeof guard`);
 				}
 			}
 
@@ -611,7 +623,7 @@ export function checkProfileSeams() {
 				scanned++;
 				const before = enclosingFunctionTextBefore(source, ancestors, node);
 				if (!before.includes(ENCODER_PRESENCE_PREDICATE + '(')) {
-					problems.push(`${rel}:${node.loc.start.line}: unguarded JPEG XL encode call -- add a ${ENCODER_PRESENCE_PREDICATE}() guard`);
+					problems.push(`${rel}:${locationAt(source, node.start).line}: unguarded JPEG XL encode call -- add a ${ENCODER_PRESENCE_PREDICATE}() guard`);
 				}
 			}
 

@@ -7,8 +7,8 @@ import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {VERSION} from '../version.mjs';
-import {pluginPackFiles, stagePluginPack} from './stage-plugin-pack.mjs';
 import {PART_DIRECTORY} from './parts.mjs';
+import {pluginPackFiles, readPluginFile} from './stage-plugin-pack.mjs';
 import {appSet} from './app-sets.mjs';
 import {checkBuildInputs} from './build-reuse.mjs';
 import {namedWords} from './words-meta.mjs';
@@ -56,10 +56,9 @@ async function pageFiles() {
 }
 
 async function resourceFiles() {
-  const cache = join(root, 'dist/plugin-pack');
-  await stagePluginPack(cache);
-  return Promise.all([...(await pluginPackFiles()).map(file => ['plugins/' + file.id, join(cache, file.id)]), ...appSet('linux').fonts.map(path => [path, join(root, path)])]
-    .map(async ([name, path]) => ({name, bytes: await readFile(path)})));
+  const set = appSet('linux'), plugins = (await pluginPackFiles()).filter(file => set.plugins.includes(file.plugin));
+  return Promise.all([...plugins.map(async file => ({name: 'plugins/' + file.id, bytes: (await readPluginFile(file)).bytes})),
+    ...set.fonts.map(async name => ({name, bytes: await readFile(join(root, name))}))]);
 }
 
 async function nativeSources() {
@@ -159,7 +158,7 @@ export async function stageLinuxSingle(file) {
     execFileSync('glib-compile-resources', ['--sourcedir=' + app, '--sourcedir=' + dir, '--target=' + resource, resource + '.xml'], {stdio: 'inherit'});
     const cSources = (await readdir(join(appDir, 'src'))).filter(name => name.endsWith('.c')).sort().map(name => join('src', name));
     const defines = Object.entries({RAPIER_APP: resource, RAPIER_VERSION: VERSION, RAPIER_BUILD: build}).map(([name, value]) => '-D' + name + '=' + JSON.stringify(value));
-    execFileSync(cc, [...CC_FLAGS, ...defines, ...pkgConfig('--cflags'), ...cSources, '-o', candidate, ...pkgConfig('--libs')], {cwd: appDir, stdio: 'inherit'});
+    execFileSync(cc, [...CC_FLAGS, ...defines, ...pkgConfig('--cflags'), ...cSources, '-s', '-o', candidate, ...pkgConfig('--libs')], {cwd: appDir, stdio: 'inherit'});
     const bytes = await readFile(candidate);
     const runtime = elfInfo(bytes);
     const versions = execFileSync('readelf', ['--version-info', candidate], {encoding: 'utf8'});

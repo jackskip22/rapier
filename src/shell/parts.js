@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.21/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.22/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
@@ -190,7 +190,7 @@ const RapierParts = (() => {
 			throw Object.assign(new Error(pin.started ? 'The ' + pin.label + ' part could not start. Reload Rapier.'
 				: /^Google Play /.test(String(error?.message)) ? error.message
 				: error?.code === 'part_not_carried' ? 'This file was saved without ' + noun + '. Open it at rapier.website to use ' + noun + '.'
-				: 'The ' + pin.label + ' part could not be loaded: ' + String(error?.message || error)), {code: 'part_unavailable', part: id, started: !!pin.started, cause: error});
+				: 'The ' + pin.label + ' part could not be loaded: ' + String(error?.message || error), {cause: error}), {code: 'part_unavailable', part: id, started: !!pin.started});
 		});
 		runs.set(id, running);
 		return running;
@@ -256,7 +256,7 @@ const RapierParts = (() => {
 			if (!states.has(pin.id)) say(pin.id, 'stored');
 		}
 	}
-	const keepLater = () => setTimeout(() => { if (globalThis._rapierCanvasFirst || document.documentElement?.classList.contains('rapier-draw-start')) { keepLater(); return; } (typeof requestIdleCallback === 'function' ? requestIdleCallback : setTimeout)(() => { keepSmall().catch(() => {}); }, {timeout: 10000}); }, 3000);
+	const keepLater = () => setTimeout(() => { if (globalThis._rapierCanvasFirst || document.documentElement?.classList.contains('rapier-draw-start')) { keepLater(); return; } const run = () => { keepSmall().catch(() => {}); }; if (typeof requestIdleCallback === 'function') requestIdleCallback(run, {timeout: 10000}); else setTimeout(run, 1000); }, 3000);
 	try { if (typeof setTimeout === 'function') { if (document.readyState === 'complete') keepLater(); else addEventListener('load', keepLater, {once: true}); } } catch (_) {}
 	try {
 		const doorParts = {'/jxl': 'jxl', '/notes': 'notes', '/draw': 'drawing', '/paint': 'drawing', '/watercolor': 'watercolorpage', '/convert': 'convert', '/markdown-to-pdf': 'convert', '/markdown-to-word': 'convert', '/word-to-markdown': 'convert', '/pdf-to-markdown': 'convert', '/diff': 'diff', '/diagrams': 'diagrams', '/math': 'mathview', '/signature': 'signature', '/commercial': 'sheets'};
@@ -273,3 +273,4 @@ const RapierParts = (() => {
 		need, needInstalled, check, warm, forget, element, sealed,
 	});
 })();
+globalThis.RapierParts = RapierParts;

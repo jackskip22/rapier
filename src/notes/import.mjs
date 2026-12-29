@@ -683,7 +683,7 @@ export async function importAny(entries, options = {}, importers = {}) {
 		if (note.exactBackup || isCodeFile(note.file)) continue;
 		if (typeof options.pictureImporter === 'function') {
 			try {
-				const result = await options.pictureImporter(note.text, {rootId: note.rootId, sourceName: note.sourceName, pictures: uniquePictures, convert: options.convertPicture});
+				const result = await options.pictureImporter(note.text, {rootId: note.rootId, sourceName: note.sourceName, pictures: uniquePictures, convert: options.convertPicture, clean: options.cleanPicture});
 				const text = typeof result?.text === 'string' ? result.text : note.text;
 				note = {...note, text, ...(text !== note.text ? {bytes: enc.encode(text)} : {}), warnings: [...(note.warnings || []), ...(result.warnings || [])], unresolvedPictures: result.unresolved || [], embeddedPictures: result.embedded || []};
 				for (const embedded of result.embedded || []) embeddedPicturePaths.add(JSON.stringify([embedded.rootId || '', embedded.name]));

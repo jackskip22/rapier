@@ -34,9 +34,6 @@ function _navigatorEnsureOverlay() {
 	if (!overlay) {
 		overlay = _navDom('dialog', 'settings-overlay restore-modal-overlay');
 		overlay.id = 'navigator-overlay';
-		overlay.inert = true;
-		overlay.setAttribute('aria-hidden', 'true');
-		overlay.setAttribute('role', 'dialog');
 		overlay.setAttribute('aria-labelledby', 'navigator-title');
 
 		const panel = _navDom('div', 'settings-panel navigator-panel');
@@ -1240,11 +1237,10 @@ function _sheetsOpenCommandPalette(initialQuery = '', preCaptured = null, plus =
 
 	const capture = preCaptured || _rapierCaptureCommandPaletteTarget();
 	hideFormatToolbar();
-	try { window.getSelection?.()?.removeAllRanges(); } catch (_) {}
+	try { window.getSelection()?.removeAllRanges(); } catch (_) {}
 	const overlay = document.createElement('dialog');
 	overlay.id = 'rapier-command-palette';
 	overlay.className = 'command-palette__overlay';
-	overlay.setAttribute('role', 'dialog');
 	overlay.setAttribute('aria-labelledby', 'command-palette-title');
 	overlay.innerHTML =
 		'<section class="command-palette">' +
@@ -1665,7 +1661,6 @@ function _navigatorOpenCheckSheet(issueId) {
 	const overlay = document.createElement('dialog');
 	overlay.id = 'rapier-check-dialog';
 	overlay.className = 'link-dialog__overlay';
-	overlay.setAttribute('role', 'dialog');
 	overlay.setAttribute('aria-labelledby', 'rapier-check-dialog-title');
 	const dialog = document.createElement('div');
 	dialog.className = 'link-dialog';
@@ -1769,7 +1764,6 @@ function _navigatorOpenCheckHeadingChooser(issueId) {
 	const overlay = document.createElement('dialog');
 	overlay.id = 'rapier-check-dialog';
 	overlay.className = 'link-dialog__overlay';
-	overlay.setAttribute('role', 'dialog');
 	overlay.setAttribute('aria-labelledby', 'rapier-check-heading-title');
 	const dialog = document.createElement('div');
 	dialog.className = 'link-dialog';

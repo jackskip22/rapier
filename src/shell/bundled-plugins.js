@@ -3,9 +3,10 @@ const RapierBundledPlugins = (() => {
 	const parsed = element => !!element && (element.nextSibling !== null || document.readyState !== 'loading');
 	const early = document.getElementById('rapier-builtin-plugins');
 	if (!early && (document.readyState !== 'loading' || !document.getElementById('rapier-document')))
-		return Object.freeze({has: () => false, ready: async () => {}, need: async () => {}, portable: async () => ({groups: [], bodies: new Map()})});
-	let groups = [], known = new Map();
+		return Object.freeze({has: () => false, carried: false, ready: async () => {}, need: async () => {}, portable: async () => ({groups: [], bodies: new Map()})});
+	let groups = [], known = new Map(), taken = false;
 	const take = manifest => {
+		taken = true;
 		if (!manifest) return;
 		groups = JSON.parse(manifest.textContent);
 		known = new Map(groups.flatMap(group => group.files.map(file => [file.id, group])));
@@ -113,6 +114,7 @@ const RapierBundledPlugins = (() => {
 	}
 	return Object.freeze({
 		has: id => known.has(id), need,
+		get carried() { return !taken || groups.some(group => !group.asset && group.id !== 'font-subset'); },
 		async portable(ids) {
 			await inventory;
 			const out = {groups: [], bodies: new Map()};

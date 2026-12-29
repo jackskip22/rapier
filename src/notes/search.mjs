@@ -512,19 +512,17 @@ export function packSearchProjection(note) {
 	const row = [note.title, note.headings.map(h => [h.slug, h.text, h.level, h.start]), note.tags.slice(),
 		[note.tasks.open, note.tasks.done], note.hasPicture, note.hasDrawing, note.hasLink,
 		FIELDS.map(field => [...note.bag[field]]), (note.hasRecording ? 1 : 0) | (note.hasFile ? 2 : 0)];
-	if (note.pictures && note.bag.pictures) row.push([note.pictures, [...note.bag.pictures]]);
 	row.push(typeof note.excerpt === 'string' ? note.excerpt : '');
 	return row;
 }
 
 export function unpackSearchProjection(value) {
 	const uint = n => Number.isSafeInteger(n) && n >= 0;
-	if (!Array.isArray(value) || (value.length !== 10 && value.length !== 11)) return null;
+	if (!Array.isArray(value) || value.length !== 10) return null;
 	const excerpt = value.at(-1);
 	if (typeof excerpt !== 'string' || excerpt.length > SEARCH_EXCERPT_CHARS) return null;
 	const row = value.slice(0, -1);
-	const [title, heads, tags, tasks, hasPicture, hasDrawing, hasLink, bags, media, seen] = row;
-	if (row.length === 10 && (!Array.isArray(seen) || seen.length !== 2 || typeof seen[0] !== 'string' || !seen[0].trim() || !Array.isArray(seen[1]))) return null;
+	const [title, heads, tags, tasks, hasPicture, hasDrawing, hasLink, bags, media] = row;
 	if (!uint(media) || media > 3) return null;
 	if (typeof title !== 'string' || !Array.isArray(heads) || !heads.every(h => Array.isArray(h) && h.length === 4 &&
 		typeof h[0] === 'string' && typeof h[1] === 'string' && Number.isInteger(h[2]) && h[2] >= 1 && h[2] <= 6 && uint(h[3])) ||
@@ -546,10 +544,9 @@ export function unpackSearchProjection(value) {
 		if (!words) return null;
 		bag[field] = words;
 	}
-	if (seen) { const words = counts(seen[1]); if (!words || !words.size) return null; bag.pictures = words; }
 	return {title, headings: heads.map(([slug, text, level, start]) => ({slug, text, level, start})), tags: tags.slice(),
 		tasks: {open: tasks[0], done: tasks[1]}, hasPicture, hasDrawing, hasLink,
-		...(media & 1 ? {hasRecording: true} : {}), ...(media & 2 ? {hasFile: true} : {}), ...(seen ? {pictures: seen[0]} : {}), excerpt, bag};
+		...(media & 1 ? {hasRecording: true} : {}), ...(media & 2 ? {hasFile: true} : {}), excerpt, bag};
 }
 
 const lexicalLines = new Map();

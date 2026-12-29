@@ -23,11 +23,13 @@ const BASE = [
 
 const LOCAL_IMG = ["'self'", 'data:', 'blob:', 'https:', 'http://localhost:*', 'http://127.0.0.1:*'];
 
+const FONTS = ["'self'", 'data:', 'https://rapier.website'];
+
 const SURFACES = {
-	web: { 'img-src': LOCAL_IMG, 'frame-src': ["'self'"], 'connect-src': ["'self'", 'https://rapier.website', 'https://cdn.jsdelivr.net', 'https://*.r2.cloudflarestorage.com', RETURN_ORIGIN, LIVE_ORIGIN] },
+	web: { 'img-src': LOCAL_IMG, 'font-src': FONTS, 'frame-src': ["'self'"], 'connect-src': ["'self'", 'https://rapier.website', 'https://cdn.jsdelivr.net', 'https://*.r2.cloudflarestorage.com', RETURN_ORIGIN, LIVE_ORIGIN] },
 	native: { 'frame-ancestors': ["'self'"], 'media-src': ["'self'", 'blob:'] },
 	reader: { 'img-src': LOCAL_IMG, 'connect-src': ["'self'", 'https://rapier.website', 'https://cdn.jsdelivr.net'] },
-	hosted: { 'img-src': LOCAL_IMG, 'frame-src': ["'self'"], 'connect-src': ["'self'", 'https://rapier.website', 'https://cdn.jsdelivr.net', 'https://*.r2.cloudflarestorage.com', RETURN_ORIGIN, LIVE_ORIGIN], 'frame-ancestors': ["'self'"] },
+	hosted: { 'img-src': LOCAL_IMG, 'font-src': FONTS, 'frame-src': ["'self'"], 'connect-src': ["'self'", 'https://rapier.website', 'https://cdn.jsdelivr.net', 'https://*.r2.cloudflarestorage.com', RETURN_ORIGIN, LIVE_ORIGIN], 'frame-ancestors': ["'self'"] },
 };
 SURFACES.embed = {...SURFACES.hosted, 'frame-ancestors': ['https:', 'http://localhost:*', 'http://127.0.0.1:*']};
 

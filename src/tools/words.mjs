@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFileSync} from 'node:fs';
-import acorn from '../agent/vendor/acorn.mjs';
-import {wordFlow} from './word-flow.mjs';
+import {parseAuto} from './parse-cache.mjs';
+import {applyWordFlowMatched, wordFlowBase} from './word-flow.mjs';
 
 const HOLE = /\{([a-z]\w*)\}/g, GAP = '\u0000', LABELS = new Set(['aria-label', 'aria-description', 'aria-valuetext', 'title', 'placeholder', 'alt', 'data-tip', 'data-switch-label']);
 const DOCUMENT = /^\s*<svg[^>]*\sxmlns=|<!doctype|<html\b|<details>\n|\n\n/i;
@@ -31,37 +31,42 @@ export function wordTable(words) {
 
 const plain = text => text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&nbsp;/g, '\u00a0').replace(/\s+/g, ' ');
 const safe = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-const PARSE = {ecmaVersion: 'latest', allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowSuperOutsideMethod: true};
-export function syntax(source) {
-	try { return acorn.parse(source, {...PARSE, sourceType: 'script'}); } catch (_) { return acorn.parse(source, {...PARSE, sourceType: 'module'}); }
+export function syntax(source, sourceType = 'script') {
+	return parseAuto(source, sourceType, {relaxed: true}).tree;
 }
 const children = node => {
 	const list = [];
-	for (const key in node) if (key !== 'type' && key !== 'start' && key !== 'end') {
+	for (const key in node) if (key !== 'type' && key !== 'start' && key !== 'end' && key !== 'loc') {
 		const value = node[key];
 		if (Array.isArray(value)) { for (const item of value) if (item?.type) list.push(item); } else if (value?.type) list.push(value);
 	}
 	return list;
 };
 
-function literals(source) {
+const literalCache = new WeakMap();
+export function scriptLiterals(source, sourceType = 'script') {
+	const tree = syntax(source, sourceType);
+	let cached = literalCache.get(tree);
+	if (cached) return cached;
 	const list = [], walk = node => {
 		if (node.type === 'Literal' && typeof node.value === 'string') list.push([node.start, node.value]);
 		else if (node.type === 'TemplateElement') list.push([node.start, node.value.cooked]);
 		children(node).forEach(walk);
 	};
-	walk(syntax(source));
-	return list.sort((a, b) => a[0] - b[0]).filter(row => row[1]?.trim());
+	walk(tree);
+	cached = list.sort((a, b) => a[0] - b[0]).filter(row => row[1]?.trim());
+	literalCache.set(tree, cached);
+	return cached;
 }
 export function fileFinder(files) {
 	const where = new Map();
 	for (const [file, source] of Object.entries(files)) {
-		const list = literals(source).map(row => row[1]);
+		const list = scriptLiterals(source, file.endsWith('.mjs') ? 'module' : 'script').map(row => row[1]);
 		for (let at = 0; at < list.length; at++) for (const near of [list.slice(at, at + 3), list.slice(Math.max(0, at - 2), at + 1), list.slice(Math.max(0, at - 1), at + 2)])
 			if (near.length === 3) { const key = near.join('\u0001'), known = where.get(key); where.set(key, known && known !== file ? '?' : file); }
 	}
 	return source => {
-		const list = literals(source), at = new Map(list.map((row, index) => [row[0], index]));
+		const list = scriptLiterals(source), at = new Map(list.map((row, index) => [row[0], index]));
 		return start => {
 			let index = at.get(start);
 			if (index === undefined) index = list.findIndex(row => row[0] >= start);
@@ -77,14 +82,23 @@ export function fileFinder(files) {
 	};
 }
 
+const namesCache = new WeakMap();
 export function namesAt(map) {
-	const names = new Map();
+	let names = namesCache.get(map);
+	if (names) return names;
+	names = new Map();
 	for (let index = 0, at = 0; index < map.offsets.length; index += 3) names.set(at += map.offsets[index], map.names[map.offsets[index + 2]]);
+	namesCache.set(map, names);
 	return names;
 }
 
+const matchedCache = new WeakMap();
 export function matchedWords(source) {
-	const found = new Set(), text = node => node?.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
+	const tree = syntax(source);
+	let found = matchedCache.get(tree);
+	if (found) return found;
+	found = new Set();
+	const text = node => node?.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
 	const asked = node => node?.type === 'ChainExpression' ? asked(node.expression) : node?.type === 'MemberExpression' && !node.computed ? node.property.name : null;
 	const add = (node, words) => { const name = asked(node); if (name) for (const word of words) if (word) found.add(name + '\0' + word); };
 	const walk = node => {
@@ -93,12 +107,36 @@ export function matchedWords(source) {
 		if (node.type === 'CallExpression' && asked(node.callee) === 'includes' && node.callee.object?.type === 'ArrayExpression') add(node.arguments[0], node.callee.object.elements.map(text));
 		children(node).forEach(walk);
 	};
-	walk(syntax(source));
+	walk(tree);
+	matchedCache.set(tree, found);
 	return found;
 }
 
-export function scriptPlaces(source, table, {fileAt = null, names = null, report = null, thrown = null, keys = null, matched = matchedWords(source)} = {}) {
-	const places = [], tree = syntax(source);
+const flowBaseEntries = new Map();
+const FLOW_BASE_MAX = 8;
+export function scriptFlow(source, {names = null, matched = matchedWords(source)} = {}) {
+	const tree = syntax(source);
+	let byNames = flowBaseEntries.get(tree);
+	if (byNames) {
+		flowBaseEntries.delete(tree);
+		flowBaseEntries.set(tree, byNames);
+	} else {
+		if (flowBaseEntries.size >= FLOW_BASE_MAX) flowBaseEntries.delete(flowBaseEntries.keys().next().value);
+		flowBaseEntries.set(tree, byNames = new Map());
+	}
+	const key = names || null;
+	let base = byNames.get(key);
+	if (!base) {
+		const nameOf = node => !node ? '' : node.type === 'Identifier' ? names?.get(node.start) ?? node.name : node.type === 'MemberExpression' && !node.computed ? node.property.name : '';
+		const reads = node => /textContent|innerText|["']aria-label["']|\.label\b/.test(source.slice(node.start, node.end));
+		base = wordFlowBase(tree, {nameOf, children, labels: LABELS, looks: LOOKS, reads});
+		byNames.set(key, base);
+	}
+	return {tree, ...applyWordFlowMatched(base, matched, {children})};
+}
+
+export function scriptPlaces(source, table, {fileAt = null, names = null, report = null, thrown = null, keys = null, matched = matchedWords(source), flow = null} = {}) {
+	const places = [], resolvedFlow = flow ?? scriptFlow(source, {names, matched}), tree = resolvedFlow.tree;
 	const nameOf = node => !node ? '' : node.type === 'Identifier' ? names?.get(node.start) ?? node.name : node.type === 'MemberExpression' && !node.computed ? node.property.name : '';
 	const sayFor = (row, start) => {
 		if (typeof row.said === 'string') return row.said;
@@ -226,7 +264,7 @@ export function scriptPlaces(source, table, {fileAt = null, names = null, report
 		if (node.type === 'Literal' && typeof node.value === 'string' && table.has(node.value.trim())) { put(node, 2); return true; }
 		return node.type === 'Literal';
 	};
-	const {fate, keys: labelKeys} = wordFlow(tree, {nameOf, children, labels: LABELS, looks: LOOKS, reads, matched});
+	const {fate, keys: labelKeys} = resolvedFlow;
 	for (const [node, end] of fate) if (end !== 'shown') keys?.push([node.start, node.end]);
 	for (const key of labelKeys) {
 		const word = String(key.name ?? key.value ?? ''), row = table.find(word), own = row && !row.holes.length ? sayFor(row, key.start) : null;

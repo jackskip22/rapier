@@ -28,7 +28,7 @@ export function historiesFrom(ledger, revision) {
 }
 
 export function liveRows(source, splices) {
-  const rows = splices.slice().reverse().map(row => ({pos: row.at,
+  const rows = splices.toReversed().map(row => ({pos: row.at,
     removed: source.slice(row.at, row.at + row.remove), inserted: row.insert}));
   if (transformSplices(source, rows) !== applySplices(source, splices)) throw new Error('live_canonical_source_invalid');
   return rows;
@@ -119,7 +119,7 @@ export function liveLedgerPatch(before, after) {
   while (prefix < before.records.length && prefix < after.records.length &&
       liveRecordIdentity(before.records[prefix]) === liveRecordIdentity(after.records[prefix])) prefix++;
   const rows = [];
-  for (const record of before.records.slice(prefix).reverse()) for (const row of record.splices.slice().reverse())
+  for (const record of before.records.slice(prefix).reverse()) for (const row of record.splices.toReversed())
     rows.push({pos: row.pos, removed: row.inserted, inserted: row.removed});
   for (const record of after.records.slice(prefix)) rows.push(...record.splices);
   if (transformSplices(from.text, rows) !== to.text) throw new Error('live_recovery_source_invalid');

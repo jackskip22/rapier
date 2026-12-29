@@ -47,6 +47,14 @@ export class PdfFace {
     }
     return {glyphs, width};
   }
+  anchor(base, mark) {
+    this.anchors ||= readAnchors(this.tables.get('GPOS'));
+    for (const {marks, bases} of this.anchors) {
+      const on = marks.get(mark), at = on && bases.get(base)?.[on.kind];
+      if (at) return [at[0] - on.at[0], at[1] - on.at[1]];
+    }
+    return null;
+  }
   box(cluster) {
     let id = this.missing.get(cluster);
     if (id === undefined) { id = this.glyphCount + this.missing.size; this.missing.set(cluster, id); this.used.set(id, cluster); }
@@ -84,6 +92,33 @@ export class PdfFace {
     tables.set('head', head); tables.set('loca', new Uint8Array(newLoca.buffer)); tables.set('glyf', newGlyf);
     return writeSfnt(0x00010000, tables);
   }
+}
+
+function readAnchors(table) {
+  const found = []; if (!table) return found;
+  const view = new DataView(table.buffer, table.byteOffset, table.byteLength), u = at => view.getUint16(at), point = at => [view.getInt16(at + 2), view.getInt16(at + 4)];
+  const covered = at => {
+    const glyphs = [];
+    for (let row = 0; row < u(at + 2); row++) if (u(at) === 1) glyphs.push(u(at + 4 + row * 2)); else for (let glyph = u(at + 4 + row * 6); glyph <= u(at + 6 + row * 6); glyph++) glyphs.push(glyph);
+    return glyphs;
+  };
+  const list = u(8);
+  for (let n = 0; n < u(list); n++) {
+    const lookup = list + u(list + 2 + n * 2);
+    for (let k = 0; k < u(lookup + 4); k++) {
+      let at = lookup + u(lookup + 6 + k * 2), kind = u(lookup);
+      if (kind === 9) { kind = u(at + 2); at += view.getUint32(at + 4); }
+      if (kind < 4 || kind > 6) continue;
+      const classes = u(at + 6), markRows = at + u(at + 8), baseRows = at + u(at + 10), anchors = (row, from) => Array.from({length: classes}, (_, c) => { const offset = u(row + c * 2); return offset ? point(from + offset) : null; });
+      const marks = new Map(covered(at + u(at + 2)).map((glyph, i) => [glyph, {kind: u(markRows + 2 + i * 4), at: point(markRows + u(markRows + 4 + i * 4))}]));
+      const bases = new Map(covered(at + u(at + 4)).map((glyph, i) => {
+        if (kind !== 5) return [glyph, anchors(baseRows + 2 + i * classes * 2, baseRows)];
+        const joined = baseRows + u(baseRows + 2 + i * 2); return [glyph, anchors(joined + 2 + (u(joined) - 1) * classes * 2, joined)];
+      }));
+      found.push({marks, bases});
+    }
+  }
+  return found;
 }
 
 export async function writePdfFace(pdf, face) {

@@ -3,7 +3,7 @@ const _RAPIER_DRAFT_START_CHARS = 65536;
 
 async function _rapierShowDraftStart(text, record) {
 	const host = document.getElementById('editor-blocks');
-	if (!host || host.querySelector('.block-wrapper') || document.body.classList.contains('rapier-first-ready') || record.docKind !== 'markdown' ||
+	if (!host || _rapierDocumentCovered() || host.querySelector('.block-wrapper') || document.body.classList.contains('rapier-first-ready') || record.docKind !== 'markdown' ||
 			text.length < _RAPIER_DRAFT_START_CHARS) return;
 	const {frontmatter, body} = _rapierSplitOpeningFrontmatter(text);
 	if (frontmatter) {
@@ -82,11 +82,8 @@ async function _rapierShowDraftStart(text, record) {
 		await image.decode();
 		image.setAttribute('data-rapier-early-picture', '');
 	};
-	host.style.visibility = 'hidden';
-	try {
-		await Promise.all(pictures.map(image => read(image).catch(() => {})));
-		_rapierStandDraftStart(host, spot, place, references);
-	} finally { host.style.visibility = ''; }
+	await Promise.all(pictures.map(image => read(image).catch(() => {})));
+	_rapierStandDraftStart(host, spot, place, references);
 }
 
 function _rapierEarlyDrawing(url) {
@@ -129,7 +126,7 @@ function _rapierTakeEarlyBlocks(container, blocks) {
 	_rapierEarlyUnmark();
 	const early = Array.from(container.querySelectorAll(':scope > .block-wrapper[data-rapier-early]'));
 	if (!early.length || early.length > blocks.length) return null;
-	if (marked === _rapierEarlySourceMark(blocks)) return early;
+	if (marked === 'said' || marked === _rapierEarlySourceMark(blocks)) return early;
 	const first = early[0]._rapierEarlyFirst;
 	for (let at = 0; at + early.length <= blocks.length; at++) {
 		if (first === undefined ? at : blocks[at].raw !== first) continue;
@@ -143,7 +140,7 @@ function _rapierEarlyProjection(early, block, references) {
 	if (!state || early._rapierBlock?.raw !== raw || !_rapierReadRenderStateIsCurrent(state, state.navigation.references)) return null;
 	const drawn = state.navigation.references, fold = text => text.toLowerCase().toUpperCase().replace(/\s+/g, ' ');
 	if (drawn.abbreviationDefs !== String(references.abbreviationDefs || '')) return null;
-	if (raw.includes('[^') && [...references.footnoteDefs || []].some(([label, note]) => drawn.footnoteDefs.get(label) !== note)) return null;
+	if (raw.includes('[^') && [...references.footnoteDefs || []].some(([label, note]) => drawn.footnoteDefs.get(label) !== note || drawn.footnoteNumbers.get(label) !== references.footnoteNumbers.get(label))) return null;
 	if (raw.includes('[')) {
 		const words = fold(raw.replace(/\n[ \t>]*/g, '\n'));
 		for (const [label, link] of Object.entries(references.linkReferences || {}))

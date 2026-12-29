@@ -124,7 +124,7 @@ html.rapier-draw-open{overscroll-behavior:none}
 .rapier-draw-panels>*,.rapier-draw-tool-menu{transition:opacity 150ms var(--ease-out),transform 200ms var(--ease-out)}
 @starting-style{.rapier-draw-panels>*,.rapier-draw-tool-menu{opacity:0;transform:translateY(-8px)}}
 @media(prefers-reduced-motion:reduce){.rapier-draw-panels>*,.rapier-draw-tool-menu{transition:none}}
-.rapier-draw-viewport-probe{position:absolute;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none}
+.rapier-draw-viewport-probe{position:absolute;width:0;height:100lvh;visibility:hidden;pointer-events:none}
 .rapier-draw-stage{position:absolute;overflow:clip;left:0;right:0;bottom:var(--draw-safe-bottom);top:calc(var(--draw-safe-top) + var(--draw-cell) + 2 * var(--space-1));background:color-mix(in srgb,var(--draw-paper,var(--color-bg)) 86%,var(--draw-paper-ink,var(--color-text)))}
 .rapier-draw-surface--ios.rapier-draw-surface--native-chrome{padding:0}
 .rapier-draw-surface--ios.rapier-draw-surface--native-chrome>.rapier-draw-stage{inset:0}
@@ -155,7 +155,6 @@ html.rapier-draw-open{overscroll-behavior:none}
 .rapier-draw-hint-title{margin:0;font:var(--fw-semibold) var(--text-lg)/1.2 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase;color:var(--color-text)}
 .rapier-draw-hint-line{margin:0;font:var(--fw-regular) var(--text-sm)/1.4 var(--font-sans);letter-spacing:normal;text-transform:none;color:var(--color-text-secondary)}
 .rapier-draw-canvas:has(>.rapier-draw-shapes>:not([data-paint-warm]),>.rapier-draw-preview>*,>.rapier-draw-live[d]:not([d=""]))~.rapier-draw-hint,.rapier-draw-replay-bar:not([hidden])~.rapier-draw-hint{display:none}
-.rapier-draw-canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .rapier-draw-menu{position:fixed;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:var(--space-1);padding:var(--space-2);border:0;background:color-mix(in srgb,var(--color-bg) 65%,transparent);box-shadow:none;z-index:901;max-width:min(96vw,26rem);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
 .rapier-draw-menu--sheet{left:var(--draw-safe-left);right:var(--draw-safe-right);bottom:0;top:auto;width:auto;max-width:none;transform:none;max-height:min(58vh,440px);padding-bottom:calc(var(--draw-safe-bottom) + var(--space-2));box-shadow:none}
 .rapier-draw-menu-row{display:flex;align-items:center;gap:var(--space-1);flex-wrap:wrap;width:100%}

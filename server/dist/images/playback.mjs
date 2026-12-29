@@ -45,7 +45,7 @@ export function createMediaPlayback(win, inspectGIF) {
         }
         if (closed || paused || stamp !== ticket) return;
         if (!decoder) {
-          if ([...active].reduce((sum, [other, pixels]) => sum + (other === canvas ? 0 : pixels), 0) + size.width * size.height > PLAYBACK_PIXELS || !active.has(canvas) && active.size >= 8) {
+          if (active.entries().reduce((sum, [other, pixels]) => sum + (other === canvas ? 0 : pixels), 0) + size.width * size.height > PLAYBACK_PIXELS || !active.has(canvas) && active.size >= 8) {
             state.status = 'playback-budget'; paused = true; changed(state); return;
           }
           active.set(canvas, size.width * size.height);

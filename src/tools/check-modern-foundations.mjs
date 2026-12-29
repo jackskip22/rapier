@@ -4,7 +4,9 @@ import {readFile, readdir} from 'node:fs/promises';
 import {resolve, dirname, join, relative, isAbsolute} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import acorn from '../agent/vendor/acorn.mjs';
+import {locationAt, parseAuto} from './parse-cache.mjs';
+import {cachedCodeIdentity, cachedStep, keepStep, readGateText, runtimeIdentity, sha256, stepKey} from './build-cache.mjs';
+import {runWorkerPool} from './build-worker.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const NAMED_HELPERS = /^(?:_classCallCheck|_createClass|_defineProperty|_inherits(?:Loose)?|_asyncToGenerator|_createForOfIteratorHelper(?:Loose)?|_toConsumableArray|_slicedToArray|_objectSpread\d*|_objectWithoutProperties(?:Loose)?|_classPrivateField(?:Get|Set|InitSpec)\d*|_classPrivateMethodInitSpec|_assertClassBrand|_checkPrivateRedeclaration|__assign|__awaiter|__generator|__extends|__read|__values|__spread(?:Array|Arrays|Values|Props)?|__classPrivateField(?:Get|Set|In)|__private(?:Add|Get|Set|Method)|__publicField|__defNormalProp|__accessCheck|__async(?:Generator)?|__forAwait|regeneratorRuntime)$/;
@@ -18,8 +20,6 @@ const RUNTIME_ENTRY_POINTS = ['tools/startup-release.js', 'tools/startup-rescue.
   'packages/rapier-embed/contract.mjs', 'skills/rapier-html/wrap.mjs', 'skills/rapier-html/return-address.mjs'];
 const SKIP_DIRECTORIES = new Set(['node_modules', 'test', 'tests', 'examples']);
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
-const children = node => Object.entries(node).filter(([key]) => !['loc', 'range'].includes(key)).flatMap(([, value]) =>
-  Array.isArray(value) ? value.filter(child => child && typeof child.type === 'string') : value && typeof value.type === 'string' ? [value] : []);
 const property = node => node?.type === 'MemberExpression' ? node.computed ? node.property.value : node.property.name : null;
 const identifier = (node, name) => node?.type === 'Identifier' && node.name === name;
 const member = (node, owner, name) => property(node) === name && identifier(node.object, owner);
@@ -27,15 +27,29 @@ const staticText = node => node?.type === 'Literal' && typeof node.value === 'st
   : node?.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0].value.cooked : null;
 const descend = (node, visit) => {
   const pending = [node];
-  while (pending.length) { const current = pending.pop(); visit(current); pending.push(...children(current)); }
+  while (pending.length) {
+    const current = pending.pop();
+    visit(current);
+    for (const key in current) {
+      if (key === 'loc' || key === 'range' || key === 'start' || key === 'end' || key === 'type') continue;
+      const value = current[key];
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+          const child = value[i];
+          if (child && typeof child.type === 'string') pending.push(child);
+        }
+      } else if (value && typeof value.type === 'string') pending.push(value);
+    }
+  }
 };
 
 export function scanModernSource(source, path = '<source>') {
   let tree;
-  try { tree = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module', locations: true}); }
-  catch (moduleError) {
-    try { tree = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'script', locations: true}); }
-    catch { return {path, bytes: Buffer.byteLength(source), classes: 0, fields: 0, findings: [{path, line: moduleError.loc?.line || 1, kind: 'syntax', detail: moduleError.message}]}; }
+  const preferred = path.endsWith('.mjs') ? 'module' : 'script';
+  const cache = !path.startsWith('plugin:');
+  try { tree = parseAuto(source, preferred, {cache}).tree; }
+  catch (parseError) {
+    return {path, bytes: Buffer.byteLength(source), classes: 0, fields: 0, findings: [{path, line: parseError.loc?.line || 1, kind: 'syntax', detail: parseError.message}]};
   }
   const nodes = [], strings = new Map(), aliases = new Map([['defineProperty', new Set()], ['defineProperties', new Set()]]);
   descend(tree, node => nodes.push(node));
@@ -48,7 +62,7 @@ export function scanModernSource(source, path = '<source>') {
   const findings = [], seen = new Set();
   const report = (node, kind, detail) => {
     const key = kind + ':' + node.start;
-    if (!seen.has(key)) { seen.add(key); findings.push({path, line: node.loc.start.line, column: node.loc.start.column + 1, kind, detail}); }
+    if (!seen.has(key)) { seen.add(key); const loc = locationAt(source, node.start); findings.push({path, line: loc.line, column: loc.column + 1, kind, detail}); }
   };
   for (const node of nodes) {
     const imported = ['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression'].includes(node.type) ? staticText(node.source)
@@ -121,6 +135,7 @@ export function assertModernSources(sources) {
 }
 
 export async function checkModernFoundations({root = ROOT} = {}) {
+  const [tool, runtime] = await Promise.all([cachedCodeIdentity([import.meta.url]), runtimeIdentity()]);
   const paths = [];
   async function visit(directory) {
     for (const entry of await readdir(resolve(root, directory), {withFileTypes: true})) {
@@ -130,31 +145,43 @@ export async function checkModernFoundations({root = ROOT} = {}) {
   }
   for (const directory of RUNTIME_DIRECTORIES) if (existsSync(resolve(root, directory))) await visit(directory);
   const runtimeEntries = new Set(), pending = [...RUNTIME_ENTRY_POINTS];
+  const entrySources = new Map();
   while (pending.length) {
     const path = pending.pop();
     if (runtimeEntries.has(path)) continue;
     runtimeEntries.add(path);
-    const source = await readFile(resolve(root, path), 'utf8');
-    let tree;
-    try { tree = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}); }
-    catch { tree = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'script'}); }
-    descend(tree, node => {
-      if (!['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression'].includes(node.type)) return;
-      const specifier = staticText(node.source);
-      if (!specifier?.startsWith('.')) return;
-      const dependency = relative(root, resolve(root, dirname(path), specifier));
-      if (dependency.startsWith('../') || isAbsolute(dependency)) throw new Error('A runtime import leaves the repository: ' + path + ' -> ' + specifier);
-      pending.push(dependency);
-    });
+    const {text: source, hash: sourceHash} = await readGateText(resolve(root, path));
+    entrySources.set(path, {source, hash: sourceHash});
+    const impKey = stepKey('modern-imports', {tool, runtime, path, source: sourceHash});
+    let deps = await cachedStep(impKey, Array.isArray);
+    if (!deps) {
+      const found = [];
+      const tree = parseAuto(source, path.endsWith('.mjs') ? 'module' : 'script').tree;
+      descend(tree, node => {
+        if (!['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression'].includes(node.type)) return;
+        const specifier = staticText(node.source);
+        if (!specifier?.startsWith('.')) return;
+        const dependency = relative(root, resolve(root, dirname(path), specifier));
+        if (dependency.startsWith('../') || isAbsolute(dependency)) throw new Error('A runtime import leaves the repository: ' + path + ' -> ' + specifier);
+        found.push(dependency);
+      });
+      deps = found;
+      await keepStep(impKey, deps);
+    }
+    for (const dependency of deps) pending.push(dependency);
   }
   paths.push(...runtimeEntries);
-  const files = [];
-  for (const path of [...new Set(paths)].sort()) files.push(scanModernSource(await readFile(resolve(root, path), 'utf8'), path));
+  const sortedPaths = [...new Set(paths)].sort();
+  const sourceRows = await Promise.all(sortedPaths.map(async path => {
+    const cached = entrySources.get(path);
+    if (cached) return {path, source: cached.source, hash: cached.hash};
+    const {text: source, hash} = await readGateText(resolve(root, path));
+    return {path, source, hash};
+  }));
   const {pluginPackFiles, readPluginFile} = await import('./stage-plugin-pack.mjs');
   const inventory = await pluginPackFiles({root});
   const executable = inventory.filter(file => /\.[cm]?js$/.test(new URL(file.url).pathname));
-  const byPath = new Map(files.map(file => [resolve(root, file.path), file]));
-  const plugins = [];
+  const pluginRows = [];
   for (const resource of executable) {
     let bytes, remote = false;
     try { ({bytes} = await readPluginFile(resource, resource.path ? null : join(root, 'dist/plugin-cache', resource.id))); }
@@ -165,20 +192,75 @@ export async function checkModernFoundations({root = ROOT} = {}) {
     }
     const source = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
     if (!Buffer.from(source).equals(bytes)) throw new Error('An executable plug-in is not exact UTF-8: ' + resource.id);
+    const localRel = !remote && resource.path ? relative(root, resolve(resource.path)).replaceAll('\\', '/') : null;
+    pluginRows.push({resource, remote, localRel, source, bytesLength: bytes.length, hash: sha256(bytes)});
+  }
+  const runtimeEntryClosure = [...runtimeEntries].sort();
+  const resourceInventory = {total: inventory.length, javascript: executable.length, nonJavaScript: inventory.length - executable.length};
+  const wholeKey = stepKey('modern-foundations', {
+    tool, runtime, runtimeEntryClosure, resourceInventory,
+    files: sourceRows.map(row => [row.path, row.hash]),
+    plugins: pluginRows.map(row => [row.resource.id, row.resource.url, row.resource.sri, row.bytesLength, row.hash, row.remote, row.localRel]),
+  });
+  const wholeHit = await cachedStep(wholeKey, value => value && typeof value.ok === 'boolean' && Array.isArray(value.files) && Array.isArray(value.findings));
+  if (wholeHit) return wholeHit;
+
+  const fileLookups = await Promise.all(sourceRows.map(async ({path, source, hash}) => {
+    const fileKey = stepKey('modern-file', {tool, runtime, path, source: hash});
+    const scanned = await cachedStep(fileKey, value => value && value.path === path && Array.isArray(value.findings));
+    return {path, source, fileKey, scanned};
+  }));
+  const fileMisses = fileLookups.filter(row => !row.scanned);
+  if (fileMisses.length >= 2) {
+    const results = await runWorkerPool('modern-scan', fileMisses.map(row => ({source: row.source, path: row.path})));
+    await Promise.all(fileMisses.map(async (row, i) => {
+      row.scanned = results[i];
+      await keepStep(row.fileKey, row.scanned);
+    }));
+  } else {
+    for (const row of fileMisses) {
+      row.scanned = scanModernSource(row.source, row.path);
+      await keepStep(row.fileKey, row.scanned);
+    }
+  }
+  const files = fileLookups.map(row => row.scanned);
+  const byPath = new Map(files.map(file => [resolve(root, file.path), file]));
+  const pluginLookups = await Promise.all(pluginRows.map(async row => {
+    const {resource, remote, source, bytesLength, hash} = row;
     let scanned = !remote && resource.path && byPath.get(resolve(resource.path));
     if (scanned) {
-      if (scanned.sha256 !== createHash('sha256').update(bytes).digest('hex'))
+      if (scanned.sha256 !== hash)
         throw new Error('A foundation changed during the scan: ' + resource.path);
-    } else {
-      scanned = scanModernSource(source, 'plugin:' + resource.id);
-      files.push(scanned);
+      return {resource, bytesLength, scanned, fromLocal: true, pluginKey: null, pluginPath: null, source};
     }
-    plugins.push({id: resource.id, url: resource.url, bytes: bytes.length, sri: resource.sri,
-      sha256: scanned.sha256, scannedPath: scanned.path});
+    const pluginPath = 'plugin:' + resource.id;
+    const pluginKey = stepKey('modern-file', {tool, runtime, path: pluginPath, source: hash});
+    scanned = await cachedStep(pluginKey, value => value && value.path === pluginPath && Array.isArray(value.findings));
+    return {resource, bytesLength, scanned, fromLocal: false, pluginKey, pluginPath, source};
+  }));
+  const pluginMisses = pluginLookups.filter(row => !row.scanned);
+  if (pluginMisses.length >= 2) {
+    const results = await runWorkerPool('modern-scan', pluginMisses.map(row => ({source: row.source, path: row.pluginPath})));
+    await Promise.all(pluginMisses.map(async (row, i) => {
+      row.scanned = results[i];
+      await keepStep(row.pluginKey, row.scanned);
+    }));
+  } else {
+    for (const row of pluginMisses) {
+      row.scanned = scanModernSource(row.source, row.pluginPath);
+      await keepStep(row.pluginKey, row.scanned);
+    }
+  }
+  const plugins = [];
+  for (const row of pluginLookups) {
+    if (!row.fromLocal) files.push(row.scanned);
+    plugins.push({id: row.resource.id, url: row.resource.url, bytes: row.bytesLength, sri: row.resource.sri,
+      sha256: row.scanned.sha256, scannedPath: row.scanned.path});
   }
   const findings = files.flatMap(file => file.findings);
-  return {ok: findings.length === 0, files, plugins, runtimeEntryClosure: [...runtimeEntries].sort(),
-    resourceInventory: {total: inventory.length, javascript: executable.length, nonJavaScript: inventory.length - executable.length}, findings};
+  const report = {ok: findings.length === 0, files, plugins, runtimeEntryClosure, resourceInventory, findings};
+  await keepStep(wholeKey, report);
+  return report;
 }
 
 export async function assertModernFoundations(root = ROOT) {

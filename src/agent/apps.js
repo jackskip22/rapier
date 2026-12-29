@@ -39,8 +39,10 @@
     save: async (text, fileName, mimeType) => {
       const result = await window.openai.uploadFile(new File([text], fileName, {type: mimeType}), {library: true});
       return typeof result?.fileId === 'string' && result.fileId ? result.fileId : null;
-    }
+    },
+    has: async fileId => { try { return !!(await window.openai.getFileDownloadUrl({fileId}))?.downloadUrl; } catch (_) { return false; } }
   });
+  const textSum = async text => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)), 0, 12)));
   let liveJoin = null, liveJoinAt = 0;
   let editorActivity = '';
   let contextFlight = null, contextFailedAt = -Infinity, contextTimer = 0, contextExpiryTimer = 0, contextEpoch = 0, contextSequence = 0, contextFailures = 0;
@@ -1140,12 +1142,17 @@
       if (last && last.text === local.text) return;
       const fileName = (typeof local.filename === 'string' && local.filename) || base.filename || 'document.md';
       const mimeType = /\.svg$/i.test(fileName) ? 'image/svg+xml' : /\.md$|\.markdown$/i.test(fileName) ? 'text/markdown' : 'text/plain';
-      let fileId = null;
-      try { fileId = await chatLibrary.save(local.text, fileName, mimeType); } catch (_) { return; }
+      const held = last ? null : recentHostFiles().find(row => row.documentId === local.documentId && row.fileName === fileName);
+      let fileId = null, sum = '';
+      try {
+        if (held && held.sum === await textSum(local.text) && await chatLibrary.has(held.fileId)) fileId = held.fileId;
+        else fileId = await chatLibrary.save(local.text, fileName, mimeType);
+        sum = await textSum(local.text);
+      } catch (_) { return; }
       if (!fileId) return;
       librarySaved.set(local.documentId, {fileId, fileName, revision: local.revision, text: local.text, at: Date.now()});
       if (Number.isSafeInteger(local.revision)) call('document.sync', {document: token, saved: {file_id: fileId, revision: local.revision}}).catch(() => {});
-      if (typeof rememberHostFile === 'function') rememberHostFile({fileId, fileName, mimeType});
+      rememberHostFile({fileId, fileName, mimeType, documentId: local.documentId, sum});
       if (again) modelSent = null;
     })().finally(() => { librarySaving = null; });
     return librarySaving;
@@ -2443,7 +2450,7 @@
     throw new Error('TOOL_ERROR');
   }
 
-  const chatFileId = file => /^openai-file:([A-Za-z0-9_-]{1,200})$/.exec(file?.resourceUri || '')?.[1] || '';
+  const chatFileId = file => /^openai-file:((?:sediment:\/\/)?[A-Za-z0-9_-]{1,200})$/.exec(file?.resourceUri || '')?.[1] || '';
   async function readChatFile(file, maxBytes, picture = false) {
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 20000);
     try {
@@ -2507,6 +2514,7 @@
           maxBytes: globalThis.RapierAgentCatalog.MAX_TEXT_BYTES, changed: () => { setStatus(status); void publishModelContext(); }});
         fileBindings.set(data.document, {document: data.document, documentId: value.documentId, store});
       }
+      else if (value.text === resource.text) rememberHostFile({fileId: chatFileId(file), fileName: value.filename, documentId: value.documentId, sum: await textSum(value.text)});
       hydratedFiles.add(data.document);
       fileAttempts.delete(data.document);
       pendingFileResult = null;
@@ -3579,7 +3587,8 @@
     for (const value of Array.isArray(records) ? records : []) {
       if (object(value) && typeof value.fileId === 'string' && value.fileId && typeof value.fileName === 'string' && value.fileName) {
         unique.set(value.fileId, {fileId: value.fileId, fileName: value.fileName,
-          mimeType: typeof value.mimeType === 'string' ? value.mimeType : 'text/plain'});
+          mimeType: typeof value.mimeType === 'string' ? value.mimeType : 'text/plain',
+          ...(typeof value.documentId === 'string' && typeof value.sum === 'string' ? {documentId: value.documentId, sum: value.sum} : {})});
       }
     }
     return [...unique.values()];
@@ -3587,7 +3596,8 @@
 
   function rememberHostFile(file) {
     const records = recentHostFiles().filter(value => value.fileId !== file.fileId);
-    records.unshift({fileId: file.fileId, fileName: file.fileName, mimeType: file.mimeType || 'text/plain'});
+    records.unshift({fileId: file.fileId, fileName: file.fileName, mimeType: file.mimeType || 'text/plain',
+      ...(file.documentId ? {documentId: file.documentId, sum: file.sum} : {})});
     try { localStorage.setItem('rapier.apps.recent-files:' + origin, JSON.stringify(records)); } catch (_) {}
     const api = window.openai;
     if (typeof api?.setWidgetState === 'function') {

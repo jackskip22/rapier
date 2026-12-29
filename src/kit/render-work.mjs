@@ -34,6 +34,12 @@ export function yieldToFrame() {
   return clock.pending;
 }
 
+export async function deflate(bytes) {
+  const stream = new CompressionStream('deflate'), writer = stream.writable.getWriter();
+  writer.write(bytes).catch(() => {}); writer.close().catch(() => {});
+  return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+}
+
 export function finish(iterator) {
   let next;
   do { next = iterator.next(); } while (!next.done);

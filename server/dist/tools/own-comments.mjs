@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseAuto} from './parse-cache.mjs';
 import {readdirSync, readFileSync, writeFileSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -77,17 +77,14 @@ function cLike(text, {nest = false, js = false} = {}) {
 	}
 	return out;
 }
-const PARSE_OPTS = {ecmaVersion: 'latest', allowHashBang: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true,
-	allowImportExportEverywhere: true, allowSuperOutsideMethod: true};
-function parseJs(text) {
-	const comments = [], onComment = (block, body, start, end) => comments.push([start, end]);
-	for (const sourceType of ['module', 'script']) {
-		try { comments.length = 0; return {ast: acorn.parse(text, {...PARSE_OPTS, sourceType, onComment}), comments}; } catch {   }
-	}
-	return null;
+function parseJs(text, preferred = 'module', cache = true) {
+	try {
+		const {tree: ast, comments} = parseAuto(text, preferred, {relaxed: true, cache});
+		return {ast, comments: comments.map(c => [c.start, c.end])};
+	} catch { return null; }
 }
-function jsRanges(text) {
-	const parsed = parseJs(text);
+function jsRanges(text, rel = '') {
+	const parsed = parseJs(text, rel.endsWith('.mjs') ? 'module' : 'script', true);
 	if (!parsed) return cLike(text, {js: true});
 	return [...parsed.comments, ...astTemplateRanges(parsed.ast, text)];
 }
@@ -289,7 +286,7 @@ function watRanges(text) {
 	}
 	return out;
 }
-function parses(text) { return parseJs(text) !== null; }
+function parses(text) { return parseJs(text, 'module', false) !== null; }
 const JS_CODE_NODE = new Set(['VariableDeclaration', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassDeclaration',
 	'ImportDeclaration', 'ExportNamedDeclaration', 'ExportDefaultDeclaration', 'ExportAllDeclaration', 'ForStatement', 'ForOfStatement',
 	'ForInStatement', 'WhileStatement', 'DoWhileStatement', 'IfStatement', 'TryStatement', 'SwitchStatement', 'ReturnStatement',
@@ -366,7 +363,7 @@ function templateRanges(quasis, text, raw = false) {
 	if (isHtmlTemplate(cooked)) {
 		try { inner = htmlRanges(cooked); } catch { return []; }
 	} else {
-		const parsed = parseJs(cooked);
+		const parsed = parseJs(cooked, 'module', false);
 		if (parsed && looksLikeJs(parsed.ast)) inner = [...parsed.comments, ...astTemplateRanges(parsed.ast, cooked)];
 		else inner = cssTemplateRanges(cooked) || [];
 	}
@@ -379,8 +376,11 @@ function templateRanges(quasis, text, raw = false) {
 	}
 	return out;
 }
+const templateRangeCache = new WeakMap();
 export function astTemplateRanges(ast, text) {
 	if (!text.includes('`')) return [];
+	const cached = templateRangeCache.get(ast);
+	if (cached) return cached;
 	const out = [];
 	const walk = node => {
 		if (!node || typeof node.type !== 'string') return;
@@ -392,9 +392,10 @@ export function astTemplateRanges(ast, text) {
 			out.push(...templateRanges(node.quasis, text));
 			node.expressions.forEach(walk); return;
 		}
-		for (const key in node) { const v = node[key]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v.type === 'string') walk(v); }
+		for (const key in node) { if (key === 'loc' || key === 'start' || key === 'end' || key === 'type') continue; const v = node[key]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v.type === 'string') walk(v); }
 	};
 	walk(ast);
+	templateRangeCache.set(ast, out);
 	return out;
 }
 function htmlRanges(text) {
@@ -436,7 +437,7 @@ export function stripOwn(rel, text) {
 	const kind = kindOf(rel);
 	if (!kind) return text;
 	let out = '', at = 0;
-	for (const [start, end] of RANGES[kind](text).sort((a, b) => a[0] - b[0])) {
+	for (const [start, end] of RANGES[kind](text, rel).sort((a, b) => a[0] - b[0])) {
 		if (start < at) continue;
 		const keep = kept(text.slice(start, end));
 		if (keep !== null) { out += text.slice(at, start) + keep; at = end; continue; }
@@ -458,7 +459,7 @@ function shaderComments(text) {
 		if (!node || typeof node.type !== 'string') return;
 		if (node.type === 'TemplateLiteral') {
 			const joined = node.quasis.map(quasi => quasi.value.raw).join('_');
-			if (SHADER.test(joined) && !isHtmlTemplate(joined) && !parseJs(joined))
+			if (SHADER.test(joined) && !isHtmlTemplate(joined) && !parseJs(joined, 'module', false))
 				for (const quasi of node.quasis) for (const m of text.slice(quasi.start, quasi.end).matchAll(/(?<![:\\])\/\/[^\n]*|\/\*[\s\S]*?\*\//g)) out.push([quasi.start + m.index, quasi.start + m.index + m[0].length]);
 		}
 		for (const key in node) { const value = node[key]; if (Array.isArray(value)) value.forEach(walk); else if (value && typeof value.type === 'string') walk(value); }
@@ -470,7 +471,7 @@ export function ownCommentHits(rel, text) {
 	const kind = kindOf(rel);
 	if (!kind) return [];
 	let ranges;
-	try { ranges = RANGES[kind](text); } catch (error) { return [{path: rel, line: 1, text: 'unreadable: ' + error.message}]; }
+	try { ranges = RANGES[kind](text, rel); } catch (error) { return [{path: rel, line: 1, text: 'unreadable: ' + error.message}]; }
 	const seen = new Set(ranges.map(([a]) => a));
 	const shaders = kind === 'js' ? shaderComments(text).filter(([a]) => !seen.has(a)) : [];
 	return [...ranges.filter(([a, b]) => kept(text.slice(a, b)) !== text.slice(a, b)), ...shaders]

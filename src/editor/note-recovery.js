@@ -30,7 +30,7 @@ async function _rapierAllRecoveryRows() {
 		}});
 	return rows;
 }
-async function _rapierForgetLockedNote(id, file, texts, otherFiles = []) {
+async function _rapierForgetLockedNote(id, file, texts, otherFiles = [], {look = false} = {}) {
 	const unsaved = () => { throw new Error('The unfinished words are not in the saved note. They were kept for retry.'); };
 	const plain = text => text.replace(/^\uFEFF/, ''), held = new Set(texts.map(plain)), roots = new Set([...held].filter(text => text.trim()).map(text => RapierLedger.textRoot(text)));
 	const files = window.RapierPlatform?.files, kept = files?.keptNotes?.() || [], its = row => row.id ? row.id === id : row.file === file;
@@ -41,9 +41,11 @@ async function _rapierForgetLockedNote(id, file, texts, otherFiles = []) {
 	const open = String(rapier.identity.authority || ''), shown = _rapierSourceText();
 	if (mine.has(open) || !open.startsWith('notes:') && !others.has(open) && holds(shown, open)) {
 		if (_rapierWordsRefused() || _rapierIsDirty() && !holds(shown, open)) unsaved();
-		if (!await rapierLoad('', 'untitled.md', {returnReceipt: true}) || open === String(rapier.identity.authority || '')) throw new Error('Wait a moment and try again. Your words are kept.');
-		await rapierFlushDirty({snapshot: true, durable: true});
-		await _rapierSettleOutgoingBinding();
+		if (!look) {
+			if (!await rapierLoad('', 'untitled.md', {returnReceipt: true}) || open === String(rapier.identity.authority || '')) throw new Error('Wait a moment and try again. Your words are kept.');
+			await rapierFlushDirty({snapshot: true, durable: true});
+			await _rapierSettleOutgoingBinding();
+		} else await rapierFlushDirty({snapshot: true, durable: true});
 		mine.add(open);
 	}
 	if (!mine.has(open) && !open.startsWith('notes:') && !others.has(open) && named(rapier.document.filename) && (_rapierWordsRefused() || _rapierIsDirty())) unsaved();
@@ -51,7 +53,8 @@ async function _rapierForgetLockedNote(id, file, texts, otherFiles = []) {
 	for (const row of rows) {
 		if (row.agent) continue;
 		row.authority = String(row.header.documentAuthority || ''); row.generation = Number(row.header.generation || 0); row.at = Number(row.header.updatedAt || row.header.ts || 0);
-		if (others.has(row.authority) || elsewhere.has(row.header.filename) && row.header.filename !== name && !mine.has(row.authority)) continue;
+		if (row.header.note === id && row.authority) mine.add(row.authority);
+		if (others.has(row.authority) || row.header.note && row.header.note !== id || elsewhere.has(row.header.filename) && row.header.filename !== name && !mine.has(row.authority)) continue;
 		try {
 			const {text, ledger, undo} = await row.body(), records = ledger?.records || undo?.ledger || [];
 			const tail = row.seen || row.aside ? null : _rapierPersistenceRuntime.typed?.tail(row.authority, text, (integrity, base) => _rapierIntegrityMatches(integrity, base));
@@ -71,12 +74,13 @@ async function _rapierForgetLockedNote(id, file, texts, otherFiles = []) {
 	for (const key of Object.keys(localStorage)) if (key.startsWith('rapier:recovery:typed:')) {
 		const serial = localStorage.getItem(key); let row = null; try { row = JSON.parse(serial); } catch (_) {}
 		if (typeof row?.text !== 'string') continue;
-		if (others.has(row.authority) || elsewhere.has(row.filename) && row.filename !== name && !mine.has(row.authority)) continue;
-		if (holds(row.text, row.authority)) typed.push([key, serial]); else if (row.authority && mine.has(row.authority) || named(row.filename)) unsaved();
+		if (others.has(row.authority) || row.note && row.note !== id || elsewhere.has(row.filename) && row.filename !== name && !mine.has(row.authority) && row.note !== id) continue;
+		if (holds(row.text, row.authority)) typed.push([key, serial]); else if (row.note === id || row.authority && mine.has(row.authority) || named(row.filename)) unsaved();
 	}
 	const own = String(RapierStorage.writerLease), lease = 'rapier:recovery:writer:v1';
 	const alive = new Set(((await navigator.locks?.query?.())?.held || []).map(lock => lock.name)), going = [...older, ...same];
 	if (going.some(row => row.current && lease + row.scope !== own && alive.has(lease + row.scope))) throw new Error('Close this note in the other page before locking it. Its words were kept.');
+	if (look) return;
 	for (const row of older) await row.drop();
 	for (const [key, serial] of typed) if (localStorage.getItem(key) === serial) localStorage.removeItem(key);
 	for (const row of same) await row.drop();

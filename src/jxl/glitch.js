@@ -88,7 +88,7 @@
 		try { bitmap = await createImageBitmap(file, {imageOrientation: 'from-image'}); }
 		catch (firstError) {
 			try {
-				const bytes = new Uint8Array(await file.arrayBuffer()), kind = C.kindOf(bytes);
+				const bytes = await file.bytes(), kind = C.kindOf(bytes);
 				if (kind === 'other') {
 					if (!globalThis.RapierHeic && typeof _rapierPartReady === 'function') await _rapierPartReady('largephoto').catch(() => {});
 					if (globalThis.RapierHeic?.isHeic(bytes)) bitmap = await globalThis.RapierHeic.heicToBitmap(bytes);

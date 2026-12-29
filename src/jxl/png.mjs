@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {crc32} from '../images/crc32.mjs';
-import {exhausted} from './large-photo.mjs';
+
+export const exhausted = error => error?.code === 'JXL_MEMORY' ||
+	/out of memory|allocation failed|Array buffer allocation|Invalid (?:typed )?array length/i.test(String(error?.message || ''));
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const PASSES = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];

@@ -241,7 +241,6 @@ export async function openSearchCache({scope, version = SEARCH_CACHE_VERSION,
 				let minimum = (note.title?.length || 0) + (note.excerpt?.length || 0) +
 					4 * note.headings.length + 2 * note.tags.length + 30 * outgoing.out.length + 2 * outgoing.aliases.length;
 				for (const field of ['title', 'headings', 'tags', 'body']) minimum += 6 * note.bag[field].size;
-				if (note.pictures && note.bag.pictures) minimum += note.pictures.length + 6 * note.bag.pictures.size;
 				if (2 * minimum > Math.min(bound.bytes, bound.batchBytes)) return false;
 				const search = packSearchProjection(projection.search), links = packLinkProjection(projection.links, stamp.size);
 				const encoded = JSON.stringify([search, links]);

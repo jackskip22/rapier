@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const FUNCTION = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/, SHOWN = /^(textContent|innerText|ariaLabel|title|placeholder|label|heading|caption|message|hint)$/, WALKS = /^(map|forEach|flatMap|filter|some|every|find)$/;
 
-export function wordFlow(tree, {nameOf, children, labels, looks, reads, matched = new Set()}) {
+export function wordFlowBase(tree, {nameOf, children, labels, looks, reads}) {
 	const parents = new Map(), scopes = new Map(), bindings = new Map(), fate = new Map();
 	const bind = (scope, id, extra) => { let held = scope.get(id.name); if (!held) scope.set(id.name, held = {refs: [], key: false, shown: false}); return Object.assign(held, extra); };
 	const pattern = (node, found = []) => {
@@ -33,12 +33,13 @@ export function wordFlow(tree, {nameOf, children, labels, looks, reads, matched 
 	declare(tree, null, null);
 	const find = id => { for (let node = id; node; node = parents.get(node)) { const held = scopes.get(node)?.get(id.name); if (held) return held; } return null; };
 	const named = node => { const above = parents.get(node); return !(above?.type === 'MemberExpression' && above.property === node && !above.computed || above?.type === 'Property' && above.key === node && !above.computed && !above.shorthand); };
-	const calls = [], walks = [];
+	const calls = [], walks = [], propNodes = [];
 	const collect = node => {
 		if (node.type === 'Identifier' && named(node)) { const held = find(node); if (held) { held.refs.push(node); bindings.set(node, held); } }
 		if (node.type === 'CallExpression') calls.push(node);
 		if (node.type === 'ForOfStatement' && node.left.type === 'VariableDeclaration') walks.push([node.right, node.left.declarations[0].id]);
 		if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && WALKS.test(node.callee.property.name) && FUNCTION.test(node.arguments[0]?.type) && node.arguments[0].params[0]) walks.push([node.callee.object, node.arguments[0].params[0]]);
+		if (node.type === 'Property' && !node.computed) { const name = String(node.key.name ?? node.key.value ?? ''); if (!labels.has(name) && !SHOWN.test(name)) propNodes.push([name, node.value]); }
 		children(node).forEach(collect);
 	};
 	collect(tree);
@@ -154,21 +155,32 @@ export function wordFlow(tree, {nameOf, children, labels, looks, reads, matched 
 			else if (to.type === 'ArrayPattern' && row?.type === 'ArrayExpression') to.elements.forEach((item, at) => settle(row.elements[at], held(item)));
 		}
 	}
+	const namedItems = [...all].filter(item => item.names);
+	return {fate, keys, namedItems, propNodes};
+}
+
+export function applyWordFlowMatched(base, matched, {children}) {
+	const fate = new Map(base.fate);
 	const keep = (node, names) => {
 		if (node?.type === 'ConditionalExpression') { keep(node.consequent, names); keep(node.alternate, names); }
 		else if (node?.type === 'LogicalExpression') { keep(node.left, names); keep(node.right, names); }
 		else if (node?.type === 'Literal' && [...names].some(name => matched.has(name + '\0' + node.value))) fate.set(node, 'key');
 	};
+	const keepOne = (node, name) => {
+		if (node?.type === 'ConditionalExpression') { keepOne(node.consequent, name); keepOne(node.alternate, name); }
+		else if (node?.type === 'LogicalExpression') { keepOne(node.left, name); keepOne(node.right, name); }
+		else if (node?.type === 'Literal' && matched.has(name + '\0' + node.value)) fate.set(node, 'key');
+	};
 	const handed = (fn, node, names) => { if (!node) return; if (node.type === 'ReturnStatement') return keep(node.argument, names); if (!FUNCTION.test(node.type)) children(node).forEach(item => handed(fn, item, names)); };
-	for (const item of all) if (item.names) {
+	for (const item of base.namedItems) {
 		if (item.init && !item.fn) keep(item.init, item.names);
 		if (item.kind === 'values') item.given.properties.forEach(row => keep(row.value, item.names));
 		if (item.kind === 'fn') item.given.body.type === 'BlockStatement' ? handed(item, item.given.body, item.names) : keep(item.given.body, item.names);
 	}
-	const props = node => {
-		if (node.type === 'Property' && !node.computed) { const name = String(node.key.name ?? node.key.value ?? ''); if (!labels.has(name) && !SHOWN.test(name)) keep(node.value, new Set([name])); }
-		children(node).forEach(props);
-	};
-	props(tree);
-	return {fate, keys};
+	for (const [name, value] of base.propNodes) keepOne(value, name);
+	return {fate, keys: base.keys};
+}
+
+export function wordFlow(tree, {nameOf, children, labels, looks, reads, matched = new Set()}) {
+	return applyWordFlowMatched(wordFlowBase(tree, {nameOf, children, labels, looks, reads}), matched, {children});
 }

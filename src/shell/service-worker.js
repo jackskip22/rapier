@@ -259,7 +259,7 @@ async function keepParts() {
       try { response = await fetch(new Request(new URL(PART_DIRECTORY + pin.file, self.location), {cache: 'reload'})); }
       catch (_) { return null; }
       if (!response.ok) return null;
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const bytes = await response.bytes();
       const sri = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-384', bytes))));
       if (bytes.byteLength !== pin.bytes || sri !== pin.sri) throw new Error('invalid part: ' + pin.file);
       const earlier = await Promise.all(keys.filter(key => key.startsWith(stem)).map(async key => [key, (await run('readonly', store => store.get(key)))?.release]));
@@ -283,7 +283,7 @@ async function keepParts() {
 
 async function previousShell(names) {
   let unconfirmed = null;
-  for (const name of [...names].reverse()) {
+  for (const name of names.toReversed()) {
     try {
       const cache = await caches.open(name);
       const members = await Promise.all(SHELL_URLS.map(async relative => {
@@ -505,11 +505,8 @@ function sharedHeadingText(value) {
   return String(value).replace(/\s+/g, ' ').trim().replace(/[\\`*_[\]<>&!|~$#]/g, '\\$&');
 }
 function sharedLinkMarkdown(value) {
-  let href = '';
-  try {
-    const url = new URL(String(value).trim());
-    if (/^(?:https?|mailto):$/.test(url.protocol)) href = url.href;
-  } catch (_) {}
+  const url = URL.parse(String(value).trim());
+  const href = url && /^(?:https?|mailto):$/.test(url.protocol) ? url.href : '';
   return SHARED_AUTOLINK.test(href) ? '<' + href + '>'
     : String(value).replace(/\s+/g, ' ').trim().replace(/[!-/:-@[-`{-~]/g, '\\$&');
 }

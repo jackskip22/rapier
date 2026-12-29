@@ -855,7 +855,7 @@ const _rapierImageFlow = (() => {
     const edit = record.wrapper.querySelector(':scope > .block-edit');
     if (record.fit || !record.geometry || text?.nodeType !== Node.TEXT_NODE || mapping?.record !== record ||
         text.parentElement?.closest('.rapier-flow-line')?.parentElement !== record.paragraph || edit?._rapierTypingMarks ||
-        text.data !== mapping.text || !event.getTargetRanges) return null;
+        text.data !== mapping.text) return null;
     const targets = event.getTargetRanges();
     if (targets.length !== 1 || targets[0].startContainer !== text || targets[0].endContainer !== text ||
         targets[0].startOffset !== offset || targets[0].endOffset !== offset) return null;
@@ -1603,7 +1603,7 @@ const _rapierImageFlow = (() => {
         let y = ownerTop;
         const room = 10 * geometry.frameScale(source.image);
         if (!outOfFlow(layout)) {
-          for (const obstacle of [...obstacles].sort((a, b) => a.y - b.y)) {
+          for (const obstacle of obstacles.toSorted((a, b) => a.y - b.y)) {
             if (obstacle.x < x + box.width + room && obstacle.x + obstacle.width > x - room &&
                 obstacle.y + obstacle.height > y - room && obstacle.y < y + box.height + room)
               y = obstacle.y + obstacle.height + room;
@@ -1707,7 +1707,7 @@ const _rapierImageFlow = (() => {
   }
 
   let pressed = false, pressedLayout = false;
-  const covered = () => document.body.classList.contains('rapier-notes-open') || document.body.classList.contains('rapier-draw-open');
+  const covered = () => !rapier.compare.active && _rapierDocumentCovered();
   function pendingWindow() {
     if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source' || rapier.compare.active ||
       !host?.classList.contains('editor-area--virtualized')) return false;
@@ -2724,7 +2724,7 @@ const _rapierImageFlow = (() => {
     try { host.setPointerCapture(event.pointerId); } catch (_) { cancel(); return; }
     notify();
     const gesture = moving, prebuild = () => { if (moving === gesture && gesture.live === undefined && !gesture.prepared) gesture.prepared = buildLive(gesture.image, gesture.baseRecipe, globalThis.RapierDrawCore); };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(prebuild, {timeout: 120}); else setTimeout(prebuild, 30);
+    _yieldToIdle(prebuild);
   }
 
   function shapePreview() {
@@ -2872,6 +2872,7 @@ const _rapierImageFlow = (() => {
     host.addEventListener('scroll', fieldOpen.scrolled, {passive: true});
     input.addEventListener('keydown', event => {
       event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape' || (event.key === 'Enter' && (step || !event.shiftKey))) { event.preventDefault(); void applyShapeField(); }
     });
     if (!step) {
@@ -3157,7 +3158,7 @@ const _rapierImageFlow = (() => {
       splices = edits.map(edit => ({pos: from.start + edit.start,
         removed: sourceRecord.block.raw.slice(edit.start, edit.end), inserted: edit.text}));
       layoutReplacement = sourceRecord.block.raw;
-      for (const edit of edits.slice().sort((a, b) => b.start - a.start))
+      for (const edit of edits.toSorted((a, b) => b.start - a.start))
         layoutReplacement = layoutReplacement.slice(0, edit.start) + edit.text + layoutReplacement.slice(edit.end);
     } else {
       let removeStart = from.start + occurrence.start, removeEnd = from.start + occurrence.end;
@@ -3285,7 +3286,7 @@ const _rapierImageFlow = (() => {
     .rapier-image-fade-seek:has(>input:active)>svg{fill:var(--color-text)}
     .rapier-image-fade-seek input{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;appearance:none;background:transparent;cursor:pointer;touch-action:none}
     .rapier-image-fade-seek input::-webkit-slider-runnable-track{height:100%;background:transparent}
-    .rapier-image-fade-seek input::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:56px;border:0;background:transparent}
+    .rapier-image-fade-seek input::-webkit-slider-thumb{appearance:none;width:44px;height:56px;border:0;background:transparent}
     .rapier-image-fade-seek input::-moz-range-track{height:100%;background:transparent;border:0}
     .rapier-image-fade-seek input::-moz-range-thumb{width:44px;height:56px;border:0;background:transparent}
     .rapier-image-fade-seek input:focus-visible{outline:0}
@@ -3380,7 +3381,7 @@ const _rapierImageFlow = (() => {
   new MutationObserver(invalidate).observe(document.body, {attributes: true, attributeFilter: ['class', 'style']});
   new MutationObserver(invalidate).observe(document.documentElement, {attributes: true, attributeFilter: ['style', 'lang', 'dir']});
   const fontsChanged = () => { rich?.invalidateFonts(); invalidate(); };
-  for (const name of ['loading', 'loadingdone', 'loadingerror']) document.fonts?.addEventListener(name, fontsChanged);
+  for (const name of ['loading', 'loadingdone', 'loadingerror']) document.fonts.addEventListener(name, fontsChanged);
   host.addEventListener('load', event => { if (event.target?.tagName === 'IMG') schedule(); }, true);
   host.addEventListener('rapier-html-resize', schedule);
   host.addEventListener('scroll', () => {

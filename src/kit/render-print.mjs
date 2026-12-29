@@ -8,7 +8,7 @@ import {stripOneTerminator as _rapierWillStripOneTerminator} from '../agent/will
 import {quotedWillSpan} from '../spec/md-marks.mjs';
 import {sourceForOthers} from '../spec/source-for-others.mjs';
 import {PDF_SOURCE_DIGEST, pdfSourceDigest} from './pdf-source-digest.mjs';
-import {needFrameYield, pause, yieldToFrame} from './render-work.mjs';
+import {deflate, needFrameYield, pause, yieldToFrame} from './render-work.mjs';
 const RAPIER_WILL_SENTINEL_MARK = '⁣';
 // SPDX-License-Identifier: MIT
 function createPrintRenderer(runtime) {
@@ -229,6 +229,41 @@ function sliceTallDrawings(main, pageHeight) {
 	}
 }
 
+async function _rapierPrintInkPages(root, origin, width, count, pause) {
+	const pages = new Uint8Array(count), view = root.ownerDocument.defaultView, clear = color => /^(?:transparent|rgba\(.*, 0\))$/.test(color);
+	const drawn = /^(?:img|picture|video|audio|canvas|iframe|object|embed|input|button|select|textarea|progress|meter|hr|fieldset|legend|summary)$/;
+	const boxed = style => !clear(style.backgroundColor) || style.backgroundImage !== 'none' || style.boxShadow !== 'none' || style.outlineStyle !== 'none' ||
+		['Top', 'Right', 'Bottom', 'Left'].some(side => style['border' + side + 'Style'] !== 'none' && Number.parseFloat(style['border' + side + 'Width']) > 0);
+	const inked = (element, style) => {
+		if (element.namespaceURI !== 'http://www.w3.org/1999/xhtml' || drawn.test(element.localName)) return true;
+		if (boxed(style) || style.textDecorationLine !== 'none' || style.filter !== 'none' || style.maskImage !== 'none' || style.columnRuleStyle !== 'none') return true;
+		if (!clear(style.webkitTextFillColor) && Array.from(element.childNodes).some(node => node.nodeType === 3 && node.data.trim())) return true;
+		if (style.display.includes('list-item')) {
+			const marker = view.getComputedStyle(element, '::marker');
+			if ((style.listStyleType !== 'none' || style.listStyleImage !== 'none') && !clear(marker.webkitTextFillColor)) return true;
+		}
+		return ['::before', '::after'].some(name => {
+			const part = view.getComputedStyle(element, name);
+			return !['none', 'normal'].includes(part.content) && part.visibility === 'visible' && part.display !== 'none' &&
+				(boxed(part) || part.textDecorationLine !== 'none' || !/^(["'])\s*\1$/.test(part.content) && !clear(part.webkitTextFillColor));
+		});
+	};
+	for (const element of [root, ...root.querySelectorAll('*')]) {
+		if (pause && needFrameYield(2.5)) await pause();
+		const style = view.getComputedStyle(element);
+		if (style.visibility !== 'visible' || style.display === 'none' || !inked(element, style)) continue;
+		if (style.display === 'contents') return pages.fill(1);
+		const far = style.boxShadow !== 'none' || style.textShadow !== 'none' || style.filter !== 'none' ||
+			['::before', '::after'].some(name => !['none', 'normal'].includes(view.getComputedStyle(element, name).content));
+		const reach = (far ? width : 8) + Math.max(0, element.scrollWidth - element.clientWidth);
+		for (const box of element.getClientRects()) {
+			const first = Math.max(0, Math.floor((box.left - origin.left - reach) / width)), last = Math.min(count - 1, Math.floor((box.right - origin.left + reach) / width));
+			for (let page = first; page <= last; page++) pages[page] = 1;
+		}
+	}
+	return pages;
+}
+
 async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, docKind = 'markdown', bom = false, filename, title, settings, templatePage = null}, {capture, signal, current, maxBytes = 8 * 1024 * 1024, film, ink, work = null} = {}) {
 	const refuse = code => { throw Object.assign(new Error(code), {code}); };
 	const spoken = error => {
@@ -383,7 +418,7 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, docKind
 			}
 			const out = [];
 			for (const b of list) {
-				const packed = new Uint8Array(await step(new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()));
+				const packed = await step(deflate(b));
 				imageBytes += packed.byteLength;
 				if (imageBytes > maxBytes) refuse('export_too_large');
 				out.push(packed);
@@ -424,6 +459,8 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, docKind
 		const captureStripPages = async (winCount, underlay, targetPages) => {
 			strip.style.width = winCount * bodyWidth + 'px';
 			strip.style.transform = 'none';
+			const inked = tiled ? null : await _rapierPrintInkPages(root, main.getBoundingClientRect(), bodyWidth, winCount, work && (() => pause(work)));
+			if (inked && !inked.includes(1)) { for (let page = 0; page < winCount; page++) targetPages.push({tiles: []}); return; }
 			if (underlay) surface.style.setProperty('background', 'transparent');
 			else surface.style.setProperty('background', '#fff');
 			let pendingFilm = null, abandonFilm = false, localFilm = null;
@@ -454,7 +491,9 @@ async function _rapierWritePrintPdf({root, css, fontCss = '', canonical, docKind
 				for (let first = 0; !tiled && first < winCount;) {
 					check();
 					if (work && needFrameYield(2.5)) await pause(work);
-					const span = Math.min(share, winCount - first);
+					if (!inked[first]) { targetPages.push({tiles: []}); first++; continue; }
+					let span = Math.min(share, winCount - first);
+					while (!inked[first + span - 1]) span--;
 					try {
 						const shot = await step(localFilm.raster({x: first * bodyWidth, y: 0, width: span * bodyWidth, height: bodyHeight}, {transparent: underlay}));
 						if (shot?.width !== span * bodyWidth || shot?.height !== bodyHeight || !(shot.rgb instanceof Uint8Array) || underlay && !(shot.alpha instanceof Uint8Array)) refuse('pdf_render_unavailable');
@@ -961,8 +1000,7 @@ async function writeRasterPdf({pages, textPages, linkPages = [], vectorPages = [
 	};
 	const compressed = async bytes => {
 		check();
-		const pipe = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'));
-		const result = new Uint8Array(await new Response(pipe).arrayBuffer()); check(); return result;
+		const result = await deflate(bytes); check(); return result;
 	};
 	const objects = [null, null, null];
 	let used = 0;

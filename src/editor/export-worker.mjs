@@ -4,6 +4,7 @@ import {markdownPlugins} from '../agent/markdown-plugins.mjs';
 import {createMarkdownRenderer} from '../kit/render-markdown.mjs';
 import {parseMarkdownWork} from '../kit/parse-work.mjs';
 import {createRenderer} from '../kit/render-core.mjs';
+import {deflate} from '../kit/render-work.mjs';
 import {createPandocDialect} from './export-dialect.mjs';
 import {_rapierLineStartOffsets, _rapierSourceLineSpan} from './source-facts.mjs';
 import {RAPIER_MARKDOWN_SPEC, RAPIER_HIGHLIGHT_COLORS, applyMarkdownSpec, installMarkdownMath, splitOpeningFrontmatter, sourceCharEscaped, parseInkBody, fontFamilyCss, typography} from '../agent/markdown-spec.mjs';
@@ -127,8 +128,7 @@ export function installExportWorker(scope) {
         for (const item of buffers) {
           work.signal?.throwIfAborted();
           const view = item instanceof Uint8Array ? item : new Uint8Array(item);
-          const stream = new globalThis.Blob([view]).stream().pipeThrough(new globalThis.CompressionStream('deflate'));
-          const packed = new Uint8Array(await new globalThis.Response(stream).arrayBuffer());
+          const packed = await deflate(view);
           out.push(packed);
           transfers.push(packed.buffer);
         }
@@ -187,10 +187,6 @@ async function workerSha256Hex(bytes) {
   return out;
 }
 
-function workerEscapeXml(text) {
-  return String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 function workerObfuscateFont(bytes, key) {
   const hex = key.replace(/[{}-]/g, '');
   const mask = new Uint8Array(16);
@@ -201,59 +197,14 @@ function workerObfuscateFont(bytes, key) {
   return out;
 }
 
-async function workerRecoveryRecord(fullSource, limitBytes, equations, work) {
-  const enc = new TextEncoder(), bytes = enc.encode(fullSource);
-  const maxPacked = Math.floor((limitBytes - 512) * .75);
-  const reader = new globalThis.Blob([bytes]).stream().pipeThrough(new globalThis.CompressionStream('gzip')).getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    for (;;) {
-      work.signal?.throwIfAborted();
-      const {value, done} = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxPacked) {
-        await reader.cancel().catch(() => {});
-        const err = new Error('DOCX recovery limit');
-        err.code = 'docx_recovery_limit';
-        throw err;
-      }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  const packed = new Uint8Array(total);
-  let pos = 0;
-  for (const chunk of chunks) { packed.set(chunk, pos); pos += chunk.byteLength; }
-  const b64Parts = [];
-  for (let at = 0; at < packed.length; at += 49152) {
-    let bin = '';
-    const sub = packed.subarray(at, at + 49152);
-    for (let i = 0; i < sub.length; i++) bin += String.fromCharCode(sub[i]);
-    b64Parts.push(globalThis.btoa(bin));
-  }
-  return JSON.stringify({gzip: b64Parts.join(''), sha256: await workerSha256Hex(bytes), ...(equations?.length ? {equations} : {})});
-}
-
 async function packDocxInWorker(canonical, p, work) {
   const enc = new TextEncoder();
-  let recovery = null;
   const canonicalBytes = p.carrySource ? enc.encode(canonical) : null;
-  if (p.carrySource) {
-    try {
-      recovery = await workerRecoveryRecord((p.bom ? '\﻿' : '') + canonical, p.limits.recoveryBytes, p.equations, work);
-    } catch (err) {
-      if (err?.code !== 'docx_recovery_limit') throw err;
-    }
-    const pictures = p.media.reduce((sum, row) => sum + row.bytes.byteLength, 0);
-    if (recovery && pictures + canonicalBytes.length + recovery.length * 2 + p.documentXml.length + 1048576 > p.limits.archiveBytes) recovery = null;
-  }
-  const carryRecovery = recovery !== null;
   const entries = [
-    {name: '[Content_Types].xml', bytes: enc.encode(carryRecovery ? p.contentTypesWithRecovery : p.contentTypesWithoutRecovery)},
-    {name: '_rels/.rels', bytes: enc.encode(carryRecovery ? p.packageRelsWithRecovery : p.packageRelsWithoutRecovery)},
+    {name: '[Content_Types].xml', bytes: enc.encode(p.contentTypes)},
+    {name: '_rels/.rels', bytes: enc.encode(p.packageRelsXml)},
     {name: 'word/document.xml', bytes: enc.encode(p.documentXml)},
-    {name: 'word/_rels/document.xml.rels', bytes: enc.encode(carryRecovery ? p.mainRelsWithRecovery : p.mainRelsWithoutRecovery)},
+    {name: 'word/_rels/document.xml.rels', bytes: enc.encode(p.mainRelsXml)},
     {name: 'word/styles.xml', bytes: enc.encode(p.stylesXml)},
     {name: 'word/numbering.xml', bytes: enc.encode(p.numberingXml)},
   ];
@@ -282,19 +233,11 @@ async function packDocxInWorker(canonical, p, work) {
   }
   if (p.coreXml) entries.push({name: 'docProps/core.xml', bytes: enc.encode(p.coreXml)});
   entries.push({name: 'docProps/app.xml', bytes: enc.encode(p.appXml)});
-  if (carryRecovery) {
-    const escapedRecovery = workerEscapeXml(recovery);
-    entries.push({name: 'customXml/item1.xml', bytes: enc.encode('<?xml version="1.0" encoding="UTF-8"?><rapier:recovery xmlns:rapier="' + p.nsRapier + '">' + escapedRecovery + '</rapier:recovery>')});
-    entries.push({name: 'customXml/itemProps1.xml', bytes: enc.encode(p.itemPropsXml)});
-    entries.push({name: 'customXml/_rels/item1.xml.rels', bytes: enc.encode(p.itemRelsXml)});
-    entries.push({name: 'docProps/custom.xml', bytes: enc.encode('<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="' + p.nsCustom + '" xmlns:vt="' + p.nsVt + '"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="RapierMarkdown"><vt:lpwstr>' + escapedRecovery + '</vt:lpwstr></property></Properties>')});
-  }
   for (const m of p.media) entries.push({name: m.name, bytes: m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes)});
   let nativeXmlBytes = 0;
   for (const entry of entries) if (/\.(?:xml|rels)$/.test(entry.name)) {
-    const carrier = entry.name === 'customXml/item1.xml' || entry.name === 'docProps/custom.xml';
-    if (!carrier) nativeXmlBytes += entry.bytes.length;
-    if (entry.bytes.length > (carrier ? p.limits.recoveryBytes : p.limits.xmlBytes) || nativeXmlBytes > p.limits.totalXmlBytes) {
+    nativeXmlBytes += entry.bytes.length;
+    if (entry.bytes.length > p.limits.xmlBytes || nativeXmlBytes > p.limits.totalXmlBytes) {
       return {errorCode: 'docx_too_large', errorMessage: 'This document is too large for a Word file. Use fewer or smaller pictures, or export a PDF or an HTML page.'};
     }
   }
@@ -312,7 +255,7 @@ async function packDocxInWorker(canonical, p, work) {
       return {errorCode: 'docx_source_invalid', errorMessage: 'DOCX source is not an admitted UTF-8 document.'};
     }
     const parts = [];
-    for (const entry of [...entries].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+    for (const entry of entries.toSorted((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       work.signal?.throwIfAborted();
       parts.push({name: entry.name, bytes: entry.bytes.length, sha256: await workerSha256Hex(entry.bytes)});
     }
@@ -492,8 +435,7 @@ async function writePdfInWorker(canonical, p, work) {
   };
   const compressed = async bytes => {
     work.signal?.throwIfAborted();
-    const pipe = new globalThis.Blob([bytes]).stream().pipeThrough(new globalThis.CompressionStream('deflate'));
-    return new Uint8Array(await new globalThis.Response(pipe).arrayBuffer());
+    return deflate(bytes);
   };
   const objects = [null, null, null];
   let used = 0;
@@ -703,7 +645,7 @@ async function writePdfInWorker(canonical, p, work) {
       for (const group of groups) {
         const actual = group.map(part => part.actual ?? part.text).join('');
         let text = `/Span << /ActualText <feff${hex(actual)}> >> BDC\nBT\n100 Tz\n`;
-        const shown = group.some(part => part.font && /\p{Script=Hebrew}/u.test(part.text)) ? [...group].sort((a, b) => a.x - b.x) : group;
+        const shown = group.some(part => part.font && /\p{Script=Hebrew}/u.test(part.text)) ? group.toSorted((a, b) => a.x - b.x) : group;
         for (const part of shown) {
           if (part.font) {
             const entry = part.pdfFont, value = entry.codes.get(glyphKey(part)).toString(16).padStart(part.font.type3 ? 2 : 4, '0'), alpha = decimal(part.rgba[3]);

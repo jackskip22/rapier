@@ -4,6 +4,13 @@ import {FONT_CUTS} from '../shell/fonts/cuts.mjs';
 
 export {FONT_CUTS};
 
+export const fontUnavailable = cause => Object.assign(new Error('Couldn’t load the font. Check your connection and try again.'), {code: 'font_unavailable', cause});
+
+export const STAND_INS = Object.freeze([
+	['fonts/letters/noto-kr-everyday-0-6b11688b.woff2', 'U+1100-11FF,U+3130-318F,U+AC00-B6F3'], ['fonts/letters/noto-kr-everyday-1-2a55d3ed.woff2', 'U+B6F4-C873'], ['fonts/letters/noto-kr-everyday-2-a298e257.woff2', 'U+C874-D7AF'],
+	['fonts/house/mplus-u-regular-af3f39a1.woff2', 'U+3000-30FF,U+3400-9FFF,U+F900-FAFF,U+FF00-FFEF'], ['fonts/house/gothic-web-23247cc9.woff2', 'U+0-2FFF'],
+].map(Object.freeze));
+
 export const HOUSE_FONTS = Object.freeze([
 	Object.freeze({name: 'Gothic Web', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web', faces: Object.freeze([
 		Object.freeze({path: 'fonts/house/gothic-web-23247cc9.woff2', weight: '1 1000', range: 'U+0-33FF,U+A000-ABFF,U+D7B0-F8FF,U+FB00-10FFFF', base: true}),

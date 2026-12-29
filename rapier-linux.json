@@ -2425,13 +2425,13 @@
       "linux/app/src/browser.c",
       420,
       13127,
-      "80237c9bda1486be7d9a463a640f701c9aa251ce3e06cfef5c99e531d88bd361"
+      "001a98f5be9861014f0e6d7fc3cfc892f7a1a228eb8539933c15aba06d36931b"
     ],
     [
       "linux/app/src/browser.h",
       420,
       924,
-      "cef1432bd64062f68ccd639f69818d7f9944c62e33b1d072a12570a544c8bede"
+      "1fd1a77d5d7bcbdeb8ce6eefba2bdffd5e5dd3a64e081cbcc8d459fb6f756556"
     ],
     [
       "linux/app/src/desktop.c",
@@ -2461,7 +2461,7 @@
       "linux/app/src/folder.c",
       420,
       26835,
-      "a635d23fa5c921704226f307d759926e4fb9748af1fd7a350288ce93d103f735"
+      "4dc64a9a350e660c5663a0bdafda6e06b8ba0fc330ce0305387004532d1d9d0d"
     ],
     [
       "linux/app/src/folder.h",
@@ -2485,7 +2485,7 @@
       "linux/app/src/install.c",
       420,
       9503,
-      "e44af128888ff3370e073800feb5f4b4a1daa7c801930a05bb2291398bbec1ca"
+      "d95cc0f62089e6a3be7db2f3fe29d3ea0c5f6975c0f7d7de3b666d0939e4441b"
     ],
     [
       "linux/app/src/install.h",
@@ -2539,7 +2539,7 @@
       "linux/app/src/page.js",
       420,
       8303,
-      "442cee2280cded54c2e2a7b84de2d31451c0d1ad6929a64e8d7fd8c319e9bab0"
+      "cf6e9224fbfbd9cb1c54e778e9b1f4e14e7450e48ebd2ab3c099e831a4b4d0c2"
     ],
     [
       "linux/app/src/recents.c",
@@ -2623,7 +2623,7 @@
       "linux/app/src/window.c",
       420,
       23241,
-      "ec8170d2813d13827d82660c79e9c8a91115b55c6c8f3e0447e35301c75eda90"
+      "ec7cbe514100c627eb5a726460a37b50da228682d4c624f1099fa091a9ca71c0"
     ],
     [
       "linux/app/src/window.h",
@@ -2653,7 +2653,7 @@
       "tools/stage-linux.mjs",
       420,
       21323,
-      "8808302f3a389c5e287787ae975f8b2f83bdd19d67e73436a6fcd4305cbf2a4f"
+      "00c0db2f25826e4e3d3a4370875ba284a0e50533ddd73b0588f13f5beb956b27"
     ]
   ],
   "runtime": {

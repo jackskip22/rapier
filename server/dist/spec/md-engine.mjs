@@ -776,6 +776,8 @@ export function tuneMarkdownEngine(md) {
   tuneInlineTokenizer(md);
   const normalizeLink = md.normalizeLink;
   md.normalizeLink = url => cleanWebLink(url) ? url : normalizeLink.call(md, url);
+  const normalizeLinkText = md.normalizeLinkText;
+  md.normalizeLinkText = url => { const text = normalizeLinkText.call(md, url); return /\s/.test(text) ? url : text; };
   keepClasses(md);
   return md;
 }

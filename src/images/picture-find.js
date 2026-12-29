@@ -97,7 +97,7 @@ const _rapierPictureFind = (() => {
 			if (_rapierOcrLive()) refresh();
 		}
 		if (!_rapierOcrLive()) { offer(); return; }
-		const entry = [...entries.values()].find(row => !row.done && !row.pending &&
+		const entry = entries.values().find(row => !row.done && !row.pending &&
 			(local(row.url) || imageFor(row)?.complete && imageFor(row)?.naturalWidth));
 		if (!entry) { refresh(); return; }
 		working = entry.pending = true;
@@ -224,6 +224,7 @@ const _rapierPictureFind = (() => {
 		}, true);
 		window.addEventListener('rapier:ocrplugin', () => {
 			if (!_rapierOcrLive()) { entries.clear(); rootId = ''; }
+			for (const entry of entries.values()) if (entry.reading?.unfinished) entry.done = false;
 			dirty = true; refresh(); schedule();
 		});
 		document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });

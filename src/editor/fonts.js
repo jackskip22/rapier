@@ -1,21 +1,52 @@
 const _rapierHouseFaces = [];
+let _rapierHouseShown = [[], true];
 function _rapierHouseShadow(assets, welcome = _rapierIsBuiltInWelcomeDocument()) {
+	_rapierHouseShown = [assets, welcome];
 	const own = new Set(assets.map(asset => String(asset.family).toLowerCase()));
 	for (const [name, face, italic] of _rapierHouseFaces) own.has(name) || italic && welcome ? document.fonts.delete(face) : document.fonts.add(face);
 }
 const _rapierFontBase = globalThis.RAPIER_FONT_BASE ??= globalThis.location?.pathname?.startsWith('/embed/') ? '../' : '';
-if (typeof FontFace === 'function' && globalThis.__rapierServerRenderHost !== true && globalThis.location?.protocol !== 'file:') for (const font of (globalThis.RapierDrawHouse?.HOUSE_FONTS || []).filter(font => !font.declared))
-	for (const face of font.faces)
-		_rapierHouseFaces.push([font.name.toLowerCase(), new FontFace(font.name, 'url(' + _rapierFontBase + face.path + ')', {weight: face.weight, display: 'swap', ...(face.range ? {unicodeRange: face.range} : {})})]);
+const _rapierFontApp = ['linux', 'windows'].includes(globalThis.__RAPIER_NATIVE_PLATFORM_ID);
+const _rapierHouseFace = (name, path, descriptors) => new FontFace(name, 'url(' + _rapierFontBase + path + ')' + (_rapierFontApp ? ',url(https://rapier.website/' + path + ')' : ''), {display: 'swap', ...descriptors});
+function _rapierHouseAdd(name, path, descriptors, italic = false) {
+	const make = () => _rapierHouseFace(name, path, descriptors);
+	_rapierHouseFaces.push([name.toLowerCase(), make(), italic, make, path]);
+	return _rapierHouseFaces.at(-1)[1];
+}
+function _rapierHouseStandIns(name, descriptors) {
+	if (_rapierFontApp) for (const [path, unicodeRange] of globalThis.RapierDrawHouse.STAND_INS) if (unicodeRange !== 'U+0-2FFF' || !/mono/i.test(name)) _rapierHouseAdd(name, path, {...descriptors, unicodeRange}, descriptors.style === 'italic');
+}
+if (typeof FontFace === 'function' && globalThis.__rapierServerRenderHost !== true && globalThis.location?.protocol !== 'file:') for (const font of (globalThis.RapierDrawHouse?.HOUSE_FONTS || []).filter(font => !font.declared)) {
+	for (const weight of new Set(font.faces.map(face => face.weight))) _rapierHouseStandIns(font.name, {weight});
+	for (const face of font.faces) _rapierHouseAdd(font.name, face.path, {weight: face.weight, ...(face.range ? {unicodeRange: face.range} : {})});
+}
 if (_rapierHouseFaces.length) {
-	const cuts = new Map();
+	const cuts = new Map(), stood = new Set();
 	for (const cut of globalThis.RapierDrawHouse.FONT_CUTS) for (const {family, also, weight} of globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS)
 		if (family === cut.family) for (const name of [family, also]) {
-			const face = new FontFace(name, 'url(' + _rapierFontBase + cut.path + ')', {weight: String(weight), style: cut.style, display: 'swap', unicodeRange: cut.range});
-			cuts.set(face, family + cut.style);
-			_rapierHouseFaces.push([name.toLowerCase(), face, cut.style === 'italic']);
+			const descriptors = {weight: String(weight), style: cut.style}, stand = name + weight + cut.style;
+			if (family === 'Gothic Web Mono' && !stood.has(stand)) { stood.add(stand); _rapierHouseStandIns(name, descriptors); }
+			cuts.set(_rapierHouseAdd(name, cut.path, {...descriptors, unicodeRange: cut.range}, cut.style === 'italic'), family + cut.style);
 		}
+	let said = false;
+	const tried = new Set(), missed = () => _rapierHouseFaces.filter(row => row[1].status === 'error');
+	const again = async () => {
+		const paths = new Set(missed().map(row => row[4]));
+		if (!paths.size) return void (said = false);
+		await Promise.all([...paths].map(path => fetch('https://rapier.website/' + path, {cache: 'reload'}).catch(() => null)));
+		const names = new Set(missed().map(row => row[0]));
+		for (const row of _rapierHouseFaces) if (names.has(row[0])) { document.fonts.delete(row[1]); if (row[1].status === 'error') row[1] = row[3](); }
+		_rapierHouseShadow(..._rapierHouseShown);
+	};
+	if (_rapierFontApp) for (const name of ['online', 'focus']) window.addEventListener(name, again);
 	document.fonts.addEventListener('loadingerror', event => {
+		if (_rapierFontApp) {
+			const paths = _rapierHouseFaces.filter(row => event.fontfaces.includes(row[1])).map(row => row[4]);
+			if (paths.some(path => !tried.has(path))) { for (const path of paths) tried.add(path); void again(); return; }
+			if (paths.length && !said) showToast('', 'error', null, globalThis.RapierDrawHouse.fontUnavailable());
+			said ||= paths.length > 0;
+			return;
+		}
 		const lost = new Set(event.fontfaces.map(face => cuts.get(face)).filter(Boolean));
 		for (let at = _rapierHouseFaces.length; lost.size && at--;) if (lost.has(cuts.get(_rapierHouseFaces[at][1]))) document.fonts.delete(_rapierHouseFaces.splice(at, 1)[0][1]);
 	});
@@ -627,7 +658,7 @@ function _rapierFontSheetOpen(options = null) {
 	let busy = false;
 	const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
 	const overlay = el('dialog', 'settings-overlay rapier-font-overlay open'), panel = el('section', 'settings-panel rapier-pop rapier-font-sheet');
-	overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', 'rapier-font-title');
+	overlay.setAttribute('aria-labelledby', 'rapier-font-title');
 	const body = el('div', 'settings-panel__body'), title = el('h2', 'settings-panel__title', 'Default document font'); title.id = 'rapier-font-title';
 	const list = el('div', 'rapier-font-choices'), status = el('p', 'rapier-font-status');
 	status.setAttribute('role', 'status'); status.hidden = true;
@@ -641,7 +672,6 @@ function _rapierFontSheetOpen(options = null) {
 	dialog.blocking = () => busy;
 	const note = value => { status.hidden = !value; status.textContent = value || ''; };
 	const close = () => { if (!busy) dialog.close(true); };
-	overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
 	done.addEventListener('click', close);
 	async function choose(family) {
 		if (busy) return;

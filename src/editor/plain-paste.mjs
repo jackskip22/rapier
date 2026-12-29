@@ -123,7 +123,7 @@ function _rapierNormalizePlainTextPaste(markdown) {
 		}
 
 		const lengths = run.map(value => value.trim().length).filter(Boolean);
-		const sorted = lengths.slice().sort((a, b) => a - b);
+		const sorted = lengths.toSorted((a, b) => a - b);
 		const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
 		const terminalRatio = run.filter(_rapierPasteEndsSentence).length / Math.max(1, run.length);
 		const lowerStarts = run.slice(1).filter(value => /\p{Ll}/u.test(_rapierPasteFirstCharacter(value))).length;

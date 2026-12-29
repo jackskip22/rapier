@@ -108,7 +108,7 @@
 				var el = openOverlays[i];
 				if (el && el.open) {
 					if (typeof window.closeDialog === 'function') window.closeDialog(el);
-					else if (typeof el.close === 'function') el.close();
+					else el.close();
 				}
 			}
 		}
@@ -150,8 +150,7 @@
 		function close() {
 			if (typeof window.closeDialog === 'function') window.closeDialog(overlay);
 			else {
-				if (typeof overlay.close === 'function') overlay.close();
-				else overlay.open = false;
+				overlay.close();
 				overlay.remove();
 			}
 		}
@@ -159,8 +158,7 @@
 		updateBtn.addEventListener('click', function () { close(); _openRapierUpdateTarget(); });
 		overlay.addEventListener('click', function (ev) { if (ev.target === overlay) close(); });
 		if (typeof window.openDialog === 'function') window.openDialog(overlay, {onClose: function () { overlay.remove(); }});
-		else if (typeof overlay.showModal === 'function') overlay.showModal();
-		else overlay.open = true;
+		else overlay.showModal();
 	}
 	function _fetchCurrentManifest(manifestUrl) {
 		var now = Date.now();
@@ -215,14 +213,14 @@
 	}
 
 	var MATH_VERSION = '3.1.1';
-	var MATH_FILE = 'rapier-math-' + MATH_VERSION + '.js';
+	var MATH_FILE = 'rapier-math-3.1.1-784121601c058687.js';
 	_rapierVerifiedFiles({
 		key: 'math', noun: 'math', dash: ' — ',
 		version: MATH_VERSION,
 		files: [{name: MATH_FILE, file: MATH_FILE, version: MATH_VERSION,
-			bytes: 721889,
-			sri: 'G8KBNuKsG/STrlQ+vXpak+ZGt+fojEwogiJ4IXe7x0apfdN/ii0WCYPpM4fDpm1m',
-			url: 'https://rapier.website/plugins/math/rapier-math-3.1.1.js'}],
+			bytes: 722622,
+			sri: 'fOZFS2mrkbXkDoFGRNq5McaAqQmHqlpWjmpct5elvxfLhZR5Q0GmstcnRkyCN6Ev',
+			url: 'https://rapier.website/plugins/math/rapier-math-3.1.1-784121601c058687.js'}],
 		missing: 'Rapier math loaded but its SVG renderer is missing — cache purged',
 		usable: function () { return !!(window.RapierMath && window.RapierMath.version === MATH_VERSION &&
 			typeof window.RapierMath.renderToString === 'function' && typeof window.RapierMath.renderWithMathML === 'function'); },
@@ -608,8 +606,6 @@
 		var KEY = m.storeKey || m.version;
 		var total = m.files.reduce(function (sum, file) { return sum + file.bytes; }, 0);
 		var Cache = m.store || RapierBundleIO.store(m.key);
-		var pack = m.pack || function (bytes) { return bytes; };
-		var unpack = m.unpack || function (value) { return value; };
 		var formatErr = function (err, host) { return m.rawError ? String(err && err.message || err || 'unknown error') : _friendly(m, err, host); };
 		var prepare = m.prepare || m.usable && function (files) {
 			var name = m.files[0].name;
@@ -789,7 +785,7 @@
 				var localUrl = file.file && RapierBundleIO.sameOriginUrl(file.file), urls;
 				if (localUrl && (location.origin === 'https://rapier.website' || location.origin === 'https://rapier.local')) localUrl = null;
 				try {
-					var hosted = data ? null : RapierBundleIO.pluginUrl(file.flat || String(file.file || '').split('/').pop());
+					var hosted = data && !m.further ? null : RapierBundleIO.pluginUrl(file.flat || String(file.file || '').split('/').pop());
 					urls = hosted ? [hosted] : localUrl ? [localUrl, file.url] : [file.url];
 				} catch (error) { failure = failure || error; controller.abort(); return Promise.resolve(); }
 				function attempt(index, tries) {
@@ -811,30 +807,24 @@
 				if (signal) signal.removeEventListener('abort', onAbort);
 			});
 			function download() {
-				var start = _checkPluginRapier(m, data).then(function () {
+				var runners = [_checkPluginRapier(m, data).then(function () {
 					return m.admit ? null : Cache.remove(KEY).catch(function () {});
-				});
-				return start.then(function () {
-					Plugin.progress = 0; set('downloading');
-					var runners = [];
-					for (var i = 0; i < laneCount; i++) runners.push(lane());
-					return Promise.all(runners);
-				}).then(function () {
+				}, function (error) { controller.abort(); throw error; })];
+				Plugin.progress = 0; set('downloading');
+				for (var i = 0; i < laneCount; i++) runners.push(lane());
+				return Promise.all(runners).then(function () {
 					if (failure) throw failure;
 					if (signal && signal.aborted) throw new DOMException(m.noun + ' download canceled.', 'AbortError');
 					return m.admit ? m.admit(held) : null;
 				}).then(function () {
 					set('installing');
 					var record = { version: m.version, savedAt: Date.now(), files: {} };
-					return m.files.reduce(function (chain, file) {
-						return chain.then(function () { return pack(held[file.name]); }).then(function (value) { record.files[file.name] = value; });
-					}, Promise.resolve()).then(function () {
-						return Promise.resolve(Cache.put(KEY, record)).then(function (ok) {
-							isPersistent = ok !== false; transientFiles = isPersistent ? null : held;
-						}, function (err) {
-							if (!m.admit) throw err;
-							isPersistent = false; transientFiles = held;
-						});
+					m.files.forEach(function (file) { record.files[file.name] = held[file.name]; });
+					return Promise.resolve(Cache.put(KEY, record)).then(function (ok) {
+						isPersistent = ok !== false; transientFiles = isPersistent ? null : held;
+					}, function (err) {
+						if (!m.admit) throw err;
+						isPersistent = false; transientFiles = held;
 					}).then(function () {
 						if (!isPersistent || typeof Cache.keys !== 'function') return null;
 						return Cache.keys().then(function (keys) { return Promise.all(keys.filter(function (key) { return key !== KEY; }).map(function (key) { return Cache.remove(key); })); });
@@ -865,8 +855,7 @@
 				if (!complete(record)) throw new Error('The ' + m.noun + ' is not installed');
 				var out = {};
 				return m.files.reduce(function (chain, file) {
-					return chain.then(function () { return unpack(record.files[file.name]); })
-						.then(function (value) { return m.admit ? RapierBundleIO.bytes(value) : verified(file, value); })
+					return chain.then(function () { return m.admit ? RapierBundleIO.bytes(record.files[file.name]) : verified(file, record.files[file.name]); })
 						.then(function (value) { out[file.name] = value; });
 				}, Promise.resolve()).then(function () {
 					return m.admit ? Promise.resolve(m.admit(out)).then(function () { isPersistent = true; return out; }) : (isPersistent = true, out);
@@ -910,9 +899,9 @@
 	}
 	function data(m) {
 		let held = null;
-		const store = {get: async () => held, put: async (key, value) => { held = value; }, remove: async () => { held = null; }};
-		const {key, noun, dash, version, files, timeoutMs, onStatus} = m;
-		return _rapierVerifiedFiles({key, noun, dash, version, files, timeoutMs, onStatus, store}, true);
+		const memory = {get: async () => held, put: async (key, value) => { held = value; }, remove: async () => { held = null; }};
+		const {key, noun, dash, version, files, timeoutMs, onStatus, store} = m;
+		return _rapierVerifiedFiles({key, noun, dash, version, files, timeoutMs, onStatus, store: store || memory, further: !!store}, true);
 	}
 	async function portable(requiredKeys) {
 		var required = new Set(requiredKeys || []), groups = new Map();

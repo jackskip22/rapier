@@ -252,7 +252,7 @@ async function _rapierBuildArtifact(options, providedContext) {
 			+ '<head>\n<meta charset="UTF-8">\n' + (carrier ? RapierPageReturnAddress.PAGE_SEED + '\n' : '')
 			+ '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
 			+ '<meta name="responsive-embedded-sizing" content="allow-origins=*">\n'
-			+ '<meta http-equiv="Content-Security-Policy" content="' + _rapierExportedPageCsp(layoutScript || inkScript || htmlScript ? nonce : '', includeFonts || !!fontCss || !!factoryFontCss) + '">\n'
+			+ '<meta http-equiv="Content-Security-Policy" content="' + _rapierExportedPageCsp(layoutScript || inkScript || htmlScript ? nonce : '', css.includes('url(data:font/')) + '">\n'
 			+ '<meta name="referrer" content="no-referrer">\n'
 			+ '<link rel="icon" href="data:,">\n'
 			+ previewMeta

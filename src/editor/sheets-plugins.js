@@ -16,7 +16,7 @@ function _sheetsEnsurePluginOverlay(key) {
 	return dlg;
 }
 function _sheetsEnsurePluginDeleteOverlay() {
-	return popPrompt('delete', _rapierPluginDeleteKeep);
+	return popPrompt('delete');
 }
 
 const _rapierPluginDelete = {asking: null, busy: false, bound: false};

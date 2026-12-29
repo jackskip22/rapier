@@ -12,8 +12,8 @@
 (() => {
   const parent = window.parent, origin = location.origin, asked = decodeURIComponent(location.hash.slice(1));
   if (parent === window) { document.body.textContent = 'Open sync in Rapier Notes.'; return; }
-  let target;
-  try { target = new URL(asked); } catch (_) { return; }
+  const target = URL.parse(asked);
+  if (!target) return;
   const host = target.hostname.toLowerCase().replace(/^\[|\]$/g, ''), quad = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
   const a = quad && Number(quad[1]), b = quad && Number(quad[2]);
   const local = !host || host === 'localhost' || /\.(?:localhost|local|internal|home\.arpa)$/.test(host) ||
@@ -28,7 +28,7 @@
   const stop = id => {
     const job = running.get(id); running.delete(id);
     if (!job) return;
-    try { job.abort?.abort(); } catch (_) {}
+    try { job.abort.abort(); } catch (_) {}
     if (job.reader) void job.reader.cancel().catch(() => {});
   };
   addEventListener('message', async event => {
@@ -51,13 +51,13 @@
     }
     if (data.type !== 'rapier-plain-storage-fetch') return;
     try {
-      const url = new URL(data.url);
-      if (url.origin !== target.origin || url.username || url.password) throw new Error('another host');
-      const job = {bytes: 0, reader: null, abort: typeof AbortController === 'function' ? new AbortController() : null};
+      const url = URL.parse(data.url);
+      if (!url || url.origin !== target.origin || url.username || url.password) throw new Error('another host');
+      const job = {bytes: 0, reader: null, abort: new AbortController()};
       running.set(data.id, job);
       const response = await fetch(url.href, {method: String(data.method || 'GET'), headers: data.headers || {}, body: data.body || undefined, keepalive: document.hidden && data.body?.byteLength < 15e3,
         redirect: data.redirect === 'manual' ? 'manual' : 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-        ...(job.abort ? {signal: job.abort.signal} : {})});
+        signal: job.abort.signal});
       if (!running.has(data.id)) { void response.body?.cancel?.().catch(() => {}); return; }
       if (response.type === 'opaqueredirect' || !response.body) {
         running.delete(data.id);

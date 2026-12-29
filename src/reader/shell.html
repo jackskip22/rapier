@@ -20,11 +20,11 @@
 <html lang="en" data-highlights="standard" data-headings="expanded">
 <head>
 <meta charset="UTF-8">
-<script id="rapier-boot-theme">try{var t=JSON.parse(localStorage.getItem("rapier:preference:theme"));("light"===t||"dark"!==t&&matchMedia("(prefers-color-scheme: light)").matches)&&document.documentElement.classList.add("rapier-boot-light")}catch(e){}</script>
+<meta name="color-scheme" content="dark light">
+<script id="rapier-boot-theme">try{var t=JSON.parse(localStorage.getItem("rapier:preference:theme")),l="light"===t||"dark"!==t&&matchMedia("(prefers-color-scheme: light)").matches;if(l)document.documentElement.classList.add("rapier-boot-light");if("light"===t||"dark"===t)document.querySelector('meta[name="color-scheme"]').content=t}catch(e){}</script>
 <style id="rapier-boot-theme-style">html.rapier-boot-light{color-scheme:light;background:#fff}</style>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#000000">
-<meta name="color-scheme" content="dark light">
 <meta http-equiv="Content-Security-Policy" content="<!-- RAPIER_READER_CSP -->">
 <meta name="referrer" content="no-referrer">
 <meta name="rapier-version" content="<!-- RAPIER_READER_VERSION -->">

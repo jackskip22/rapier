@@ -9,6 +9,7 @@
 #include <glib/gstdio.h>
 #include <string.h>
 
+#define SITE "https://rapier.website/"
 #define CLOSING 9000000000000
 #define PATIENCE (20 * G_TIME_SPAN_SECOND)
 #define MESSAGE_LIMIT (512 << 10)
@@ -344,8 +345,8 @@ static void on_attached(const Json *params) {
         browser_ask(NULL, "Browser.getWindowForTarget", which, on_first_bounds, NULL);
     }
     g_autoptr(GBytes) source = g_resources_lookup_data("/host/page.js", G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
-    g_autofree char *parts = carried_parts(), *script = g_strdup_printf("%.*s(%u,%s,%d,%s)", (int)g_bytes_get_size(source),
-        (const char *)g_bytes_get_data(source, NULL), w->slot, theme_colors, g_str_has_prefix(g_get_language_names()[0], "ko"), parts);
+    g_autofree char *parts = carried_parts(), *script = g_strdup_printf("%.*s(%u,%s,%s)", (int)g_bytes_get_size(source),
+        (const char *)g_bytes_get_data(source, NULL), w->slot, theme_colors, parts);
     g_autofree char *script_params = json_make("{'source':%s}", script);
     browser_call(session, "Page.enable", NULL);
     browser_call(session, "Runtime.enable", NULL);
@@ -371,6 +372,12 @@ static void on_request_paused(const Json *params) {
     g_autofree char *answer = NULL;
     if (!g_str_has_prefix(address, WINDOW_ORIGIN "/")) {
         gboolean popup = g_hash_table_remove(popups, frame);
+        if (!popup && !window_online && g_str_has_prefix(address, SITE) && !g_str_has_prefix(address, SITE "plugins/") &&
+            !g_str_has_prefix(address, SITE "fonts/") && !g_str_has_prefix(address, SITE "shell/fonts/")) {
+            answer = json_make("{'requestId':%s,'errorReason':'InternetDisconnected'}", id);
+            browser_call(NULL, "Fetch.failRequest", answer);
+            return;
+        }
         answer = popup ? json_make("{'targetId':%s}", frame) : json_make("{'requestId':%s}", id);
         browser_call(NULL, popup ? "Target.closeTarget" : "Fetch.continueRequest", answer);
         if (popup) outside_open(address);
@@ -385,7 +392,7 @@ static void on_request_paused(const Json *params) {
     g_autoptr(GBytes) body = g_resources_lookup_data(path, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
     g_autofree char *encoded = body ? g_base64_encode(g_bytes_get_data(body, NULL), g_bytes_get_size(body)) : g_strdup("");
     answer = json_make("{'requestId':%s,'responseCode':%i,'responseHeaders':[{'name':'Content-Type','value':%s},{'name':'Cache-Control','value':'no-store'}],"
-                       "'body':%s}", id, (gint64)(body ? 200 : 404), type_of(path), encoded);
+                       "'body':'%j'}", id, (gint64)(body ? 200 : 404), type_of(path), encoded);
     browser_call(NULL, "Fetch.fulfillRequest", answer);
 }
 
@@ -412,6 +419,7 @@ static gboolean on_no_time(gpointer data) {
 }
 
 static void ask_to_keep(Window *w, gint64 checkpoint) {
+    w->unheard = TRUE;
     g_autofree char *detail = json_make("{'checkpoint':%i}", checkpoint);
     window_tell(w, "window.checkpointRequested", detail);
 }
@@ -437,23 +445,38 @@ static gboolean ask_again(gpointer slot) {
     for (guint i = 0; i < windows->len; i++) {
         Window *w = windows->pdata[i];
         if (w->slot != GPOINTER_TO_UINT(slot)) continue;
+        w->again = FALSE;
         if (w->closing) ask_to_keep(w, CLOSING + w->slot);
         else if (quitting && w->asked) ask_to_keep(w, quit_number);
     }
     return G_SOURCE_REMOVE;
 }
 
-static void ask_soon(const Window *w) {
+static void ask_soon(Window *w) {
+    if (w->again) return;
+    w->again = TRUE;
     g_timeout_add(200, ask_again, GUINT_TO_POINTER(w->slot));
+}
+
+static gboolean ask_until_answered(gpointer slot) {
+    for (guint i = 0; i < windows->len; i++) {
+        Window *w = windows->pdata[i];
+        if (w->slot != GPOINTER_TO_UINT(slot) || !w->closing) continue;
+        if (w->unheard) ask_to_keep(w, CLOSING + w->slot);
+        return G_SOURCE_CONTINUE;
+    }
+    return G_SOURCE_REMOVE;
 }
 
 void window_close_checked(Window *w) {
     if (w->closing) return;
     w->closing = g_get_monotonic_time() + PATIENCE;
     ask_to_keep(w, CLOSING + w->slot);
+    g_timeout_add_seconds(1, ask_until_answered, GUINT_TO_POINTER(w->slot));
 }
 
 void window_kept(Window *w, gint64 checkpoint, gboolean kept) {
+    w->unheard = FALSE;
     if (w->closing && checkpoint == CLOSING + w->slot) {
         if (!kept && g_get_monotonic_time() < w->closing) return ask_soon(w);
         w->closing = 0;

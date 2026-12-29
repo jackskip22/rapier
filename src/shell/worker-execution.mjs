@@ -16,8 +16,7 @@ export function createWorkerExecution({source, name, install, scope: inputs = {}
   workerConstructor: constructor = globalThis.Worker, startupMs = 10000}) {
   let native = null, page = null, dispose = null, closed = false, admitted = false, url = '', timer = 0, pumping = false;
   const pending = [], early = [], controller = new AbortController();
-  let resolveReady, rejectReady;
-  const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+  const {promise: ready, resolve: resolveReady, reject: rejectReady} = Promise.withResolvers();
   ready.catch(() => {});
   const release = () => { clearTimeout(timer); if (url) URL.revokeObjectURL(url); url = ''; };
   const cleanup = () => { const close = dispose; dispose = null; if (close) Promise.resolve().then(close).catch(() => {}); };
@@ -57,7 +56,7 @@ export function createWorkerExecution({source, name, install, scope: inputs = {}
       names.add(name);
     }
     if (!install) {
-      fail(Object.assign(new Error(error?.message || 'Worker startup refused'), {code: 'worker_startup_refused', cause: error}));
+      fail(Object.assign(new Error(error?.message || 'Worker startup refused', {cause: error}), {code: 'worker_startup_refused'}));
       return;
     }
     try {

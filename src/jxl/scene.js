@@ -51,7 +51,7 @@
 		const start = performance.now(), frames = [], urls = [];
 		const targets = {};
 		let shown = true, frame = 0, drawnAt = 0, last = null, closed = false, offersVr = false, activeXR = null, openingXR = false;
-		const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const loop = now => {
 			frame = 0;
 			if (closed || view.lost()) return;
@@ -77,9 +77,9 @@
 			}
 			node.append(box);
 		}
-		async function reopened(bytes, target) {
+		async function reopened(bytes, target, readPixels) {
 			try {
-				const pixels = await target.scene.read(), back = await RapierEmbeddedImages.codec('decode', bytes);
+				const pixels = readPixels ?? await target.scene.read(), back = await RapierEmbeddedImages.codec('decode', bytes);
 				if (!pixels || back.data.length !== pixels.length) return 'not opened again';
 				let max = 0;
 				for (let i = 0; i < pixels.length; i++) if (i % 4 !== 3) { const d = Math.abs(back.data[i] - pixels[i]); if (d > max) max = d; }
@@ -93,6 +93,13 @@
 			const other = new OffscreenCanvas(w, h);
 			return targets[kind] = {canvas: other, scene: S.scene(other, kind === 'panorama' ? 'pano' : 'view')};
 		};
+		view.ready?.then(ok => {
+			if (ok || closed) return;
+			seen.disconnect();
+			if (frame) { cancelAnimationFrame(frame); frame = 0; }
+			part.remove(); save.remove(); list.remove(); vr.remove();
+			stage.replaceWith(make('p', 'rapier-jxl-view__note', 'This browser cannot draw the scene.'));
+		});
 		save.addEventListener('click', async () => {
 			if (save.disabled) return;
 			save.disabled = true;
@@ -102,8 +109,9 @@
 			try {
 				const t0 = performance.now(), target = targetFor(kind);
 				if (!target.scene) throw new Error('This browser cannot draw the picture.');
-				target.scene.draw(drawnAt);
-				const bytes = await RapierEmbeddedImages.codec('encode', target.canvas, OPTIONS[quality], {progress: value => { working.line.textContent = 'Saving · ' + Math.round(value * 100) + '%'; }});
+				await target.scene.draw(drawnAt);
+				const pixels = await target.scene.read();
+				const bytes = await RapierEmbeddedImages.codec('encode', pixels ? {width: w, height: h, data: pixels} : target.canvas, OPTIONS[quality], {progress: value => { working.line.textContent = 'Saving · ' + Math.round(value * 100) + '%'; }});
 				if (closed) return;
 				const t1 = performance.now(), lost = dropped(t0, t1), blob = new Blob([bytes], {type: 'image/jxl'}), url = URL.createObjectURL(blob);
 				urls.push(url);
@@ -111,10 +119,10 @@
 				const seconds = ((t1 - t0) / 1000).toFixed(1) + ' s', frameWords = lost + (lost === 1 ? ' frame' : ' frames') + ' dropped';
 				working.line.textContent = globalThis.RapierJxlConvert.sizeWords(bytes.length) + ' · ' + seconds + ' · ' + frameWords;
 				actions(working.node, url, name, blob);
-				const words = await reopened(bytes, target);
+				const words = await reopened(bytes, target, pixels);
 				if (!closed) {
 					working.line.textContent = globalThis.RapierJxlConvert.sizeWords(bytes.length) + ' · ' + seconds + ' · ' + frameWords + ' · ' + words;
-					document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode('Converted ' + name));
+					document.getElementById?.('sr-live')?.replaceChildren(document.createTextNode('Converted ' + name));
 				}
 				vr.hidden = !(last && offersVr);
 			} catch (error) {
@@ -122,7 +130,7 @@
 				working.line.textContent = globalThis.RapierJxlConvert?.refusal(error) || String(error?.message || error);
 			} finally { save.disabled = false; }
 		});
-		navigator.xr?.isSessionSupported('immersive-vr').then(ok => { offersVr = ok; vr.hidden = !(ok && last); }, () => {});
+		if (typeof globalThis.XRGPUBinding !== 'undefined' && navigator.gpu) navigator.xr?.isSessionSupported('immersive-vr').then(ok => { offersVr = ok; vr.hidden = !(ok && last); }, () => {});
 		vr.addEventListener('click', async () => {
 			if (!last || closed || activeXR || openingXR) return;
 			openingXR = true;

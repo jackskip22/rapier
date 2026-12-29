@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {extname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ANDROID_SYNC_IDENTITY, FAMILY_PRODUCTS, SUPPORT_PRODUCTS, familyProduct, mediaProductFacts, nativeProduct} from '../family/products.mjs';
 import {checkGenerated, generatedTargets} from './products-gen.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, readGateTextSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
+const fresh = path => { const text = readFileSync(path, 'utf8'); return {text, hash: createHash('sha256').update(text).digest('hex')}; };
 const EXTENSIONS = new Set(['.js', '.mjs', '.kt', '.kts', '.cpp', '.h', '.xml', '.yml', '.yaml', '.sh', '.py', '.ps1', '.json', '.jsonc']);
 const IGNORE = new Set(['node_modules', 'build', 'dist', '.git', '.gradle', 'vendor', 'parts', 'target', 'probes', 'fixtures', 'vectors', 'models']);
 const DIRECTORIES = ['family', 'shell', 'editor', 'draw', 'notes', 'agent', 'mcp', 'android', 'android-sync', 'windows', 'quest', 'tools', '.github'];
@@ -109,22 +112,47 @@ export function checkProducts({repo = REPO, absent = 'refuse'} = {}) {
 		.map(value => escape((value / 100).toFixed(2))).join('|');
 	const priceLiteral = new RegExp('(?:\\b(?:priceUsd|listPrice|productPrice|PRICE_USD|minorUnits)\\s*[:=]\\s*[\'"`]?\\$?\\d+(?:\\.\\d\\d)?|' +
 		'\\bprice\\s*[:=]\\s*[\'"`]?\\$?(?:' + prices + ')(?!\\d)|\\$(?:' + prices + ')(?!\\d)|[\'"`](?:' + prices + ')[\'"`])', 'i');
+	const scanRows = [];
 	for (const dir of DIRECTORIES) for (const path of files(join(repo, dir))) {
 		const file = relative(repo, path).replaceAll('\\', '/');
 		if (file === 'family/products.mjs' || generated.has(file)) continue;
-		let source = readFileSync(path, 'utf8');
-		if (!literals.some(row => source.includes(row.value)) && !priceLiteral.test(source)) continue;
-		if (fields.has(file)) for (const pattern of fields.get(file).fields) source = source.replace(pattern, '');
-		source = comments(source, extname(file));
-		for (const row of literals) {
-			row.regex.lastIndex = 0;
-			const match = row.regex.exec(source);
-			if (match) failures.push(file + ':' + (source.slice(0, match.index).match(/\n/g)?.length + 1 || 1) +
-				' repeats ' + row.kind + ' ' + row.value + '. Read family/products.mjs or its generated constants');
-		}
-		const price = priceLiteral.exec(source);
-		if (price) failures.push(file + ' writes a list price. Read family/products.mjs and use the Store response for the localized price');
+		const {text: source, hash} = repo === REPO ? readGateTextSync(path) : fresh(path);
+		scanRows.push({file, path, source, hash});
 	}
+	const scanTool = cachedCodeIdentitySync([import.meta.url]), scanRuntime = runtimeIdentitySync();
+	const scanKey = stepKey('products-scan', {
+		tool: scanTool,
+		runtime: scanRuntime,
+		files: scanRows.map(r => [r.file, r.hash]),
+	});
+	let scanFailures = cachedStepSync(scanKey, Array.isArray);
+	if (!scanFailures) {
+		scanFailures = [];
+		for (const {file, path, source: rawSource, hash} of scanRows) {
+			const fileKey = stepKey('products-file', {tool: scanTool, runtime: scanRuntime, file, source: hash});
+			let found = cachedStepSync(fileKey, Array.isArray);
+			if (!found) {
+				found = [];
+				let source = rawSource;
+				if (literals.some(row => source.includes(row.value)) || priceLiteral.test(source)) {
+					if (fields.has(file)) for (const pattern of fields.get(file).fields) source = source.replace(pattern, '');
+					source = comments(source, extname(file));
+					for (const row of literals) {
+						row.regex.lastIndex = 0;
+						const match = row.regex.exec(source);
+						if (match) found.push(file + ':' + (source.slice(0, match.index).match(/\n/g)?.length + 1 || 1) +
+							' repeats ' + row.kind + ' ' + row.value + '. Read family/products.mjs or its generated constants');
+					}
+					const price = priceLiteral.exec(source);
+					if (price) found.push(file + ' writes a list price. Read family/products.mjs and use the Store response for the localized price');
+				}
+				keepStepSync(fileKey, found);
+			}
+			for (const item of found) scanFailures.push(item);
+		}
+		keepStepSync(scanKey, scanFailures);
+	}
+	failures.push(...scanFailures);
 	return failures;
 }
 

@@ -97,6 +97,16 @@ export function decodeFrame(data, {current = null} = {}) {
 export const NATIVE_BYTE_OPS = Object.freeze(['notes.store.read.chunk', 'notes.store.write.chunk', 'notes.store.recording.append', 'notes.backup.read.chunk', 'recovery.store.read.chunk', 'recovery.store.write.chunk', 'transfer.chunk', 'intake.chunk',
 	'notes.attachment.chunk', 'sync.plain.put.chunk', 'sync.plain.get.chunk', 'shares.read.chunk']);
 
+export const NATIVE_FILE_JOBS = 4;
+export function createNativeFileLine(call, most = NATIVE_FILE_JOBS) {
+	let busy = 0; const line = [];
+	return async (operation, args) => {
+		if (!/^notes\.store\.(?:prepare|list|stat|read|write|remove|recording|delete)(?:\.|$)/.test(operation)) return call(operation, args);
+		if (busy < most) busy++; else await new Promise(turn => line.push(turn));
+		try { return await call(operation, args); } finally { const next = line.shift(); if (next) next(); else busy--; }
+	};
+}
+
 export function createNativeTransport({host, origin, binary = false, generation = () => null} = {}) {
 	nativeTransportOrigin(origin);
 	if (typeof host?.postMessage !== 'function') throw new TypeError('the transport needs a host that posts messages');

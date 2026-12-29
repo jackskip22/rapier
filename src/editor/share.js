@@ -35,7 +35,7 @@ function _rapierPortableRequiredPlugins(source, options = {}) {
 async function _rapierVendorEnvelope(spans) {
   const stream = new Blob(spans.map(span => span.value)).stream().pipeThrough(new CompressionStream('gzip'));
   let offset = 0, group = '/* RAPIER_VENDOR_GROUP bytes=' + spans.reduce((sum, span) => sum + span.bytes, 0) + ' stored=gzip+base124 */\n' +
-    _rapierBase124.encodeBase124(new Uint8Array(await new Response(stream).arrayBuffer())) + '\n/* RAPIER_VENDOR_GROUP_END */\n';
+    globalThis.RapierBase124.encodeBase124(new Uint8Array(await new Response(stream).arrayBuffer())) + '\n/* RAPIER_VENDOR_GROUP_END */\n';
   for (const span of spans) {
     group += '/* RAPIER_VENDOR_SPAN ' + span.name + ' offset=' + offset + ' bytes=' + span.bytes + ' */\n';
     offset += span.bytes;
@@ -68,7 +68,7 @@ async function _rapierPackPlainGroups(html) {
     const body = await pack(spans), bytes = new TextEncoder().encode(body);
     packed.set(id, body);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-384', bytes)), held = RapierParts.pin(id.slice('rapier-part-'.length));
-    pins.push([pin(held), pin({file: held.file, bytes: bytes.length, sri: btoa(String.fromCharCode(...digest))})]);
+    pins.push([pin(held), pin({file: held.file, bytes: bytes.length, sri: digest.toBase64()})]);
   }
   for (const [id, spans] of groups) {
     if (packed.has(id)) continue;
@@ -317,7 +317,7 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 	const portable = whole ? {choices: [], needs: new Set(), assemble: () => whole} : await _rapierPortableChoices(captured.canonical,
 		{docKind: captured.metadata.docKind, base: captured.comparisonBase?.text, also: options.also,
 			agentHistory: captured.ledger?.records?.some(row => row.transaction?.actor?.kind === 'agent')});
-	const mark = captured.metadata.bom ? '\uFEFF' : '', text = mark + _rapierFileSource(captured.canonical, captured.metadata);
+	const mark = captured.metadata.bom ? '\uFEFF' : '', text = mark + await _rapierFileText(captured.canonical, captured.metadata);
 	const {filename, codeLang, codeName} = captured.metadata, ext = codeLang && Object.keys(EXT_TO_LANG).find(e => EXT_TO_LANG[e] === codeLang);
 	const own = codeName || document.getElementById('rapier-document')?.dataset.name;
 	const ownMatches = own && !/\.rapier\.html$/i.test(own) && (captured.metadata.docKind === 'code'
@@ -326,7 +326,7 @@ async function _rapierPrepareEditablePage(captured, options = {}) {
 		: ownMatches && (codeName === own || _rapierEditablePageFilename(own) === _rapierEditablePageFilename(filename) || _rapierCarriedKeep.opened === filename) ? own
 		: filename.replace(/\.rapier\.html$/i, '.' + (ext || (captured.metadata.docKind === 'text' ? 'txt' : 'md')));
 	const carriedParts = new Map();
-	const readable = await _rapierReadableWithoutScripts(captured, readableRoot, options.work || captured.work || null);
+	const readable = RapierWordRecord.pageWithoutSteps(await _rapierReadableWithoutScripts(captured, readableRoot, options.work || captured.work || null));
 	const write = (ids, carried = captured.carried) => {
 		const held = captured.ledger && ['history', 'authorship'].includes(carried) ? mark + captured.canonical : text;
 		if (!carriedParts.has(carried)) carriedParts.set(carried, _rapierLedgerParts(held, captured.ledger, carried));

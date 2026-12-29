@@ -46,6 +46,23 @@ jobs:
             echo "deleting $branch"
             gh api -X DELETE "repos/$REPO/git/$ref" || echo "could not delete $branch"
           done <<< "$refs"
+      - name: Delete finished test runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          soon=$(date -u -d '-3 hours' +%FT%TZ)
+          later=$(date -u -d '-24 hours' +%FT%TZ)
+          runs=$(gh api --paginate "repos/$REPO/actions/runs?status=completed&per_page=100" --jq '.workflow_runs[] | select((.head_branch // "") | startswith("ci/")) | "\(.id) \(.updated_at) \(.head_branch)"') || exit 1
+          while read -r id ended branch; do
+            [ -n "$id" ] || continue
+            case "$branch" in ci/android-*) limit=$later;; *) limit=$soon;; esac
+            [[ "$ended" < "$limit" ]] || continue
+            echo "deleting run $id of $branch"
+            gh api -X DELETE "repos/$REPO/actions/runs/$id" || echo "could not delete run $id"
+          done <<< "$runs"
       - name: Delete every artifact
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -62,4 +79,5 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           echo "ci/ branches left: $(gh api "repos/$REPO/git/matching-refs/heads/ci/" --jq 'length')"
+          echo "test runs left: $(gh api "repos/$REPO/actions/runs?per_page=100" --jq '[.workflow_runs[] | select((.head_branch // "") | startswith("ci/"))] | length') of the newest 100"
           echo "artifacts left: $(gh api "repos/$REPO/actions/artifacts" --jq '.total_count')"

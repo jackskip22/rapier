@@ -158,8 +158,8 @@
       "version": "3.1.1",
       "path": "tools/build-math.mjs; math/; shell/math-resources.json",
       "license": "MIT AND LicenseRef-GUST-Font-License (math/LICENSE-MIT; math/FONT-LICENSE.txt)",
-      "bytes": 721889,
-      "sha256": "cf8174ca40aec34b52dc74beae467407c83835c3cc09a5d1cc7593581c49d2d2"
+      "bytes": 722622,
+      "sha256": "784121601c05868747c7fec5f810593b2877c43436182138a44765f64dce6610"
     }
   }
 }

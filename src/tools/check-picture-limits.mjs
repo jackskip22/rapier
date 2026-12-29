@@ -17,6 +17,8 @@ import {
   JPEG_XL_PICTURE_LIMITS,
 } from '../images/limits.mjs';
 import {BEGIN as EMBED_BEGIN, END as EMBED_END, PICTURE_BYTES_LINE, embedWithContract} from './sync-embed-contract.mjs';
+import {cachedCodeIdentity, cachedStep, keepStep, readGateFileSync, runtimeIdentity, stepKey} from './build-cache.mjs';
+import {buildTimingNow} from './build-reuse.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(here, '..');
@@ -122,7 +124,7 @@ const NON_PICTURE_SITES = Object.freeze([
 
   {file: 'spec/html-blocks.mjs', value: PICTURE_BYTES, count: 1, line: 'const ratio = win.devicePixelRatio || 1, sharp = Math.min(ratio, 4096 / Math.max(value.width, value.viewportHeight), Math.sqrt(16777216 / (value.width * value.viewportHeight)));', why: '4096x4096 HTML snapshot canvas pixel area'},
   {file: 'images/browser.js', value: PICTURE_BYTES, count: 1, line: 'const PORTABLE_BUDGET = 16 * 1024 * 1024;', why: 'LRU string-length eviction budget for portableCache'},
-  {file: 'interchange/docx.mjs', value: PICTURE_BYTES, count: 1, line: 'const DOCX_LIMITS = Object.freeze({xmlBytes: 8 * 1024 * 1024, totalXmlBytes: 12 * 1024 * 1024, recoveryBytes: 16 * 1024 * 1024,', why: 'DOCX embedded Markdown recovery text limit'},
+  {file: 'interchange/docx.mjs', value: PICTURE_BYTES, count: 1, line: 'const DOCX_LIMITS = Object.freeze({xmlBytes: 32 * 1024 * 1024, totalXmlBytes: 48 * 1024 * 1024, recoveryBytes: 16 * 1024 * 1024,', why: 'DOCX embedded Markdown recovery text limit'},
   {file: 'notes/workspace-store.mjs', value: PICTURE_BYTES, count: 1, line: 'const FILE_BYTES = 16 * 1024 * 1024, SOURCE_BYTES = 2 * 1024 * 1024, PAGE_BYTES = 1024 * 1024, FILES = 4096;', why: 'Notes workspace generic file byte ceiling'},
   {file: 'notes/opfs-worker.mjs', value: PICTURE_BYTES, count: 1, line: 'const WHOLE_DIGEST_BYTES = 16 * 1024 * 1024;', why: 'OPFS deletion whole-file WebCrypto SHA-256 buffer threshold'},
   {file: 'notes/sync-history.mjs', value: PICTURE_BYTES, count: 1, line: 'removedMaxBytes: 16 * 1024 * 1024,', why: 'Synced .rapier/removed/ folder byte cap'},
@@ -823,12 +825,25 @@ function collectFilesSync(targetPath, root, skipped, out) {
 }
 
 export async function checkPictureLimits({root = REPO_ROOT, paths = null} = {}) {
-  const started = performance.now();
+  const started = buildTimingNow();
   const failures = verifyOwnerExports();
   const skipped = [];
   const roots = paths && paths.length ? paths.map(p => resolve(p)) : SCANNED_TREES.map(tree => join(root, tree));
   const files = [];
   for (const target of roots) collectFilesSync(target, root, skipped, files);
+  const fileRows = files.map(([filePath, rel]) => {
+    const {bytes, hash} = readGateFileSync(filePath);
+    return {filePath, rel, bytes, hash};
+  });
+  const [tool, runtime] = await Promise.all([cachedCodeIdentity([import.meta.url]), runtimeIdentity()]);
+  const wholeKey = stepKey('picture-limits', {
+    tool, runtime,
+    ownerFailures: failures,
+    files: fileRows.map(row => [row.rel, row.hash]),
+    skipped,
+  });
+  const hit = await cachedStep(wholeKey, value => value && typeof value.ok === 'boolean' && Array.isArray(value.failures));
+  if (hit) return {...hit, elapsedMs: Math.round((buildTimingNow() - started) * 10) / 10};
 
   const scannedRels = new Set(files.map(([, rel]) => rel));
   if (scannedRels.has('packages/rapier-embed/contract.mjs') || scannedRels.has('packages/rapier-embed/embed.mjs')) {
@@ -853,8 +868,7 @@ export async function checkPictureLimits({root = REPO_ROOT, paths = null} = {}) 
   }
 
   const violations = [];
-  for (const [filePath, rel] of files) {
-    const bytes = readFileSync(filePath);
+  for (const {bytes, rel} of fileRows) {
     for (const hit of findPictureLimitCopiesInBytes(bytes, rel)) violations.push(hit);
   }
   violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
@@ -865,12 +879,16 @@ export async function checkPictureLimits({root = REPO_ROOT, paths = null} = {}) 
       `${v.file}:${v.line}: written-out picture limit ${v.spelling} (${v.value}); read ${constantName} from ${OWNER_PATH} instead`
     );
   }
-  return {
+  const result = {
     ok: failures.length === 0,
     filesScanned: files.length,
     skipped,
     failures,
-    elapsedMs: Math.round((performance.now() - started) * 10) / 10,
+  };
+  await keepStep(wholeKey, result);
+  return {
+    ...result,
+    elapsedMs: Math.round((buildTimingNow() - started) * 10) / 10,
   };
 }
 

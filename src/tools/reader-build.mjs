@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {stripOwn} from './own-comments.mjs';
 import {gzipSync} from 'node:zlib';
 import vm from 'node:vm';
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
 import {VERSION} from '../version.mjs';
 import {csp} from '../security/csp.mjs';
 import {satelliteSlots} from './engine-slots.mjs';
@@ -52,7 +52,7 @@ const PLANNER_EXPORTS = {
 };
 export const READER_CAPABILITIES = Object.freeze(Object.keys(MODULES));
 const BROWSER = new Set(('arguments window document globalThis self location navigator history localStorage sessionStorage console performance crypto Node Element HTMLElement HTMLInputElement ' +
-	'Range Highlight CSS CSSStyleSheet DOMParser URL URLSearchParams TextEncoder TextDecoder Blob Response FontFace Image Event CustomEvent MessageChannel DecompressionStream CompressionStream AbortSignal requestIdleCallback ' +
+	'Range Highlight CSS CSSStyleSheet DOMParser URL URLSearchParams TextEncoder TextDecoder Blob ClipboardItem Response FontFace Image Event CustomEvent MessageChannel DecompressionStream CompressionStream AbortSignal requestIdleCallback ' +
 	'NodeFilter ResizeObserver IntersectionObserver MutationObserver matchMedia getComputedStyle requestAnimationFrame cancelAnimationFrame setTimeout clearTimeout setInterval clearInterval ' +
 	'queueMicrotask addEventListener removeEventListener postMessage fetch atob btoa structuredClone indexedDB caches isSecureContext DOMException AbortController Promise Math JSON Object ' +
 	'Array String Number Boolean Symbol Map Set WeakMap WeakSet WeakRef Error TypeError RangeError SyntaxError Date RegExp Intl Uint8Array Uint16Array Uint32Array Int8Array Int32Array Float32Array ' +
@@ -67,7 +67,7 @@ async function read(path) {
 export async function combineRenderForReader() {
 	const core = applyNativeOnly('kit/render-core.mjs', await readFile(resolve(here, 'kit/render-core.mjs'), 'utf8'));
 	const htmlExp = applyNativeOnly('kit/render-html-export.mjs', await readFile(resolve(here, 'kit/render-html-export.mjs'), 'utf8'));
-	const parseMod = text => acorn.parse(text, {ecmaVersion: 'latest', sourceType: 'module'});
+	const parseMod = text => parseTree(text, 'module');
 	const coreAst = parseMod(core), htmlAst = parseMod(htmlExp);
 	const coreFn = coreAst.body.find(n => n.type === 'FunctionDeclaration' && n.id?.name === 'createRenderer');
 	const htmlFn = htmlAst.body.find(n => n.type === 'ExportNamedDeclaration' && n.declaration?.id?.name === '__rapierCreateHtmlExportRenderer').declaration;
@@ -98,7 +98,7 @@ async function engineUnits() {
 	let text = await read('editor/engine.js');
 	const modules = new Map();
 	for (const [slot, path, selected] of satelliteSlots) {
-		if (!modules.has(path)) { const source = await read(path); modules.set(path, {source, tree: acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'})}); }
+		if (!modules.has(path)) { const source = await read(path); modules.set(path, {source, tree: parseTree(source, 'module')}); }
 		const {source, tree} = modules.get(path);
 		const names = node => node.type === 'FunctionDeclaration' ? [node.id.name] : node.type === 'VariableDeclaration' ? node.declarations.map(row => row.id.name) : [];
 		const kept = tree.body.filter(node => names(node).length && (!selected || names(node).some(name => selected.includes(name))));
@@ -115,7 +115,7 @@ async function sharedUnits(file) { return scriptUnits(await read(file), {iife: f
 
 async function renderWorkUnits() {
 	const file = 'kit/render-work.mjs', source = await read(file);
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
+	const ast = parseTree(source, 'module');
 	const text = ast.body.map(node => {
 		if (node.type === 'ExportNamedDeclaration' && node.declaration) return source.slice(node.declaration.start, node.declaration.end);
 		if (/^Import|^Export/.test(node.type)) throw new Error(file + ': unexpected module dependency');
@@ -126,7 +126,7 @@ async function renderWorkUnits() {
 
 async function parseWorkUnits() {
 	const file = 'kit/parse-work.mjs', source = await read(file);
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
+	const ast = parseTree(source, 'module');
 	const text = ast.body.map(node => {
 		if (node.type === 'ImportDeclaration' && node.source.value === '../spec/md-assets.mjs' &&
 			node.specifiers.every(row => row.type === 'ImportSpecifier')) {
@@ -142,7 +142,7 @@ async function parseWorkUnits() {
 
 async function renderFactorySlice(file, factory, names) {
 	let source = await read(file);
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}), unpooled = [];
+	const ast = parseTree(source, 'module'), unpooled = [];
 	for (const node of ast.body.filter(node => node.type === 'ExportNamedDeclaration' && !node.declaration).reverse())
 		source = source.slice(0, node.start) + source.slice(node.start, node.end).replace(/[^\n]/g, ' ') + source.slice(node.end);
 	const exportImports = new Set(['../spec/md-marks.mjs', '../spec/document-fonts.mjs',
@@ -180,7 +180,7 @@ async function renderFactorySlice(file, factory, names) {
 }
 
 function kitUses(text) {
-	const ast = acorn.parse(text, {ecmaVersion: 'latest', sourceType: 'script'}), uses = new Map(Object.keys(KIT).map(kind => [kind, new Set()])), aliases = new Map();
+	const ast = parseTree(text, 'script'), uses = new Map(Object.keys(KIT).map(kind => [kind, new Set()])), aliases = new Map();
 	const isCall = node => node?.type === 'CallExpression' && node.callee.name === '_rapierRenderModule' && node.arguments[0]?.type === 'Literal' && uses.has(node.arguments[0].value);
 	const walk = (node, parent) => {
 		if (!node || typeof node.type !== 'string') return;
@@ -213,7 +213,7 @@ function kitUses(text) {
 async function kitExports() {
 	const exports = {};
 	for (const [kind, [file, factory]] of Object.entries(KIT)) {
-		const node = acorn.parse(await read(file), {ecmaVersion: 'latest', sourceType: 'module'}).body.find(row => row.type === 'FunctionDeclaration' && row.id.name === factory);
+		const node = parseTree(await read(file), 'module').body.find(row => row.type === 'FunctionDeclaration' && row.id.name === factory);
 		const returned = node.body.body.findLast(row => row.type === 'ReturnStatement').argument;
 		exports[kind] = new Set(returned.properties.filter(row => row.key).map(row => row.key.name));
 	}
@@ -270,7 +270,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 	}
 	report.unresolved = linked.unresolved.filter(name => !BROWSER.has(name));
 	const PROVIDED = ['DOMPurify', 'IDBKeyRange', 'URIError', 'RapierImageAssets', 'RapierPictureMarks', 'RapierDiagramTheme', 'RapierPluginLoader', 'RapierUnpack', 'modules'];
-	const GUARDED = ['_rapierDocumentPart', '_rapierDrawReadSVGRecipe', '_rapierDrawShapeProfileFor', 'RapierBundledPlugins', 'RapierLexer', 'RapierParts', '_rapierPersonal', '_rapierNotesLib'];
+	const GUARDED = ['_rapierSourceWithoutPlace', '_rapierDocumentPart', '_rapierDrawReadSVGRecipe', '_rapierDrawShapeProfileFor', 'RapierBundledPlugins', 'RapierLexer', 'RapierParts', '_rapierPersonal', '_rapierNotesLib'];
 	const UNREACHED = ['RapierLedgerCarried'];
 	const known = new Set([...PROVIDED, ...GUARDED, ...UNREACHED]);
 	const missing = report.unresolved.filter(name => !known.has(name));

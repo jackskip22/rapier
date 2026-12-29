@@ -19,12 +19,12 @@ export function alignedText(a, b) {
     const x = a.slice(from, to), y = b.slice(start, end);
     let head = 0, tail = 0;
     while (head < x.length && head < y.length && x[head] === y[head]) kept[from + head] = start + head++;
-    while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) { tail++; kept[to - tail] = end - tail; }
+    while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) { tail++; kept[from + x.length - tail] = start + y.length - tail; }
     for (const [i, j] of editPairs(x.slice(head, x.length - tail), y.slice(head, y.length - tail), 512)) kept[from + head + i] = start + head + j;
   };
   const anchor = key => {
-    for (let span = 1; span <= 32; span++) for (let p = 0; p <= span; p++) {
-      const q = span - p;
+    for (let span = 1; span <= 32; span++) for (let step = 0; step <= span; step++) {
+      const p = (span >> 1) + (step & 1 ? (step + 1) >> 1 : -(step >> 1)), q = span - p;
       if (i + p < pa.length && j + q < pb.length && pa[i + p].words && pa[i + p][key] === pb[j + q][key]) return [i + p, j + q];
     }
     return null;
@@ -180,7 +180,7 @@ function standingWords(before, now, map, skipped = []) {
 }
 
 function paragraphsNow(rows, body) {
-  const texts = plainParagraphs(body), now = texts.join('\u2029'), before = rows.map(row => row.text).join('\u2029'), map = alignedText(before, now);
+  const texts = plainParagraphs(body).map(text => text.replace(/ {2,}/g, ' ')), now = texts.join('\u2029'), before = rows.map(row => row.text).join('\u2029'), map = alignedText(before, now);
   const starts = []; let at = 0;
   for (const row of rows) { starts.push(at); at += row.text.length + 1; }
   const words = standingWords(before, now, map), back = new Int32Array(now.length + 1).fill(-1), owns = new Int32Array(now.length + 1).fill(-1);
@@ -328,10 +328,44 @@ export function wordRecordLast(source) {
   return next;
 }
 
+const DRAWING = /^\[[^\]\n]+\]:[ \t]*<?data:image\/svg\+xml,[^\s>]*?rapier-ledger[^\s>]*/gm, STEPS = /%3Cmetadata%20id=%22rapier-ledger%22%3E.*?%3C\/metadata%3E|%3Cdefs%20data-rapier-ledger-rasters=%22%22%3E.*?%3C\/defs%3E/g;
+export const drawingWithoutSteps = svg => svg.replace(/<metadata id="rapier-ledger">[^<]*<\/metadata>|<defs data-rapier-ledger-rasters="">.*?<\/defs>/g, '');
+export const pageWithoutSteps = html => html.replace(STEPS, '');
+export function drawingsAsShown(source) {
+  if (!source.includes('rapier-ledger')) return source;
+  const rows = [], put = (text, row) => text.slice(0, row.pos) + row.inserted + text.slice(row.pos + row.removed.length);
+  let less = 0;
+  for (const drawing of source.matchAll(DRAWING)) for (const steps of drawing[0].matchAll(STEPS)) { rows.push({pos: drawing.index + steps.index - less, removed: steps[0], inserted: ''}); less += steps[0].length; }
+  return commentSplices(source, rows).reduce(put, rows.reduce(put, source));
+}
+
+function* pictureSteps(source) {
+  const PICTURE = /data:image\/(?:jxl|jpeg|png|webp|svg\+xml);base64,/g, OUTSIDE = /[^A-Za-z0-9+/]/g, rows = [], put = (text, row) => text.slice(0, row.pos) + row.inserted + text.slice(row.pos + row.removed.length);
+  let less = 0;
+  for (let hit; hit = PICTURE.exec(source);) {
+    OUTSIDE.lastIndex = PICTURE.lastIndex;
+    let end = OUTSIDE.exec(source)?.index ?? source.length; while (source[end] === '=') end++;
+    const given = source.slice(hit.index, end); PICTURE.lastIndex = end;
+    let made = given;
+    if (given.startsWith('data:image/svg')) {
+      const svg = new TextDecoder().decode(Uint8Array.from(atob(given.slice(hit[0].length)), char => char.charCodeAt(0))), next = yield* pictureSteps(svg);
+      if (next !== svg) made = hit[0] + btoa(Array.from(new TextEncoder().encode(next), byte => String.fromCharCode(byte)).join(''));
+    } else made = yield given;
+    if (made !== given) { rows.push({pos: hit.index - less, removed: given, inserted: made}); less += given.length - made.length; }
+  }
+  return rows.length ? commentSplices(source, rows).reduce(put, rows.reduce(put, source)) : source;
+}
+export async function picturesWritten(source, clean) {
+  const steps = pictureSteps(source); let step = steps.next(); while (!step.done) step = steps.next(await clean(step.value)); return step.value;
+}
+export function picturesWrittenNow(source, clean) {
+  const steps = pictureSteps(source); let step = steps.next(); while (!step.done) step = steps.next(clean(step.value)); return step.value;
+}
+
 let last = null;
 export function withoutTakenOut(given) {
   if (last?.source === given) return last.clean;
-  const source = wordRecordLast(given), parsed = parseComments(source), {record} = parsed, threads = record ? commentThreads(source, parsed) : [];
+  const source = wordRecordLast(drawingsAsShown(given)), parsed = parseComments(source), {record} = parsed, threads = record ? commentThreads(source, parsed) : [];
   const write = (text, rows) => {
     const at = parseComments(text).record;
     if (!at) return text;
@@ -512,7 +546,7 @@ export async function packedSource(source) {
 }
 
 export function titledAsShown(given) {
-  const source = wordRecordLast(given);
+  const source = wordRecordLast(drawingsAsShown(given));
   const at = wordRecordAt(source, '\n\n'), title = readDocumentSettings(source).title;
   if (at < 0 || !title || !isWordSidecarBlock(source.slice(at + 2))) return source;
   let opened;

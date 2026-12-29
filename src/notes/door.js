@@ -219,7 +219,10 @@ var _rapierLive = (() => {
 	const ready = () => _rapierPartAvailable('notes') ? _rapierPartReady('notes', 'Live document') : Promise.resolve(false);
 	const stub = Object.freeze({
 		active: () => false,
-		author: () => null,
+		author: () => {
+			if (rapier.identity.authority && globalThis.RapierMcpApp?.documentId === String(rapier.identity.authority)) return {kind: 'human', id: 'local'};
+			return null;
+		},
 		typed: () => false,
 		canonicalRows: rows => rows,
 		prepareRecord: () => null,

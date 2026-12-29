@@ -1498,9 +1498,8 @@ async function _rapierReplaceRangeWithMarkdown(range, markdown, options = null) 
 }
 
 async function _rapierRunLargePaste(record, payload, nativeInput = null) {
-	let backward = _rapierSelectionIsBackward(window.getSelection());
-	let finish;
-	const done = new Promise(resolve => { finish = resolve; });
+	let backward = window.getSelection()?.direction === 'backward';
+	const {promise: done, resolve: finish} = Promise.withResolvers();
 	const job = {
 		nativeInput,
 		notesField: _rapierNotesPart?.fields.stamp(record) || _rapierNotesPart?.fields.nativeStamp(nativeInput),
@@ -1592,7 +1591,7 @@ async function _rapierRunLargePaste(record, payload, nativeInput = null) {
 					? _rapierCaptureStableTargetRecord(_rapierCurrentSelectionTarget()) : null;
 				if (moved && moved.target.kind === 'block-range' && moved.target.startBlockId === typing.block.id) {
 					record = moved;
-					backward = _rapierSelectionIsBackward(window.getSelection());
+					backward = window.getSelection()?.direction === 'backward';
 					target = _rapierRestorePasteTarget(record, backward);
 				}
 				if (!target) throw new Error('paste target changed');
@@ -1670,8 +1669,7 @@ async function _rapierRunLargeSourcePaste(event, payload, sourceTextarea) {
 		selectionEnd: sourceTextarea.selectionEnd,
 		windowPrefixLength: _rapierHeavyWindowed() ? _rapierHeavyRuntime.window.startChar : -1,
 	});
-	let finish;
-	const done = new Promise(resolve => { finish = resolve; });
+	const {promise: done, resolve: finish} = Promise.withResolvers();
 	const job = {
 		cancelled: false, committed: false, commitEvent: null,
 		busyTimer: 0, busyVisible: false, done,
@@ -1783,7 +1781,23 @@ async function _rapierRunLargeSourcePaste(event, payload, sourceTextarea) {
 	}
 }
 
+let _rapierCopied = new Map();
+for (const name of ['copy', 'cut']) window.addEventListener(name, ({clipboardData}) => {
+	if (!clipboardData) return;
+	_rapierCopied = new Map();
+	for (const type of ['text/html', 'text/markdown', 'text/plain']) {
+		const given = clipboardData.getData(type);
+		if (!given.includes('data:image/')) continue;
+		const told = RapierWordRecord.picturesWrittenNow(given, url => {
+			let clean;
+			try { clean = RapierPicturePlace.withoutLocation(globalThis.RapierImageAssets.decodeDataImage(url)); } catch (_) { return url; }
+			return clean?.removed ? url.slice(0, url.indexOf(',') + 1) + RapierBundleIO.toBase64(clean.bytes) : url;
+		});
+		if (told !== given) { clipboardData.setData(type, told); _rapierCopied.set(told, given); }
+	}
+});
 _rapierPastePart = Object.freeze({
+	copied: text => _rapierCopied.get(text),
 	htmlIntoSource: _rapierPasteHtmlIntoSource,
 	foldPictures: _rapierFoldPastedPictures,
 	resolvePayload: _rapierResolveRichPastePayload,

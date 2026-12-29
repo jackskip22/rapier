@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 .compare-top-title {
-	padding: var(--space-1) var(--space-2);
 	color: var(--color-text);
 	font: var(--fw-semibold) var(--text-sm) var(--font-mono);
 	letter-spacing: .04em;
@@ -95,6 +94,13 @@ html:not([data-compare="on"]) .compare-mode { display: none !important; }
 	gap: var(--space-2);
 	margin-top: var(--space-5);
 }
+#compare-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-5);
+	& > .compare-state__actions { margin-top: 0; }
+}
 .compare-state__action {
 	min-height: 48px;
 	padding: 0 var(--space-3);
@@ -112,11 +118,10 @@ html:not([data-compare="on"]) .compare-mode { display: none !important; }
 }
 .compare-content { min-width: 0; touch-action: pan-y; }
 .compare-hunk {
-	border-left: 3px solid transparent;
 	content-visibility: auto;
 	contain-intrinsic-size: auto 360px;
 }
-.compare-hunk[data-current="true"] { border-left-color: var(--color-accent); }
+.compare-hunk[data-current="true"] { box-shadow: inset 3px 0 var(--color-accent); }
 .compare-hunk__label {
 	padding: var(--space-4) var(--editor-h-pad) var(--space-2);
 	color: var(--color-text-muted);
@@ -194,7 +199,6 @@ html:not([data-compare="on"]) .compare-mode { display: none !important; }
 }
 .compare-word--add { background: color-mix(in srgb, var(--color-success) 32%, transparent); }
 .compare-word--remove { background: color-mix(in srgb, var(--color-error) 32%, transparent); }
-.compare-content--blocks > * { max-width: calc(var(--md-measure, 39.6rem) + 2 * var(--editor-h-pad)); margin-inline: auto; }
 .compare-block { padding-bottom: var(--space-3); }
 .compare-block__label { display: flex; justify-content: space-between; gap: var(--space-4); }
 .compare-panel { margin: 0 var(--editor-h-pad) var(--space-2); padding: var(--space-4) var(--space-5); overflow-x: auto; }

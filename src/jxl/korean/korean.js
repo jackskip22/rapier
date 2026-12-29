@@ -97,7 +97,6 @@
 	const seen = new MutationObserver(records => queueMicrotask(() => put(records)));
 	globalThis.RapierSaid = Object.freeze({say: text => sentence(text) ?? text});
 	void (async () => {
-		if (typeof FontFace !== 'function') return;
 		for (const address of FONTS) {
 			const answer = await fetch(address);
 			if (!answer.ok) throw new Error('font ' + answer.status);

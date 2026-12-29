@@ -3,6 +3,7 @@ import {readFile, readdir, stat} from 'node:fs/promises';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {checkAgentsPage} from './agents-page.mjs';
+import {cachedCodeIdentity, cachedStep, keepStep, readGateText, runtimeIdentity, stepKey} from './build-cache.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(HERE, '..');
@@ -259,16 +260,46 @@ async function resolveAgentsGuideFile(root) {
 }
 
 export async function checkConverterChoices({root = REPO_ROOT, checkBuilt = false} = {}) {
+	const convertPath = join(root, 'jxl/choices.mjs');
+	if (!await exists(convertPath)) throw new Error('jxl/choices.mjs is missing');
+	const catalogPath = join(root, 'agent/catalog.mjs');
+	if (!await exists(catalogPath)) throw new Error('agent/catalog.mjs is missing');
+	const agentFiles = (await walk(join(root, 'agent'), full => relative(root, full).startsWith('agent/vendor'))).filter(f => /\.(?:mjs|js)$/.test(f));
+	const guideFile = await resolveAgentsGuideFile(root);
+	const agentsDocPath = join(root, '..', 'docs', guideFile);
+	const hasAgentsDoc = await exists(agentsDocPath);
+	const toolFiles = (await walk(join(root, 'tools'))).filter(file => {
+		const relPath = relative(root, file).replace(/\\/g, '/');
+		return relPath !== 'tools/check-converter-choices.mjs' && /^tools\/(?:seo-page|.*agents?.*)\.(?:mjs|js)$/i.test(relPath);
+	});
+	const builtAgents = join(root, 'door-agents.built.html');
+	const hasBuiltAgents = (!hasAgentsDoc || checkBuilt) && await exists(builtAgents);
+	const skillFiles = (await walk(join(root, 'skills'), full => /(?:^|\/)node_modules(?:\/|$)/.test(full))).filter(f => /\.(?:mjs|js|mts|ts|md)$/i.test(f));
+	const readMap = new Map();
+	const allReadPaths = [convertPath, ...agentFiles, ...toolFiles, ...skillFiles,
+		...(hasAgentsDoc ? [agentsDocPath] : []), ...(hasBuiltAgents ? [builtAgents] : []),
+		...(await exists(join(root, 'door-worker.js')) ? [join(root, 'door-worker.js')] : [])];
+	await Promise.all([...new Set(allReadPaths)].map(async file => {
+		const {text: raw, hash} = await readGateText(file);
+		readMap.set(file, {raw, hash});
+	}));
+	const [tool, runtime] = await Promise.all([
+		cachedCodeIdentity([import.meta.url, new URL('../jxl/choices.mjs', import.meta.url), new URL('../agent/catalog.mjs', import.meta.url)]),
+		runtimeIdentity(),
+	]);
+	const wholeKey = stepKey('converter-choices', {
+		tool, runtime, checkBuilt, guideFile, hasAgentsDoc, hasBuiltAgents,
+		files: [...readMap.entries()].map(([file, row]) => [relative(root, file).replace(/\\/g, '/'), row.hash]).sort(),
+	});
+	const hit = await cachedStep(wholeKey, Array.isArray);
+	if (hit) return hit;
+
 	const failures = [];
 	const choices = await loadCanonicalChoices(root);
 
-	const catalogPath = join(root, 'agent/catalog.mjs');
-	if (!await exists(catalogPath)) throw new Error('agent/catalog.mjs is missing');
-	const agentFiles = await walk(join(root, 'agent'), full => relative(root, full).startsWith('agent/vendor'));
 	for (const file of agentFiles) {
-		if (!/\.(?:mjs|js)$/.test(file)) continue;
 		const relPath = relative(root, file).replace(/\\/g, '/');
-		const raw = await readFile(file, 'utf8');
+		const raw = readMap.get(file).raw;
 		failures.push(...scanJsSource(raw, {
 			relPath,
 			readInstead: 'jxl/choices.mjs',
@@ -279,23 +310,17 @@ export async function checkConverterChoices({root = REPO_ROOT, checkBuilt = fals
 	}
 	failures.push(...await checkCatalogLiveParity(root, choices));
 
-	const guideFile = await resolveAgentsGuideFile(root);
-	const hasAgentsDoc = await exists(join(root, '..', 'docs', guideFile));
 	if (hasAgentsDoc) {
 		try { await checkAgentsPage(); }
 		catch (error) { failures.push(String(error.message || error)); }
 	}
-	const toolFiles = await walk(join(root, 'tools'));
 	for (const file of toolFiles) {
 		const relPath = relative(root, file).replace(/\\/g, '/');
-		if (relPath === 'tools/check-converter-choices.mjs') continue;
-		if (!/^tools\/(?:seo-page|.*agents?.*)\.(?:mjs|js)$/i.test(relPath)) continue;
-		const raw = await readFile(file, 'utf8');
+		const raw = readMap.get(file).raw;
 		failures.push(...scanJsSource(raw, {relPath, readInstead: 'agent/catalog.mjs (from jxl/choices.mjs)', choices}));
 	}
-	const builtAgents = join(root, 'door-agents.built.html');
-	if ((!hasAgentsDoc || checkBuilt) && await exists(builtAgents)) {
-		const html = await readFile(builtAgents, 'utf8');
+	if (hasBuiltAgents) {
+		const html = readMap.get(builtAgents).raw;
 		const seo = /<section id="rapier-seo">[\s\S]*?<\/section>/.exec(html);
 		if (seo) {
 			failures.push(...scanProseChoices(seo[0], {
@@ -308,14 +333,12 @@ export async function checkConverterChoices({root = REPO_ROOT, checkBuilt = fals
 		}
 	}
 
-	const skillFiles = await walk(join(root, 'skills'), full => /(?:^|\/)node_modules(?:\/|$)/.test(full));
 	for (const file of skillFiles) {
 		const relPath = relative(root, file).replace(/\\/g, '/');
+		const raw = readMap.get(file).raw;
 		if (/\.(?:mjs|js|mts|ts)$/.test(relPath)) {
-			const raw = await readFile(file, 'utf8');
 			failures.push(...scanJsSource(raw, {relPath, readInstead: 'agent/catalog.mjs (from jxl/choices.mjs)', choices}));
 		} else if (/\.md$/i.test(relPath)) {
-			const raw = await readFile(file, 'utf8');
 			failures.push(...scanProseChoices(raw, {
 				relPath,
 				readInstead: 'agent/catalog.mjs (from jxl/choices.mjs)',
@@ -325,7 +348,9 @@ export async function checkConverterChoices({root = REPO_ROOT, checkBuilt = fals
 		}
 	}
 
-	return [...new Set(failures)];
+	const unique = [...new Set(failures)];
+	await keepStep(wholeKey, unique);
+	return unique;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

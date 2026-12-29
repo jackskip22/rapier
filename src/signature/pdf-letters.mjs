@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {unpackFonts} from '../draw/font-format.mjs';
-import {houseFont} from '../draw/house.mjs';
+import {fontUnavailable, houseFont} from '../draw/house.mjs';
+import {readFontFile} from '../draw/font-file.mjs';
 import {PdfFace, writePdfFace} from '../kit/pdf-face.mjs';
-import {CHINESE_LETTERS, CHINESE_SLICES, EVERYDAY_KOREAN_SLICES, JAPANESE_SLICES, KOREAN_SLICES, RARE_CHINESE_SLICES} from './letter-slices.mjs';
+import {CHINESE_LETTERS, CHINESE_SLICES, EVERYDAY_KOREAN_SLICES, JAPANESE_SLICES, KOREAN_SLICES, RARE_CHINESE_SLICES, SIGN_SLICES, ARABIC_FACES, HEBREW_FACES} from './letter-slices.mjs';
+import {ARABIC, HEBREW, isRightToLeft, joinLetters, plainLetter, visualOrder} from './right-to-left.mjs';
 
 const house = key => houseFont(key).faces.map(face => face.path);
-export const LATIN_FACES = Object.freeze(['shell/fonts/carlito/Regular.woff2', 'shell/fonts/carlito/Bold.woff2']);
+export const LATIN_FACES = Object.freeze(['shell/fonts/carlito/Regular-0f249cce.woff2', 'shell/fonts/carlito/Bold-99d35df5.woff2']);
 const FACES = Object.freeze({
 	latin: {name: 'Carlito', paths: LATIN_FACES},
 	hangul: {name: 'NotoSansKR', slices: EVERYDAY_KOREAN_SLICES},
@@ -14,14 +16,17 @@ const FACES = Object.freeze({
 	korean: {name: 'NotoSansKR', slices: KOREAN_SLICES},
 	chinese: {name: 'NotoSansSC', slices: CHINESE_SLICES},
 	rareChinese: {name: 'NotoSansSC', slices: RARE_CHINESE_SLICES},
+	signs: {name: 'RapierSans', slices: SIGN_SLICES},
+	arabic: {name: 'NotoSansArabic', paths: ARABIC_FACES},
+	hebrew: {name: 'NotoSansHebrew', paths: HEBREW_FACES},
 });
-export const SLICE_FACES = Object.freeze([...JAPANESE_SLICES, ...EVERYDAY_KOREAN_SLICES, ...KOREAN_SLICES, ...CHINESE_SLICES, ...RARE_CHINESE_SLICES].map(([, path]) => path));
+export const SLICE_FACES = Object.freeze([...JAPANESE_SLICES, ...EVERYDAY_KOREAN_SLICES, ...KOREAN_SLICES, ...CHINESE_SLICES, ...RARE_CHINESE_SLICES, ...SIGN_SLICES].map(([, path]) => path));
 export const LETTER_FILES = Object.freeze(Object.values(FACES).flatMap(face => face.paths || face.slices.map(([, path]) => path)));
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]/u;
 const CJK = /[\u2e80-\u312f\u3190-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]|[\u{20000}-\u{3ffff}]/u;
 const CHINESE = new Set([...CHINESE_LETTERS].map(char => char.codePointAt(0)));
 const CHINESE_MARK = /^[、。〈〉《》「」『』【】〔〕〖〗！（），．：；？［］｛｝～]/u;
-const orderFor = (char, chinese) => chinese && CHINESE_MARK.test(char) ? ['chinese'] : HANGUL.test(char) ? ['hangul', 'korean', 'latin'] : CHINESE.has(char.codePointAt(0)) ? ['chinese'] : CJK.test(char) ? ['kana', 'japanese', 'rareChinese', 'hangul', 'latin'] : ['latin', 'kana'];
+const orderFor = (char, chinese) => ARABIC.test(char) ? ['arabic', 'latin'] : HEBREW.test(char) ? ['hebrew', 'latin'] : chinese && CHINESE_MARK.test(char) ? ['chinese'] : HANGUL.test(char) ? ['hangul', 'korean', 'latin'] : CHINESE.has(char.codePointAt(0)) ? ['chinese'] : CJK.test(char) ? ['kana', 'japanese', 'rareChinese', 'hangul', 'latin'] : ['latin', 'signs', 'kana'];
 
 const INVISIBLE = /[\u00ad\u034f\u061c\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]|[\u{e0000}-\u{e0fff}]/gu;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
@@ -32,11 +37,11 @@ export function winAnsiByte(char) {
 	return code >= 0x20 && code <= 0x7e || code >= 0xa1 && code <= 0xff ? code : CP1252.get(char) ?? -1;
 }
 
-const segmenter = typeof Intl === 'object' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('en', {granularity: 'grapheme'}) : null;
-const clustersOf = text => /^[\x20-\x7e]*$/.test(text) || !segmenter ? [...text] : Array.from(segmenter.segment(text), part => part.segment);
+const segmenter = new Intl.Segmenter('en', {granularity: 'grapheme'});
+const clustersOf = text => /^[\x20-\x7e]*$/.test(text) ? [...text] : Array.from(segmenter.segment(text), part => part.segment);
 
 export function drawnText(text) {
-	return String(text ?? '').replace(/[^\uf900-\ufaff\u{2f800}-\u{2fa1f}]+/gu, part => part.normalize('NFC')).replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, ' ').replace(/\t/g, '    ').replace(CONTROL, '');
+	return joinLetters(String(text ?? '').replace(/[^\uf900-\ufaff\u{2f800}-\u{2fa1f}]+/gu, part => part.normalize('NFC'))).replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, ' ').replace(/\t/g, '    ').replace(CONTROL, '');
 }
 
 const HELVETICA = ['278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584 350 556 350 222 556 333 1000 556 556 333 1000 667 333 1000 350 611 350 350 222 222 333 333 350 556 1000 333 1000 500 333 944 350 500 667 278 333 556 556 556 556 260 556 333 737 370 556 584 333 737 333 400 584 333 333 333 556 537 278 333 333 365 556 834 834 834 611 667 667 667 667 667 667 1000 722 667 667 667 667 278 278 278 278 722 722 778 778 778 778 778 584 778 722 722 722 722 667 667 611 556 556 556 556 556 556 889 500 556 556 556 556 278 278 278 278 556 556 556 556 556 556 556 584 611 556 556 556 556 500 556 500',
@@ -46,11 +51,6 @@ const helveticaWidth = (char, bold) => (HELVETICA[bold ? 1 : 0][winAnsiByte(char
 const NO_START = /^[、。，．・：；？！ー゛゜ヽヾゝゞ々’”）〕］｝〉》」』】｠〙〗ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)\]}%]/u;
 const NO_END = /[‘“（〔［｛〈《「『【｟〘〖([{]$/u;
 
-async function readFace(path) {
-	const response = await fetch(new URL((globalThis.RAPIER_FONT_BASE ?? '') + path, document.baseURI));
-	if (!response.ok) throw new Error('font_unavailable');
-	return new Uint8Array(await response.arrayBuffer());
-}
 const files = new Map();
 function faceBytes(path, read) {
 	if (!files.has(path)) {
@@ -60,10 +60,8 @@ function faceBytes(path, read) {
 	}
 	return files.get(path);
 }
-let reader = readFace;
-export function setLetterReader(read) { reader = read || readFace; files.clear(); }
-
-export const SIGNATURE_FONT_WORDS = 'Couldn’t load the font. Check your connection and try again.';
+let reader = readFontFile;
+export function setLetterReader(read) { reader = read || readFontFile; files.clear(); }
 
 export async function lettersFor(texts, prefix = 'L') {
 	const need = {false: new Set(), true: new Set()};
@@ -80,7 +78,7 @@ export async function lettersFor(texts, prefix = 'L') {
 		if (!faces.has(id)) {
 			let bytes;
 			try { bytes = await faceBytes(id, reader); }
-			catch (cause) { throw Object.assign(new Error(SIGNATURE_FONT_WORDS), {code: 'font_unavailable', cause}); }
+			catch (cause) { throw fontUnavailable(cause); }
 			faces.set(id, {face: new PdfFace(bytes, font.name + (heavy ? '-Bold' : '')), tag: prefix + faces.size});
 		}
 		return faces.get(id);
@@ -102,7 +100,7 @@ export async function lettersFor(texts, prefix = 'L') {
 
 	const runsOf = (text, bold = false, mono = false) => {
 		const runs = [];
-		for (const cluster of clustersOf(text)) {
+		for (const cluster of clustersOf(drawnText(text))) {
 			let face = null;
 			if (chosen[bold].has(cluster)) { face = chosen[bold].get(cluster); if (!face) continue; }
 			else if (!mono && plain[bold] && covers(plain[bold].face, cluster)) face = plain[bold];
@@ -132,6 +130,20 @@ export async function lettersFor(texts, prefix = 'L') {
 		if (part) parts.push(part);
 		return parts;
 	};
+	const marked = (face, text, size) => {
+		const hex = id => id.toString(16).padStart(4, '0'), scale = 1000 / face.units; let out = '', plain = '', base = null;
+		const flush = () => { if (plain) out += `<${plain}> Tj `; plain = ''; };
+		for (const cluster of clustersOf(text)) for (const char of cluster.replace(INVISIBLE, '')) {
+			const [glyph] = face.shape(char, size, true).glyphs, mark = /\p{M}/u.test(char) && base && face.anchor(base.glyph, glyph), wide = face.advances[glyph];
+			if (!mark) { plain += hex(glyph); if (!/\p{M}/u.test(char)) base = {glyph, x: 0, y: 0, wide}; continue; }
+			flush();
+			const x = base.x + mark[0], y = base.y + mark[1], back = Math.round((base.wide - x) * scale);
+			out += `${Math.round(y * scale * size / 10) / 100} Ts [${back} <${hex(glyph)}> ${Math.round((wide + x - base.wide) * scale)}] TJ 0 Ts `;
+			base = {glyph, x, y, wide: base.wide};
+		}
+		flush();
+		return out;
+	};
 	const runsWidth = (part, size) => joined(part).reduce((sum, run) => sum + width(run.text, size, run.bold, run.code), 0);
 	const joined = part => {
 		const out = [];
@@ -139,7 +151,13 @@ export async function lettersFor(texts, prefix = 'L') {
 		for (const [cluster, run] of part) { if (run === from) out.at(-1).text += cluster; else out.push({...run, text: cluster}); from = run; }
 		return out;
 	};
-	const flow = (runs, size, max) => {
+	const onPaper = (runs, rtl, room) => {
+		if (!runs.some(run => ARABIC.test(run.text) || HEBREW.test(run.text))) return Object.assign(runs, {rtl, room});
+		const parts = runs.flatMap(run => clustersOf(run.text).map(cluster => [cluster, run]));
+		return Object.assign(joined(visualOrder(parts.map(([cluster]) => cluster), rtl).map(({at, cluster}) => [cluster, parts[at][1]])).map(run => ({...run, placed: true})), {rtl, room});
+	};
+	const flow = (runs, size, max, set = true) => {
+		const rtl = isRightToLeft(runs.map(run => run.text).join(''));
 		const pieces = [];
 		let piece = null, previous = '';
 		for (const run of runs) for (const cluster of clustersOf(run.text)) {
@@ -150,7 +168,7 @@ export async function lettersFor(texts, prefix = 'L') {
 		}
 		const lines = [];
 		let line = [], used = 0;
-		const end = () => { while (line.length && /^\s+$/.test(line.at(-1)[0])) line.pop(); if (line.length) lines.push(joined(line)); line = []; used = 0; };
+		const end = () => { while (line.length && /^\s+$/.test(line.at(-1)[0])) line.pop(); if (line.length) lines.push(set ? onPaper(joined(line), rtl, max) : joined(line)); line = []; used = 0; };
 		for (const {space, part} of pieces) {
 			const w = runsWidth(part, size);
 			if (space && !line.length) continue;
@@ -173,12 +191,13 @@ export async function lettersFor(texts, prefix = 'L') {
 		wrap(text, size, max, {bold = false, mono = false} = {}) {
 			const clean = drawnText(text);
 			if (!clean.trim()) return [''];
-			return mono ? split(clean, size, max, bold, true) : flow([{text: clean, bold}], size, max).map(line => line.map(run => run.text).join(''));
+			return mono ? split(clean, size, max, bold, true) : flow([{text: clean, bold}], size, max, false).map(line => line.map(run => run.text).join(''));
 		},
 		wrapRuns: (runs, size, max) => flow(runs.map(run => ({...run, text: drawnText(run.text)})), size, max),
-		show(text, size, helvetica, {bold = false, mono = false} = {}) {
+		show(text, size, helvetica, {bold = false, mono = false, placed = false} = {}) {
 			let out = '';
-			for (const {face, text: part} of runsOf(drawnText(text), bold, mono)) {
+			const clean = drawnText(text), line = placed || !(ARABIC.test(clean) || HEBREW.test(clean)) ? clean : onPaper([{text: clean}], isRightToLeft(clean)).map(run => run.text).join('');
+			for (const {face, text: part} of runsOf(line, bold, mono)) {
 				if (!face) {
 					out += `/${helvetica} ${size} Tf (${[...part].map(char => {
 						const byte = winAnsiByte(char);
@@ -186,6 +205,7 @@ export async function lettersFor(texts, prefix = 'L') {
 					}).join('')}) Tj `;
 					continue;
 				}
+				if (!face.box && face.face.tables.has('GPOS')) { out += `/${face.tag} ${size} Tf ` + marked(face.face, part, size); continue; }
 				const glyphs = face.box ? [face.face.box(part)] : face.face.shape(part.replace(INVISIBLE, ''), size, true).glyphs;
 				out += `/${face.tag} ${size} Tf <${glyphs.map(id => id.toString(16).padStart(4, '0')).join('')}> Tj `;
 			}
@@ -193,7 +213,7 @@ export async function lettersFor(texts, prefix = 'L') {
 		},
 		async write(pdf) {
 			const entries = [];
-			for (const {face, tag} of faces.values()) if (face.used.size) entries.push([tag, await writePdfFace(pdf, face)]);
+			for (const {face, tag} of faces.values()) if (face.used.size) { for (const [glyph, letter] of face.used) face.used.set(glyph, plainLetter(letter)); entries.push([tag, await writePdfFace(pdf, face)]); }
 			return entries;
 		},
 		boxed: () => [...new Set([...chosen.false, ...chosen.true].filter(([, face]) => face?.box).map(([cluster]) => cluster))],
@@ -201,6 +221,5 @@ export async function lettersFor(texts, prefix = 'L') {
 }
 
 export async function deflateBytes(bytes) {
-	if (typeof CompressionStream !== 'function') return null;
-	return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+	return await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
 }

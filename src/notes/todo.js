@@ -54,7 +54,7 @@ async function _rapierTodoBatch(action) {
 	const next = action === 'uncheck-all' ? T.uncheckAll(text) : T.deleteChecked(text);
 	return next !== text && await _rapierTodoPersist(file, next);
 }
-function _rapierTodoHasChecks() { const text = _rapierTodoText(); return text != null && !!_rapierTodoModel()?.hasChecks(text); }
+function _rapierTodoHasChecked() { const text = _rapierTodoText(), T = _rapierTodoModel(); return text != null && !!T && T.uncheckAll(text) !== text; }
 
 function _rapierTodoBlockLine(text, wrapper) {
 	const id = wrapper && wrapper.dataset && wrapper.dataset.blockId;

@@ -10,7 +10,7 @@ import {exportLedger, prepareLedgerAsync, readLedger, ledgerWithStart, textRoot,
 import {utf8Length} from '../kit/ledger/data.mjs';
 import {_rapierMetadataDelta, _rapierTransformMetadata, _rapierTransformSplices} from '../kit/ledger/journal-records.mjs';
 import {selectiveUndo} from '../kit/ledger/history.mjs';
-import {preservesActs} from './canonical-merge.mjs';
+import {canonicalPrefix, preservesActs} from './canonical-merge.mjs';
 import {DEFAULT_POLICY} from './retention.mjs';
 
 export const HISTORY_VERSION = 2;
@@ -730,6 +730,12 @@ export function ledgerSettledBy(proved, ledger, text, admitted) {
 	if (read.complete === false || !admitted.includes(read.ledger.head.sha256) || read.ledger.head.sha256 === proved.ledger.head.sha256 || !preservesActs(read.ledger, proved.ledger)) return false;
 	const head = read.ledger.records.at(-1)?.transaction.id ?? null;
 	return head !== null && proved.ledger.records.some(row => row.transaction.operation === 'notes.sync.merge' && row.transaction.parent === head);
+}
+export function savedSince(held, left, {page, acts} = {}) {
+	if (canonicalPrefix(left, held)) return true;
+	if (typeof page !== 'string' || page.length !== 9 || !Number.isSafeInteger(acts)) return false;
+	const known = new Set(left.records.map(row => row.transaction.id));
+	return held.records.some(({transaction: {id}}) => !known.has(id) && (id.startsWith('act:' + page) ? parseInt(id.slice(4 + page.length), 10) > acts : id.includes(':' + page)));
 }
 function appendCanonicalIn(state, manifest, {text, metadata, author, transport = 'platform', requestId = null, requestScope = null,
  requestDigest = null, turn_id, label, operation = 'notes.write', now, undo, input = false, id = null, spans = null} = {}) {

@@ -17,7 +17,7 @@
 :root[lang=ko] .rapier-signature-beta{letter-spacing:0;text-indent:0}
 @media (max-width:359px){:root[lang=ko] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.75rem}}
 :root[lang=ko] .md-render :is(strong,b,th){font-weight:600}
-:root[lang=ko] :is(button,button *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
+:root[lang=ko] :is(button,button *,.theme-switcher__selection *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
 :root[lang=ko] .md-render .callout__label{gap:calc(var(--md-text-body)*.25);font-size:0}
 :root[lang=ko] .md-render .callout__label>svg{width:var(--md-text-body);height:var(--md-text-body)}
 :root[lang=ko] .md-render .callout__label::after{font-size:var(--md-text-body)}

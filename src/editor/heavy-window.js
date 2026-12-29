@@ -68,8 +68,7 @@ const _rapierHeavyWindowRuntime = Object.assign(_rapierHeavyRuntime, {
 		const parkedLive = !!(held && _rapierHeavyRuntime.owns(held) && held.end > held.start &&
 			(held.start < win.startChar || held.end > win.endChar));
 		const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
-		const mac = typeof navigator !== 'undefined' && /^(?:Mac|iP)/.test(navigator.platform || '');
-		if (horizontal && (mac ? event.ctrlKey : event.metaKey || event.altKey)) return;
+		if (horizontal && (_rapierMac() ? event.ctrlKey : event.metaKey || event.altKey)) return;
 		if (horizontal || parkedLive && /^(?:ArrowUp|ArrowDown|Home|End)$/.test(event.key) &&
 				!event.ctrlKey && !event.metaKey && !event.altKey) {
 			event.preventDefault();

@@ -49,6 +49,7 @@ function _rapierWatercolorPageShow() {
 	root.append(bar, body);
 	const close = () => {
 		root.remove();
+		if (typeof _rapierHoldBehind === 'function') _rapierHoldBehind(inert, false);
 		document.removeEventListener('keydown', escape, true);
 	};
 	const escape = event => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); leave(); } };
@@ -67,6 +68,8 @@ function _rapierWatercolorPageShow() {
 	});
 	document.addEventListener('keydown', escape, true);
 	document.body.append(root);
+	const inert = [], hold = () => { if (root.isConnected && typeof _rapierPageBehind === 'function') inert.push(..._rapierPageBehind(root)); };
+	hold(); globalThis._rapierEditorRestReady?.then(hold, () => {});
 	paint.focus({preventScroll: true});
 	return root;
 }

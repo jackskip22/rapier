@@ -1,7 +1,8 @@
 /*
-  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https://rapier.website https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://dash.cloudflare.com https://api.cloudflare.com https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.up.1drv.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://api.onedrive.com https://api.dropboxapi.com https://content.dropboxapi.com https://notify.dropboxapi.com https://dl.dropboxusercontent.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src 'self' data: https://rapier.website; connect-src 'self' https://rapier.website https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://dash.cloudflare.com https://api.cloudflare.com https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.up.1drv.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://api.onedrive.com https://api.dropboxapi.com https://content.dropboxapi.com https://notify.dropboxapi.com https://dl.dropboxusercontent.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
   Cache-Control: no-cache
   X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), geolocation=(), microphone=(self)
   Origin-Agent-Cluster: ?1
@@ -20,9 +21,6 @@
   X-Robots-Tag: noindex
 
 /rapier-bench.html
-  X-Robots-Tag: noindex
-
-/bench
   X-Robots-Tag: noindex
 
 /door-*.html
@@ -87,7 +85,7 @@
 
 /embed/*
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https://rapier.website https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://dash.cloudflare.com https://api.cloudflare.com https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.up.1drv.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://api.onedrive.com https://api.dropboxapi.com https://content.dropboxapi.com https://notify.dropboxapi.com https://dl.dropboxusercontent.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https: http://localhost:* http://127.0.0.1:*
+  Content-Security-Policy: default-src 'none'; frame-src 'self'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; media-src 'self' blob: https:; font-src 'self' data: https://rapier.website; connect-src 'self' https://rapier.website https://cdn.jsdelivr.net https://*.r2.cloudflarestorage.com https://mcp.rapier.website wss://mcp.rapier.website https://dash.cloudflare.com https://api.cloudflare.com https://api.github.com https://api.apple-cloudkit.com https://*.icloud-content.com https://login.microsoftonline.com https://graph.microsoft.com https://*.files.1drv.com https://*.up.1drv.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://api.onedrive.com https://api.dropboxapi.com https://content.dropboxapi.com https://notify.dropboxapi.com https://dl.dropboxusercontent.com; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https: http://localhost:* http://127.0.0.1:*
   X-Robots-Tag: noindex
 
 /embed/rapier.html
@@ -138,19 +136,35 @@
   ! Cache-Control
   Cache-Control: public, max-age=86400
 
+/fonts/house/*.woff2
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/fonts/letters/*.woff2
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/shell/fonts/*.woff2
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
 /feedback
   X-Robots-Tag: noindex, nofollow, noarchive
   Referrer-Policy: no-referrer
-  Cache-Control: no-store
+  ! Cache-Control
+  Cache-Control: no-cache
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 
 /feedback.html
   X-Robots-Tag: noindex, nofollow, noarchive
   Referrer-Policy: no-referrer
-  Cache-Control: no-store
+  ! Cache-Control
+  Cache-Control: no-cache
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 
 /api/feedback
   Cache-Control: no-store

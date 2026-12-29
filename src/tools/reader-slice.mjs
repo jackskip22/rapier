@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
 import {lexicalBindings} from './engine-census.mjs';
 
 const patternNames = pattern => pattern.type === 'Identifier' ? [pattern.name]
@@ -38,7 +38,7 @@ function collectUnits(statements, source, lexical, scope) {
 }
 
 export function scriptUnits(source, {iife = false, file = ''} = {}) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'script', locations: true});
+	const ast = parseTree(source, 'script');
 	const lexical = lexicalBindings(ast);
 	let statements = ast.body, scope = null;
 	if (iife) {
@@ -75,7 +75,7 @@ function emit(kept, rewrite = () => null) {
 }
 
 export function link({own, pools, forbid = [], effects = () => false, names = []}) {
-	const ownAst = acorn.parse(own, {ecmaVersion: 'latest', sourceType: 'script', locations: true});
+	const ownAst = parseTree(own, 'script');
 	const ownLexical = lexicalBindings(ownAst);
 	const ownScope = ownLexical.scopes.get(ownAst.body[0]) ? (() => { let s = ownLexical.scopes.get(ownAst.body[0]); while (s.parent) s = s.parent; return s; })() : null;
 	const ownNames = new Set(ownScope ? ownScope.bindings.keys() : []);
@@ -115,7 +115,7 @@ export function link({own, pools, forbid = [], effects = () => false, names = []
 }
 
 export function sliceFactory(source, factoryName, keep, {file = ''} = {}) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module', locations: true});
+	const ast = parseTree(source, 'module');
 	const lexical = lexicalBindings(ast);
 	const declaration = ast.body.map(node => node.type === 'ExportNamedDeclaration' && node.declaration ? node.declaration : node)
 		.find(node => node.type === 'FunctionDeclaration' && node.id.name === factoryName);

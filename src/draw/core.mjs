@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {canonicalJSON} from "../kit/ledger/data.mjs";
-import {openDrawingLedger, readDrawingLedger, syncDrawingLedgerRecipe, drawingLedgerRasters} from "../kit/ledger/format.mjs";
+import {readDrawingLedger, syncDrawingLedgerRecipe, drawingLedgerRasters} from "../kit/ledger/format.mjs";
 import {drawingSVGMetadata, drawingSVGNamedMetadata, drawingTextAlternative as _rapierDrawTextAlternative} from "../images/assets.mjs";
 import {getStrokePoints} from "./freehand.mjs";
 import {DRAW_PENS, penPath, strokeHasPressure as _rapierDrawStrokeHasPressure} from "./pen-path.mjs";
@@ -2552,18 +2552,9 @@ function _rapierDrawAttachRecipeLedger(recipe, ledgerState) {
 	return recipe;
 }
 function _rapierDrawLedgerSVGMarkup(recipe, keepRasters, renderOptions) {
-	if (renderOptions?.standalone) return '';
-	const attached = renderOptions?.ledger ? {ledger: renderOptions.ledger, rasters: renderOptions.rasters} : _rapierDrawRecipeLedger(recipe);
-	let ledger = attached?.ledger || null;
-	if (ledger && ledger.format === 'rapier-ledger/2') {
-		if (attached?.rasters && !renderOptions?.ledger) {
-			try { ledger = readDrawingLedger(ledger, {rasters: attached.rasters, fonts: recipe.fonts}); } catch (_) {}
-		}
-		ledger = syncDrawingLedgerRecipe(ledger, recipe, {foldIntoHead: true});
-	} else {
-		ledger = openDrawingLedger(recipe, {filename: renderOptions?.filename || 'drawing.svg', docKind: 'svg'});
-	}
-	const allRasters = keepRasters ? {...(attached?.rasters || {}), ...drawingLedgerRasters(ledger)} : {};
+	if (renderOptions?.ledger?.format !== 'rapier-ledger/2') return '';
+	const ledger = syncDrawingLedgerRecipe(renderOptions.ledger, recipe, {foldIntoHead: true});
+	const allRasters = keepRasters ? {...(renderOptions.rasters || {}), ...drawingLedgerRasters(ledger)} : {};
 	const activeUrls = new Set((recipe.shapes || []).filter(s => s?.recognized === 'paint' && typeof s.raster === 'string').map(s => s.raster));
 	const extraDefs = [];
 	for (const [ref, url] of Object.entries(allRasters)) {

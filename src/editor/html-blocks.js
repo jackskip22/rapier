@@ -17,6 +17,63 @@
   };
 })();
 
+function _rapierHtmlTableCells(raw) {
+	const source = String(raw || '');
+	if (rapier.document.docKind !== 'markdown' || !/^ {0,3}<table[\s>]/i.test(source)) return null;
+	const known = _rapierHtmlTableCells.known ||= new Map();
+	if (known.has(source)) return known.get(source);
+	const cells = [], open = [], tag = /<!--[\s\S]*?-->|<(\/?)([a-z][^\s\/>]*)(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+	const shut = at => { const cell = open.at(-1); if (cell) cell.end = at; if (open.length) open[open.length - 1] = null; };
+	let plain = true;
+	for (let found; (found = tag.exec(source));) {
+		const name = String(found[2] || '').toLowerCase(), closes = !!found[1];
+		if (/^(?:script|style|textarea|title|xmp|template|noscript|iframe|noembed|noframes|plaintext|select|svg|math)$/.test(name)) plain = false;
+		else if (name === 'table') { if (closes) { shut(found.index); open.pop(); } else open.push(null); }
+		else if (/^(?:td|th|tr|thead|tbody|tfoot|caption|colgroup|col)$/.test(name)) {
+			shut(found.index);
+			if (!closes && /^(?:t[dh]|caption)$/.test(name) && open.length) cells.push(open[open.length - 1] = {start: tag.lastIndex, end: -1});
+		}
+	}
+	let spans = null;
+	const blocks = plain && cells.length && cells.every(cell => cell.end >= 0) ? md.parse(source, {}) : [];
+	if (blocks.length === 1 && blocks[0].type === 'html_block') {
+		let marked = '', from = 0;
+		for (const [at, mark] of cells.flatMap((cell, index) => [[cell.start, '<!--' + index + '-->'], [cell.end, '<!--/' + index + '-->']]).sort((a, b) => a[0] - b[0])) {
+			marked += source.slice(from, at) + mark; from = at;
+		}
+		const read = new DOMParser().parseFromString(marked + source.slice(from), 'text/html').body;
+		const seen = Array.from(read.querySelectorAll('td, th, caption')), table = read.firstElementChild;
+		const shown = _rapierRenderModule('render-sanitize').sanitizeRapierFragment(source, 'source');
+		if (read.children.length === 1 && table.tagName === 'TABLE' && read.textContent.trim() === table.textContent.trim() &&
+			seen.length === cells.length && shown.querySelectorAll('td, th, caption').length === cells.length &&
+			seen.every((cell, index) => cell.firstChild?.data === String(index) && cell.lastChild.data === '/' + index)) spans = cells;
+	}
+	if (known.size > 7) known.delete(known.keys().next().value);
+	known.set(source, spans);
+	return spans;
+}
+function _rapierHtmlTableMend(editDiv, block, wrapper) {
+	const spans = _rapierHtmlTableCells(block.raw), places = () => Array.from(editDiv.querySelectorAll('td, th, caption')), cells = spans && places();
+	if (!spans) return;
+	const outside = document.createTreeWalker(editDiv.querySelector('table') || editDiv, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+		node => /^(?:T[DH]|CAPTION)$/.test(node.nodeName) ? NodeFilter.FILTER_REJECT : node.nodeType === Node.TEXT_NODE && /[^\s\u200b\ufeff]/.test(node.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
+	if (cells.length === spans.length && !outside.nextNode()) return;
+	const at = cells.indexOf(_nodeAsElement(window.getSelection()?.anchorNode)?.closest('td, th, caption'));
+	_writeBlockDOM(wrapper, block, {writeEdit: true});
+	_setCursorCharOffset(places()[Math.max(0, Math.min(at, spans.length - 1))], 0);
+}
+function _rapierHtmlCellAt(node) {
+	const cell = node && _nodeAsElement(node)?.closest('td, th, caption'), context = cell && _activeBlockEditContext();
+	return context && context.editDiv.contains(cell) && _rapierHtmlTableCells(context.block.raw) ? cell : null;
+}
+
+function _rapierHtmlSelectedCell() {
+	const selection = window.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+	if (range && !range.collapsed && !_nodeInsideActiveEdit(range.startContainer) &&
+		_rapierHtmlTableCells(_rapierBoundBlock(_blockWrapperOf(range.startContainer))?.raw)) _rapierOpenSameBlockSelection(range, 'mark');
+	return _rapierHtmlCellAt(selection?.anchorNode);
+}
+
 const _rapierDocumentObjects = (() => {
   let lastIssues = [];
   const renderer = () => globalThis.RapierRenderMarkdown;

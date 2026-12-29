@@ -112,8 +112,7 @@ export async function claimLiveSlot({indexedDB, locks, name, url, preferred, doc
   } finally { database.close(); }
   candidates.sort((a, b) => Number(b.slot === preferred) - Number(a.slot === preferred) || Number(b.pending) - Number(a.pending));
   const claim = slot => new Promise((resolve, reject) => {
-    let release;
-    const held = new Promise(done => { release = done; });
+    const {promise: held, resolve: release} = Promise.withResolvers();
     Promise.resolve().then(() => locks.request('rapier:live-store:' + JSON.stringify([name, slot]), {ifAvailable: true}, lock => {
       resolve(lock ? {slot, release} : null);
       return lock ? held : undefined;

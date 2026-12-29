@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 import {markdownParser, markdownBodyOffset} from './md-assets.mjs';
-import {parseComments} from './md-comments.mjs';
+import {commentSplices, parseComments} from './md-comments.mjs';
 import {isInkClose, isPageBreakLine, matchInkOpen} from './md-marks.mjs';
 import {pageFrontMatter} from './document-settings.mjs';
 import {parseLayout} from './md-layout.mjs';
 import {willMarkerOf} from '../agent/will.mjs';
 import {isWordSidecarBlock, wordRecordAt} from './word-sidecar.mjs';
-import {wordRecordLast} from './word-record.mjs';
+import {drawingsAsShown} from './word-record.mjs';
 
 const EMPTY = '<!-- -->';
 const own = comment => isPageBreakLine(comment) || isInkClose(comment) || matchInkOpen(comment)?.length === comment.length || !!parseLayout(comment) || !!willMarkerOf(comment) ||
@@ -14,22 +14,14 @@ const own = comment => isPageBreakLine(comment) || isInkClose(comment) || matchI
 const emptied = text => text.replace(/<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<![a-zA-Z[][\s\S]*?(?:>|$)/g, comment => own(comment) ? comment : EMPTY);
 const quoted = text => new RegExp(text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\n/g, '\\r?\\n[ \\t>]*'), 'g');
 
-export function withoutRecords(source) {
-  source = wordRecordLast(source);
-  const {record} = parseComments(source);
-  if (record) source = source.slice(0, record.start) + source.slice(record.end);
-  const at = wordRecordAt(source, '\n'), offset = markdownBodyOffset(source);
-  if (at < 0 || !isWordSidecarBlock(source.slice(at + 1))) return source;
-  const line = source.slice(offset, at + 1).split('\n').length - 1;
-  return markdownParser().parse(source.slice(offset), {}).some(token => token.type === 'html_block' && !token.level && token.map[0] === line) ? source.slice(0, at + 1) : source;
-}
-
-export function sourceForOthers(source) {
-  const {record} = parseComments(source);
-  if (record) source = source.slice(0, record.start) + source.slice(record.end);
+export function sourceForOthers(source, word = false) {
+  source = drawingsAsShown(source);
+  const {record} = parseComments(source), given = source, held = word && record ? source.slice(record.start, record.end).trim() : null;
+  if (record && !word) source = source.slice(0, record.start) + source.slice(record.end);
   const at = wordRecordAt(source, '\n'), offset = markdownBodyOffset(source);
   if (!offset && !source.includes('<!') && !source.includes('<?') && !source.includes(']:')) return source;
-  const front = offset ? pageFrontMatter(source) : '';
+  const written = source.slice(0, offset), lines = text => text.replace(/\r\n?/g, '\n').trim(), shown = offset ? pageFrontMatter(source, word ? ['word-template'] : []) : '';
+  const front = lines(shown) === lines(written) ? written : written.includes('\r\n') ? shown.replace(/\n/g, '\r\n') : shown;
   const body = source.slice(offset), env = {}, tokens = markdownParser().parse(body, env), starts = [0];
   for (let i = body.indexOf('\n'); i >= 0; i = body.indexOf('\n', i + 1)) starts.push(i + 1);
   const lower = body.toLowerCase(), base = label => label.toLowerCase().replace(/\/\d+$/, ''), defined = new Map();
@@ -48,7 +40,7 @@ export function sourceForOthers(source) {
       if (!used(token.meta.label)) edits.push([from + raw.indexOf('['), from + raw.trimEnd().length, EMPTY]);
     }
     if (token.type === 'html_block') {
-      const text = offset + from === at + 1 && isWordSidecarBlock(raw) ? '' : emptied(raw);
+      const text = offset + from === at + 1 && isWordSidecarBlock(raw) ? word ? raw : '' : raw.trim() === held ? raw : emptied(raw);
       if (text !== raw) edits.push([from, to, text]);
     } else if (token.type === 'inline') {
       let cursor = from + (token.map ? 0 : along);
@@ -68,6 +60,12 @@ export function sourceForOthers(source) {
     while (next < starts.length && !covered[next] && !/^[ \t>]*\[\^[^\]\n]+\]:/.test(body.slice(starts[next], starts[next + 1] ?? body.length))) next++;
     const to = starts[next] ?? body.length;
     edits.push([from, to, EMPTY + /\s*$/.exec(body.slice(from, to))[0]]); line = next - 1;
+  }
+  if (word) {
+    if (front !== written) edits.push([-offset, 0, front]);
+    const put = (text, row) => text.slice(0, row.pos) + row.inserted + text.slice(row.pos + row.removed.length);
+    const rows = edits.sort((a, b) => b[0] - a[0]).map(([from, to, inserted]) => ({pos: offset + from, removed: source.slice(offset + from, offset + to), inserted}));
+    return rows.length ? commentSplices(given, rows).reduce(put, rows.reduce(put, given)) : given;
   }
   let clean = body;
   for (const [from, to, text] of edits.sort((a, b) => b[0] - a[0])) clean = clean.slice(0, from) + text + clean.slice(to);

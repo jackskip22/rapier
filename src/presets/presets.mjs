@@ -28,7 +28,7 @@ export function presentation(source, parser) {
 export function applyPresentation(source, style, parser) {
   const fonts = readFontAssets(style.fonts, parser);
   let rest = style.fonts;
-  for (const row of [...fonts.blocks].sort((a, b) => b.start - a.start)) rest = rest.slice(0, row.start) + rest.slice(row.next);
+  for (const row of fonts.blocks.toSorted((a, b) => b.start - a.start)) rest = rest.slice(0, row.start) + rest.slice(row.next);
   if (rest.trim() || fonts.refused.length) throw new Error('The style contains something other than embedded fonts.');
   const present = readFontAssets(source, parser), wanted = new Map(present.assets.map(row => [row.key, row]));
   for (const font of fonts.assets) {

@@ -72,6 +72,6 @@ function _rapierInkInstall(spec, ink, draw, dark, codePaint) {
 	state.resize = new ResizeObserver(_rapierInkOnResize);
 	state.resize.observe(host);
 	window.addEventListener('resize', _rapierInkOnResize);
-	if (document.fonts && typeof document.fonts.addEventListener === 'function') document.fonts.addEventListener('loadingdone', _rapierInkOnResize);
+	document.fonts?.addEventListener('loadingdone', _rapierInkOnResize);
 	_rapierInkSchedule(host);
 }

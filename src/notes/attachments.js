@@ -41,10 +41,15 @@ async function _rapierAttachmentsDownload(file, name) {
 	return true;
 }
 const _rapierAttachmentsLeaf = path => path.slice(path.lastIndexOf('/') + 1);
-async function _rapierAttachmentsOpen(path) {
+async function _rapierAttachmentsOpen(path, at) {
 	if (!await _rapierNotesUnlock()) return;
 	const name = _rapierAttachmentsLeaf(path), stat = await _rapierNotesStore.fileStat(path);
 	if (!stat) throw new Error(name + ' is missing. The link was kept. Restore the file from a backup, or add the original and link it again.');
+	if (RAPIER_NOTES_PDF_FILE.test(path) && await _rapierNotesPdfOpen(path, at)) return;
+	return _rapierAttachmentsHand(path);
+}
+async function _rapierAttachmentsHand(path) {
+	const name = _rapierAttachmentsLeaf(path);
 	const open = globalThis.RapierPlatform?.host?.openAttachment;
 	if (typeof open === 'function') {
 		const result = await open(path);
@@ -97,7 +102,7 @@ async function _rapierAttachmentsDelete(path, row) {
 		showToast(review.name + ' deleted', 'info');
 	} finally { if (sheet) await _rapierAttachmentsShelf(); }
 }
-function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false, deletion = false, references = null, player = true} = {}) {
+function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false, deletion = false, references = null, player = true, place = () => null} = {}) {
 	const note = _rapierNotes.current;
 	const A = _rapierAttachmentsModel(), row = _rapierNotesEl('span', 'rapier-attachment-row'); row.contentEditable = 'false';
 	row.dataset.attachmentName = entry.name; row.dataset.attachmentPath = entry.path;
@@ -110,7 +115,7 @@ function _rapierAttachmentsRow(entry, {owner = '', unlink = false, link = false,
 		['Open', RAPIER_NOTES_ICONS.page, () => _rapierAttachmentsOpen(entry.path)],
 		unlink && owner ? ['Unlink', RAPIER_NOTES_ICONS.link, async () => { await unlinkRow(); showToast('Link removed. File stays in Saved files.', 'info'); }] : null] : null) : null;
 	const kebab = !!audio && unlink && !!owner;
-	const open = _rapierAttachmentsButton('Open', () => _rapierAttachmentsOpen(entry.path)); if (!kebab) row.appendChild(open);
+	const open = _rapierAttachmentsButton('Open', () => _rapierAttachmentsOpen(entry.path, place() || undefined)); if (!kebab) row.appendChild(open);
 	if (link && owner) row.appendChild(_rapierAttachmentsButton('Link', () => _rapierAttachmentsLink(entry.path, owner)));
 	if (unlink && owner && !kebab) row.appendChild(_rapierAttachmentsButton('Unlink', async () => {
 		await unlinkRow();
@@ -244,6 +249,7 @@ async function _rapierAttachmentsAdd(files, {fresh = false, owner = _rapierAttac
 			await _rapierNotesOpenNote(file);
 		} else await _rapierAttachmentsEdit(owner, text => kept.reduce((source, entry) => A.addAttachmentLine(source, entry, note), text), stood);
 		showToast(kept.length + (kept.length === 1 ? ' file added' : ' files added') + (decision.large ? ' (' + A.attachmentSizeWords(decision.bytes) + ')' : ''), 'success');
+		void _rapierNotesPdfAdded(kept.map(entry => entry.path)).catch(() => {});
 	} catch (error) {
 		if (kept.length && typeof _rapierNotesSyncUi !== 'undefined') _rapierNotesSyncUi.changed('saved');
 		throw Object.assign(new Error(String(error?.message || error) + (kept.length ? ' ' + (kept.length === 1 ? '1 copied file stays' : kept.length + ' copied files stay') + ' in Saved files.' : '')), {notesAttachmentCanceled: controller.signal.aborted});
@@ -359,7 +365,7 @@ function _rapierAttachmentsInit() {
 }
 function _rapierAttachmentsCard(host, file, text) {
 	const rows = _rapierNotesFilesIn(text, file), names = [...new Set(rows.map(row => row.path))];
-	for (const name of names.slice(0, 2)) host.appendChild(_rapierAttachmentsRow(rows.find(row => row.path === name), {player: false}));
+	for (const name of names.slice(0, 2)) host.appendChild(_rapierAttachmentsRow(rows.find(row => row.path === name), {player: false, place: () => _rapierNotesPdfHit(file, _rapierNotes.query, name)}));
 	if (names.length > 2) host.appendChild(_rapierAttachmentsButton((names.length - 2) + ' more files', () => _rapierNotesOpenNote(file)));
 }
 function _rapierAttachmentsBind() {

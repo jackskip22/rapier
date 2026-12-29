@@ -317,6 +317,13 @@ export function encodeCommentValue(data) {
     character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0')));
 }
 
+export function threadsWithout(threads, threadId, messageId) {
+  const thread = threads.find(row => row.id === threadId), at = messageId === undefined ? 0 : thread?.messages.findIndex(row => row.id === messageId);
+  if (!thread || at < 0) return null;
+  return at === 0 ? threads.filter(row => row !== thread) : threads.map(row => row !== thread ? row : {...row,
+    messages: row.messages.flatMap(({replyTo, ...message}, i) => i === at ? [] : [{...message, ...(replyTo !== undefined && replyTo !== messageId ? {replyTo} : {})}])});
+}
+
 export function encodeCommentRecord(threads, digest) {
   const data = {body: digest, threads};
   if (!validData(data)) throw new TypeError('comments_data_invalid');
@@ -459,6 +466,12 @@ export function createCommentSourceOwner({readDrawing} = {}) {
 
   function writeComments(source, threads, parsed = parseComments(source)) {
     if (parsed.reason) throw new TypeError(parsed.reason);
+    if (parsed.record && !threads.length && parsed.threads.length) {
+      let {start, end} = parsed.record;
+      const blank = /^(?:\r?\n){2}/.exec(source.slice(end)), before = /(?:\r?\n){2}$/.exec(source.slice(0, start));
+      if (blank) end += blank[0].length; else if (before) start -= before[0].length;
+      return {pos: start, removed: source.slice(start, end), inserted: ''};
+    }
     if (parsed.record) return {pos: parsed.record.start, removed: parsed.record.raw, inserted: serializeComments(threads, parsed.body)};
     const eol = /\r\n|\n|\r/.exec(source)?.[0] || '\n';
     const prefix = !source || /(?:\r\n|\n|\r){2}$/.test(source) ? '' : /[\r\n]$/.test(source) ? eol : eol + eol;

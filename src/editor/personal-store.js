@@ -24,7 +24,7 @@ const _rapierPersonalStore = globalThis.__rapierServerRenderHost === true ? null
 	const storage = {
 		async read() {
 			if (transient) return transientProfile;
-			if (!dbPromise && typeof indexedDB.databases === 'function') {
+			if (!dbPromise) {
 				let list = null;
 				try { list = await indexedDB.databases(); } catch (_) {}
 				if (Array.isArray(list) && !list.some(entry => entry?.name === dbName())) return null;

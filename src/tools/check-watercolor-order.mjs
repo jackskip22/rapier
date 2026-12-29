@@ -4,6 +4,7 @@ import {join, relative, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {WATER_PIGMENTS, WATER_BRUSHES} from '../draw/water-data.mjs';
 import {WATERCOLOR_FIRST, WATERCOLOR_BRUSH_FIRST} from '../draw/watercolor-order.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, readGateTextSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIRS = ['draw', 'editor', 'agent', 'mcp', 'shell', 'notes', 'windows', 'android', 'ios', 'presets'];
@@ -23,20 +24,29 @@ function* sources(dir) {
 }
 
 export function watercolorOrderProblems(base = root) {
-	const problems = [];
-	for (const id of WATERCOLOR_FIRST) if (!WATER_PIGMENTS.some(row => row.id === id)) problems.push('draw/watercolor-order.mjs names ' + id + ', which the pigment table does not hold');
-	for (const id of WATERCOLOR_BRUSH_FIRST) if (!WATER_BRUSHES.some(row => row.id === id)) problems.push('draw/watercolor-order.mjs names ' + id + ', which the brush table does not hold');
+	const rows = [];
 	for (const dir of DIRS) {
 		let start; try { start = join(base, dir); statSync(start); } catch { continue; }
 		for (const path of sources(start)) {
 			const file = relative(base, path).replaceAll('\\', '/');
 			if (OWNERS.has(file)) continue;
-			const text = readFileSync(path, 'utf8'), match = LIST.exec(text);
-			if (match) problems.push(file + ' lists watercolor colors of its own (' + match[0].slice(0, 60) + '): read draw/watercolor-order.mjs');
-			const brushes = BRUSH_LIST.exec(text);
-			if (brushes) problems.push(file + ' lists watercolor brushes of its own (' + brushes[0].slice(0, 60) + '): read draw/watercolor-order.mjs');
+			const {text, hash} = readGateTextSync(path);
+			rows.push({file, text, hash});
 		}
 	}
+	const key = stepKey('watercolor-order', {tool: cachedCodeIdentitySync([import.meta.url]), runtime: runtimeIdentitySync(), files: rows.map(r => [r.file, r.hash])});
+	const hit = cachedStepSync(key, Array.isArray);
+	if (hit) return hit;
+	const problems = [];
+	for (const id of WATERCOLOR_FIRST) if (!WATER_PIGMENTS.some(row => row.id === id)) problems.push('draw/watercolor-order.mjs names ' + id + ', which the pigment table does not hold');
+	for (const id of WATERCOLOR_BRUSH_FIRST) if (!WATER_BRUSHES.some(row => row.id === id)) problems.push('draw/watercolor-order.mjs names ' + id + ', which the brush table does not hold');
+	for (const {file, text} of rows) {
+		const match = LIST.exec(text);
+		if (match) problems.push(file + ' lists watercolor colors of its own (' + match[0].slice(0, 60) + '): read draw/watercolor-order.mjs');
+		const brushes = BRUSH_LIST.exec(text);
+		if (brushes) problems.push(file + ' lists watercolor brushes of its own (' + brushes[0].slice(0, 60) + '): read draw/watercolor-order.mjs');
+	}
+	keepStepSync(key, problems);
 	return problems;
 }
 

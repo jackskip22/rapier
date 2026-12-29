@@ -112,7 +112,7 @@
 </header>
 
 <!-- RAPIER_FIND_BEGIN -->
-<div class="find-bar" id="find-bar" role="search" aria-label="find in page" hidden>
+<search class="find-bar" id="find-bar" aria-label="find in page" hidden>
 	<input type="text" class="find-input" id="find-input" aria-label="find text"
 				 placeholder="search…" autocomplete="off" autocorrect="off"
 				 spellcheck="false" inputmode="search">
@@ -128,7 +128,7 @@
 		<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
 	</button>
 	<!-- RAPIER_EDITOR_ONLY_END -->
-</div>
+</search>
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
 <div class="replace-bar" id="replace-bar" role="group" aria-label="replace all" hidden>
 	<input type="text" class="replace-input" id="replace-input" aria-label="replacement text" title="Enter: replace all. Shift+Enter: replace current match."
@@ -377,7 +377,7 @@
 
 <button type="button" class="scroll-fab" id="scroll-fab" aria-label="headings, declarations or line, and fast scroll"><span class="scroll-fab__mark" id="scroll-fab-mark" aria-hidden="true"></span><span class="scroll-fab__acorn" id="scroll-fab-acorn" hidden aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-acorn"></use></svg></span></button>
 <div class="scroll-fab-label" id="scroll-fab-label" aria-hidden="true"></div>
-<dialog class="settings-overlay" id="settings-overlay" inert aria-hidden="true" role="dialog" aria-labelledby="settings-panel-title">
+<dialog class="settings-overlay" id="settings-overlay" aria-labelledby="settings-panel-title">
 
 	<div class="settings-panel" id="settings-panel"
 			 aria-labelledby="settings-panel-title" tabindex="-1">
@@ -917,8 +917,8 @@
 	</div>
 </dialog>
 
-<dialog class="settings-overlay restore-modal-overlay" id="privacy-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="privacy-title">
+<dialog class="settings-overlay restore-modal-overlay" id="privacy-overlay"
+		 aria-labelledby="privacy-title">
 	<div class="settings-panel licenses-panel privacy-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -946,8 +946,8 @@
 
 <!-- RAPIER_DEFERRED_UI_BEGIN -->
 <!-- RAPIER_COMMERCIAL_BEGIN -->
-<dialog class="settings-overlay restore-modal-overlay" id="commercial-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="commercial-title">
+<dialog class="settings-overlay restore-modal-overlay" id="commercial-overlay"
+		 aria-labelledby="commercial-title">
 	<div class="settings-panel licenses-panel commercial-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -984,8 +984,8 @@
 <!-- RAPIER_COMMERCIAL_END -->
 <!-- RAPIER_DEFERRED_UI_END -->
 
-<dialog class="settings-overlay restore-modal-overlay" id="licenses-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="licenses-title">
+<dialog class="settings-overlay restore-modal-overlay" id="licenses-overlay"
+		 aria-labelledby="licenses-title">
 	<div class="settings-panel licenses-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -2980,9 +2980,9 @@ Public License instead of this License.  But first, please read
 	</div>
 </dialog>
 
-<input type="file" id="file-input" aria-label="open document" style="display:none">
+<input type="file" id="file-input" aria-label="open document" hidden>
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
-<input type="file" id="compare-file-input" aria-label="compare document" style="display:none">
+<input type="file" id="compare-file-input" aria-label="compare document" hidden>
 <!-- RAPIER_EDITOR_ONLY_END -->
 
 <div class="toast-container" id="toast-root">
@@ -3041,7 +3041,7 @@ Public License instead of this License.  But first, please read
 <!-- RAPIER_EDITOR_ONLY_BEGIN -->
 <!-- PRO_CHECKOUT -->
 <!-- RAPIER_DEFERRED_UI_BEGIN -->
-<dialog class="settings-overlay pro-sheet-overlay" id="pro-sheet-overlay" inert aria-hidden="true" role="dialog" aria-labelledby="pro-sheet-title">
+<dialog class="settings-overlay pro-sheet-overlay" id="pro-sheet-overlay" aria-labelledby="pro-sheet-title">
 	<div class="pro-sheet">
 		<div class="pro-sheet__body">
 			<p id="pro-sheet-title" class="pro-sheet__feature">Rapier Pro</p>
@@ -3063,8 +3063,8 @@ Public License instead of this License.  But first, please read
 </dialog>
 <!-- RAPIER_EDITOR_ONLY_END -->
 
-<dialog class="settings-overlay restore-modal-overlay" id="export-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="export-modal-title">
+<dialog class="settings-overlay restore-modal-overlay" id="export-overlay"
+		 aria-labelledby="export-modal-title">
 	<div class="settings-panel export-choice-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -3161,8 +3161,8 @@ Public License instead of this License.  But first, please read
 	</div>
 </dialog>
 
-<dialog class="settings-overlay restore-modal-overlay" id="share-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="share-menu-title">
+<dialog class="settings-overlay restore-modal-overlay" id="share-overlay"
+		 aria-labelledby="share-menu-title">
 	<div class="settings-panel export-choice-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -3184,8 +3184,8 @@ Public License instead of this License.  But first, please read
 	</div>
 </dialog>
 
-<dialog class="settings-overlay restore-modal-overlay" id="editor-file-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="editor-file-title">
+<dialog class="settings-overlay restore-modal-overlay" id="editor-file-overlay"
+		 aria-labelledby="editor-file-title">
 	<div class="settings-panel export-choice-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -3207,7 +3207,7 @@ Public License instead of this License.  But first, please read
 <!-- RAPIER_DEFERRED_UI_END -->
 
 
-<dialog class="settings-overlay restore-modal-overlay" id="confirm-overlay" inert aria-hidden="true"
+<dialog class="settings-overlay restore-modal-overlay" id="confirm-overlay"
 		 role="alertdialog" aria-labelledby="confirm-title">
 	<div class="settings-panel rapier-pop" style="max-width:420px; margin:auto;">
 		<div class="settings-panel__body">
@@ -3230,7 +3230,7 @@ Public License instead of this License.  But first, please read
 </dialog>
 
 <!-- RAPIER_EMBED_BEGIN -->
-<dialog class="settings-overlay restore-modal-overlay" id="embed-failure-overlay" inert aria-hidden="true"
+<dialog class="settings-overlay restore-modal-overlay" id="embed-failure-overlay"
 		 role="alertdialog" aria-labelledby="embed-failure-title">
 	<div class="settings-panel rapier-pop" style="max-width:420px; margin:auto;">
 		<div class="settings-panel__body">
@@ -3258,7 +3258,7 @@ Public License instead of this License.  But first, please read
 </dialog>
 <!-- RAPIER_EMBED_END -->
 
-<dialog class="settings-overlay restore-modal-overlay" id="restore-modal-overlay" inert aria-hidden="true"
+<dialog class="settings-overlay restore-modal-overlay" id="restore-modal-overlay"
 		 role="alertdialog" aria-labelledby="restore-modal-title">
 	<div class="settings-panel rapier-pop" style="max-width:420px; margin:auto;">
 		<div class="settings-panel__body">
@@ -3275,8 +3275,8 @@ Public License instead of this License.  But first, please read
 </dialog>
 
 <!-- RAPIER_NAVIGATOR_BEGIN -->
-<dialog class="settings-overlay restore-modal-overlay" id="navigator-overlay" inert aria-hidden="true"
-		 role="dialog" aria-labelledby="navigator-title">
+<dialog class="settings-overlay restore-modal-overlay" id="navigator-overlay"
+		 aria-labelledby="navigator-title">
 	<div class="settings-panel navigator-panel">
 		<div class="settings-panel__body">
 			<div class="navigator-title-row">
@@ -3352,15 +3352,15 @@ Public License instead of this License.  But first, please read
 
 <!-- RAPIER_DEFERRED_UI_BEGIN -->
 
-<dialog class="settings-overlay info-action-overlay" id="icon-colour-overlay" inert aria-hidden="true" role="dialog" aria-label="App icon color">
+<dialog class="settings-overlay info-action-overlay" id="icon-colour-overlay" aria-label="App icon color">
   <div class="info-action-sheet" tabindex="-1">
-    <header class="track-action-head"><div class="track-action-copy"><div class="track-action-title" id="icon-colour-title">app icon color</div></div><button type="button" class="icon-button close-button" data-icon-colour-close aria-label="Close app icon color"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></header>
+    <div class="track-action-head"><div class="track-action-copy"><div class="track-action-title" id="icon-colour-title">app icon color</div></div><button type="button" class="icon-button close-button" data-icon-colour-close aria-label="Close app icon color"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>
     <div class="info-action-body"><div class="swatches" id="icon-swatches" role="group" aria-label="app icon color"></div></div>
   </div>
 </dialog>
-<dialog class="settings-overlay info-action-overlay" id="info-overlay" inert aria-hidden="true" role="dialog" aria-label="Information">
+<dialog class="settings-overlay info-action-overlay" id="info-overlay" aria-label="Information">
   <div class="info-action-sheet" tabindex="-1">
-    <header class="track-action-head"><div class="track-action-copy"><div class="track-action-title" id="info-sheet-title"></div></div><button type="button" class="icon-button close-button" data-info-close aria-label="Close information"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></header>
+    <div class="track-action-head"><div class="track-action-copy"><div class="track-action-title" id="info-sheet-title"></div></div><button type="button" class="icon-button close-button" data-info-close aria-label="Close information"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>
     <div class="info-action-body"></div>
   </div>
 </dialog>

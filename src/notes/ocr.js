@@ -1,10 +1,11 @@
-const _rapierOcrNotes = {words: new Map(), from: null, queue: new Set(), all: false, walking: false, timer: 0, revision: new Map(), layers: new WeakMap()};
+const _rapierOcrNotes = {read: new Map(), words: new Map(), from: null, queue: new Set(), all: false, walking: false, timer: 0, revision: new Map(), layers: new WeakMap()};
 const RAPIER_OCR_PICTURE = /data:image\/(?:(?:png|jpe?g|webp|gif|bmp|avif|jxl|svg\+xml)(?:;charset=utf-8)?;base64,[A-Za-z0-9+/=]+|svg\+xml(?:;(?:charset=)?utf-?8)?,[A-Za-z0-9._~:\/?@+$,;=%-]+)/gi;
+const _rapierOcrReads = note => _rapierOcrLive() && (note.hasPicture || note.hasDrawing) || _rapierNotesPdfReady() && note.hasFile;
 function _rapierOcrWords() {
-	if (!_rapierOcrLive()) return null;
+	if (!_rapierOcrLive() && !_rapierNotesPdfReady()) return null;
 	const state = _rapierOcrNotes;
 	if (state.from !== _rapierNotes.texts) {
-		state.from = _rapierNotes.texts; state.words.clear(); state.queue.clear(); state.revision.clear();
+		state.from = _rapierNotes.texts; state.read.clear(); state.words.clear(); state.queue.clear(); state.revision.clear();
 	}
 	return state.words;
 }
@@ -19,17 +20,16 @@ function _rapierOcrWalkAll() {
 }
 function _rapierOcrJoined(file) {
 	const state = _rapierOcrNotes;
-	if (!_rapierOcrLive() || state.words.has(file) || state.queue.has(file)) return;
+	if (state.read.has(file) || state.queue.has(file)) return;
 	const note = _rapierNotesLib.build?.index?.notes?.get(file);
-	if (!note?.hasPicture && !note?.hasDrawing) return;
+	if (!note || !_rapierOcrReads(note)) return;
 	state.queue.add(file);
 	_rapierOcrWalkSoon();
 }
 function _rapierOcrTouched(file, gone) {
 	_rapierOcrNotes.revision.set(file, (_rapierOcrNotes.revision.get(file) || 0) + 1);
-	if (!_rapierOcrLive()) return;
-	if (_rapierOcrNotes.words.delete(file) && typeof _rapierNotesLibraryPictures === 'function') _rapierNotesLibraryPictures(file, '');
-	if (gone) { _rapierOcrNotes.queue.delete(file); return; }
+	if (!_rapierOcrLive() && !_rapierNotesPdfReady()) return;
+	if (gone) { _rapierOcrSaid(file, null); _rapierOcrNotes.queue.delete(file); return; }
 	_rapierOcrNotes.queue.add(file);
 	_rapierOcrWalkSoon();
 }
@@ -44,36 +44,38 @@ function _rapierOcrWalkSoon(wait = 0) {
 }
 async function _rapierOcrStep() {
 	const state = _rapierOcrNotes, notes = typeof _rapierNotes === 'object' ? _rapierNotes : null;
-	if (state.walking || !_rapierOcrLive() || (!state.queue.size && !state.all)) return;
+	if (state.walking || !_rapierOcrLive() && !_rapierNotesPdfReady() || (!state.queue.size && !state.all)) return;
 	if (!notes?.index || typeof _rapierNotesTextsComplete !== 'function' || !_rapierNotesTextsComplete()) return;
 	const sidx = typeof _rapierNotesLibrarySearchIndex === 'function' ? _rapierNotesLibrarySearchIndex() : null;
 	if (!sidx || !_rapierNotesLib.build?.done) { _rapierOcrWalkSoon(1000); return; }
-	if (state.all) { state.all = false; for (const [file, note] of sidx.notes) if (note.hasPicture || note.hasDrawing) state.queue.add(file); }
+	_rapierOcrWords();
+	if (state.all) { state.all = false; for (const [file, note] of sidx.notes) if (_rapierOcrReads(note)) state.queue.add(file); }
 	if (!state.queue.size) return;
 	if (document.hidden || _rapierOcrBusy()) { _rapierOcrWalkSoon(1500); return; }
 	state.walking = true;
 	const [file] = state.queue; state.queue.delete(file);
-	try { await _rapierOcrReadNote(file); }
+	try { if (await _rapierOcrReadNote(file) === false && (_rapierOcrLive() || _rapierNotesPdfReady())) state.queue.add(file); }
 	catch (error) { console.warn('[rapier] text in pictures: ' + file, error); }
 	finally { state.walking = false; }
 	if (state.queue.size) _rapierOcrWalkSoon(50);
 }
 async function _rapierOcrReadNote(file) {
 	const state = _rapierOcrNotes, notes = _rapierNotes;
-	if (!Object.hasOwn(notes.index?.notes || {}, file)) { state.words.delete(file); return; }
-	const texts = notes.texts, generation = notes.loadGen, revision = state.revision.get(file) || 0, turn = _rapierOcr.turn;
-	const current = () => _rapierOcrLive() && turn === _rapierOcr.turn && notes.texts === texts && notes.loadGen === generation &&
+	if (!Object.hasOwn(notes.index?.notes || {}, file)) { state.read.delete(file); state.words.delete(file); return; }
+	const texts = notes.texts, generation = notes.loadGen, revision = state.revision.get(file) || 0, turn = _rapierOcr.turn, live = _rapierOcrLive();
+	const current = () => (!live || turn === _rapierOcr.turn) && notes.texts === texts && notes.loadGen === generation &&
 		(state.revision.get(file) || 0) === revision && Object.hasOwn(notes.index?.notes || {}, file);
 	const text = (await _rapierNotesTexts([file], {hold: false})).get(file);
-	if (typeof text !== 'string' || !current()) return;
-	const urls = [...new Set(text.match(RAPIER_OCR_PICTURE) || [])], said = [];
+	if (!current()) return false;
+	if (typeof text !== 'string') return;
+	const urls = live ? [...new Set(text.match(RAPIER_OCR_PICTURE) || [])] : [], said = [];
 	for (const url of urls) {
 		const reading = await _rapierOcrReading(url);
-		if (!current()) return;
+		if (!current()) return false;
 		const words = reading ? _rapierOcrModule().pictureText(reading) : '';
 		if (words) said.push(words);
 	}
-	const kept = [...new Set(_rapierNotesFilesIn(text, file).map(row => row.path).filter(name => /\.(?:png|jpe?g|gif|webp|avif|jxl|svg)$/i.test(name)))];
+	const paths = [...new Set(_rapierNotesFilesIn(text, file).map(row => row.path))], kept = !live ? [] : paths.filter(name => /\.(?:png|jpe?g|gif|webp|avif|jxl|svg)$/i.test(name));
 	for (const name of kept) {
 		let reading = null;
 		try {
@@ -82,20 +84,29 @@ async function _rapierOcrReadNote(file) {
 			const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(new Blob([file], {type: RAPIER_NOTES_PICTURE_TYPES[name.split('.').pop().toLowerCase()]})); });
 			reading = await _rapierOcrReading(url);
 		} catch (_) { continue; }
-		if (!current()) return;
+		if (!current()) return false;
 		const words = reading ? _rapierOcrModule().pictureText(reading) : '';
 		if (words) said.push(words);
 	}
-	const words = said.join('\n');
+	const files = [];
+	for (const path of paths) if (RAPIER_NOTES_PDF_FILE.test(path)) {
+		const words = await _rapierNotesPdfRead(path, current);
+		if (!current()) return false;
+		if (words) files.push(words);
+	}
+	_rapierOcrSaid(file, {files: files.join('\n'), pictures: said.join('\n')});
+}
+function _rapierOcrSaid(file, said, paint = true) {
+	const state = _rapierOcrNotes, words = said ? [said.files, _rapierNotes.searchPictures && said.pictures].filter(Boolean).join('\n') : '';
+	if (said && (said.files || said.pictures)) state.read.set(file, said); else state.read.delete(file);
 	if ((state.words.get(file) || '') === words) return;
 	if (words) state.words.set(file, words); else state.words.delete(file);
-	if (typeof _rapierNotesLibraryPictures === 'function') _rapierNotesLibraryPictures(file, words);
+	if (typeof _rapierNotesLibraryPictures === 'function') _rapierNotesLibraryPictures(file, words, paint);
 }
+function _rapierOcrPicturesAsked() { for (const [file, said] of [..._rapierOcrNotes.read]) if (said.pictures) _rapierOcrSaid(file, said, false); }
 function _rapierOcrForgetWords() {
-	const state = _rapierOcrNotes, files = [...state.words.keys()];
-	state.words.clear(); state.queue.clear(); state.revision.clear(); state.all = false;
-	clearTimeout(state.timer); state.timer = 0;
-	for (const file of files) if (typeof _rapierNotesLibraryPictures === 'function') _rapierNotesLibraryPictures(file, '');
+	for (const [file, said] of [..._rapierOcrNotes.read]) _rapierOcrSaid(file, {...said, pictures: ''});
+	if (_rapierNotesPdfReady()) _rapierOcrWalkAll();
 	const host = document.getElementById('editor-blocks');
 	if (host) _rapierOcrMarkNote(host);
 }
@@ -171,4 +182,5 @@ window.addEventListener('rapier:ocrplugin', event => {
 	if (event.detail?.status === 'ready') _rapierOcrWalkAll();
 	else _rapierOcrForgetWords();
 });
+window.addEventListener('rapier:pdfjsplugin', event => { if (event.detail?.status === 'ready') _rapierOcrWalkAll(); });
 window.addEventListener('rapier:ocrdismissed', () => { _rapierNotes.picturesWanted = false; });

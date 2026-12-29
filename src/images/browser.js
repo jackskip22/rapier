@@ -13,7 +13,8 @@ const _rapierEmbeddedImages = (() => {
   const jxlProbed = (async () => {
     try {
       const image = new Image();
-      await new Promise((ok, no) => { image.onload = ok; image.onerror = () => no(new Error('no decoder')); image.src = 'data:image/jxl;base64,' + JXL_PROBE; });
+      image.src = 'data:image/jxl;base64,' + JXL_PROBE;
+      await image.decode();
       jxlReadable = image.naturalWidth === 1 && image.naturalHeight === 1;
     } catch (_) { jxlReadable = false; }
   })();
@@ -36,7 +37,7 @@ const _rapierEmbeddedImages = (() => {
     if (suspended || stamp !== epoch || identity !== rapier.identity.authority) throw cancelled();
   }
   const MODULE_FILES = Object.freeze({
-    'rapier-jxl': {client: ['rapier.browser.mjs', 'index.browser.mjs'], file: ['rapier.mjs', 'index.mjs'], role: {'rapier.mjs': 'rapier-jxl/rapier worker'}},
+    'rapier-jxl': {client: 'rapier.browser.mjs', file: 'rapier.mjs', role: 'rapier-jxl/rapier worker'},
     'rapier-jxl/decode': {client: 'decode.browser.mjs', file: 'decode.mjs', part: 'jxlcomplete'},
     'rapier-jxl/jpeg': {client: 'jpeg.browser.mjs', file: 'jpeg.mjs'},
     'rapier-jxl/animation': {client: 'animation.browser.mjs', file: 'animation.mjs', part: 'jxlcomplete'},
@@ -55,7 +56,10 @@ const _rapierEmbeddedImages = (() => {
   }
   const codecs = new Map();
   const pools = {'rapier-jxl/jpeg': [], 'rapier-jxl': []};
-  const slotLimit = () => Math.max(1, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
+  const lanes = [];
+  const cores = Number(globalThis.navigator?.hardwareConcurrency) || 2;
+  const slotLimit = () => Math.max(1, Math.min(4, cores));
+  const laneLimit = () => Math.max(1, Math.min(globalThis.navigator?.deviceMemory >= 8 ? 6 : 4, cores - 1));
   let finalDisplays = Promise.resolve();
   async function pageFile(name) {
     pageFiles ||= _rapierWhenRuntime('rapier-jxl-worker').then(() => _rapierInflateVendor('rapier-jxl-worker'));
@@ -98,10 +102,8 @@ const _rapierEmbeddedImages = (() => {
       await RapierParts.need(spec.part).catch(cause => { throw spec.part === 'jxlmax' ? Object.assign(new Error('JPEG XL efforts 1 and 10 are not in this copy', {cause}), {code: 'JXL_UNAVAILABLE'}) : cause; });
       assertCurrent(stamp, identity);
     }
-    const readOne = spec.part ? moduleFile : pageFile;
-    let fileName = null;
-    const read = async (names, file) => { for (const each of [].concat(names)) { const found = await readOne(each); if (found) { if (file) fileName = each; return found; } } return null; };
-    const [source, clientSource] = await Promise.all([read(spec.file, true), read(spec.client)]);
+    const read = spec.part ? moduleFile : pageFile;
+    const [source, clientSource] = await Promise.all([read(spec.file), read(spec.client)]);
     if (!source || !clientSource) throw new Error('The bundled JPEG XL codec is missing');
     const client = await loadClient(clientSource);
     assertCurrent(stamp, identity);
@@ -111,27 +113,27 @@ const _rapierEmbeddedImages = (() => {
     const type = classic && !classic.includes('import.meta') ? 'classic' : 'module';
     const unseen = globalThis.navigator?.gpu ? '' : "Object.defineProperty(self.navigator, 'gpu', {value: undefined});\n";
     const url = URL.createObjectURL(new Blob([unseen, type === 'classic' ? classic : source], {type: 'text/javascript'}));
-    const room = name === 'rapier-jxl' || name === 'rapier-jxl/max' ? {maxPixels: 268435456, maxPendingBytes: 268435456 * 4} : {};
-    client.configure({...room, workerFactory: () => new Worker(url, {type, name: spec.role?.[fileName] || name + ' worker'})});
+    const most = globalThis.RapierStillPixels || 268435456, room = name === 'rapier-jxl' || name === 'rapier-jxl/max' ? {maxPixels: most, maxPendingBytes: most * 4} : {};
+    client.configure({...room, workerFactory: () => new Worker(url, {type, name: spec.role || name + ' worker'})});
     const held = {codec: client, url, idle: 0, jobs: 0};
     codecs.set(key, held);
     return held;
   }
-  function moduleJob(name, operation, input, options, {signal, progress, optional = false} = {}, display = false) {
+  function moduleJob(name, operation, input, options, {signal, progress, optional = false, lane} = {}, display = false) {
     if (!optional) interruptIdleFinishes();
     synchronizeScope();
     if (!optional) foregroundCodecs++;
     const stamp = epoch, identity = authority;
     const pixels = name === 'rapier-jxl' && operation === 'encode' && !optional ? input?.width * input?.height : Infinity;
-    const warm = pixels <= 4e6, small = pixels <= 1.2e6;
+    const warm = pixels <= 4e6, jpeg = name === 'rapier-jxl/jpeg', beside = !display && lane && !jpeg;
     let codecKey = name, slot = null;
-    if (!display && (name === 'rapier-jxl/jpeg' || small)) {
-      const slots = pools[name], limit = (input?.byteLength || 0) > assets.PICTURE_BYTES ? 1 : slotLimit();
-      while (slots.length < limit) slots.push({tail: Promise.resolve(), pending: 0, key: name + '#' + slots.length});
-      slot = slots[0];
-      for (let i = 1; i < limit; i++) if (slots[i].pending < slot.pending) slot = slots[i];
-      codecKey = slot.key;
-      slot.pending++;
+    if (!display && (jpeg || lane || pixels <= 1.2e6)) {
+      const slots = beside ? lanes : pools[name], limit = beside ? laneLimit() : (input?.byteLength || 0) > assets.PICTURE_BYTES ? 1 : slotLimit();
+      while (slots.length < limit) slots.push({tail: Promise.resolve(), pending: 0});
+      let at = 0;
+      for (let i = 1; i < limit; i++) if (slots[i].pending < slots[at].pending) at = i;
+      slot = slots[at]; slot.pending++;
+      codecKey = name + (beside ? '#lane' : '#') + at;
     }
     const run = async () => {
       signal?.throwIfAborted();
@@ -167,7 +169,7 @@ const _rapierEmbeddedImages = (() => {
         clearTimeout(timer); signal?.removeEventListener('abort', abort);
         if (codecs.get(codecKey) === held && !held.jobs) {
           if (warm) idleCodec(codecKey, held, 3000);
-          else if (operation === 'encode' && !optional) closeCodec(codecKey);
+          else if (operation === 'encode' && !optional && !beside) closeCodec(codecKey);
           else idleCodec(codecKey, held);
         }
       }
@@ -189,6 +191,7 @@ const _rapierEmbeddedImages = (() => {
     signal?.throwIfAborted();
     return module.read(bytes, options);
   }
+  codec.besides = Object.assign((operation, input, options, work) => codec(operation, input, options, {...work, lane: true}), {lanes: laneLimit});
   async function codec(operation, input, options = {}, work = {}) {
     const output = operation === 'variants' ? options.outputs?.[0] : operation === 'encode' && !Array.isArray(input?.frames) ? options : null;
     const asked = output?.fidelity?.quality;
@@ -303,7 +306,7 @@ const _rapierEmbeddedImages = (() => {
         if ((url.startsWith('data:') || url.startsWith('blob:')) && !image.dataset.heicTried) {
           image.dataset.heicTried = '1';
           try {
-            const raw = url.startsWith('data:') ? assets?.decodeDataImage?.(url) : new Uint8Array(await (await fetch(url)).arrayBuffer());
+            const raw = url.startsWith('data:') ? assets?.decodeDataImage?.(url) : await (await fetch(url)).bytes();
             if (raw && raw.length > 16 && raw[4] === 0x66 && raw[5] === 0x74 && raw[6] === 0x79 && raw[7] === 0x70) {
               if (!globalThis.RapierHeic && globalThis.RapierParts?.need) await globalThis.RapierParts.need('largephoto').catch(() => {});
               const heic = globalThis.RapierHeic;
@@ -391,15 +394,12 @@ const _rapierEmbeddedImages = (() => {
     return globalThis.RapierImageInspection.validatePaintRaster(url, {signal, nativeRead});
   }
   async function canvasBlob(draw, width, height) {
-    const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
+    const canvas = new OffscreenCanvas(width, height);
     try {
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Image rendering is unavailable');
       draw(context);
-      const blob = await _rapierCanvasBlob(canvas, 'image/png');
-      if (!blob) throw new Error('Image rendering failed');
-      return blob;
+      return await canvas.convertToBlob({type: 'image/png'});
     } finally { canvas.width = 0; canvas.height = 0; }
   }
   async function canvasUrl(draw, width, height) {
@@ -485,8 +485,7 @@ const _rapierEmbeddedImages = (() => {
         if (containerDamaged) throw new Error('JPEG XL container is unreadable');
         if (!prepared.damaged && !prepared.animated && type === 'image/jxl' && !await whenJxlDisplayKnown()) {
           const pixels = await fallbackPixels(assets.decodeDataImage(input), options);
-          const shown = await canvasUrl(context => context.putImageData(new ImageData(new Uint8ClampedArray(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength), pixels.width, pixels.height), 0, 0), pixels.width, pixels.height);
-          const blob = new Blob([assets.decodeDataImage(shown)], {type: 'image/png'});
+          const blob = await canvasBlob(context => context.putImageData(new ImageData(new Uint8ClampedArray(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength), pixels.width, pixels.height), 0, 0), pixels.width, pixels.height);
           releaseURL(displayUrl);
           displayUrl = presentationURL(blob); displayBytes = blob.size;
         } else if (type === 'image/svg+xml' && !await whenJxlDisplayKnown()) {
@@ -529,7 +528,7 @@ const _rapierEmbeddedImages = (() => {
       const displaced = cache.get(signature);
       if (displaced) releasePresentation(displaced);
       cache.delete(signature);
-      let total = [...cache.values()].reduce((sum, item) => sum + item.cost, 0);
+      let total = cache.values().reduce((sum, item) => sum + item.cost, 0);
       for (const [key, item] of [...cache.entries()].sort((a,b) => a[1].used-b[1].used)) {
         if (total + row.cost <= 32 * 1024 * 1024 && cache.size < 16) break;
         total -= item.cost; releasePresentation(item); cache.delete(key);
@@ -559,9 +558,9 @@ const _rapierEmbeddedImages = (() => {
       '" font-family="Gothic Web Mono, ui-monospace, monospace" letter-spacing="' + (size * 0.04) +
       '" text-anchor="middle" dominant-baseline="middle">' + line + '</text>').join('') : '';
     const mark = fits ? '' : '<rect x="' + (w / 2 - pad) + '" y="' + (h / 2 - 1.5) + '" width="' + (pad * 2) + '" height="3" fill="#8a8a8a"/>';
-    return 'data:image/svg+xml;base64,' + RapierBundleIO.toBase64(new TextEncoder().encode(
+    return 'data:image/svg+xml;base64,' + new TextEncoder().encode(
       '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
-      '<rect width="' + w + '" height="' + h + '" fill="#d4d4d4"/>' + text + mark + '</svg>'));
+      '<rect width="' + w + '" height="' + h + '" fill="#d4d4d4"/>' + text + mark + '</svg>').toBase64();
   }
   const seen = new IntersectionObserver(rows => {
     for (const row of rows) if (row.isIntersecting) {
@@ -600,7 +599,14 @@ const _rapierEmbeddedImages = (() => {
     const presentation = await rasterRecord(asset.block, asset.id, assets.documentAssets(asset.block), {signal});
     return {...normalized, presentation};
   }
-  async function portable(source, id, {png = false} = {}) {
+  async function placeless(row) {
+    if (!row || !/^image\/(?:jpeg|png|webp)$/.test(row.type) || typeof row.url !== 'string') return row;
+    if (!globalThis.RapierPicturePlace && typeof RapierParts !== 'undefined' && RapierParts.has('partshared')) await RapierParts.need('partshared');
+    const clean = globalThis.RapierPicturePlace?.withoutLocation(assets.decodeDataImage(row.url));
+    return clean?.removed ? {...row, url: 'data:' + row.type + ';base64,' + RapierBundleIO.toBase64(clean.bytes)} : row;
+  }
+  async function portable(source, id, options) { return placeless(await portableRow(source, id, options)); }
+  async function portableRow(source, id, {png = false} = {}) {
     const row = await rasterRecord(source, id, indexForSource(source));
     if (row.damaged) throw Object.assign(new Error('This picture is damaged and can’t be converted.'), {code: 'IMAGE_DAMAGED'});
     if (!png && !row.animated && row.type === 'image/jxl') return smallestPortable(row);
@@ -634,7 +640,7 @@ const _rapierEmbeddedImages = (() => {
           signal?.throwIfAborted();
           if (error?.name === 'AbortError' || error?.code === 'IMAGE_CANCELLED') throw error;
         }
-        if (restored) { converted.set(url, 'data:image/jpeg;base64,' + RapierBundleIO.toBase64(restored)); continue; }
+        if (restored) { converted.set(url, (await placeless({type: 'image/jpeg', url: 'data:image/jpeg;base64,' + RapierBundleIO.toBase64(restored)})).url); continue; }
       }
       let exact = null;
       try { exact = await globalThis.RapierImageInspection.portablePaintPNG(url, {signal}); }
@@ -836,7 +842,7 @@ const _rapierEmbeddedImages = (() => {
         if (typeof _rapierDrawPrimeImageRecipe === 'function') _rapierDrawPrimeImageRecipe(image, row.signature, row.recipe, row.recipeError, row.resources);
         image.src = presentUrl(row);
         _rapierRenderModule('render-markdown')._rapierApplyImageGeometry(image, row);
-        if (image.decode) await shown(image, controller.signal);
+        await shown(image, controller.signal);
         if (suspended || controller.signal.aborted || !image.isConnected || presented.get(image) !== ticket || stamp !== rapier.identity.authority || imageKey(image) !== id) return;
         if (recordFor(id, documentIndex().index)?.url !== row.signature) { image.removeAttribute('data-rapier-asset-state'); schedule(); return; }
         if (row.animated) image.setAttribute('data-rapier-animation', row.signature); else image.removeAttribute('data-rapier-animation');
@@ -972,7 +978,7 @@ const _rapierEmbeddedImages = (() => {
           continue;
         }
         const src = image.getAttribute('src') || '';
-        if (!/^(?:data:|blob:)/i.test(src) || decoded.get(image) === src || typeof image.decode !== 'function') continue;
+        if (!/^(?:data:|blob:)/i.test(src) || decoded.get(image) === src) continue;
         decoded.set(image, src);
         jobs.push(image.decode().catch(() => {}));
       }
@@ -1037,7 +1043,7 @@ const _rapierEmbeddedImages = (() => {
       if (row.type === 'image/jxl') {
         let restored = null;
         try { restored = await codec('restore', assets.decodeDataImage(row.url)); } catch (error) { if (error?.code !== 'JXL_RECONSTRUCTION' && error?.code !== 'JXL_WORKER') throw error; }
-        if (restored) result = {...row, type: 'image/jpeg', url: 'data:image/jpeg;base64,' + RapierBundleIO.toBase64(restored), undisplayable: false};
+        if (restored) result = {...row, type: 'image/jpeg', url: 'data:image/jpeg;base64,' + restored.toBase64(), undisplayable: false};
       }
       if (!result && !row.undisplayable) {
         try {
@@ -1051,7 +1057,7 @@ const _rapierEmbeddedImages = (() => {
       }
     }
     if (!result && row.type === 'image/jxl') throw Object.assign(new Error(here() + ' can’t read JPEG XL. ' + jxlRemedy()), {code: 'IMAGE_JXL_UNREADABLE'});
-    if (!result) result = row;
+    result = await placeless(result || row);
     const entry = {value: result, used: ++clock, cost: result.url === key ? 0 : result.url.length};
     portableCache.delete(key);
     let total = entry.cost;
@@ -1086,7 +1092,7 @@ const _rapierEmbeddedImages = (() => {
         else if (row.undisplayable || row.damaged) {
           if (jxl) throw named(Object.assign(new Error(row.damaged ? 'This picture is damaged and can’t be converted.' : here() + ' can’t read JPEG XL. ' + jxlRemedy()), {code: row.damaged ? 'IMAGE_DAMAGED' : 'IMAGE_JXL_UNREADABLE'}));
           shown = row;
-        } else shown = row;
+        } else shown = convert && !row.animated ? await placeless(row) : row;
         resolved.set(id, shown);
         if (substitutions && jxl) substitutions.set(row.signature, shown.url);
       }
@@ -1346,7 +1352,7 @@ const _rapierEmbeddedImages = (() => {
       const digits = /(\d{1,9})([.)][ \t]+(?:\[[ xX]\][ \t]+)?)$/.exec(prefix);
       if (item?.number !== undefined && digits && Number(digits[1]) !== item.number) leads.push(prefix.slice(0, digits.index) + item.number + digits[2]);
     }
-    const close = pairs.slice().reverse().map(row => row.close).join('');
+    const close = pairs.toReversed().map(row => row.close).join('');
     const open = pairs.map(row => row.open).join('');
     let start = point, end = point;
     if (!code) {
@@ -1415,7 +1421,7 @@ const _rapierEmbeddedImages = (() => {
       }
     }
     if (normalized.asset) {
-      const existing = [...indexForSource(source).assets.values()].find(row => row.url === normalized.asset.url && row.title === (normalized.asset.title || ''));
+      const existing = indexForSource(source).assets.values().find(row => row.url === normalized.asset.url && row.title === (normalized.asset.title || ''));
       if (existing) {
         const token = '[' + normalized.asset.label + ']', at = raw.lastIndexOf(token);
         if (at < 0) return false;
@@ -1521,7 +1527,10 @@ const _rapierEmbeddedImages = (() => {
       }
       const retired = rapier.document.docKind === 'markdown'
         ? globalThis.RapierKernel.imageDeletionSplices(source, preview.read(), splices) : [];
-      for (const row of retired) {
+      const comments = rapier.document.docKind === 'markdown' && source.includes('md-comments:') && globalThis.RapierComments
+        ? globalThis.RapierComments.commentSplices(globalThis.RapierComments.commentSourcePrepared?.(rapier.document.source) ? rapier.document.source : source,
+          splices.concat(retired)) : [];
+      for (const row of retired.concat(comments)) {
         if (position >= row.pos + row.removed.length) position += row.inserted.length - row.removed.length;
         else if (position >= row.pos) position = -1;
         preview.splice(row.pos, row.removed, row.inserted);
@@ -1562,7 +1571,7 @@ const _rapierEmbeddedImages = (() => {
     return pos > occurrence.pos ? [definition, occurrence] : [occurrence, definition];
   }
   function stats() {
-    const bytesOf = map => [...map.values()].reduce((sum, item) => sum + (item.cost || 0), 0);
+    const bytesOf = map => map.values().reduce((sum, item) => sum + (item.cost || 0), 0);
     return {
       cache: cache.size, cacheBytes: bytesOf(cache),
       darkened: darkened.size, darkenedBytes: bytesOf(darkened), darkenedBudget: DARKENED_BUDGET,

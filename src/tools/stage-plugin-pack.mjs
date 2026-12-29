@@ -12,15 +12,6 @@ import {heicResources} from './heic-resources.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export {PLUGIN_ORIGIN, CDN_ORIGIN, GALLERY_ORIGIN};
 const MAIN_ORIGIN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@main/';
-const OCR_UPSTREAM = {
-	runtime: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.wasm.bundle.min.mjs',
-	wasm: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort-wasm-simd-threaded.wasm',
-	detector: 'https://cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-tiny@0.1.0/bundle/det/inference.onnx',
-	recogniser: 'https://cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-tiny@0.1.0/bundle/rec/inference.onnx',
-	dictionary: 'https://cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-tiny@0.1.0/bundle/rec/dictionary.json',
-	licence: 'https://cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-tiny@0.1.0/LICENSE',
-	notice: 'https://cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-tiny@0.1.0/bundle/LICENSES/MODEL-NOTICE.md',
-};
 
 function bundlePin(loader, key, versionName) {
 	const version = new RegExp(versionName + " = '([^']+)'").exec(loader)?.[1];
@@ -41,7 +32,7 @@ function pdfFiles(pins, version, root) {
 
 export async function pluginPackFiles({root = ROOT, loader = null} = {}) {
 	loader ??= await readFile(join(root, 'shell/plugin-loader.js'), 'utf8');
-	const {OCR_FILES} = await import(pathToFileURL(join(root, 'images/ocr.mjs')).href);
+	const {OCR_FILES, OCR_LATER} = await import(pathToFileURL(join(root, 'images/ocr.mjs')).href);
 	const {LETTER_SETS} = await import(pathToFileURL(join(root, 'draw/letters.mjs')).href);
 	const {BORDER_PINS, ELEMENT_PINS, LETTERSET_PINS = []} = await import(pathToFileURL(join(root, 'presets/pins.mjs')).href);
 	const ornamentsAt = /const RAPIER_ORNAMENTS_URL = '([^']+)'/.exec(await readFile(join(root, 'editor/composer.js'), 'utf8'))?.[1];
@@ -51,13 +42,11 @@ export async function pluginPackFiles({root = ROOT, loader = null} = {}) {
 	if (lettersAt !== PLUGIN_ORIGIN + 'letters/') throw new Error('Draw letter-set address disagrees with the resource owner');
 	const math = bundlePin(loader, 'math', 'MATH_VERSION');
 	math.path = join(root, 'shell/vendor', 'rapier-math-' + math.version + '.js');
-	math.plugin = 'math'; math.hostFile = 'rapier-math-' + math.version + '.js';
+	math.plugin = 'math'; math.hostFile = math.url.split('/').pop();
 	math.manifestUrl = PLUGIN_ORIGIN + 'math/' + math.hostFile;
 	const host = plugin => file => ({...file, plugin, hostFile: file.file.split('/').pop()});
 	return [math, ...mermaidResourceFiles(root).map(host('diagrams')), ...fontSubsetResourceFiles(root).map(host('font-subset')),
-		...OCR_FILES.map(file => ({id: 'rapier-ocr-' + file.name, plugin: 'ocr', hostFile: file.flat, url: file.url, sri: file.sri, bytes: file.bytes,
-			...(OCR_UPSTREAM[file.name] ? {upstreamUrl: OCR_UPSTREAM[file.name]} : {}),
-			...(file.path ? {path: join(root, file.path)} : {})})),
+		...[...OCR_FILES, ...Object.values(OCR_LATER)].map(file => ({id: 'rapier-ocr-' + file.name, plugin: 'ocr', hostFile: file.flat, url: file.url, sri: file.sri, bytes: file.bytes, path: join(root, file.path)})),
 		...(await heicResources({root})),
 		...LETTER_SETS.map(set => ({id: 'rapier-letters-' + set.id, plugin: 'letters', hostFile: 'letters-' + set.id + '.json',
 			url: lettersAt + set.id + '.json', path: join(root, 'draw/letters', set.id + '.json'), sri: set.sha384, bytes: set.bytes})),

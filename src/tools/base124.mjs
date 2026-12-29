@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RADIX = 140, BLOCK = 7, CAPACITY = 140 ** 7, TWO_49 = 2 ** 49, THRESHOLD = CAPACITY - TWO_49, R4 = 140 ** 4;
 const LOW = 124, MID = 13, MID_END = LOW + MID, THREE = RADIX - MID_END, THREE_FULL = THREE * RADIX * RADIX, TWO_TAIL = MID * RADIX;
-const ENC = new Uint16Array(LOW), DEC = new Int16Array(128).fill(-1);
+const DEC = new Int16Array(128).fill(-1);
 {
   let n = 0;
   for (let cp = 1; cp < 128; cp++) {
     if (cp === 10 || cp === 13 || cp === 60) continue;
-    ENC[n] = cp; DEC[cp] = n++;
+    DEC[cp] = n++;
   }
 }
 const fail = reason => { throw new Error(reason); };
+const encode1 = d => { let cp = d + 1; if (cp >= 10) cp++; if (cp >= 13) cp++; if (cp >= 60) cp++; return cp; };
 const encode3 = idx => { let cp = 0x0800 + idx; if (cp >= 0x2028) cp += 2; if (cp >= 0xD800) cp += 0x0800; if (cp >= 0xFDD0) cp += 0x0020; return cp; };
 const decode3 = cp => { if (cp >= 0xFDF0) cp -= 0x0020; if (cp >= 0xE000) cp -= 0x0800; if (cp >= 0x202A) cp -= 2; return cp - 0x0800; };
 function readBits(src, bitPos, n) {
@@ -46,7 +47,7 @@ export function encodeBase124(value) {
   const chars = [];
   for (let i = 0; i < digits.length;) {
     const d0 = digits[i];
-    if (d0 < LOW) { chars.push(ENC[d0]); i++; }
+    if (d0 < LOW) { chars.push(encode1(d0)); i++; }
     else if (d0 < MID_END) {
       if (i + 1 < digits.length) { chars.push(0x80 + (d0 - LOW) * RADIX + digits[i + 1]); i += 2; }
       else { chars.push(0x80 + TWO_TAIL + (d0 - LOW)); i++; }

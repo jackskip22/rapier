@@ -4,6 +4,7 @@ export const MATH_BIN = Object.freeze({'rapier-math': './dist/cli.mjs'});
 
 export function mathPackagePath(file) {
   const owners = {
+    'packages/add.mjs': 'dist/add.mjs',
     'math/README.md': 'docs/api.md',
     'math/SEMANTICS.md': 'docs/semantics.md',
     'math/semantic-verify.mjs': 'tests/semantics.mjs',

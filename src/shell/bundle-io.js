@@ -16,7 +16,7 @@ const RapierBundleIO = (function () {
 	async function resourceBytes(value, label) {
 		var content = value && typeof value === 'object' &&
 			Object.hasOwn(value, 'content') ? value.content : value;
-		if (content instanceof Blob) return new Uint8Array(await content.arrayBuffer());
+		if (content instanceof Blob) return await content.bytes();
 		var normalized = bytes(content);
 		if (!normalized) throw new Error('The platform returned invalid ' + String(label || 'resource') + ' bytes');
 		return normalized;
@@ -24,20 +24,11 @@ const RapierBundleIO = (function () {
 
 	function toBase64(value) {
 		var data = bytes(value);
-		if (!data) return '';
-		var binary = '';
-		var chunk = 0x8000;
-		for (var i = 0; i < data.length; i += chunk) {
-			binary += String.fromCharCode.apply(null, data.subarray(i, i + chunk));
-		}
-		return btoa(binary);
+		return data ? data.toBase64() : '';
 	}
 
 	function fromBase64(value) {
-		var binary = atob(String(value || ''));
-		var out = new Uint8Array(binary.length);
-		for (var i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-		return out;
+		return Uint8Array.fromBase64(String(value || ''));
 	}
 
 	function exactBuffer(value) {
@@ -77,17 +68,14 @@ const RapierBundleIO = (function () {
 	}
 
 	function shortUrl(url) {
-		try {
-			var parsed = new URL(url, location.href);
-			return parsed.host ? (parsed.host + parsed.pathname) : parsed.pathname;
-		} catch (_) { return String(url); }
+		var parsed = URL.parse(url, location.href);
+		return parsed ? (parsed.host ? (parsed.host + parsed.pathname) : parsed.pathname) : String(url);
 	}
 
 	function sameOriginUrl(file) {
-		try {
-			if (!window.location || !location.origin || location.origin === 'null') return null;
-			return new URL(file, location.href).href;
-		} catch (_) { return null; }
+		if (!window.location || !location.origin || location.origin === 'null') return null;
+		var parsed = URL.parse(file, location.href);
+		return parsed ? parsed.href : null;
 	}
 
 	function hostedUrl(file) {
@@ -125,7 +113,7 @@ const RapierBundleIO = (function () {
 		var bound = Number.isFinite(opts.length) ? opts.length : -1;
 		var wrongSize = function (short) { return new Error((short ? 'incomplete download from ' : 'unexpected size from ') + shortUrl(url)); };
 		var unavailable = function (error) { throw Object.assign(error, {bundleFetchUnavailable: true}); };
-		var signal = opts.signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]) : (opts.signal || AbortSignal.timeout(timeoutMs));
+		var signal = opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
 		return fetch(url, {
 			method: 'GET',
 			mode: 'cors',
@@ -166,9 +154,9 @@ const RapierBundleIO = (function () {
 			cacheDbKnown = false;
 			return Promise.resolve(false);
 		}
-		if (!idb || typeof idb.databases !== 'function') {
-			cacheDbKnown = !!idb;
-			return Promise.resolve(!!idb);
+		if (!idb) {
+			cacheDbKnown = false;
+			return Promise.resolve(false);
 		}
 		if (!cacheDbProbe) {
 			cacheDbProbe = Promise.resolve().then(function () { return idb.databases(); }).then(

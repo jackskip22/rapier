@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFile} from 'node:fs/promises';
 import {resolve, dirname, relative} from 'node:path';
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
 import {lexicalBindings} from './engine-census.mjs';
-const scopes = new WeakMap();
 import {shakeModule, pruneImports, declaresOnly, dropBareImports} from './tree-shake.mjs';
 import {applyNativeOnly} from './native-only.mjs';
 
-const parse = source => acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module', locations: true});
+const parse = source => parseTree(source, 'module');
 const patternNames = pattern => pattern.type === 'Identifier' ? [pattern.name]
 	: pattern.type === 'ObjectPattern' ? pattern.properties.flatMap(row => patternNames(row.value || row.argument))
 	: pattern.type === 'ArrayPattern' ? pattern.elements.filter(Boolean).flatMap(patternNames)
@@ -47,29 +46,39 @@ export function moduleImportText(node, dependency) {
 		node.specifiers.filter(row => row.type === 'ImportNamespaceSpecifier').map(row => 'const ' + row.local.name + '=Object.freeze(' + owner + ');').join('');
 }
 
-export function readNames(text, global) {
-	const ast = typeof text === 'string' ? acorn.parse(text, {ecmaVersion: 'latest', sourceType: 'script', locations: true}) : text;
-	const names = new Set(), aliases = new Set();
-	const lexical = () => { if (!scopes.has(ast)) scopes.set(ast, lexicalBindings(ast)); return scopes.get(ast); };
-	let all = false;
-	const isGlobal = node => node?.type === 'Identifier' && node.name === global ||
-		node?.type === 'MemberExpression' && (node.computed ? node.property.value : node.property.name) === global;
-	const presence = (node, parent) => parent?.type === 'UnaryExpression' && ['!', 'typeof'].includes(parent.operator) ||
-		parent?.type === 'LogicalExpression' && parent.operator === '&&' && parent.left === node ||
-		(parent?.type === 'ConditionalExpression' || parent?.type === 'IfStatement') && parent.test === node ||
-		parent?.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(parent.operator);
-	const walk = (node, parent, each) => {
+function buildSiteIndex(ast) {
+	const byName = new Map();
+	const add = (name, node, parent) => {
+		if (typeof name !== 'string') return;
+		let list = byName.get(name);
+		if (!list) byName.set(name, list = []);
+		list.push([node, parent]);
+	};
+	const walk = (node, parent) => {
 		if (!node || typeof node.type !== 'string') return;
-		each(node, parent);
-		for (const [key, value] of Object.entries(node)) {
-			if (key === 'start' || key === 'end' || key === 'loc') continue;
-			if (Array.isArray(value)) value.forEach(child => walk(child, node, each));
-			else if (value && typeof value === 'object') walk(value, node, each);
+		if (node.type === 'Identifier') add(node.name, node, parent);
+		else if (node.type === 'MemberExpression') add(node.computed ? node.property.value : node.property.name, node, parent);
+		for (const key in node) {
+			if (key === 'start' || key === 'end' || key === 'loc' || key === 'type') continue;
+			const value = node[key];
+			if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) walk(value[i], node); }
+			else if (value && typeof value === 'object') walk(value, node);
 		}
 	};
-	walk(ast, null, (node, parent) => {
-		if (!isGlobal(node)) return;
-		if (presence(node, parent)) return;
+	walk(ast, null);
+	return byName;
+}
+
+const presenceTest = (node, parent) => parent?.type === 'UnaryExpression' && ['!', 'typeof'].includes(parent.operator) ||
+	parent?.type === 'LogicalExpression' && parent.operator === '&&' && parent.left === node ||
+	(parent?.type === 'ConditionalExpression' || parent?.type === 'IfStatement') && parent.test === node ||
+	parent?.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(parent.operator);
+
+function readFromIndex(byName, lexical, global) {
+	const names = new Set(), aliases = new Set();
+	let all = false;
+	for (const [node, parent] of byName.get(global) || []) {
+		if (presenceTest(node, parent)) continue;
 		if (parent?.type === 'MemberExpression' && parent.object === node && !parent.computed) names.add(parent.property.name);
 		else if (parent?.type === 'VariableDeclarator' && parent.init === node && parent.id.type === 'ObjectPattern' &&
 			parent.id.properties.every(row => row.type === 'Property' && !row.computed)) parent.id.properties.forEach(row => names.add(row.key.name ?? row.key.value));
@@ -81,17 +90,34 @@ export function readNames(text, global) {
 		else if (parent?.type === 'MemberExpression' && parent.object === node) all = true;
 		else if (parent?.type === 'MemberExpression' && (parent.property === node || parent.object.name === 'globalThis')) {   }
 		else all = true;
-	});
-	if (aliases.size) walk(ast, null, (node, parent) => {
-		if (node.type !== 'Identifier' || !lexical().isReference(node) || !aliases.has(lexical().bindingAt(node.name, node))) return;
-		if (parent?.type === 'VariableDeclarator' && parent.id === node) return;
-		if (parent?.type === 'MemberExpression' && parent.object === node && !parent.computed) names.add(parent.property.name);
-		else if (parent?.type === 'MemberExpression' && parent.property === node && !parent.computed) return;
-		else if (parent?.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand) return;
-		else if (presence(node, parent)) return;
-		else all = true;
-	});
+	}
+	if (aliases.size) {
+		const aliasNames = new Set([...aliases].map(b => b.name));
+		for (const aliasName of aliasNames) for (const [node, parent] of byName.get(aliasName) || []) {
+			if (node.type !== 'Identifier' || !lexical().isReference(node) || !aliases.has(lexical().bindingAt(node.name, node))) continue;
+			if (parent?.type === 'VariableDeclarator' && parent.id === node) continue;
+			if (parent?.type === 'MemberExpression' && parent.object === node && !parent.computed) names.add(parent.property.name);
+			else if (parent?.type === 'MemberExpression' && parent.property === node && !parent.computed) continue;
+			else if (parent?.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand) continue;
+			else if (presenceTest(node, parent)) continue;
+			else all = true;
+		}
+	}
 	return all ? null : names;
+}
+
+export function readNamesMany(text, globals) {
+	const ast = typeof text === 'string' ? parseTree(text, 'script') : text;
+	const byName = buildSiteIndex(ast);
+	let cachedLexical = null;
+	const lexical = () => (cachedLexical ||= lexicalBindings(ast));
+	const out = new Map();
+	for (const global of globals) out.set(global, readFromIndex(byName, lexical, global));
+	return out;
+}
+
+export function readNames(text, global) {
+	return readNamesMany(text, [global]).get(global);
 }
 
 export async function bundleModules({root, entries, used, drop = () => false}) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {readFile, writeFile} from 'node:fs/promises';
+import {readFile} from 'node:fs/promises';
+import {atomicWriteFile} from './build-cache.mjs';
 import {withPluginTable} from './embed-plugin-table.mjs';
 import {existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -62,7 +63,7 @@ export async function syncVersion({check = false, absent = 'refuse', root = ROOT
 		}
 		if (next === text) continue;
 		drifted.push(rel); location(rel, text, next);
-		if (!check) await writeFile(path, next);
+		if (!check) await atomicWriteFile(path, next);
 	}
 	for (const rel of ROUTE_FILES) {
 		const path = resolve(root, rel);
@@ -73,7 +74,7 @@ export async function syncVersion({check = false, absent = 'refuse', root = ROOT
 		const next = text.replace(ROUTE, (_, route, ref) => route + (ref.startsWith('cdn-g-') ? GALLERY_TAG : CDN_TAG));
 		if (next === text) continue;
 		drifted.push(rel); location(rel, text, next);
-		if (!check) await writeFile(path, next);
+		if (!check) await atomicWriteFile(path, next);
 	}
 	{
 		const rel = 'packages/rapier-embed/embed.mjs', path = resolve(root, rel);
@@ -82,7 +83,7 @@ export async function syncVersion({check = false, absent = 'refuse', root = ROOT
 			if (text !== null) {
 				if (!/const PACKAGE_VERSION = '[^']*';/.test(text)) problems.push({path: rel, line: 1, message: 'No PACKAGE_VERSION'});
 				const next = text.replace(/(const PACKAGE_VERSION = ')[^']*(';)/, (_, open, close) => open + VERSION + close);
-				if (next !== text) { drifted.push(rel); location(rel, text, next); if (!check) await writeFile(path, next); }
+				if (next !== text) { drifted.push(rel); location(rel, text, next); if (!check) await atomicWriteFile(path, next); }
 			}
 		}
 	}
@@ -91,11 +92,11 @@ export async function syncVersion({check = false, absent = 'refuse', root = ROOT
 		const authored = await readFile(skill, 'utf8');
 		const built = artifacts ? await releaseBuild(root) : null;
 		const tabled = built ? withPluginTable(authored, built.manifest && {...built.manifest, release: VERSION}, built.reader) : authored;
-		if (tabled !== authored) { drifted.push('skills/embed-rapier/SKILL.md'); location('skills/embed-rapier/SKILL.md', authored, tabled); if (!check) await writeFile(skill, tabled); }
+		if (tabled !== authored) { drifted.push('skills/embed-rapier/SKILL.md'); location('skills/embed-rapier/SKILL.md', authored, tabled); if (!check) await atomicWriteFile(skill, tabled); }
 		if (absent !== 'skip' || existsSync(readme)) {
 			const body = tabled.replace(/^---\n[\s\S]*?\n---\n\s*/, '').replace(/^(# [^\n]*\n\n)/, (_, title) => title + EMBED_README_HEAD);
 			const current = existsSync(readme) ? await readFile(readme, 'utf8') : '';
-			if (current !== body) { drifted.push('packages/rapier-embed/README.md'); location('packages/rapier-embed/README.md', current, body); if (!check) await writeFile(readme, body); }
+			if (current !== body) { drifted.push('packages/rapier-embed/README.md'); location('packages/rapier-embed/README.md', current, body); if (!check) await atomicWriteFile(readme, body); }
 		}
 	}
 	return {version: VERSION, files: VERSIONED_FILES.length + ROUTE_FILES.length, drifted, absent: missing, problems, locations};
@@ -118,14 +119,14 @@ export async function bumpVersion(next, {root = ROOT, now = new Date(), date = p
 	if (current !== next) {
 		const bumped = versionText.replace(/^export const VERSION = '[^']+';/m, "export const VERSION = '" + next + "';");
 		if (bumped === versionText) throw new Error('version.mjs has no canonical "export const VERSION" line to write');
-		await writeFile(versionPath, bumped); written.push('version.mjs');
+		await atomicWriteFile(versionPath, bumped); written.push('version.mjs');
 	}
 	let unread = null;
 	try {
 		const versions = await Promise.all(Object.keys(PUBLISHED_NPM_VERSIONS).map(async name => [name, await published(name)]));
 		const before = await readFile(versionPath, 'utf8');
 		const after = versions.reduce((text, [name, version]) => text.replace(new RegExp("^(  '" + name + "': ')[^']*(',)$", 'm'), (_, open, close) => open + version + close), before);
-		if (after !== before) { await writeFile(versionPath, after); if (!written.includes('version.mjs')) written.push('version.mjs'); }
+		if (after !== before) { await atomicWriteFile(versionPath, after); if (!written.includes('version.mjs')) written.push('version.mjs'); }
 	} catch (error) { unread = error.message; }
 	const sync = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {cwd: root, encoding: 'utf8'});
 	if (sync.status !== 0) throw new Error('version-sync failed after the bump: ' + (sync.stderr || sync.stdout).trim().split('\n').slice(-3).join(' '));

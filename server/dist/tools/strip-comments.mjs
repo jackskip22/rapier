@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseAuto, parseWithComments} from './parse-cache.mjs';
 import {stripOwn, kindOf, THIRD_PARTY as OWN_THIRD_PARTY, pinDigests, isPinned, astTemplateRanges} from './own-comments.mjs';
 
 export const KEEP = /^\/\*!|^#!|SPDX-|@license|@preserve|copyright|\(c\)\s*\d|©|all rights reserved|licensed under|__PURE__|__NO_SIDE_EFFECTS__|__INLINE__|__NOINLINE__|__KEY__|@ts-|eslint-|jshint|istanbul ignore|c8 ignore|[#@] source(Mapping)?URL|webpack[A-Z]|@vite-ignore|@jsx|^\/[\/*]\s*@[a-z-]+\s*(\*\/)?$|^\/[\/*]\s*(begin |end )?RAPIER_[A-Z0-9_<>]+( (begin|end|start|stop))?\s*(\*\/)?$/i;
@@ -36,20 +36,12 @@ function removeRanges(text, ranges, preserveLines = false) {
 	return out + text.slice(at);
 }
 
-export function stripJs(text, {module = true, preserveLines = false} = {}) {
-	const comments = [];
-	const options = {ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowHashBang: true, allowReturnOutsideFunction: true,
-		allowAwaitOutsideFunction: true, allowImportExportEverywhere: true, allowSuperOutsideMethod: true,
-		onComment: (block, body, start, end) => comments.push({block, body, start, end})};
-	let ast;
-	try { ast = acorn.parse(text, options); }
-	catch (error) {
-		if (!module) throw error;
-		comments.length = 0;
-		ast = acorn.parse(text, {...options, sourceType: 'script'});
-	}
+export function stripJs(text, {module = true, preserveLines = false, cache = true} = {}) {
+	const {tree: ast, comments} = module
+		? parseAuto(text, 'module', {relaxed: true, cache})
+		: parseWithComments(text, {sourceType: 'script', relaxed: true, cache});
 	const drop = [
-		...comments.filter(c => !text.startsWith('#!', c.start) && !KEEP.test((c.block ? '/*' : '//') + c.body)).map(c => [c.start, c.end]),
+		...comments.filter(c => !text.startsWith('#!', c.start) && !KEEP.test((c.type === 'Block' ? '/*' : '//') + c.value)).map(c => [c.start, c.end]),
 		...astTemplateRanges(ast, text).filter(([s, e]) => !KEEP.test(text.slice(s, e))),
 	].sort((a, b) => a[0] - b[0]);
 	return removeRanges(text, drop, preserveLines);

@@ -24,7 +24,6 @@ function _rapierComposerOpen(title, fill, onClose) {
 	actions.append(cancel);
 	panel.append(_rapierTextElement('div', 'link-dialog__title', title), ...fill(state, panel), actions);
 	overlay.append(panel);
-	overlay.addEventListener('click', event => { if (event.target === overlay) state.cancel(true); });
 	requestAnimationFrame(() => (panel.querySelector('.rapier-composer__card, .rapier-composer__swatch') || cancel).focus({preventScroll: true}));
 	return state;
 }
@@ -236,7 +235,7 @@ const _RAPIER_ORNAMENT_PAINT = 'onmessage=async({data:{id,d,box,tiles,ink,width,
 	'for(let i=0;i<tiles;i++){context.fill(path,"evenodd");context.translate(w,0);}' +
 	'postMessage({id,blob:await canvas.convertToBlob({type:"image/png"})});}catch(error){postMessage({id,error:String(error&&error.message||error)});}};';
 const _rapierOrnamentPainter = {worker: null, broken: false, pending: new Map(), next: 1};
-const _rapierOrnamentSVG = image => { image.src = 'data:image/svg+xml;base64,' + btoa(image._rapierPiece.svg()); };
+const _rapierOrnamentSVG = image => { image.src = 'data:image/svg+xml;base64,' + new TextEncoder().encode(image._rapierPiece.svg()).toBase64(); };
 function _rapierOrnamentPaint(image, rect, done) {
 	const piece = image._rapierPiece, ratio = Math.min(3, window.devicePixelRatio || 1), painter = _rapierOrnamentPainter;
 	if (!painter.broken && !painter.worker) {
@@ -283,7 +282,7 @@ function _rapierOrnamentRelease(root) {
 function _rapierOrnamentThumbnail(item, ink, tiles) {
 	const image = _rapierTextElement('img', 'rapier-composer__picture');
 	image.alt = ''; image.draggable = false; image.decoding = 'async'; image.dataset.draw = '1';
-	image._rapierDraw = () => { image.src = 'data:image/svg+xml;base64,' + btoa(tiles ? RapierOrnaments.elementSVG(item, {ink, tiles}) : RapierOrnaments.thumbnailSVG(item, ink)); };
+	image._rapierDraw = () => { image.src = 'data:image/svg+xml;base64,' + new TextEncoder().encode(tiles ? RapierOrnaments.elementSVG(item, {ink, tiles}) : RapierOrnaments.thumbnailSVG(item, ink)).toBase64(); };
 	_rapierOrnamentWatch(image);
 	return image;
 }

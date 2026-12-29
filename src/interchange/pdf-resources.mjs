@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export const PDF_JS_VERSION = "6.3.289";
-export const PDF_READER_FILE = "rapier-pdf-reader-f3924f89b139ca76.mjs";
-export const PDF_JS_DOWNLOAD_BYTES = 6117709;
-export const PDF_JS_RESOURCE_ROOT = "icHDR6Fs2y+ZUYxEJV8RRGVbPsQjtjMLEWygrld4bJuYrowVeV1NEN/JHAUgvmam";
+export const PDF_READER_FILE = "rapier-pdf-reader-c499c45863aa2827.mjs";
+export const PDF_JS_DOWNLOAD_BYTES = 6093345;
+export const PDF_JS_RESOURCE_ROOT = "CGoTNullydKKLqftcTkPzFMXG/M6qTVpreou71PRcrlJk1wvJuxAJOjvs3WJ3MEq";
 export const pdfResourceRootText = entries => entries.map(([path, length, digest]) => path + '\n' + length + '\n' + digest + '\n').join('');
 export const PDF_JS_RESOURCE_MANIFEST = Object.freeze([
   ["LICENSE",10174],
@@ -201,5 +201,5 @@ export const PDF_JS_RESOURCE_MANIFEST = Object.freeze([
   ["wasm/jbig2_nowasm_fallback.js",145703],
   ["wasm/openjpeg.wasm",252032],
   ["wasm/openjpeg_nowasm_fallback.js",451590],
-  ["rapier-pdf-reader-f3924f89b139ca76.mjs",81878],
+  ["rapier-pdf-reader-c499c45863aa2827.mjs",57514],
 ].map(Object.freeze));

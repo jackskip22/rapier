@@ -13,7 +13,7 @@ import { createKernel, createState, documentEdit, canonicalJson, serializeJson, 
 import {fencedBlocks} from '../agent/text-surface.mjs';
 import {prepareDoorLetters} from './letters.mjs';
 import {inputErrorResult, modelReply, parseReply} from '../agent/page-result.mjs';
-import {normalizeLabel, encodeBase64, svgDataPrefix} from '../images/assets.mjs';
+import {decodeDataImage, normalizeLabel, encodeBase64, svgDataPrefix} from '../images/assets.mjs';
 import { sourceEdits, mergeSource, liveOrder, replay, pageJournal } from '../kernel/live-merge.mjs';
 import { paintAgentStrokes, agentPaintSheetHolds, agentPaintBrushRegistry, agentStrokesFault, replayAgentPainting, sampleAgentPainting, validatePaintRaster } from '../draw/agent-paint.mjs';
 import { VERSION } from '../version.mjs';
@@ -28,7 +28,8 @@ import {withWaterEditorLink} from './water-refusal.mjs';
 import {browserWhere} from './browser-where.mjs';
 import {meter, routeClass, personOf, callerOf, takeDailyShare} from './governor.mjs';
 import { parseFlowchart } from '../spec/flowchart.mjs';
-import {withoutTakenOut} from '../spec/word-record.mjs';
+import {packedSource, picturesWritten, withoutTakenOut} from '../spec/word-record.mjs';
+import {withoutLocation} from '../jxl/meta.mjs';
 import { GUIDE_TOPICS, HOST_TOOLS, TOOLS, HUMAN_OPERATIONS, ICONS, MAX_TEXT_BYTES, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, UI_RESOURCE, clipHumanMessage, getTool, getHumanOperation, inputGuide, mcpDescriptors, publishedSchema, validateInput, withoutNulls } from '../agent/catalog.mjs';
 import { analyzeDocument } from '../agent/structure.mjs';
 import { analyzeMarkdown, checkMarkdownReferences } from '../agent/markdown-server.mjs';
@@ -300,8 +301,15 @@ function holdsDrawing(text) {
   return false;
 }
 
-const fileSource = (text, docKind) => docKind === 'markdown' && /<!-- (?:rapier-word|md-comments):v/.test(text) ? withoutTakenOut(text) : text;
+const fileSource = async (text, docKind) => docKind === 'markdown' && /<!-- (?:rapier-word|md-comments):v|rapier-ledger/.test(text) ? packedSource(withoutTakenOut(text)) : text;
 
+function pictureWithoutPlace(url) {
+  const comma = url.indexOf(',') + 1;
+  let clean;
+  try { clean = withoutLocation(decodeDataImage(url)); } catch { return url; }
+  if (!clean?.removed) return url;
+  return url.slice(0, comma) + encodeBase64(clean.bytes);
+}
 const EXPORT_HEADERS = Object.freeze({'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex'});
 function exportedFile(request, headers, {name, mimeType, bytes: size}, bytes) {
   const said = encodeURIComponent(name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
@@ -310,7 +318,8 @@ function exportedFile(request, headers, {name, mimeType, bytes: size}, bytes) {
 }
 async function exportFile(env, { format, filename, docKind, text, source, selectionText, base, file: supplied, signal }) {
   signal?.throwIfAborted();
-  if (!supplied && ['markdown', 'html'].includes(format)) text = fileSource(text, docKind);
+  if (!supplied && ['markdown', 'html'].includes(format)) text = await fileSource(text, docKind);
+  if (!supplied && format === 'html' && docKind === 'markdown') text = await picturesWritten(text, pictureWithoutPlace);
   let file;
   if (supplied) file = supplied;
   else if (format === 'markdown') file = { name: exportFilename(filename, format), mimeType: docKind === 'markdown' ? 'text/markdown' : 'text/plain', bytes: encoder.encode(text) };
@@ -360,7 +369,7 @@ async function exportFile(env, { format, filename, docKind, text, source, select
     ? { reason: 'export_too_large', limitBytes: MAX_EXPORT_BYTES, byteLength: file.bytes.byteLength } : file;
 }
 async function clipboardText(env, {format, text, filename, docKind}) {
-  if (format === 'markdown' || format === 'complete' || docKind !== 'markdown') return {text: fileSource(text, docKind)};
+  if (format === 'markdown' || format === 'complete' || docKind !== 'markdown') return {text: await fileSource(text, docKind)};
   const renderer = env.EXPORT_RENDERER || exportRenderer();
   if (format === 'plain') return renderer ? {text: (await renderer.renderText(text, {filename, docKind})).text} : null;
   return typeof renderer?.renderHtml === 'function' ? renderer.renderHtml(text, {filename, docKind}) : null;
@@ -406,7 +415,7 @@ async function linkCapability(head, env) {
   return head.prefix + base64url(tag).slice(0, 21) + objectIdSuffix(head);
 }
 const OWNER_NAME_KEPT_MS = 30 * DAY, MAX_EXPIRED_OWNER_DOCUMENTS = 256, OWNER_SAVED_COPY_MS = 30 * DAY, SAVED_NOTE_MS = 60000;
-const SAVED_FILE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+const SAVED_FILE_ID = /^(?:sediment:\/\/)?[A-Za-z0-9_.:-]{1,128}$/;
 const savedCopyOf = value => plain(value) && typeof value.fileId === 'string' && SAVED_FILE_ID.test(value.fileId) &&
   Number.isSafeInteger(value.revision) && value.revision >= 0 && Number.isSafeInteger(value.at) ? {fileId: value.fileId, revision: value.revision, at: value.at} : null;
 const ownerRowKeepUntil = row => Math.max(Number.isSafeInteger(row?.lastUsedAt) ? row.lastUsedAt + OWNER_NAME_KEPT_MS : row?.expiredAt ?? row?.expiresAt ?? 0,
@@ -1630,7 +1639,7 @@ async function callTool(name, args, env, request, authority, hostAgent = null, d
   if (name === 'open' && plain(args)) {
     const {chat_file: chat, ...rest} = args, given = chat ?? args.file;
     const id = typeof given === 'string' ? given.trim() : plain(given) && given.resourceUri === undefined && typeof given.file_id === 'string' ? given.file_id.trim() : '';
-    if (/^[A-Za-z0-9_-]{1,200}$/.test(id)) {
+    if (/^(?:sediment:\/\/)?[A-Za-z0-9_-]{1,200}$/.test(id)) {
       args = {...rest, file: {name: plainName(given.file_name) || plainName(args.filename) || 'document.md', resourceUri: 'openai-file:' + id}};
     } else if (chat != null || typeof given === 'string') return toolError(failure('INVALID_DOCUMENT_INPUT', CHAT_FILE_UNREAD));
   }
@@ -5305,7 +5314,7 @@ export class RapierDocument {
       if (row.revision !== revision || (text = transformSplices(text, row.splices, true)) === null) return null;
       revision = row.baseRevision;
     }
-    if (revision !== named.revision || await stampedCopy(editorSecret(this.env), stamp, text) || await stampedCopy(editorSecret(this.env), stamp, fileSource(text, head.docKind || 'markdown'))) return null;
+    if (revision !== named.revision || await stampedCopy(editorSecret(this.env), stamp, text) || await stampedCopy(editorSecret(this.env), stamp, await fileSource(text, head.docKind || 'markdown'))) return null;
     return stampBroken();
   }
 
@@ -5321,7 +5330,7 @@ export class RapierDocument {
     if (!held) return json({why: this.agentsOff.inBrowser() ? IN_BROWSER : PAGE_AWAY_PLAIN}, 409);
     const now = this.ctx.storage.kv.get('head');
     if (now.file !== input.hostAgent) this.ctx.storage.kv.put('head', {...now, file: input.hostAgent});
-    const text = fileSource(held.text, head.docKind || held.docKind || 'markdown'), hash = sourceHash(held.text);
+    const text = await fileSource(held.text, head.docKind || held.docKind || 'markdown'), hash = sourceHash(held.text);
     return new Response(text, {headers: {'X-Rapier': await copyStamp(editorSecret(this.env), head.documentId, held.revision, text === held.text ? hash : sourceHash(text), pageSeen(now)),
       ...(text === held.text ? {} : {'X-Rapier-Held': fingerprintOf(hash)})}});
   }

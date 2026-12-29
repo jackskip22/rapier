@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
 import {lexicalBindings} from './engine-census.mjs';
 
 function units(source) {
-  const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module', locations: true});
+  const ast = parseTree(source, 'module');
   const lexical = lexicalBindings(ast), rows = [], byName = new Map(), byNode = new Map();
   const add = (node, statement, names, declarator = null) => {
     const unit = {node, statement, names, declarator, edges: new Set()};
@@ -68,7 +68,7 @@ export function shakeModule(source, drop) {
 }
 
 export function pruneImports(source) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module', locations: true}), lexical = lexicalBindings(ast), read = new Set();
+	const ast = parseTree(source, 'module'), lexical = lexicalBindings(ast), read = new Set();
 	for (const node of lexical.nodes) if (lexical.isReference(node)) {
 		const binding = lexical.bindingAt(node.name, node);
 		if (binding && binding.kind === 'import') read.add(binding);
@@ -86,7 +86,7 @@ export function pruneImports(source) {
 }
 
 export function declaresOnly(source) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
+	const ast = parseTree(source, 'module');
 	const quiet = node => {
 		if (!node) return true;
 		switch (node.type) {
@@ -108,7 +108,7 @@ export function declaresOnly(source) {
 }
 
 export function dropBareImports(source, gone, resolve) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}), edits = [];
+	const ast = parseTree(source, 'module'), edits = [];
 	for (const statement of ast.body) if (statement.type === 'ImportDeclaration' && !statement.specifiers.length && gone.has(resolve(statement)))
 		edits.push([statement.start, statement.end]);
 	for (const [start, end] of edits.sort((a, b) => b[0] - a[0])) source = source.slice(0, start) + source.slice(end);

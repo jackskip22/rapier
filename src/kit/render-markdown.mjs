@@ -1846,7 +1846,7 @@ function _rapierLanguageClass(element) {
 	return found ? found.slice(9) : '';
 }
 
-function _relabelFootnoteHtml(html, labels) {
+function _relabelFootnoteHtml(html, labels, numbers = null) {
 	if (!labels || !labels.length) return html;
 	const info = n => {
 		const label = labels[n - 1];
@@ -1855,6 +1855,9 @@ function _relabelFootnoteHtml(html, labels) {
 			label: escapeRapierHtmlText(label),
 		} : null;
 	};
+	if (numbers) html = html
+		.replace(/(<sup class="footnote-ref"><a [^>]*>\[)(\d+)/g, (m0, open, n) => open + (numbers.get(labels[n - 1]) ?? n))
+		.replace(/<li id="fn(\d+)"/g, (m0, n) => m0 + ' value="' + (numbers.get(labels[n - 1]) ?? n) + '"');
 	return html
 		.replace(/id="fnref(\d+)(:\d+)?"/g, (m0, n, dup) => {
 			const item = info(+n);

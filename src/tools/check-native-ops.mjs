@@ -3,6 +3,7 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {cachedCodeIdentity, cachedStep, keepStep, readGateFileSync, runtimeIdentity, stepKey} from './build-cache.mjs';
 
 const PAGE_LITERAL_CALL_RE = /\b(?:_nativeHostCall|_nativeHostNotify|_callPro|_nativeRequestIntake)\(\s*'([^']+)'\s*[,)]/g;
 const PAGE_AUDIO_SUBOP_RE = /\b(?:call|changedAsync)\(\s*'([a-z][a-z0-9.]*)'/g;
@@ -927,13 +928,38 @@ function validateTableStructure(mod, errors) {
 }
 
 export async function checkNativeOps(repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'), { bustCache = false } = {}) {
+	const hasAndroidTree = existsSync(join(repoRoot, 'android'));
+	const cacheInputs = [];
+	if (!bustCache) {
+		const relPaths = [
+			'shell/native-ops.mjs', 'shell/platform.js', 'shell/native-transport.mjs', 'tools/android-sim/host.mjs',
+			'windows/rapier.cpp', 'windows/notes-port.h', 'windows/sync-native.h', 'windows/folder-broker.h', 'windows/locked-notes.h',
+			...(hasAndroidTree ? [
+				'android/app/src/main/java/app/rapier/RapierBridge.kt',
+				'android/app/src/main/java/app/rapier/NativeDocumentFrames.kt',
+				'android/app/src/main/java/app/rapier/NativeNotesPort.kt',
+				'android/app/src/main/java/app/rapier/NativeRecovery.kt',
+				'android/app/src/main/java/app/rapier/RapierAndroidBackup.kt',
+				'android/app/src/main/java/app/rapier/RapierSyncCourier.kt',
+				'android/app/src/main/java/app/rapier/RapierPlaybackService.kt',
+			] : []),
+		];
+		for (const rel of relPaths) {
+			const full = join(repoRoot, rel);
+			cacheInputs.push([rel, existsSync(full) ? readGateFileSync(full).hash : null]);
+		}
+		const [tool, runtime] = await Promise.all([cachedCodeIdentity([import.meta.url]), runtimeIdentity()]);
+		const key = stepKey('native-ops', {tool, runtime, hasAndroidTree, files: cacheInputs});
+		const hit = await cachedStep(key, value => value && typeof value.ok === 'boolean' && Array.isArray(value.errors) && value.counts);
+		if (hit) return hit;
+		cacheInputs.key = key;
+	}
 	const errors = [];
 	const tableUrl = pathToFileURL(join(repoRoot, 'shell/native-ops.mjs')).href + (bustCache ? `?v=${Date.now()}-${Math.random()}` : '');
 	const mod = await import(tableUrl);
 	const nativeOps = validateTableStructure(mod, errors);
 
 	const pageOps = parsePage(repoRoot, errors);
-	const hasAndroidTree = existsSync(join(repoRoot, 'android'));
 	const android = hasAndroidTree ? parseAndroid(repoRoot, errors) : null;
 	const windows = parseWindows(repoRoot, errors);
 	const standin = parseStandin(repoRoot, nativeOps, errors);
@@ -1011,7 +1037,7 @@ export async function checkNativeOps(repoRoot = resolve(dirname(fileURLToPath(im
 
 	validateWindowsAnswers(nativeOps, windows, errors);
 
-	return {
+	const result = {
 		ok: errors.length === 0,
 		errors,
 		androidChecked: Boolean(android),
@@ -1023,6 +1049,8 @@ export async function checkNativeOps(repoRoot = resolve(dirname(fileURLToPath(im
 			standin: standin.all.size,
 		},
 	};
+	if (cacheInputs.key) await keepStep(cacheInputs.key, result);
+	return result;
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

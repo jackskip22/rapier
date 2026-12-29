@@ -9,7 +9,6 @@ function _openFieldDialog(opts) {
 	const overlay = document.createElement('dialog');
 	overlay.id = 'rapier-field-dialog';
 	overlay.className = 'link-dialog__overlay';
-	overlay.setAttribute?.('role', 'dialog');
 	overlay.setAttribute?.(title ? 'aria-labelledby' : 'aria-label', title ? titleId : (opts.ariaLabel || 'edit'));
 
 	const fieldsHtml = fields.map(function (field, index) {
@@ -89,7 +88,6 @@ function _openFieldDialog(opts) {
 		opts.onEnd?.();
 	});
 
-	const openedAt = Date.now();
 	const inputs = fields.map((_, index) => overlay.querySelector('[data-field="' + index + '"]'));
 	for (const input of inputs) {
 		if (input?.type === 'range') {
@@ -175,7 +173,6 @@ function _openFieldDialog(opts) {
 		if (event.key === 'Enter' && !['SELECT', 'BUTTON'].includes(event.target.tagName) && !['checkbox', 'radio'].includes(event.target.type)) { event.preventDefault(); submit(); }
 	});
 	overlay.addEventListener('click', function (event) {
-		if (event.target === overlay) { if (Date.now() - openedAt < 350) return; state.cancel(true); return; }
 		const secondary = event.target.closest?.('[data-secondary]');
 		if (secondary) {
 			if (preparation) return;

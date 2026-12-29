@@ -32,7 +32,7 @@ const _RAPIER_POP_PROMPTS = Object.freeze({
 	pdf: Object.freeze({id: 'pdf-plugin-overlay', titleId: 'pdf-plugin-title', title: 'Install PDF reader?', bodyId: 'pdf-plugin-body', progressId: 'pdf-plugin-progress', errorId: 'pdf-plugin-error', affirmId: 'pdf-plugin-install', affirm: 'install now', affirmAction: 'pdf-install', cancel: 'not now', cancelAction: 'pdf-dismiss'}),
 });
 
-function _rapierPopPrompt(key, onBackdrop) {
+function _rapierPopPrompt(key) {
 	const spec = typeof key === 'string' ? _RAPIER_POP_PROMPTS[key] : key;
 	if (!spec) return null;
 	let dlg = document.getElementById(spec.id);
@@ -45,8 +45,6 @@ function _rapierPopPrompt(key, onBackdrop) {
 	};
 	dlg = make('dialog', 'settings-overlay restore-modal-overlay');
 	dlg.id = spec.id;
-	dlg.inert = true;
-	dlg.setAttribute('aria-hidden', 'true');
 	dlg.setAttribute('role', 'alertdialog');
 	dlg.setAttribute('aria-labelledby', spec.titleId);
 	if (spec.describedBy) dlg.setAttribute('aria-describedby', spec.bodyId);
@@ -85,8 +83,6 @@ function _rapierPopPrompt(key, onBackdrop) {
 	body.append(title, copy, ...(progress ? [progress] : []), error, row);
 	panel.append(body);
 	dlg.append(panel);
-	const backdrop = onBackdrop || spec.onBackdrop;
-	if (backdrop) dlg.addEventListener('click', event => { if (event.target === dlg) backdrop(); });
 	document.body.append(dlg);
 	return dlg;
 }
@@ -276,13 +272,11 @@ function _rapierPluginProgress(key, noun) {
 
 function _rapierProgressTask({label = '', current = null, after = 500, size = 0, signal: callerSignal = null, leaves = false} = {}) {
 	const controller = new AbortController();
-	const signal = controller.signal;
+	const signal = callerSignal ? AbortSignal.any([controller.signal, callerSignal]) : controller.signal;
 	const cancel = () => controller.abort();
 	const ahead = size > RAPIER_PROGRESS_AHEAD, opened = performance.now(), delay = ahead ? 0 : Math.max(Number(after) || 0, 1000);
 	const progress = _rapierProgressOpen({label, after: delay, cancel, leaves});
 	if (ahead) progress.now();
-	if (callerSignal?.aborted) cancel();
-	else callerSignal?.addEventListener('abort', cancel, {once: true});
 	let ended = false, reported = null, needsPaint = ahead, painted = ahead;
 	const check = () => {
 		if (!signal.aborted && current && !current()) cancel();
@@ -294,7 +288,7 @@ function _rapierProgressTask({label = '', current = null, after = 500, size = 0,
 		else if (fraction === null) reported = null;
 		progress.set(reported, words);
 	};
-	const end = () => { if (ended) return; ended = true; callerSignal?.removeEventListener('abort', cancel); progress.end(); };
+	const end = () => { if (ended) return; ended = true; progress.end(); };
 	const clock = globalThis.__rapierFrameClock ||= {began: 0, pending: null};
 	if (!clock.pending && (!clock.began || opened - clock.began > 50)) clock.began = opened;
 	const yieldWork = async (fraction, words) => {

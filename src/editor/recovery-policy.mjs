@@ -179,9 +179,12 @@ function _rapierTypedKeeper(storage, root, epochNow, unsaved, read, aside) {
 		keep,
 		saved() {
 			if (typed !== epochNow()) return;
-			try { storage().removeItem(own + typed); }
+			clearTimeout(timer);
+			const key = own + typed;
+			typed = null;
+			try { storage().removeItem(key); }
 			catch (error) { console.warn('[rapier] the typed words kept aside could not be cleared', error); }
-			aside?.(own + typed, null);
+			aside?.(key, null);
 		},
 		records(integrityOf, textIntegrity) {
 			let keys = [];
@@ -191,7 +194,7 @@ function _rapierTypedKeeper(storage, root, epochNow, unsaved, read, aside) {
 				try {
 					const kept = JSON.parse(storage().getItem(key));
 					const record = {typedKey: key, filename: kept.filename, canonicalText: kept.text, integrity: integrityOf(kept.text),
-						setAside: true, updatedAt: kept.at, bom: false, encoding: 'utf-8'};
+						setAside: true, updatedAt: kept.at, bom: false, encoding: 'utf-8', ...(kept.note === undefined ? {} : {note: kept.note})};
 					record.bomIntegrity = textIntegrity(_rapierRecoveryBomManifest(record));
 					record.encodingIntegrity = textIntegrity(_rapierRecoveryEncodingManifest(record));
 					return [record];

@@ -44,6 +44,7 @@ typedef struct {
     gboolean dirty, has_text, in_view;
     gboolean asked;
     gint64 closing;
+    gboolean unheard, again;
 } Window;
 
 extern GPtrArray *windows;

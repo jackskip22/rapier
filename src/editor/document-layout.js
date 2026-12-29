@@ -54,7 +54,7 @@ function _rapierWithoutBlockSpacing(source) {
 	const plan = layout.editLayout(body, md, {start: 0, end: body.length}, {before: null, after: null, line: null}, _rapierMarkdownEnvironment());
 	if (plan.reason) return source;
 	let next = body;
-	for (const edit of plan.edits.slice().sort((a, b) => b.start - a.start)) next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);
+	for (const edit of plan.edits.toSorted((a, b) => b.start - a.start)) next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);
 	return source.slice(0, opening.bodyOffset) + next;
 }
 
@@ -110,7 +110,7 @@ function _rapierEditBlockLayout(wrapper, patch) {
 	const plan = layout.editLayout(raw, md, {start: 0, end: raw.length}, patch, _rapierMarkdownEnvironment());
 	if (plan.reason) { showToast('Can’t change this block’s spacing.', 'info'); return false; }
 	let value = raw;
-	for (const edit of plan.edits.slice().sort((a, b) => b.start - a.start)) value = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
+	for (const edit of plan.edits.toSorted((a, b) => b.start - a.start)) value = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
 	if (value === raw) return true;
 	const state = {selection: window.getSelection(), range: null, wrappers: [wrapper], blocksBefore: [_rapierHistoryBlock(block)]};
 	return _rapierApplyRawRange(state, [value], {keepEditing: true});

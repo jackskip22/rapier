@@ -179,39 +179,50 @@ function _rapierNotesDraftStorage() {
 	return _rapierNotesPrivateDrafts;
 }
 const _rapierNotesAppDrafts = {
-	waiting: new Map(), running: null, returned: null,
-	get length() { return localStorage.length; },
-	key(at) { return localStorage.key(at); },
-	getItem(key) { return localStorage.getItem(key); },
-	setItem(key, serial) { this.send(key, serial); localStorage.setItem(key, serial); },
-	removeItem(key) { localStorage.removeItem(key); this.send(key, null); },
-	send(key, serial) {
-		this.waiting.set(key, serial);
-		this.running ||= (async () => {
-			for (const [next, words] of this.waiting) {
-				this.waiting.delete(next);
-				try { await globalThis.RapierPlatform.host.noteDrafts.put(next, words); }
-				catch (error) { console.warn('[rapier] notes: the app did not keep the unfinished words', error); }
-			}
-			this.running = null;
-		})();
+	rows: new Map(), waiting: new Map(), flying: new Set(), weight: 0, changed: new Set(), asking: Promise.resolve(),
+	get length() { return this.rows.size; },
+	key(at) { return [...this.rows.keys()][at] ?? null; },
+	getItem(key) { return this.rows.get(key) ?? null; },
+	setItem(key, serial) { this.rows.set(key, serial); this.send(key, serial); },
+	removeItem(key) { this.rows.delete(key); this.send(key, null); },
+	send(key, serial) { this.changed.add(key); this.waiting.delete(key); this.waiting.set(key, serial); this.flow(); },
+	flow() {
+		for (const [key, serial] of this.waiting) {
+			if (this.weight > 200000 && document.visibilityState !== 'hidden') return;
+			const weight = serial?.length || 0;
+			this.waiting.delete(key); this.weight += weight;
+			const put = Promise.resolve(globalThis.RapierPlatform.host.noteDrafts.put(key, serial)).catch(error => {
+				if (serial === null) console.warn('[rapier] notes: the app did not let the finished words go', error);
+				else showToast('Note not saved yet. Keep this page open.', 'error', {outlive: 'save-failed'}, error);
+			}).finally(() => { this.flying.delete(put); this.weight -= weight; this.flow(); });
+			this.flying.add(put);
+		}
 	},
 	async gone(owned) {
-		await this.running;
+		while (this.flying.size || this.waiting.size) await Promise.all(this.flying);
 		const {drafts} = await globalThis.RapierPlatform.host.noteDrafts.back();
 		if (Object.values(drafts).some(serial => owned(JSON.parse(serial)))) throw new Error('Open Notes again to finish locking.');
 	},
 	back() {
-		return this.returned ||= (async () => {
+		return this.asking = this.asking.then(async () => {
+			this.changed.clear();
 			const {drafts} = await globalThis.RapierPlatform.host.noteDrafts.back();
 			for (const [key, serial] of Object.entries(drafts)) {
 				const owner = JSON.parse(serial).owner;
 				await navigator.locks.request('rapier-notes-pending-owner:' + owner, {mode: 'exclusive', ifAvailable: true},
-					lock => { if (lock) localStorage.setItem(key, serial); });
+					lock => { if (lock && !this.changed.has(key)) this.rows.set(key, serial); });
 			}
-		})().catch(error => { this.returned = null; console.warn('[rapier] notes: the app’s kept words could not be read', error); });
+			for (const name of Object.keys(localStorage)) if (/^(rapier-notes-(pending|opening)|rapier:voice-words):/.test(name)) {
+				const voice = /^rapier:voice-words:.*?([a-f0-9]{32})/.exec(name), key = voice ? 'rapier-notes-voice:' + voice[1] : name, serial = localStorage.getItem(name);
+				if ((voice || /:[a-f0-9-]{36}$/.test(name)) && !this.rows.has(key) && !Object.hasOwn(drafts, key)) {
+					await globalThis.RapierPlatform.host.noteDrafts.put(key, serial); this.rows.set(key, serial);
+				}
+				localStorage.removeItem(name);
+			}
+		}).catch(error => { console.warn('[rapier] notes: the app’s kept words could not be read', error); });
 	},
 };
+document.addEventListener('visibilitychange', () => _rapierNotesAppDrafts.flow());
 globalThis.rapierLockedCheckpoint = () => {
 	if (!_rapierNotesIsLocked()) return {};
 	_rapierNotesPending.keep({settle: false});
@@ -244,7 +255,10 @@ const _rapierNotesNameOwed = {
 	},
 };
 const _rapierNotesPending = {
-	prefix: 'rapier-notes-pending:', held: new Map(), retired: new Set(), replaying: null, live: null, claiming: null, queued: false,
+	prefix: 'rapier-notes-pending:', held: new Map(), retired: new Set(), replaying: null, live: null, claiming: null, queued: false, acts: 0,
+	page() { return typeof _rapierCommandRuntime === 'object' && _rapierCommandRuntime ? _rapierCommandRuntime.idHead ||= crypto.randomUUID().slice(0, 9) : ''; },
+	actId() { const page = this.page(); return page ? 'act:' + page + ++this.acts + '-' + crypto.randomUUID() : null; },
+	opened(id) { for (const record of this.held.values()) if (record.id === id && !record.retired && record.stamp.documentEpoch !== Number(rapier.identity.epoch || 0)) { if (this.page()) _rapierCommandRuntime.idHead = ''; return; } },
 	soon() {
 		if (this.queued) return;
 		this.queued = true;
@@ -366,21 +380,42 @@ const _rapierNotesPending = {
 			_rapierNotesOriginals.follow(proof.id, captured.text); _rapierNotesNameOwed.see(proof.id, captured.text);
 			return this.retain(proof, _rapierMutationStamp(), captured.text, false, captured.paste);
 		} catch (error) {
+			if (typeof _rapierNoteWordsRefused === 'function') _rapierNoteWordsRefused();
 			showToast('Note not saved yet. Keep this page open.', 'error', {outlive: 'save-failed'}, error);
 			return false;
 		}
 	},
-	canonical() {
+	settledHistory() {
 		const snapshot = rapier.undo.captureTypingPrefix?.() || _rapierRecoveryBeforeUntouchedEdge(_rapierCreatePersistenceSnapshot({historyComplete: true}));
-		const text = snapshot.canonicalText, rows = (snapshot.history || rapier.undo).ledger, held = this.lastCanonical;
-		const same = held && held.text === text && ['filename', 'docKind', 'documentAuthority', 'documentRevision', 'sourceRootId', 'historyComplete'].every(name => held.snapshot[name] === snapshot[name]) &&
-			held.rows.length === rows.length && held.rows.every((row, i) => row === rows[i]);
-		if (same) return {text, ledger: held.ledger};
-		const ledger = _rapierEmbedCaptureLedger(snapshot, rows);
-		if (!ledger) throw new Error('The unfinished note has no complete authored history.');
-		this.lastCanonical = {text, rows: rows.slice(), snapshot: {filename: snapshot.filename, docKind: snapshot.docKind, documentAuthority: snapshot.documentAuthority, documentRevision: snapshot.documentRevision,
+		return {snapshot, text: snapshot.canonicalText, rows: (snapshot.history || rapier.undo).ledger};
+	},
+	provedHistory({snapshot, text, rows}) {
+		const held = this.lastCanonical;
+		return held && held.text === text && ['filename', 'docKind', 'documentAuthority', 'documentRevision', 'sourceRootId', 'historyComplete'].every(name => held.snapshot[name] === snapshot[name]) &&
+			held.rows.length === rows.length && held.rows.every((row, i) => row === rows[i]) ? held.ledger : null;
+	},
+	holdProof({snapshot, text}, rows, ledger) {
+		this.lastCanonical = {text, rows, snapshot: {filename: snapshot.filename, docKind: snapshot.docKind, documentAuthority: snapshot.documentAuthority, documentRevision: snapshot.documentRevision,
 			sourceRootId: snapshot.sourceRootId, historyComplete: snapshot.historyComplete}, ledger};
+	},
+	canonical() {
+		const now = this.settledHistory(), {text} = now, proved = this.provedHistory(now);
+		if (proved) return {text, ledger: proved};
+		const ledger = _rapierEmbedCaptureLedger(now.snapshot, now.rows);
+		if (!ledger) throw new Error('The unfinished note has no complete authored history.');
+		this.holdProof(now, now.rows.slice(), ledger);
 		return {text, ledger};
+	},
+	async proveOpened() {
+		try {
+			const now = this.settledHistory();
+			if (this.provedHistory(now)) return;
+			const input = _rapierEmbedLedgerInput(now.snapshot), ledger = await _rapierPrepareLedger(input);
+			const id = _rapierNotes.currentProof?.id;
+			if (!id || !ledger || this.provedHistory(this.settledHistory())) return;
+			this.holdProof(now, input.rows, ledger);
+			this.adopted(ledger, now.text, id);
+		} catch (_) {   }
 	},
 	prepFor(ledger, text) {
 		const H = globalThis.RapierNotesHistory;
@@ -399,7 +434,7 @@ const _rapierNotesPending = {
 		if (canonical.text === text) return ledger;
 		const start = H.parseManifest(null, {noteId: record.id, now: Date.now()});
 		const carried = H.adoptCanonical(start, ledger, canonical.text);
-		return H.appendCanonical(carried.manifest, {text, input, author: {kind: 'human', id: _rapierNotesStore.folder.deviceId || 'notes-local'}, now: Date.now()}).ledger;
+		return H.appendCanonical(carried.manifest, {text, input, id: record.act, author: {kind: 'human', id: _rapierNotesStore.folder.deviceId || 'notes-local'}, now: Date.now()}).ledger;
 	},
 	async ledgerAsync(record, text, {input = false} = {}) {
 		const canonical = record.canonical;
@@ -410,7 +445,7 @@ const _rapierNotesPending = {
 		if (canonical.text === text) return ledger;
 		const start = preparation.parseManifest(null, {noteId: record.id, now: Date.now()});
 		const carried = preparation.adoptCanonical(start, ledger, canonical.text);
-		const out = (await preparation.appendCanonical(carried.manifest, {text, input, author: {kind: 'human', id: _rapierNotesStore.folder.deviceId || 'notes-local'}, now: Date.now()})).ledger;
+		const out = (await preparation.appendCanonical(carried.manifest, {text, input, id: record.act, author: {kind: 'human', id: _rapierNotesStore.folder.deviceId || 'notes-local'}, now: Date.now()})).ledger;
 		if (typeof out?.head?.sha256 === 'string') this.lastDigest = {text, digest: out.head.sha256};
 		return out;
 	},
@@ -422,14 +457,18 @@ const _rapierNotesPending = {
 		const storage = _rapierNotesDraftStorage();
 		if (storage.getItem(key) !== serial) storage.setItem(key, serial);
 	},
+	adopted(ledger, text, id) {
+		const H = globalThis.RapierNotesHistory;
+		if (this.lastAdopted?.ledger !== ledger || this.lastAdopted.id !== id)
+			this.lastAdopted = {ledger, id, manifest: H.adoptCanonical(H.parseManifest(null, {noteId: id, now: Date.now()}), ledger, text).manifest};
+		return this.lastAdopted.manifest;
+	},
 	departureHistory(canonical, text, id) {
 		if (!canonical || canonical.unverified || typeof canonical.text !== 'string' || !canonical.ledger?.records || !canonical.ledger.start) return null;
 		const H = globalThis.RapierNotesHistory;
 		let ledger = canonical.ledger;
 		if (canonical.text !== text) {
-			if (this.lastAdopted?.ledger !== ledger || this.lastAdopted.id !== id)
-				this.lastAdopted = {ledger, id, manifest: H.adoptCanonical(H.parseManifest(null, {noteId: id, now: Date.now()}), ledger, canonical.text).manifest};
-			ledger = H.appendCanonical(this.lastAdopted.manifest, {text, author: {kind: 'human', id: _rapierNotesStore.folder?.deviceId || 'notes-local'}, now: Date.now()}).ledger;
+			ledger = H.appendCanonical(this.adopted(ledger, canonical.text, id), {text, author: {kind: 'human', id: _rapierNotesStore.folder?.deviceId || 'notes-local'}, now: Date.now()}).ledger;
 		}
 		return {...ledger, start: {...ledger.start, text: ''}};
 	},
@@ -511,7 +550,10 @@ const _rapierNotesPending = {
 			if (!this.live) throw new Error('This page could not claim its unfinished note.');
 			const history = this.departureHistory(canonical, text, proof.id);
 			const record = {version: 1, store: kind, owner: this.live.id, file, id: proof.id, documentAuthority: stamp.documentAuthority, expectedDigest, digest, text};
-			if (history) { record.history = history; record.expectedLedger = expectedLedger; }
+			if (history) {
+				record.history = history; record.expectedLedger = expectedLedger;
+				if (stamp.documentEpoch === Number(rapier.identity.epoch || 0) && this.page()) { record.page = this.page(); record.acts = this.acts; }
+			}
 			if (storedPaste) record.paste = storedPaste;
 			const same = !prior?.short && prior && prior.digest === digest && prior.text === text && prior.paste === paste && prior.canonical?.ledger.sha256 === canonical?.ledger.sha256 && prior.canonical?.text === canonical?.text && prior.canonical?.unverified === canonical?.unverified && JSON.stringify(prior.expectedLedger) === JSON.stringify(expectedLedger) && prior.store === kind &&
 				prior.owner === this.live.id && prior.file === file && prior.expectedDigest.length === expectedDigest.length &&
@@ -529,6 +571,7 @@ const _rapierNotesPending = {
 			if (digest === proof.digest && historySaved && expectedDigest.every(value => value === digest)) this.forget(proof, stamp, digest, proof.ledger);
 			return true;
 		} catch (error) {
+			if (typeof _rapierNoteWordsRefused === 'function') _rapierNoteWordsRefused();
 			showToast('Note not saved yet. Keep this page open.', 'error', {outlive: 'save-failed'}, error);
 			return false;
 		}
@@ -628,7 +671,7 @@ const _rapierNotesPending = {
 								typeof record.documentAuthority !== 'string' || record.documentAuthority !== ledger.documentAuthority) throw new Error('The unfinished note has no complete history admission proof.');
 							save.expectedLedger = record.expectedLedger; save.ledger = ledger;
 						}
-						const saved = await _rapierNotesStore.folder.save(save);
+						const saved = await _rapierNotesStore.folder.save(save, {left: {page: record.page, acts: record.acts}});
 						changed = true;
 						if (_rapierNotesDraftStorage().getItem(key) === serial) _rapierNotesDraftStorage().removeItem(key);
 						if (saved.copied) showToast('Note changed elsewhere. Yours saved as ' + saved.file, 'info');
@@ -1192,15 +1235,14 @@ async function _rapierNotesLoadNow() {
 	const request = state.loadRequest = {};
 	if (!state.persistReported) { state.persistReported = true; void _rapierNotesStorageAnswer(false, {measure: false}); }
 	await store.kind();
-	if (await _rapierNotesResumeLock()) return;
+	await _rapierNotesResumeLock();
 	await _rapierNotesPending.claim();
 	let snapshot, damaged = null;
 	let held = false;
 	const read = async () => { try { return await store.folder.read({syncState: true, recordings: true}); }
 		catch (error) {
 			if (error?.code === 'busy' && state.loadRequest === request) {
-				if (!held) showToast(error.message, 'info');
-				held = true;
+				if (error.elsewhere && !held) { held = true; showToast(error.message, 'info'); }
 				await new Promise(done => setTimeout(done, 250));
 				return read();
 			}
@@ -1554,6 +1596,7 @@ const RAPIER_NOTES_ICONS = {
 	camera: ['M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z', 'M12 9a4 4 0 1 0 0 8a4 4 0 1 0 0-8z'],
 	mic: ['M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z', 'M19 10v2a7 7 0 0 1-14 0v-2', 'M12 19v4', 'M8 23h8'],
 	home: ['M3 10.5 12 3l9 7.5', 'M5 9v12h14V9'],
+	lock: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4'],
 	page: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M16 13H8', 'M16 17H8', 'M10 9H8']
 };
 const RAPIER_NOTES_ROW_ICONS = {
@@ -1562,7 +1605,9 @@ const RAPIER_NOTES_ROW_ICONS = {
 	'section-face': RAPIER_NOTES_ICONS.folder, 'colour': RAPIER_NOTES_ICONS.palette,
 	'find-note': 'search', 'archive': RAPIER_NOTES_ICONS.archive, 'restore': 'history',
 	'connections': RAPIER_NOTES_ICONS.link, 'tags-face': RAPIER_NOTES_ICONS.tag, 'history-face': 'history',
-	'boxes': 'tick'
+	'boxes': 'tick', 'pin': 'pin', 'remind-face': 'bell', 'uncheck-all': 'tick',
+	'lock-note': RAPIER_NOTES_ICONS.lock,
+	'delete-checked': RAPIER_NOTES_ICONS.trash
 };
 const RAPIER_NOTES_ADD_ICONS = {
 	note: RAPIER_NOTES_ICONS.page, list: 'tick', drawing: RAPIER_NOTES_ICONS.pen, picture: 'image',
@@ -2783,7 +2828,7 @@ function _rapierNotesCardBody(file, card, title = null, titleOnly = false) {
 	if (done.length) {
 		const open = _rapierNotes.unfolded.has(file);
 		if (!open) for (const li of done) li.classList.add('rapier-notes-check--folded');
-		const fold = _rapierNotesEl('button', 'rapier-notes-fold', open ? 'hide checked items' : '+ ' + done.length + (done.length === 1 ? ' checked item' : ' checked items'));
+		const fold = _rapierNotesEl('button', 'rapier-notes-fold', open ? 'hide checked items' : _rapierNotesFoldWords(done.length));
 		fold.type = 'button'; fold.dataset.notesFold = open ? 'hide' : 'show'; fold.setAttribute('aria-expanded', String(open));
 		el.appendChild(fold);
 	}
@@ -2856,6 +2901,7 @@ function _rapierNotesPicTile(el) {
 	if (el.classList.contains('block-wrapper--editing') || el.classList.contains('block-wrapper--metadata') || el.hidden) return null;
 	const read = el.querySelector('.block-read'); if (!read || read.textContent.trim()) return null;
 	const imgs = read.querySelectorAll('img'); if (imgs.length !== 1) return null;
+	if (read.querySelector('[data-md-layout*="width%3D100%25"]')) return null;
 	return imgs[0];
 }
 function _rapierNotesPicClear(host, tiles = new Set(), after = new Set()) {
@@ -3423,10 +3469,12 @@ async function _rapierNotesKeepDocument() {
 }
 async function _rapierNotesKeepPage({say = false} = {}) {
 	if (!_rapierIsDirty()) return true;
-	const words = _rapierSourceText(), receipt = await Promise.resolve(globalThis.RapierKeptSave?.save?.({quiet: true, returnReceipt: true})).catch(() => null);
-	const kept = receipt?.saved === true || receipt?.status === 'confirmed-unacknowledged' && _rapierSourceText() === words;
-	if (!kept && say) globalThis.RapierKeptSave?.failed?.(receipt);
-	return kept;
+	const receipt = await Promise.resolve(globalThis.RapierKeptSave?.save?.({quiet: true, returnReceipt: true})).catch(() => null);
+	if (receipt?.saved === true) { globalThis.RapierKeptSave?.through?.(); return true; }
+	const file = globalThis.RapierPlatform?.files?.keptNote?.(String(rapier.identity.authority || ''))?.file, text = file && await _rapierNotesStore.read(file).catch(() => null);
+	if (typeof text === 'string' && _rapierNotesKeptWords(text).text === _rapierSourceText()) { globalThis.RapierKeptSave?.through?.(); return true; }
+	if (say) globalThis.RapierKeptSave?.failed?.(receipt);
+	return false;
 }
 async function _rapierLeaveNoteDocument() {
 	if (!_rapierIsNoteDocument()) return false;
@@ -3668,7 +3716,7 @@ const _rapierNotesFields = (() => {
 		}
 		if (changed) {
 			seating = true;
-			try { _rapierInstallSelectionRange(selection, range, !whole && _rapierSelectionIsBackward(selection)); }
+			try { _rapierInstallSelectionRange(selection, range, !whole && selection.direction === 'backward'); }
 			finally { seating = false; }
 		}
 		return changed;
@@ -4223,7 +4271,7 @@ async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null,
 		if (!loaded || !_rapierLoadReceiptIsCurrent(loaded) || openingScope && !openingScope()) { lift?.drop(); showToast('Couldn’t open this note.', 'error'); return; }
 		transitioned = true;
 		state.cameFrom = suspended;
-		state.current = file; state.currentProof = Object.freeze({...proof, epoch: Number(rapier.identity.epoch || 0), settledRevision: Number(rapier.revision?.settled || 0), undoCursor: Number(rapier.undo?.cursor || 0)}); state.namedAttempt = ''; state.savingGen = -1; state.savingText = state.savingDigest = null;
+		state.current = file; state.currentProof = Object.freeze({...proof, came: proof.text, epoch: Number(rapier.identity.epoch || 0), settledRevision: Number(rapier.revision?.settled || 0), undoCursor: Number(rapier.undo?.cursor || 0)}); _rapierNotesPending.opened(proof.id); state.namedAttempt = ''; state.savingGen = -1; state.savingText = state.savingDigest = null;
 		{
 			const M = _rapierNotesModel();
 			if (M?.isMarkdownNote?.(file) && M.cardSource && M.cardHead) {
@@ -4265,6 +4313,7 @@ async function _rapierNotesOpenNoteNow(file, capture = false, expectedId = null,
 	if (typeof _rapierTodoInit === 'function') { try { _rapierTodoInit(); } catch (_) {} }
 	if (typeof _rapierRecorderInit === 'function') _rapierRecorderInit(); if (typeof _rapierAttachmentsInit === 'function') _rapierAttachmentsInit();
 	try { const id = state.index?.notes?.[file]?.id; if (id) globalThis.RapierPlatform?.host?.noteOpened?.(file, id); } catch (_) {}
+	void _rapierNotesPending.proveOpened();
 	return true;
 }
 const _rapierNotesLeaf = file => file.slice(file.lastIndexOf('/') + 1);
@@ -4318,6 +4367,7 @@ async function _rapierNotesOpenDocument(file) {
 	if (ok) {
 		if (typeof globalThis._rapierSyncNoteDocumentState === 'function') globalThis._rapierSyncNoteDocumentState();
 		try { const id = _rapierNotes.index?.notes?.[file]?.id; if (id) globalThis.RapierPlatform?.host?.noteOpened?.(file, id); } catch (_) {}
+		if (!host) void _rapierOfferHeldOfNote(kept, !Object.keys(_rapierNotes.index?.notes || {}).some(other => other !== file && _rapierNotesLeaf(other) === _rapierNotesLeaf(file)));
 	}
 	return ok;
 }
@@ -4563,7 +4613,7 @@ function _rapierNotesCaretKept() {
 		const at = (row, node, offset) => row && spans.get(row.id) ? _rapierRenderedBoundaryToCanonical(_rapierBlockWrapperById(row.id), row, node, offset, spans.get(row.id), true) : null;
 		const box = range.getClientRects()[0] || wrapper.getBoundingClientRect();
 		return Object.assign(place, {start: at(block, range.startContainer, range.startOffset), end: at(last, range.endContainer, range.endOffset), y: box.top,
-			direction: _rapierSelectionDirection(selection, range), block: Math.min(span.start + 1, span.end), chars: live?.contains(range.startContainer) ? _charOffsetForRangePoint(live, range.startContainer, range.startOffset) : Infinity});
+			direction: selection.direction, block: Math.min(span.start + 1, span.end), chars: live?.contains(range.startContainer) ? _charOffsetForRangePoint(live, range.startContainer, range.startOffset) : Infinity});
 	}
 	const caret = rapier.view.caret, left = caret?.authority === rapier.identity.authority && spans.get(caret.blockId);
 	return left ? Object.assign(place, {block: Math.min(left.start + 1, left.end), chars: caret.offset, line: caret.line, closed: true}) : place;
@@ -4606,7 +4656,7 @@ async function _rapierNotesDrawStored(file, guard, stored, hold, place) {
 	if (!loaded || !_rapierLoadReceiptIsCurrent(loaded) || state.current !== file || state.currentProof !== proof) return false;
 	_rapierNotesTake(stored, {readOnly: true});
 	state.current = stored.file; _rapierNotesStayChosen(file, stored.file);
-	state.currentProof = Object.freeze({...proof, behind: false, file: stored.file, text: stored.text, digest: stored.digest, ledger: stored.ledger.sha256,
+	state.currentProof = Object.freeze({...proof, behind: false, file: stored.file, text: stored.text, came: stored.text, digest: stored.digest, ledger: stored.ledger.sha256,
 		authority: stored.documentAuthority, epoch: Number(rapier.identity.epoch || 0), settledRevision: Number(rapier.revision?.settled || 0), undoCursor: Number(rapier.undo?.cursor || 0)});
 	if (typeof _rapierNotesModel === 'function') {
 		const M = _rapierNotesModel();
@@ -4817,16 +4867,17 @@ function _rapierNotesInputCapture() {
 	if (!canonical) canonical = _rapierNotesPending.canonical();
 	const {rootId: sourceRootId, contentId: sourceContentId} = (_rapierUntouchedEdgeMark() || rapier.document).source;
 	const metadata = Object.freeze(_rapierGetDocumentMetadata());
+	const act = _rapierNotesPending.actId();
 	if (captured.text.length >= 65536) {
 		const token = proof.id + ':' + stamp.documentEpoch, held = _rapierNotesPending.held.get(token);
-		return _rapierNotesPending.ledgerAsync({id: proof.id, canonical}, captured.text, {input: true}).then(ledger => {
+		return _rapierNotesPending.ledgerAsync({id: proof.id, canonical, act}, captured.text, {input: true}).then(ledger => {
 			if (_rapierNotes.currentProof === proof && _rapierMutationStampIsCurrent(stamp) && _rapierNotesPending.held.get(token) === held)
 				_rapierNotesPending.retain(proof, stamp, captured.text, false, null, {text: captured.text, ledger});
 			return Object.freeze({canonical: captured.text, sourceRootId, sourceContentId, metadata,
 				generation: stamp.docGeneration, stamp, ledger});
 		});
 	}
-	const ledger = _rapierNotesPending.ledger({id: proof.id, canonical}, captured.text, {input: true});
+	const ledger = _rapierNotesPending.ledger({id: proof.id, canonical, act}, captured.text, {input: true});
 	_rapierNotesPending.retain(proof, stamp, captured.text, false, null, {text: captured.text, ledger});
 	return Object.freeze({canonical: captured.text, sourceRootId, sourceContentId, metadata,
 		generation: stamp.docGeneration, stamp, ledger});
@@ -4844,6 +4895,7 @@ function _rapierNotesInputChanged(event) {
 				await _rapierNotesAutosave({input});
 			}
 		} catch (error) {
+			if (typeof _rapierNoteWordsRefused === 'function') _rapierNoteWordsRefused();
 			if (!state.saveFailed) showToast('This note isn’t saving. Keep this page open.', 'error', {outlive: 'save-failed', id: 'note-saving'}, error);
 			state.saveFailed = true;
 		} finally { state.inputSaveTask = null; }
@@ -4872,7 +4924,7 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 		const liveText = idleHead ?? (typeof _rapierSourceText === 'function' ? _rapierSourceText() : null);
 		const proof0 = state.currentProof, receipt0 = state.savedReceipt;
 		const activeEdit = document.querySelector('#editor-blocks > .block-wrapper--editing > .block-edit');
-		if (proof0 && liveText === proof0.text && !rapier.undo?.flatBurstOpen && !activeEdit?._rapierHistoryTimer && !activeEdit?._rapierHistoryIdle &&
+		if (proof0 && liveText === proof0.text && (liveText === proof0.came || !_rapierRecordSplicesDue(liveText).length) && !rapier.undo?.flatBurstOpen && !activeEdit?._rapierHistoryTimer && !activeEdit?._rapierHistoryIdle &&
 				(idleHead !== null && proof0.settledRevision !== undefined || receipt0 && receipt0.proof === proof0 && state.savedGen === receipt0.generation && _rapierMutationStampIsCurrent(receipt0.stamp))) {
 			if (proof0.behind && receipt0) { await _rapierNotesAdoptStored(file, proof0.id, receipt0.stamp); return; }
 			const M0 = typeof _rapierNotesModel === 'function' ? _rapierNotesModel() : null;
@@ -4882,12 +4934,13 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 				!!_rapierNotesBody(liveText).trim() && state.namedAttempt !== file + '\0' + liveText;
 			const canName = wantsName && rapier.undo.cursor >= rapier.undo.branch.length &&
 				!_activeBlockEditContext() && document.activeElement?.id !== 'source-textarea';
-			if (!canName) return;
+			if (!canName) { if (typeof _rapierNoteWordsSaved === 'function') _rapierNoteWordsSaved(proof0.text); return; }
 		}
 	}
 	const requested = _rapierMutationStamp();
-	const pendingCapture = input ? _rapierNotesInputCapture() : _rapierCaptureSettledExternalDocument({quiet: true, passive: !settle, openWord, carried: 'history', notesSave: true});
-	const captured = pendingCapture && typeof pendingCapture.then === 'function' ? await pendingCapture : pendingCapture;
+	const capture = () => input ? _rapierNotesInputCapture() : _rapierCaptureSettledExternalDocument({quiet: true, passive: !settle, openWord, carried: 'history', notesSave: true}), pendingCapture = capture();
+	let captured = pendingCapture && typeof pendingCapture.then === 'function' ? await pendingCapture : pendingCapture;
+	if (!input && captured && state.current === file && _rapierNotesDocumentBound() && (_rapierNotesHeadIdle() ?? captured.canonical) !== state.currentProof?.came && await _rapierSettleRecord(captured, replacing || !!state.returning)) captured = await capture();
 	if (!captured || !_rapierMutationStampSharesDocument(requested) || state.current !== file ||
 			!_rapierNotesDocumentBound()) return;
 	const {generation: gen, canonical: text, stamp} = captured;
@@ -4918,6 +4971,7 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 		_rapierNotesMarkClean(captured, carried);
 		_rapierNotesPending.retain(proof, stamp, compared, true);
 		_rapierNotesPending.forget(proof, stamp, proof?.digest);
+		if (typeof _rapierNoteWordsSaved === 'function') _rapierNoteWordsSaved(proof.text);
 		if (!input && shouldName(file) && state.current === file && !state.renaming) {
 			try { await _rapierNotesNameByWords(file, text, {settle}); }
 			catch (error) {
@@ -4964,11 +5018,13 @@ async function _rapierNotesAutosaveNow({settle = false, input = null, replacing 
 		_rapierNotesOriginals.landed(entry?.id, saved.text ?? text);
 		if (state.saveFailed) document.getElementById('toast-root')?._rapierDismissNoticeId?.('note-saving');
 		state.saveFailed = false;
+		if (typeof _rapierNoteWordsSaved === 'function') _rapierNoteWordsSaved(saved.text ?? text);
 		_rapierNotesPending.forget(proof, stamp, saved.joined?.digest || saved.digest, (saved.joined ? captured : saved).ledger?.sha256);
 		if (typeof _rapierNotesLibraryTouch === 'function') _rapierNotesLibraryTouch(kept);
 		if (revived && !saved.copied) showToast('Note restored from the recycle bin', 'info');
 		if (!input && shouldName(kept) && state.current === kept && !state.renaming) await _rapierNotesNameByWords(kept, text, {settle});
 	} catch (error) {
+		if (typeof _rapierNoteWordsRefused === 'function') _rapierNoteWordsRefused();
 		if (!state.saveFailed) showToast('This note isn’t saving. Keep this page open.', 'error', {outlive: 'save-failed', id: 'note-saving'}, error);
 		state.saveFailed = true;
 	} finally { state.savingGen = -1; state.savingText = state.savingDigest = state.savingLedger = null; }
@@ -5061,7 +5117,12 @@ function _rapierNotesOpenCard(card) {
 	if (card.dataset.notesLocked) { void _rapierNotesOpenLocked(card.dataset.notesLocked); return; }
 	if (state.selected.size) { _rapierNotesSelect(file); return; }
 	if (state.index?.notes?.[file]?.kind === 'document') { void _rapierNotesOpenDocument(file); return; }
-	state.openFrom = _rapierNotesLiftSnapshot(file, card); void _rapierNotesOpenNote(file);
+	state.openFrom = _rapierNotesLiftSnapshot(file, card); void _rapierNotesOpenFound(file);
+}
+async function _rapierNotesOpenFound(file) {
+	const pdf = _rapierNotesLibraryHit(file)?.picture ? _rapierNotesPdfHit(file, _rapierNotes.query) : null, opened = await _rapierNotesOpenNote(file);
+	if (opened === true && pdf) void _rapierAttachmentsOpen(pdf.path, pdf).catch(_rapierAttachmentsError);
+	return opened;
 }
 function _rapierNotesCardKey(evt) {
 	const state = _rapierNotes;
@@ -5272,6 +5333,7 @@ function _rapierNotesOpenSheet(file, mode) {
 		if (icon && className === 'rapier-notes-btn') b.insertBefore(_rapierNotesIcon(icon), b.firstChild);
 		return b;
 	};
+	const discard = (act, word) => { const del = button(act, word); del.dataset.pop = 'destructive'; del.dataset.popBottom = ''; sheet.appendChild(del); };
 	const asDocument = _rapierNotesIsLocked() ? [] : [['open-document', 'Open as document'], ['share', 'Share']];
 	const lockNote = _rapierNotesHasStore() && !_rapierNotesIsLocked() && files.length === 1 ? [['lock-note', 'Lock note']] : [];
 	if (state.sheetMode === 'lock') {
@@ -5404,15 +5466,16 @@ function _rapierNotesOpenSheet(file, mode) {
 		const long = Math.max(document.scrollingElement.scrollHeight, document.getElementById('editor-blocks')?.scrollHeight || 0) > innerHeight * 2, linked = typeof _rapierNotesLibraryLinked !== 'function' || _rapierNotesLibraryLinked(files[0]);
 		const share = asDocument.filter(([act]) => act === 'share'), copy = asDocument.filter(([act]) => act !== 'share');
 		for (const [act, word, icon] of [...share, ['colour', 'Color'], ['section-face', 'Section'], ['tags-face', 'Tags'], ...(linked ? [['connections', 'Connections']] : []), ...(long ? [['find-note', 'Find in note']] : []), ['copy', 'Duplicate'], ...copy, ...homePin, ...lockNote, ['history-face', 'History'], ['archive', every('archived') ? 'Unarchive' : 'Archive']]) sheet.appendChild(button(act, word, undefined, icon));
-		if (typeof _rapierTodoHasChecks === 'function' && _rapierTodoHasChecks()) {
+		if (typeof _rapierTodoHasChecked === 'function' && _rapierTodoHasChecked()) {
 			sheet.append(button('uncheck-all', 'Uncheck all'), button('delete-checked', 'Delete checked items'));
 		}
-		{ const del = button('trash', 'Delete', undefined, RAPIER_NOTES_ROW_ICONS.trash); del.dataset.pop = 'destructive'; del.dataset.popBottom = ''; sheet.appendChild(del); }
+		discard('trash', 'Delete');
 	} else {
-		const acts = every('trashed') ? [['restore', 'Restore'], ['delete-forever', 'Delete forever']]
-			: [['pin', every('pinned') ? 'Unpin' : 'Pin'], ...(_rapierNotesIsApp() && !_rapierNotesIsLocked() ? [['remind-face', 'Remind']] : []), ['colour', 'Color'], ['section-face', 'Section'], ['archive', every('archived') ? 'Unarchive' : 'Archive'], ['trash', 'Delete']];
-		for (const [act, word] of [...acts, ...lockNote]) sheet.appendChild(button(act, word));
-		if (files.length === 1 && !every('trashed')) for (const [act, word, icon] of [['copy', 'Duplicate'], ...asDocument]) sheet.appendChild(button(act, word, undefined, icon));
+		const trashed = every('trashed'), one = files.length === 1 && !trashed;
+		for (const [act, word] of [...one ? asDocument.filter(([act]) => act === 'share') : [], ...trashed ? [['restore', 'Restore']]
+			: [['pin', every('pinned') ? 'Unpin' : 'Pin'], ...(_rapierNotesIsApp() && !_rapierNotesIsLocked() ? [['remind-face', 'Remind']] : []), ['colour', 'Color'], ['section-face', 'Section']],
+			...one ? [['copy', 'Duplicate'], ...asDocument.filter(([act]) => act !== 'share')] : [], ...lockNote, ...trashed ? [] : [['archive', every('archived') ? 'Unarchive' : 'Archive']]]) sheet.appendChild(button(act, word));
+		if (trashed) discard('delete-forever', 'Delete forever'); else discard('trash', 'Delete');
 	}
 	const names = {colour: 'Note color', section: 'Note section', 'section-add': 'New section', 'section-edit': 'Edit section', remind: 'Reminder', add: 'Add to note', history: 'Note history', version: 'Earlier note version', tags: 'Note tags', connections: 'Note connections'};
 	for (const group of sheet.querySelectorAll('[role="radiogroup"]')) {
@@ -5746,7 +5809,7 @@ function _rapierNotesRemindSnack(file) {
 	requestAnimationFrame(() => { el.classList.add('rapier-notes-snack--open'); _rapierNotesSnackPlace(); });
 }
 globalThis.__rapierNotesRemindTick = () => _rapierNotesRemindTick();
-globalThis.__rapierNotesWitness = () => ({state: _rapierNotes, store: _rapierNotesStore, ready: _rapierNotesReady, take: _rapierNotesTake,
+globalThis.__rapierNotesWitness = () => ({state: _rapierNotes, store: _rapierNotesStore, pending: _rapierNotesPending, ready: _rapierNotesReady, take: _rapierNotesTake,
 	folderChanged: _rapierNotesFolderChanged, openNote: _rapierNotesOpenNote, syncUi: typeof _rapierNotesSyncUi === 'object' ? _rapierNotesSyncUi : null});
 async function _rapierNotesApplyMoveResult(moved) {
 	const state = _rapierNotes; let stays = null;
@@ -5858,6 +5921,9 @@ async function _rapierNotesLockedWords(file, id, digest) {
 	} catch (error) { console.warn('[rapier] the History of a locked note could not be read', error); }
 	return texts;
 }
+async function _rapierNotesForgetLocked(file, id, digest, options) {
+	await _rapierForgetLockedNote(id, file, await _rapierNotesLockedWords(file, id, digest), Object.keys(_rapierNotes.index?.notes || {}).filter(name => name !== file), options);
+}
 async function _rapierNotesClearLockProjections(file, id, digest, ledger) {
 	const state = _rapierNotes, store = _rapierNotesStore, pending = _rapierNotesPending, storage = _rapierNotesDraftStorage();
 	const catcher = _rapierNotesCatcher;
@@ -5919,7 +5985,7 @@ async function _rapierNotesClearLockProjections(file, id, digest, ledger) {
 		});
 	};
 	await claim(0);
-	await _rapierForgetLockedNote(id, file, await _rapierNotesLockedWords(file, id, digest), Object.keys(state.index?.notes || {}).filter(name => name !== file));
+	await _rapierNotesForgetLocked(file, id, digest);
 }
 async function _rapierNotesResumeLock() {
 	if (!_rapierNotesHasStore() || _rapierNotesIsLocked() || _rapierNotes.locking) return false;
@@ -5942,7 +6008,10 @@ async function _rapierNotesResumeLock() {
 	} finally { _rapierNotes.locking = false; }
 	return true;
 }
-globalThis.rapierResumeLockedMove = async () => { await _rapierNotesStore.kind(); await _rapierNotesResumeLock(); };
+globalThis.rapierResumeLockedMove = async () => {
+	await _rapierNotesStore.kind();
+	if (await _rapierNotesResumeLock() && _rapierNotes.index) { await _rapierNotesLoad(); _rapierNotesRender(); }
+};
 
 const RAPIER_NOTES_LOCKED_PREFIX = '\u0001locked:', RAPIER_NOTES_LOCKED_PLACES = 'rapier-notes-locked-places';
 function _rapierNotesLockedKey(file) { return typeof file === 'string' && file.startsWith(RAPIER_NOTES_LOCKED_PREFIX); }
@@ -5978,7 +6047,7 @@ function _rapierNotesLockedCard(key) {
 	const id = key.slice(RAPIER_NOTES_LOCKED_PREFIX.length), el = _rapierNotesEl('div', 'rapier-notes-card rapier-notes-card--locked');
 	el.dataset.notesLocked = id; el.dataset.notesAct = 'open-locked';
 	el.setAttribute('role', 'button'); el.setAttribute('aria-label', 'Locked note'); el.title = 'Locked note'; el.tabIndex = -1;
-	const lock = _rapierNotesIcon('M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4');
+	const lock = _rapierNotesIcon(RAPIER_NOTES_ICONS.lock);
 	for (const [key, value] of [['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2'], ['stroke-linecap', 'square']]) lock.setAttribute(key, value);
 	el.appendChild(lock);
 	return el;
@@ -5999,9 +6068,11 @@ async function _rapierNotesLock() {
 	state.locking = true;
 	try {
 		await _rapierNotesFlush();
-		if (typeof _rapierNotesSyncUi !== 'undefined') await _rapierNotesSyncUi.lock();
 		const noteId = state.current ? state.currentProof?.id : state.index.notes[file]?.id, store = _rapierNotesStore;
-		if ((state.current || state.cameFrom !== undefined) && !await _rapierNotesEditor()) return;
+		transfer = (await call('notes.store.seal.begin', {})).id;
+		await _rapierNotesFlush();
+		if (typeof _rapierNotesSyncUi !== 'undefined') await _rapierNotesSyncUi.lock();
+		if ((state.current || state.cameFrom !== undefined) && !await _rapierNotesEditor()) { await call('notes.store.seal.cancel', {id: transfer}); return; }
 		const {notes} = (await store.folder.read({bodies: []})).index;
 		file = Object.keys(notes).find(name => notes[name].id === noteId) || file;
 		_rapierNotesCloseSheet(); state.thumbQueue.length = 0;
@@ -6010,24 +6081,24 @@ async function _rapierNotesLock() {
 		const snapshot = await store.folder.read({bodies: [file]});
 		const id = snapshot.index.notes[file]?.id, digest = await H.sha256(snapshot.bodies.get(file));
 		const base64 = bytes => bytes.toBase64();
+		await _rapierNotesForgetLocked(file, id, digest, {look: true});
 		await _rapierNotesLockInput(id, () => store.folder.lockNote({file, id, digest}, async packet => {
 			const files = [];
 			for (const [name, bytes] of packet.files) files.push({name, base64: base64(bytes), size: bytes.length, sha256: await H.sha256(bytes)});
 			const bytes = H.exactBytes(JSON.stringify({version: 1, file, id, files}));
-			transfer = (await call('notes.store.seal.begin', {size: bytes.length, digest: await H.sha256(bytes)})).id;
 			for (let offset = 0; offset < bytes.length; offset += 48 * 1024) {
 				const chunk = bytes.subarray(offset, offset + 48 * 1024);
 				const result = await call('notes.store.seal.chunk', {id: transfer, offset, base64: base64(chunk)});
 				if (result.offset !== offset + chunk.length) throw new Error('Locking stopped. Try again.');
 			}
-			await call('notes.store.seal.stage', {id: transfer});
+			await call('notes.store.seal.stage', {id: transfer, size: bytes.length, digest: await H.sha256(bytes)});
 			const entry = snapshot.index.notes[file] || {};
 			_rapierNotesLockedPlace(transfer, {section: _rapierNotesModel().sectionOf(entry, snapshot.index.sections), modified: Number(entry.modified) || Date.now()});
 			await _rapierNotesClearLockProjections(file, id, digest, packet.ledger);
 		}));
 		await cards();
+		await _rapierNotesLockedLoad();
 		await call('notes.store.seal.commit', {id: transfer});
-		void _rapierNotesLockedLoad();
 	} catch (error) {
 		showToast('Couldn’t lock the note.', 'error', null, error);
 		if (transfer) await call('notes.store.seal.cancel', {id: transfer}).catch(() => {});
@@ -6795,7 +6866,7 @@ async function _rapierNotesPointerUp(evt, cancelled = false) {
 		if (drag.fold) { _rapierNotesFold(drag.file, drag.fold === 'show', false); return; }
 		if (drag.play != null) { if (typeof _rapierRecorderCardToggle === 'function') _rapierRecorderCardToggle(drag.file, drag.play); return; }
 		_rapierNotesAddsToggle(false); if (!state.query) _rapierNotesSearchToggle(false);
-		if (state.selected.size) _rapierNotesSelect(drag.file); else if (state.index?.notes?.[drag.file]?.kind === 'document') { state.swallowClick = performance.now(); await _rapierNotesOpenDocument(drag.file); } else { state.swallowClick = performance.now(); state.openFrom = drag.snap || _rapierNotesLiftSnapshot(drag.file, drag.card); await _rapierNotesOpenNote(drag.file); }
+		if (state.selected.size) _rapierNotesSelect(drag.file); else if (state.index?.notes?.[drag.file]?.kind === 'document') { state.swallowClick = performance.now(); await _rapierNotesOpenDocument(drag.file); } else { state.swallowClick = performance.now(); state.openFrom = drag.snap || _rapierNotesLiftSnapshot(drag.file, drag.card); await _rapierNotesOpenFound(drag.file); }
 		return;
 	}
 	if (!drag.moved) { _rapierNotesDropDrag(drag); if (deferred) _rapierNotesRender(); if (!state.selected.has(drag.file)) _rapierNotesSelect(drag.file, false); return; }
@@ -6931,6 +7002,7 @@ async function _rapierNotesToggleCheck(file, n) {
 	if (ink) await ink();
 	_rapierNotesRender();
 }
+function _rapierNotesFoldWords(count) { return '+ ' + count + (count === 1 ? ' checked item' : ' checked items'); }
 function _rapierNotesInk(file, n) {
 	if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
 	const card = [...document.querySelectorAll('.rapier-notes-card')].find(c => c.dataset.notesFile === file);
@@ -6945,6 +7017,8 @@ function _rapierNotesInk(file, n) {
 		if (!fold || !row.isConnected) return;
 		row.style.height = row.offsetHeight + 'px'; void row.offsetHeight;
 		row.classList.add('rapier-notes-check--leaving');
+		const line = card.querySelector('.rapier-notes-fold');
+		if (line) line.textContent = _rapierNotesFoldWords(card.querySelectorAll('.rapier-notes-check--folded').length + 1);
 		await new Promise(done => setTimeout(done, 280));
 	};
 }
@@ -7122,9 +7196,10 @@ async function _rapierNotesImportFiles(files, source) {
 	const ascii = !await _rapierNotesStore.namesBeyondAscii();
 	const P = globalThis.RapierNotesImportPictures;
 	const flavour = ['bear', 'obsidian', 'logseq', 'paper', 'textbundle', 'dayone', 'roam'].includes(String(source || '')) ? String(source) : undefined;
+	if (globalThis.RapierNotesImportPictures) await _rapierPartReady('imagetools');
 	const result = await D.importAny(opened, { existing, index: state.index, ascii, lastOrder, sections: (state.index.sections || []).map(s => s.name), audioExisting: staged('audio/'), attachmentExisting: staged('attachments/'),
 		...(flavour ? {flavour} : {}),
-		...(typeof P?.importPictures === 'function' ? {pictureImporter: P.importPictures} : {}) }, _rapierNotesImporters());
+		...(typeof P?.importPictures === 'function' ? {pictureImporter: P.importPictures, cleanPicture: bytes => globalThis.RapierPicturePlace.withoutLocation(bytes)?.bytes ?? bytes} : {}) }, _rapierNotesImporters());
 	const { notes, skipped, sections, sources, unoffered } = result;
 	if (result.alreadyImported) { showToast('Already imported.', 'info'); return; }
 	if (result.repeatConflict) { showToast(result.skipped.map(row => row.name + ': ' + row.why).join('\n'), 'error'); return; }
@@ -8118,6 +8193,7 @@ async function _rapierNotesCatchResume() {
 	if (!state.open || state.opening || state.loading || _rapierNotesCatcher || state.catchingUp) return;
 	state.catchingUp = true;
 	try {
+		if (_rapierNotesDraftStorage() === _rapierNotesAppDrafts) await _rapierNotesAppDrafts.back();
 		const keys = Array.from({length: _rapierNotesDraftStorage().length}, (_, i) => _rapierNotesDraftStorage().key(i)).filter(key => key?.startsWith(RAPIER_NOTES_OPENING_PREFIX));
 		for (const key of keys) {
 			const serial = _rapierNotesDraftStorage().getItem(key); if (serial == null) continue;
@@ -9177,7 +9253,7 @@ function _rapierNotesClose(authorized = false, toNote = false) {
 	else state.surface.hidden = true;
 	state.open = false; document.body.classList.remove('rapier-notes-open');
 	_rapierSyncNoteDocumentState();
-	document.getElementById('toast-root')?._rapierDismissNoticeView?.('notes');
+	if (!state.bootStarting) document.getElementById('toast-root')?._rapierDismissNoticeView?.('notes');
 	if (!toNote && typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('notes', false);
 	_rapierNotesHeadPaint();
 	_rapierNotesFence(false);
@@ -9654,15 +9730,18 @@ function _rapierNotesInstall() {
 			const opening = booted.then(async () => {
 				if (!first()) { await settleNote(); _rapierNotesStartClass(false); return; }
 				if (typeof _rapierBootstrapRuntime !== 'undefined' && _rapierBootstrapRuntime.failed) return;
+				_rapierNotes.bootStarting = true;
 				let result, refusal = null;
-				try { result = await open(); }
-				catch (error) {
-					if (!addressed || error?.code !== 'notes_history_unavailable' ||
-						error.message !== 'The note and its canonical history do not agree' ||
-						!_rapierNotes.open || _rapierNotes.mode || _rapierNotes.current || !_rapierNotes.index) throw error;
-					refusal = error;
-				}
-				await settleNote(refusal);
+				try {
+					try { result = await open(); }
+					catch (error) {
+						if (!addressed || error?.code !== 'notes_history_unavailable' ||
+							error.message !== 'The note and its canonical history do not agree' ||
+							!_rapierNotes.open || _rapierNotes.mode || _rapierNotes.current || !_rapierNotes.index) throw error;
+						refusal = error;
+					}
+					await settleNote(refusal);
+				} finally { _rapierNotes.bootStarting = false; }
 				if (addressed && !refusal && result !== true && result !== 'missing' && result !== 'yielded') throw new Error('The requested note could not be opened.');
 				if (!_rapierNotes.index || !_rapierNotes.open && !_rapierNotes.mode) throw new Error('The notes folder could not be opened.');
 			});
@@ -10001,8 +10080,8 @@ _rapierNotesPart = Object.freeze({
 	state: _rapierNotes, pending: _rapierNotesPending, admitInverse: _rapierNotesAdmitInverse, store: _rapierNotesStore, fields: _rapierNotesFields,
 	settleDeparture: _rapierNotesSettleDeparture, departureCurrent: _rapierNotesDepartureCurrent,
 	search: globalThis.RapierNotesSearch, syncSession: globalThis.RapierNotesSyncSession, get sync() { return _rapierNotesSyncUi; },
-	open: _rapierNotesOpen, openNote: _rapierNotesOpenNote, leaveNote: _rapierNotesLeaveNote, editor: _rapierNotesEditor, documentBound: _rapierNotesDocumentBound, documentHistory: _rapierNotesDocumentHistory,
-	currentFile: _rapierNotesCurrentFile, flush: _rapierNotesFlush, back: over => (!over && _rapierIsNoteDocument() ? (void _rapierLeaveNoteDocument(), true) : _rapierNotesHandleBack(over)), noteDocSettings: _rapierNoteDocSettings, backOver: _rapierNotesBackOver, unlock: _rapierNotesUnlock,
+	open: _rapierNotesOpen, close: _rapierNotesClose, openNote: _rapierNotesOpenNote, leaveNote: _rapierNotesLeaveNote, editor: _rapierNotesEditor, documentBound: _rapierNotesDocumentBound, documentHistory: _rapierNotesDocumentHistory,
+	currentFile: _rapierNotesCurrentFile, noteId: () => _rapierNotes.currentProof?.id, flush: _rapierNotesFlush, back: over => (!over && _rapierIsNoteDocument() ? (void _rapierLeaveNoteDocument(), true) : _rapierNotesHandleBack(over)), noteDocSettings: _rapierNoteDocSettings, backOver: _rapierNotesBackOver, unlock: _rapierNotesUnlock,
 	settingsOpen: _rapierNotesSettingsOpen, settingsBorrowing: _rapierNotesSettingsBorrowing, settingsGiveBack: _rapierNotesSettingsGiveBack,
 	binOpen: _rapierNotesBinOpen, snackPlace: _rapierNotesSnackPlace, headTurn: _rapierNotesHeadTurn, titleLeft: _rapierNotesTitleLeft, sheetTap: _rapierNotesSheetTap,
 	storageAnswer: _rapierNotesStorageAnswer, storageSentence: _rapierNotesStorageSentence, syncPress: _rapierNotesSyncPress,
@@ -10071,7 +10150,8 @@ function _rapierIsolationHolds(node) {
 }
 
 function rapierInsertPhoto() {
-    if (_rapierUserMutationBlocked()) return;
+    if (_rapierPictureBlocked()) return;
+    _rapierSettleInput();
     const target = _rapierImageInsertionTarget();
     if (typeof _rapierChooseRasterFile === 'function') _rapierChooseRasterFile(target, undefined, {camera: true});
     else void _rapierPartReady('imagetools').then(ready => { if (ready) _rapierChooseRasterFile(target, undefined, {camera: true}); });

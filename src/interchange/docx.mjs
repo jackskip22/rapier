@@ -1,28 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {isTemplatePage, isPageBorderLayout} from '../spec/template-page.mjs';
 import {openArchive, createImportWork, ARCHIVE_LIMITS, crc32} from '../images/archive.mjs';
-import {zipStored, zipStoredAsync, zipStoredSize} from '../notes/zip-records.mjs';
+import {deflated, zipStored, zipStoredAsync, zipStoredSize} from '../notes/zip-records.mjs';
 import {finish, finishAsync, cloneTree, encodeUtf8Steps, pause, check, needFrameYield} from '../kit/render-work.mjs';
 import {formatLayout, parseLayout, decodeLayoutAttribute, indentLevel, textStyle as indentStyle, textLayout, wrapColumnFloor} from '../spec/md-layout.mjs';
 import {parseInkBody, normalizeFontFamily, fontFamilyCss, FONT_STACKS, houseFontName, typography, SANS_FAMILY, isSansFamily, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
+import {plainWord, signOf, symbolFont} from '../spec/word-signs.mjs';
 import {readDocumentSettings, normalizeDocumentSpacing, documentSpacing, wordDocumentSettings, documentHeadingSize, DOCUMENT_LEADING, documentLanguage, languageTag} from '../spec/document-settings.mjs';
 import {writeFontAssets, documentFontUsage} from '../spec/document-fonts.mjs';
 import {DOCX_FONT_TYPE, writeDocxFonts, readDocxFontPart, obfuscateDocxFont} from './docx-fonts.mjs';
 import {frontMatterFrame} from '../spec/frontmatter.mjs';
 import {WORD_SIDECAR_OPEN, wordRecordAt} from '../spec/word-sidecar.mjs';
+import {jpegWithoutPlace} from '../jxl/place.mjs';
+import {sourceForOthers} from '../spec/source-for-others.mjs';
 import {recordText} from '../spec/word-packed.mjs';
-import {alignedText, changeOf, editPairs, encodeWordRecord, standingChanges, wordRange, wordRecordLast, withoutTakenOut} from '../spec/word-record.mjs';
+import {alignedText, changeOf, drawingWithoutSteps, editPairs, encodeWordRecord, standingChanges, wordRange, wordRecordLast, withoutTakenOut} from '../spec/word-record.mjs';
 import {initialRange} from '../layout/initial-range.mjs';
 import {willMarkerOf} from '../agent/will.mjs';
 import {PICTURE_BYTES, ASSET_PIXELS, PLAYBACK_PIXELS} from '../images/limits.mjs';
-import {inspectRaster, inspectSVG, inspectJPEGXL, isJxl, dataImage, sanitizeSvgText, svgElements, validAssetDimensions} from '../images/assets.mjs';
+import {inspectRaster, inspectSVG, inspectJPEGXL, isJxl, dataImage, decodeDataImageBytes, sanitizeSvgText, svgElements, validAssetDimensions} from '../images/assets.mjs';
 import {markdownParser, markdownBodyOffset, documentAssets, normalizeLabel} from '../spec/md-assets.mjs';
 import {parseComments, commentThreads, commentAnchor, writeComments, commentSplices, validCommentDate, validCommentTimestamp} from '../agent/comments.mjs';
 import {DOCX_FONTS} from '../shell/fonts/docx-fonts.mjs';
 import {_rapierHeadingSlugBase, _rapierNextHeadingSlug} from '../editor/source-facts.mjs';
 
-const DOCX_LIMITS = Object.freeze({xmlBytes: 8 * 1024 * 1024, totalXmlBytes: 12 * 1024 * 1024, recoveryBytes: 16 * 1024 * 1024,
-  elements: 200000, depth: 96, styles: 2048, paragraphs: 50000, images: 1024, tableColumns: 64});
+const DOCX_LIMITS = Object.freeze({xmlBytes: 32 * 1024 * 1024, totalXmlBytes: 48 * 1024 * 1024,
+  elements: 1000000, depth: 96, paragraphs: 200000, images: 1024, tableColumns: 64});
 
 const CELL_LAYOUT_NOTE = 'Individual paragraph alignment and picture sizing inside table cells were not retained; Markdown column alignment remains.';
 
@@ -34,12 +37,11 @@ const NS = Object.freeze({
   wp: ['http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing'],
   pic: ['http://schemas.openxmlformats.org/drawingml/2006/picture', 'http://purl.oclc.org/ooxml/drawingml/picture'],
   svg: ['http://schemas.microsoft.com/office/drawing/2016/SVG/main'],
+  dgm: ['http://schemas.openxmlformats.org/drawingml/2006/diagram', 'http://purl.oclc.org/ooxml/drawingml/diagram'],
   c: ['http://schemas.openxmlformats.org/drawingml/2006/chart', 'http://purl.oclc.org/ooxml/drawingml/chart'],
   rapier: ['https://rapier.website/ns/docx'],
   rel: ['http://schemas.openxmlformats.org/package/2006/relationships'],
   ct: ['http://schemas.openxmlformats.org/package/2006/content-types'],
-  custom: ['http://schemas.openxmlformats.org/officeDocument/2006/custom-properties'],
-  vt: ['http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes'],
   mc: ['http://schemas.openxmlformats.org/markup-compatibility/2006'],
   w14: ['http://schemas.microsoft.com/office/word/2010/wordml'],
   w15: ['http://schemas.microsoft.com/office/word/2012/wordml'],
@@ -50,19 +52,19 @@ const NS = Object.freeze({
   wpg: ['http://schemas.microsoft.com/office/word/2010/wordprocessingGroup'],
   wpc: ['http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas'],
   a14: ['http://schemas.microsoft.com/office/drawing/2010/main'],
+  dgm: ['http://schemas.openxmlformats.org/drawingml/2006/diagram', 'http://purl.oclc.org/ooxml/drawingml/diagram'],
   cp: ['http://schemas.openxmlformats.org/package/2006/metadata/core-properties'],
   dc: ['http://purl.org/dc/elements/1.1/'],
   v: ['urn:schemas-microsoft-com:vml'], o: ['urn:schemas-microsoft-com:office:office']
 });
 const utf8 = new TextEncoder();
 const descendants = function* (node, family, name) {
-  const stack = [{nodes: node.children, at: 0}];
+  const stack = [children(node)[Symbol.iterator]()];
   while (stack.length) {
-    const frame = stack.at(-1), item = frame.nodes[frame.at++];
-    if (!item) { stack.pop(); continue; }
+    const {value: item, done} = stack.at(-1).next();
+    if (done) { stack.pop(); continue; }
     if (!family || is(item, family, name)) yield item;
-    const nested = item.children;
-    if (nested.length) stack.push({nodes: nested, at: 0});
+    if (item.firstElementChild) stack.push(children(item)[Symbol.iterator]());
   }
 };
 const activeMcBranch = node => {
@@ -103,9 +105,8 @@ const pageParagraphs = root => {
 };
 const MARKERS = ['bookmarkStart','bookmarkEnd','proofErr','permStart','permEnd','moveFromRangeStart','moveFromRangeEnd','moveToRangeStart','moveToRangeEnd','customXmlPr','smartTagPr'];
 const DETAILS_BOOKMARK = /^_RapierDetails_(open|closed|end)_(\d+)$/;
-const SYMBOL_GREEK = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖαβχδεφγηιϕκλμνοπθρστυϖωξψζ';
-const SYMBOL_SIGNS = {32:' ',34:'∀',36:'∃',39:'∋',42:'∗',45:'−',64:'≅',92:'∴',94:'⊥',96:'‾',126:'∼',163:'≤',165:'∞',171:'↔',172:'←',173:'↑',174:'→',175:'↓',176:'°',177:'±',179:'≥',180:'×',181:'∝',182:'∂',183:'•',184:'÷',185:'≠',186:'≡',187:'≈',188:'…',192:'ℵ',193:'ℑ',194:'ℜ',195:'℘',196:'⊗',197:'⊕',198:'∅',199:'∩',200:'∪',201:'⊃',202:'⊇',203:'⊄',204:'⊂',205:'⊆',206:'∈',207:'∉',209:'∇',213:'∏',214:'√',215:'⋅',216:'¬',217:'∧',218:'∨',219:'⇔',220:'⇐',221:'⇑',222:'⇒',223:'⇓',229:'∑',242:'∫'};
-const WINGDINGS_SIGNS = {33:'✏',34:'✂',40:'☎',41:'✆',42:'✉',54:'⌛',55:'⌨',74:'☺',75:'😐',76:'☹',108:'●',110:'■',111:'□',112:'□',113:'❑',114:'❒',116:'◆',117:'❖',118:'⬥',119:'⌖',128:'⓪',159:'•',160:'▪',161:'○',162:'◉',163:'◎',164:'◈',165:'✦',166:'★',167:'✧',168:'✴',216:'➢',217:'➣',218:'➤',231:'←',232:'→',233:'↑',234:'↓',251:'✗',252:'✓',253:'☒',254:'☑'};
+const PICTURE_OUT = 'Pictures Rapier cannot read were not imported.', EFFECTS_OUT = 'Picture borders and shadows were not imported.';
+const LEFT_OUT = 'Decorative shapes without text were not imported.';
 const FONT_KINDS = 'Fonts the Word file names but does not contain became Rapier’s fonts of the same kind.';
 const STRUCTURAL_EMPHASIS = 'RapierStructuralEmphasis';
 const STRUCTURAL_EMPHASIS_NAME = 'Rapier structural emphasis';
@@ -114,47 +115,6 @@ const DOCX_SOURCE = Object.freeze({path: 'rapier/source.json',
   relationship: 'https://rapier.website/relationships/markdown-source'});
 const sha256 = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
-
-async function wordRecoveryBytes(stream, limit, work) {
-  const reader = stream.getReader(), chunks = []; let length = 0;
-  try {
-    for (;;) {
-      await pause(work);
-      const {value, done} = await reader.read();
-      if (done) break;
-      if (value.length > limit - length) return fail('This document is too large for a Word file. Use fewer or smaller pictures, or export a PDF or an HTML page.', 'docx_recovery_limit');
-      chunks.push(value); length += value.length;
-    }
-    const bytes = new Uint8Array(length); let at = 0;
-    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
-    return bytes;
-  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-}
-
-async function wordRecoveryRecord(source, work, equations = []) {
-  const bytes = utf8.encode(source);
-  const packed = await wordRecoveryBytes(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')),
-    Math.floor((DOCX_LIMITS.recoveryBytes - 512) * .75), work);
-  const parts = [];
-  for (let at = 0; at < packed.length; at += 49152) parts.push(btoa(String.fromCharCode(...packed.subarray(at, at + 49152))));
-  return JSON.stringify({gzip: parts.join(''), sha256: await sha256(bytes), ...(equations.length ? {equations} : {})});
-}
-
-async function readWordRecovery(text, work) {
-  const record = JSON.parse(text);
-  if (JSON.stringify(record) !== text || !/^[a-f0-9]{64}$/.test(record?.sha256)) return null;
-  let source = record.source;
-  if (typeof record.gzip === 'string' && source === undefined) {
-    if (record.gzip.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(record.gzip)) return null;
-    const packed = Uint8Array.from(atob(record.gzip), c => c.charCodeAt(0));
-    const bytes = await wordRecoveryBytes(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')), ARCHIVE_LIMITS.bytes, work);
-    source = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
-  } else if (record.gzip !== undefined) return null;
-  if (typeof source !== 'string' || source.length > ARCHIVE_LIMITS.bytes || source.includes('\u0000')) return null;
-  const bytes = utf8.encode(source);
-  if (bytes.length > ARCHIVE_LIMITS.bytes || new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes) !== source || await sha256(bytes) !== record.sha256) return null;
-  return source;
-}
 
 async function docxSourceRecord(entries, source, work = null, equations = []) {
   const bytes = work ? await finishAsync(encodeUtf8Steps(source), work) : utf8.encode(source);
@@ -221,9 +181,15 @@ async function readDocxSource(files, path, work) {
   return {source: record.source, exact, equations, parts: record.parts};
 }
 const is = (node, family, name) => node?.nodeType === 1 && NS[family].includes(node.namespaceURI) && (!name || node.localName === name);
-const children = (node, family, name) => Array.from(node?.children || []).filter(child => is(child, family, name));
+const children = (node, family, name) => {
+  const out = [];
+  if (node?.stoodFor) { if (!family || is(node.stoodFor, family, name)) out.push(node.stoodFor); return out; }
+  for (let item = node?.firstElementChild; item; item = item.nextElementSibling) if (!family || is(item, family, name)) out.push(item);
+  return out;
+};
 const child = (node, family, name) => {
-  for (const item of node?.children || []) if (is(item, family, name)) return item;
+  if (node?.stoodFor) return is(node.stoodFor, family, name) ? node.stoodFor : null;
+  for (let item = node?.firstElementChild; item; item = item.nextElementSibling) if (is(item, family, name)) return item;
   return null;
 };
 const attr = (node, family, name) => {
@@ -232,6 +198,8 @@ const attr = (node, family, name) => {
   return null;
 };
 const val = node => attr(node, 'w', 'val');
+const holder = (localName, node) => ({nodeType: 1, namespaceURI: NS.w[0], localName, nodeName: 'w:' + localName, parentNode: node.parentNode, stoodFor: node, children: [node], attributes: [],
+  hasAttributeNS: () => false, getAttributeNS: () => null, getAttribute: () => null, get textContent() { return node.textContent; }});
 const foldRotationDegrees = degrees => {
   let folded = degrees > 180 ? degrees - 360 : degrees;
   folded = Math.round(folded * 10) / 10;
@@ -257,14 +225,7 @@ const fail = (message, code = 'docx_invalid') => { const error = new Error(messa
 const alphaOpacity = value => {
   if (value == null) return 100;
   const amount = /^(\d{1,6}(?:\.\d+)?)(%?)$/.exec(value), percent = amount && (amount[2] ? Number(amount[1]) : Number(amount[1]) / 1000);
-  if (!amount || percent > 100) return fail('DOCX contains an invalid picture transparency.');
-  return Math.max(5, Math.round(percent));
-};
-const integer = (value, fallback = null, min = 0, max = 2147483647) => {
-  if (value == null || !/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*$/.test(value)) return fallback;
-  const number = Math.round(Number(value));
-  if (!Number.isFinite(number) || max < 10 && (number < min || number > max)) return fallback;
-  return Math.max(min, Math.min(max, number)) + 0;
+  return !amount || percent > 100 ? 100 : Math.max(5, Math.round(percent));
 };
 const writtenInteger = (value, fallback = null, min = 0, max = 2147483647) => {
   if (value == null) return fallback;
@@ -273,26 +234,22 @@ const writtenInteger = (value, fallback = null, min = 0, max = 2147483647) => {
   if (!Number.isSafeInteger(number) || number < min || number > max) return fail('DOCX contains an out-of-range number.');
   return number;
 };
-const MEASURES = {pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pc: 12, pi: 12};
-const MEASURED = new Set(['spacing', 'ind', 'pgSz', 'pgMar', 'tab', 'tblW', 'tcW', 'gridCol', 'tblInd', 'cols', 'trHeight', 'framePr', 'tblpPr', 'sz', 'szCs', 'kern', 'position', 'defaultTabStop',
-  'top', 'left', 'start', 'bottom', 'right', 'end']);
-const plainMeasures = node => {
-  if (!is(node, 'w') || !MEASURED.has(node.localName)) return;
-  const point = ['sz', 'szCs', 'kern', 'position'].includes(node.localName) ? 2 : 20;
-  for (const row of Array.from(node.attributes)) {
-    const hit = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(pt|in|cm|mm|pc|pi)?$/.exec(row.value);
-    if (hit && (hit[2] || hit[1].includes('.'))) node.setAttribute(row.name, String(Math.round(Number(hit[1]) * (hit[2] ? MEASURES[hit[2]] * point : 1))));
-  }
+const UNIT_POINTS = Object.freeze({pt: 1, pc: 12, pi: 12, in: 72, cm: 72 / 2.54, mm: 72 / 25.4});
+const measure = (value, fallback = null, min = 0, max = 2147483647, points = 20) => {
+  const [, amount, unit] = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))(pt|pc|pi|in|cm|mm)?\s*$/.exec(value ?? '') || [];
+  const number = amount === undefined ? NaN : Math.round(unit ? Number(amount) * UNIT_POINTS[unit] * points : Number(amount));
+  return number >= min && number <= max ? number || 0 : fallback;
 };
+const EMU = 12700;
+const whole = (value, fallback = null, min = 0, max = 2147483647) => /^-?\d+$/.test(value ?? '') && Number(value) >= min && Number(value) <= max ? Number(value) : fallback;
 const on = node => node ? !['0', 'false', 'off'].includes(val(node)) : undefined;
 const cropFraction = (value, legacy = false) => {
   if (value == null) return 0;
   const pattern = legacy ? /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:%|f)?$/ : /^(?:-?\d+|-?\d+(?:\.\d+)?%)$/;
-  if (!pattern.test(value)) return fail('DOCX contains an invalid picture crop.');
+  if (!pattern.test(value)) return 0;
   const number = value.endsWith('%') ? Number(value.slice(0, -1)) / 100 :
     value.endsWith('f') ? Number(value.slice(0, -1)) / 65536 : Number(value) / (legacy ? 1 : 100000);
-  if (!Number.isFinite(number) || number >= 1) return fail('DOCX pictures with an empty crop are not supported.');
-  return number;
+  return number < 1 ? number : 0;
 };
 
 function wordFont(value) {
@@ -596,7 +553,7 @@ function paragraphProperties(node) {
   if (child(node, 'w', 'contextualSpacing') || ['beforeAutospacing', 'afterAutospacing', 'beforeLines', 'afterLines'].some(name => attr(spacing, 'w', name) != null))
     out.conditionalSpacing = true;
   if (spacing) {
-    const twipsOf = raw => raw != null && /^-?\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Math.max(0, Number(raw)) : null;
+    const twipsOf = raw => { const twips = measure(raw, null, -2147483648); return twips === null ? null : Math.max(0, twips); };
     out.hasSpacing = true;
     const beforeAuto = attr(spacing, 'w', 'beforeAutospacing'), afterAuto = attr(spacing, 'w', 'afterAutospacing');
     const beforeLines = twipsOf(attr(spacing, 'w', 'beforeLines')), afterLines = twipsOf(attr(spacing, 'w', 'afterLines'));
@@ -621,14 +578,13 @@ function paragraphProperties(node) {
   }
   const indent = child(node, 'w', 'ind');
   const left = attr(indent, 'w', 'start') ?? attr(indent, 'w', 'left');
-  if (left != null) out.leftIndent = integer(left, null, -2147483648);
-  const hanging = attr(indent, 'w', 'hanging'), first = attr(indent, 'w', 'firstLine');
-  if (hanging != null) out.firstIndent = -integer(hanging);
-  else if (first != null) out.firstIndent = integer(first);
+  if (measure(left, null, -2147483648) !== null) out.leftIndent = measure(left, null, -2147483648);
+  const hanging = measure(attr(indent, 'w', 'hanging')), first = measure(attr(indent, 'w', 'firstLine'));
+  if (hanging !== null) out.firstIndent = -hanging;
+  else if (first !== null) out.firstIndent = first;
   for (const tab of children(child(node, 'w', 'tabs'), 'w', 'tab')) {
-    const position = integer(attr(tab, 'w', 'pos'), null, -2147483648);
-    if (position == null) continue;
-    (out.tabs ||= new Map()).set(position, attr(tab, 'w', 'val'));
+    const position = measure(attr(tab, 'w', 'pos'), null, -2147483648);
+    if (position !== null) (out.tabs ||= new Map()).set(position, attr(tab, 'w', 'val'));
   }
   for (const [name, key] of [['jc', 'align'], ['outlineLvl', 'outline']]) {
     const value = val(child(node, 'w', name));
@@ -643,10 +599,10 @@ function paragraphProperties(node) {
     if (value !== undefined) out[key] = value;
   }
   const frame = child(node, 'w', 'framePr');
-  if (['drop', 'margin'].includes(attr(frame, 'w', 'dropCap'))) out.dropLines = integer(attr(frame, 'w', 'lines'), 3, 1, 12);
+  if (['drop', 'margin'].includes(attr(frame, 'w', 'dropCap'))) out.dropLines = whole(attr(frame, 'w', 'lines'), 3, 1, 12);
   for (const [name, key] of [['numId', 'numId'], ['ilvl', 'level']]) {
-    const value = val(child(number, 'w', name));
-    if (value != null) out[key] = integer(value, null, 0, name === 'ilvl' ? 8 : 2147483647);
+    const value = whole(val(child(number, 'w', name)), null, 0, name === 'ilvl' ? 8 : 2147483647);
+    if (value !== null) out[key] = value;
   }
   return out;
 }
@@ -667,7 +623,7 @@ function themeColor(node, colors) {
   if (!rgb) return val(node);
   const tint = attr(node, 'w', 'themeTint'), shade = attr(node, 'w', 'themeShade'), amount = tint ?? shade;
   if (amount == null) return rgb;
-  if (!/^[0-9a-f]{2}$/i.test(amount)) return fail('DOCX contains an invalid theme color adjustment.', 'docx_theme_color');
+  if (!/^[0-9a-f]{2}$/i.test(amount)) return rgb;
   const channels = [0,2,4].map(at => parseInt(rgb.slice(at,at + 2),16) / 255);
   const low = Math.min(...channels), high = Math.max(...channels), delta = high - low, light = (high + low) / 2;
   const ratio = parseInt(amount,16) / 255, nextLight = tint != null ? light * ratio + 1 - ratio : light * ratio;
@@ -680,8 +636,8 @@ function runProperties(node, theme = new Map(), inlineSize = true) {
   const out = {};
   const size = child(node, 'w', 'sz'), complexSize = child(node, 'w', 'szCs');
   if (inlineSize && (size || complexSize)) {
-    out.halfPoints = integer(val(size || complexSize), null, 1, 3276);
-    if (out.halfPoints === null) return fail('DOCX run sizes must have one supported half-point value.', 'docx_run_size');
+    const halfPoints = measure(val(size || complexSize), null, 1, 3276, 2);
+    if (halfPoints !== null) out.halfPoints = halfPoints;
   }
   const fonts = child(node, 'w', 'rFonts'), font = (name, themed = name + 'Theme') => attr(fonts, 'w', name) || theme.get(attr(fonts, 'w', themed));
   const letter = is(node?.parentNode, 'w', 'r') && /\p{L}/u.exec(children(node.parentNode, 'w', 't').map(text => text.textContent).join(''))?.[0];
@@ -700,8 +656,7 @@ function runProperties(node, theme = new Map(), inlineSize = true) {
   if (color && /^[0-9a-f]{6}$/i.test(color)) out.color = '#' + color.toLowerCase();
   else if (color === 'auto') out.color = null;
   const highlight = val(child(node, 'w', 'highlight'));
-  if (highlight != null && highlight !== 'none') {
-    if (!DOCX_HIGHLIGHT_HEX[highlight]) return fail('DOCX contains an invalid highlight color.', 'docx_highlight_color');
+  if (Object.hasOwn(DOCX_HIGHLIGHT_HEX, highlight ?? '')) {
     out.highlight = highlight === 'yellow' ? 'default' : DOCX_HIGHLIGHT_TO_RAPIER[highlight] || highlight;
   }
   else if (highlight === 'none') out.highlight = null;
@@ -718,6 +673,11 @@ function mergeRunStyle(base, own) {
   return result;
 }
 
+const styledWords = (words, runKey, formatting, href, title) => {
+  let made = null;
+  return {words, runKey, formatting, href, title, set html(value) { made = value; },
+    get html() { return made ??= (href ? linkOpen(href, false, title) : '') + textStyle(this.words, formatting) + (href ? '</a>' : ''); }};
+};
 function textStyle(html, style) {
   if (!html) return html;
   const pieces = html.split(/(^(?:<br>)+|(?:<br>){2,}|(?:<br>)+$)/);
@@ -861,7 +821,7 @@ function mathTex(node, inEqArr = false) {
   if (is(node, 'w', 'br') || is(node, 'w', 'cr') || is(node, 'm', 'brk')) return ' \\\\ ';
   if (is(node, 'm', 'aln')) return ' & ';
   if (is(node, 'w', 'r')) return contents(node);
-  if (!is(node, 'm')) return fail('DOCX contains unsupported equation content: ' + node.localName, 'docx_math_unsupported');
+  if (!is(node, 'm')) return node.children.length ? contents(node) : text(node.textContent);
   const name = node.localName;
   if (name === 'oMath') {
     const words = run => Array.from(run.children).some(n => is(n, 'm', 't') || is(n, 'w', 't'));
@@ -893,9 +853,9 @@ function mathTex(node, inEqArr = false) {
     let script = property(name, 'scr', 'roman');
     const scripts = {roman:'', 'double-struck':'mathbb', script:'mathcal',
       fraktur:'mathfrak', 'sans-serif':'mathsf', monospace:'mathtt'};
-    if (!Object.hasOwn(scripts, script)) return fail('DOCX contains an unsupported equation alphabet.', 'docx_math_unsupported');
+    if (!Object.hasOwn(scripts, script)) script = 'roman';
     let style = property(name, 'sty') || (on(child(word, 'w', 'b')) ? (on(child(word, 'w', 'i')) ? 'bi' : 'b') : 'i');
-    if (!['p', 'b', 'i', 'bi'].includes(style)) return fail('DOCX contains unsupported equation run formatting.', 'docx_math_unsupported');
+    if (!['p', 'b', 'i', 'bi'].includes(style)) style = 'i';
     const unstyled = script === 'roman' ? mathUnstyleRunText(rawText) : null;
     if (unstyled) {
       value = text(unstyled.text);
@@ -924,16 +884,13 @@ function mathTex(node, inEqArr = false) {
     let current = node, show = true, zeroWidth = false, zeroAsc = false, zeroDesc = false, value;
     for (;;) {
       const properties = child(current, 'm', 'phantPr'), flag = (key, fallback = false) => {
-        const bit = child(properties, 'm', key), value = bit ? attr(bit, 'm', 'val') ?? '1' : fallback ? '1' : '0';
-        if (!['0', '1', 'false', 'true', 'off', 'on'].includes(value))
-          return fail('DOCX contains an invalid phantom property.', 'docx_math_unsupported');
-        return ['1', 'true', 'on'].includes(value);
+        const bit = child(properties, 'm', key), value = bit ? attr(bit, 'm', 'val') ?? '1' : null;
+        return ['1', 'true', 'on'].includes(value) || !['0', 'false', 'off'].includes(value) && fallback;
       };
       const visible = flag('show', true), width = flag('zeroWid'), ascent = flag('zeroAsc'), descent = flag('zeroDesc');
-      if (flag('transp')) return fail('DOCX contains unsupported transparent phantom spacing.', 'docx_math_unsupported');
       show = show && visible; zeroWidth ||= width; zeroAsc ||= ascent; zeroDesc ||= descent;
       const base = child(current, 'm', 'e');
-      if (!base) return fail('DOCX contains a phantom without its base.', 'docx_math_unsupported');
+      if (!base) return '';
       const parts = Array.from(base.children).filter(n => !(is(n, 'm') && n.localName.endsWith('Pr')));
       if (parts.length === 1 && is(parts[0], 'm', 'phant')) { current = parts[0]; continue; }
       value = contents(base); break;
@@ -959,7 +916,6 @@ function mathTex(node, inEqArr = false) {
   }
   if (name === 'nary') {
     const symbol = property(name, 'chr', '∫');
-    if (Array.from(symbol).length !== 1) return fail('DOCX contains an invalid equation operator.', 'docx_math_unsupported');
     const sub = hidden(name, 'subHide') ? '' : part('sub'), sup = hidden(name, 'supHide') ? '' : part('sup');
     const operator = {__proto__:null, '∑':'sum', '∏':'prod', '∐':'coprod', '∫':'int', '∬':'iint', '∭':'iiint',
       '∮':'oint', '⋃':'bigcup', '⋂':'bigcap', '⋁':'bigvee', '⋀':'bigwedge', '⨁':'bigoplus', '⨂':'bigotimes'}[symbol];
@@ -972,24 +928,24 @@ function mathTex(node, inEqArr = false) {
       if (/^[()[\]|/.]$/.test(value)) return value;
       const command = {__proto__:null, '{':'\\{', '}':'\\}', '‖':'\\|', '⟨':'\\langle ', '⟩':'\\rangle ',
         '⌊':'\\lfloor ', '⌋':'\\rfloor ', '⌈':'\\lceil ', '⌉':'\\rceil ', '\\':'\\backslash '}[value];
-      return command || fail('DOCX contains an unsupported equation delimiter.', 'docx_math_unsupported');
+      return command || null;
     };
+    const [opening, closing, between] = [property(name, 'begChr', '('), property(name, 'endChr', ')'), property(name, 'sepChr', '|')];
+    const unusual = value => delimiter(value) ? '' : '\\text{' + text(value) + '}';
     const items = children(node, 'm', 'e'), only = items.length === 1 ? Array.from(items[0].children).filter(n => !(is(n, 'm') && n.localName.endsWith('Pr'))) : [];
     if (property(name, 'begChr', '(') === '(' && property(name, 'endChr', ')') === ')' && only.length === 1 && is(only[0], 'm', 'f') &&
         attr(child(child(only[0], 'm', 'fPr'), 'm', 'type'), 'm', 'val') === 'noBar')
       return '\\binom{' + contents(child(only[0], 'm', 'num')) + '}{' + contents(child(only[0], 'm', 'den')) + '}';
-    return '\\left' + delimiter(property(name, 'begChr', '(')) +
-      children(node, 'm', 'e').map(mathTex).join('\\middle' + delimiter(property(name, 'sepChr', '|'))) +
-      '\\right' + delimiter(property(name, 'endChr', ')'));
+    return unusual(opening) + '\\left' + (delimiter(opening) || '.') +
+      children(node, 'm', 'e').map(item => mathTex(item)).join(delimiter(between) ? '\\middle' + delimiter(between) : unusual(between)) +
+      '\\right' + (delimiter(closing) || '.') + unusual(closing);
   }
   if (name === 'm') {
     const rows = children(node, 'm', 'mr').map(row => children(row, 'm', 'e')), columns = rows.reduce((max, row) => Math.max(max, row.length), 0), align = [];
     for (const column of children(child(child(node, 'm', 'mPr'), 'm', 'mcs'), 'm', 'mc')) {
       const properties = child(column, 'm', 'mcPr'), count = attr(child(properties, 'm', 'count'), 'm', 'val') ?? '1',
         value = attr(child(properties, 'm', 'mcJc'), 'm', 'val') ?? 'center';
-      if (!/^[1-9]\d*$/.test(count) || Number(count) + align.length > DOCX_LIMITS.tableColumns || !['left', 'center', 'right'].includes(value))
-        return fail('DOCX contains an invalid equation column alignment.', 'docx_math_unsupported');
-      align.push(...Array(Number(count)).fill(value[0]));
+      align.push(...Array(Math.min(whole(count, 1, 1), columns)).fill(['left', 'right'].includes(value) ? value[0] : 'c'));
     }
     while (align.length < columns) align.push('c');
     const body = rows.map(row => row.map(n => mathTex(n, false)).join(' & ')).join(' \\\\ ');
@@ -1008,7 +964,7 @@ function mathTex(node, inEqArr = false) {
   if (name === 'bar') return (property(name, 'pos', 'bot') === 'bot' ? '\\underline' : '\\overline') + '{' + part('e') + '}';
   if (name === 'acc') {
     const symbol = property(name, 'chr', '\u0302');
-    if (Array.from(symbol).length !== 1) return fail('DOCX contains an invalid equation accent.', 'docx_math_unsupported');
+    if (!symbol) return part('e');
     const accent = {__proto__:null, '\u0302':'hat', '\u0303':'tilde', '\u0304':'bar', '\u0305':'overline', '\u0306':'breve',
       '\u0307':'dot', '\u0308':'ddot', '\u030c':'check', '\u20d7':'vec', '→':'vec'}[symbol];
     return (accent ? '\\' + accent : '\\overset{' + text(symbol) + '}') + '{' + part('e') + '}';
@@ -1029,8 +985,57 @@ function mathTex(node, inEqArr = false) {
     const notation = [...(edges.length === 4 ? ['box'] : edges), ...strikes];
     return notation.length ? '\\enclose{' + notation.join(' ') + '}' + (options.length ? '[' + options.join(',') + ']' : '') + '{' + part('e') + '}' : part('e');
   }
-  return fail('DOCX contains an unsupported equation structure: ' + name, 'docx_math_unsupported');
+  return contents(node);
 }
+
+function webArchive(bytes) {
+  const latin = new TextDecoder('windows-1252'), plain = from => latin.decode(from), found = {page: null, charset: '', pictures: new Map()};
+  const cut = (from, to) => {
+    let at = from;
+    const headers = {};
+    for (let name = ''; at < to;) {
+      let end = bytes.indexOf(10, at); if (end < 0 || end > to) end = to;
+      const line = plain(bytes.subarray(at, end)).replace(/\r$/, ''); at = end + 1;
+      if (!line) { if (name) break; continue; }
+      const field = /^([!-9;-~]+):\s*(.*)$/.exec(line);
+      if (field) headers[name = field[1].toLowerCase()] = field[2]; else if (name) headers[name] += ' ' + line.trim();
+    }
+    return {headers, from: at, to};
+  };
+  const marks = boundary => {
+    const mark = utf8.encode('--' + boundary), at = [];
+    for (let i = bytes.indexOf(45); i >= 0; i = bytes.indexOf(45, i + 1))
+      if ((!i || bytes[i - 1] === 10) && mark.every((byte, k) => bytes[i + k] === byte)) { at.push(i); i += mark.length - 1; }
+    return at.map((start, index) => [bytes.indexOf(10, start) + 1, at[index + 1] ?? bytes.length]).filter(([from]) => from);
+  };
+  const body = ({headers, from, to}) => {
+    const part = bytes.subarray(from, to), coding = (headers['content-transfer-encoding'] || '').trim().toLowerCase();
+    if (coding === 'base64') { try { return Uint8Array.from(atob(plain(part).replace(/[^A-Za-z0-9+/=]/g, '')), byte => byte.charCodeAt(0)); } catch (_) { return new Uint8Array(); } }
+    if (coding !== 'quoted-printable') return part;
+    const out = new Uint8Array(part.length); let length = 0;
+    for (let i = 0; i < part.length; i++) {
+      const code = part[i] === 61 ? plain(part.subarray(i + 1, i + 3)) : '';
+      if (/^\r?\n/.test(code)) i += code[0] === '\r' ? 2 : 1;
+      else if (/^[\da-f]{2}$/i.test(code)) { out[length++] = parseInt(code, 16); i += 2; }
+      else out[length++] = part[i];
+    }
+    return out.subarray(0, length);
+  };
+  const read = (part, depth) => {
+    const type = part.headers['content-type'] || '', boundary = /boundary\s*=\s*(?:"([^"]+)"|([^\s;]+))/i.exec(type);
+    if (/^multipart\//i.test(type) && boundary && depth < 4) { for (const [from, to] of marks(boundary[1] || boundary[2])) read(cut(from, to), depth + 1); return; }
+    if (/^(?:text\/html|application\/xhtml)/i.test(type)) { if (!found.page) { found.page = body(part); found.charset = /charset\s*=\s*"?([\w-]+)/i.exec(type)?.[1] || ''; } }
+    else if (/^image\//i.test(type)) for (const name of [part.headers['content-location'], part.headers['content-id']?.replace(/^<|>$/g, '').replace(/^/, 'cid:')]) if (name) found.pictures.set(name.trim(), body(part));
+  };
+  read(cut(0, bytes.length), 0);
+  return found.page ? found : null;
+}
+const wordsIn = (bytes, charset = '') => {
+  const head = new TextDecoder('windows-1252').decode(bytes.subarray(0, 2048));
+  const name = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le' : bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : charset || /<meta[^>]*charset\s*=\s*["']?([\w-]+)/i.exec(head)?.[1] || '';
+  if (name) try { return new TextDecoder(name).decode(bytes); } catch (_) {}
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch (_) { return new TextDecoder('windows-1252').decode(bytes); }
+};
 
 async function wholeArchive(blob) {
   const from = Math.max(0, blob.size - 65557), tail = new Uint8Array(await blob.slice(from).arrayBuffer());
@@ -1041,7 +1046,7 @@ async function wholeArchive(blob) {
   }
   return blob;
 }
-export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgress, work, name = 'Word.dotx', inspect = false, plain = false, imagesAtOnce = 1} = {}) {
+export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgress, work, name = 'Word.dotx', inspect = false, plain = false, imagesAtOnce = 1, inside = false} = {}) {
   if (!(blob instanceof Blob) || blob.size > ARCHIVE_LIMITS.bytes) return fail('DOCX exceeds 128 MiB.');
   if (typeof DOMParser !== 'function') return fail('DOCX import requires an XML parser.');
   work ||= createImportWork({signal, checkCurrent, onProgress});
@@ -1057,14 +1062,13 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   const stats = {paragraphs: 0, images: 0, uniqueImages: 0, tables: 0, footnotes: 0, endnotes: 0, comments: 0};
   let xmlBytes = 0, elements = 0, outputBytes = 0;
   const warn = text => warnings.add(text);
+  let looks = 0;
   let revisionMode = 'accepted';
   const revisionNodes = new WeakMap(), revisionMarkers = new WeakMap(), revisions = [], reviewMarker = '\uFFFERapierWordRevision\uFFFF';
   const revision = node => {
     let row = revisionNodes.get(node);
     if (!row) {
-      const author = attr(node, 'w', 'author') || 'Word', stated = attr(node, 'w', 'date'), date = validCommentDate(stated) ? stated : null;
-      if (author.length > 256 || /[\u0000-\u001f]/.test(author))
-        return fail('DOCX contains invalid revision metadata.', 'docx_revision_invalid');
+      const author = (attr(node, 'w', 'author') || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 256) || 'Word', stated = attr(node, 'w', 'date'), date = validCommentDate(stated) ? stated : null;
       row = {id: String(revisions.length), author, date};
       revisionNodes.set(node, row); revisions.push(row);
     }
@@ -1076,7 +1080,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if (outputBytes > ARCHIVE_LIMITS.bytes) return fail('Converted DOCX exceeds 128 MiB.');
     return html;
   };
-  const readXml = async (path, family, rootName, {carrier = false} = {}) => {
+  const readXml = async (path, family, rootName) => {
     if (xmlCache.has(path)) {
       const root = xmlCache.get(path);
       if (!is(root, family, rootName)) return fail('DOCX contains invalid XML: ' + path, 'docx_xml_invalid');
@@ -1084,8 +1088,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     }
     const entry = entries.get(path);
     if (!entry) return fail('DOCX is missing a required part: ' + path);
-    if (!carrier) xmlBytes += entry.size;
-    if (entry.size > (carrier ? DOCX_LIMITS.recoveryBytes : DOCX_LIMITS.xmlBytes) || xmlBytes > DOCX_LIMITS.totalXmlBytes) return fail('DOCX XML exceeds the import limit.');
+    xmlBytes += entry.size;
+    if (entry.size > DOCX_LIMITS.xmlBytes || xmlBytes > DOCX_LIMITS.totalXmlBytes) return fail('DOCX XML exceeds the import limit.');
     let source = await xmlText(await files.read(path), work);
     if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(source)) return fail('DOCX XML declarations are not supported.', 'docx_xml_declaration');
     {
@@ -1115,7 +1119,6 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       }
     }
     await work.checkpoint();
-    const measured = family === 'w' && /="[+-]?(?:\d+(?:pt|in|cm|mm|pc|pi)|\d*\.\d+(?:pt|in|cm|mm|pc|pi)?)"/.test(source);
     let document;
     try { document = new DOMParser().parseFromString(source, 'application/xml'); }
     catch (_) { return fail('DOCX contains invalid XML: ' + path, 'docx_xml_invalid'); }
@@ -1123,29 +1126,22 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     work.check();
     if (!is(document.documentElement, family, rootName))
       return fail('DOCX contains invalid XML: ' + path, 'docx_xml_invalid');
-    const stack = [{nodes: [document.documentElement], at: 0}];
+    const stack = [{next: document.documentElement}];
     while (stack.length) {
-      const frame = stack.at(-1), node = frame.nodes[frame.at++];
+      const frame = stack.at(-1), node = frame.next;
       if (!node) { stack.pop(); continue; }
+      frame.next = stack.length > 1 ? node.nextElementSibling : null;
       if (++elements > DOCX_LIMITS.elements || stack.length > DOCX_LIMITS.depth) return fail('DOCX XML structure exceeds the import limit.');
       if (node.localName === 'parsererror') return fail('DOCX contains invalid XML: ' + path, 'docx_xml_invalid');
-      if (measured) plainMeasures(node);
       const historical = frame.historical || is(node, 'w') && /^(?:(?:pPr|rPr|sectPr|tblPr|tblGrid|trPr|tcPr)Change|numberingChange)$/.test(node.localName);
-      if (historical && !frame.historical) {
-        warn('Version history removed.');
-      }
-      if (!historical && is(node, 'w') && /^(?:cellIns|cellDel|cellMerge)$/.test(node.localName))
-        return fail('Decide formatting and structural revisions before importing this Word file.', 'docx_revision_structure');
-      if (!historical && is(node, 'w') && ['ins','del','moveTo','moveFrom'].includes(node.localName) &&
-          (['comments','footnotes','endnotes'].includes(rootName) || is(node.parentNode, 'w') && ['trPr','tcPr'].includes(node.parentNode.localName)))
-        return fail('Decide revisions in notes, comments or table structure before importing this Word file.', 'docx_revision_structure');
-      const nested = node.children;
-      if (nested.length) stack.push({nodes: nested, at: 0, historical});
+      if (historical && !frame.historical) looks++;
+      if (node.firstElementChild) stack.push({next: node.firstElementChild, historical});
       if ((elements & 127) === 0) await work.checkpoint();
     }
     xmlCache.set(path, document.documentElement);
     return document.documentElement;
   };
+  const usablePath = (source, target) => { try { return partPath(source, target); } catch (error) { if (error.code === 'docx_relationship_escape') throw error; return null; } };
   const relationships = async source => {
     if (relationCache.has(source)) return relationCache.get(source);
     const at = source.lastIndexOf('/'), path = source ? source.slice(0, at + 1) + '_rels/' + source.slice(at + 1) + '.rels' : '_rels/.rels';
@@ -1153,21 +1149,21 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if (entries.has(path)) for (const node of children(await readXml(path, 'rel', 'Relationships'), 'rel', 'Relationship')) {
       if ((result.size & 127) === 0) await work.checkpoint();
       const id = node.getAttribute('Id'), type = node.getAttribute('Type'), target = node.getAttribute('Target'), mode = node.getAttribute('TargetMode');
-      if (!id || !type || !target || result.has(id) || mode && mode !== 'Internal' && mode !== 'External') return fail('DOCX relationships are invalid.');
+      if (!id || !type || result.has(id)) continue;
       const kind = NS.r.flatMap(namespace => type.startsWith(namespace + '/') ? [type.slice(namespace.length + 1)] : [])[0] ||
         ({'http://schemas.microsoft.com/office/2011/relationships/commentsExtended': 'commentsExtended',
           'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds': 'commentsIds',
           'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible': 'commentsExtensible'}[type] || '');
-      result.set(id, {kind, type, target, external: mode === 'External', path: mode === 'External' ? null : partPath(source, target)});
+      result.set(id, {kind, type, target, external: mode === 'External', path: mode === 'External' ? null : usablePath(source, target)});
     }
     relationCache.set(source, result);
     return result;
   };
   const related = async (source, kind, required = false) => {
-    const matches = [...(await relationships(source)).values()].filter(row => row.kind === kind);
-    if (matches.length > 1 || required && !matches.length) return fail('DOCX has a missing or ambiguous ' + kind + ' part.');
-    if (matches[0]?.external) return fail('DOCX requires an external ' + kind + ' part.');
-    return matches[0]?.path || null;
+    const matches = [...(await relationships(source)).values()].filter(row => row.kind === kind), match = matches.find(row => entries.has(row.path));
+    if (required && !match) return fail('DOCX has no ' + kind + ' part.');
+    if (matches.length && !match) warn(LEFT_OUT);
+    return match?.path || null;
   };
   const mainPath = await related('', 'officeDocument', true);
   const types = await readXml('[Content_Types].xml', 'ct', 'Types'), overrides = new Map(), defaults = new Map();
@@ -1175,31 +1171,18 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if (((overrides.size + defaults.size) & 127) === 0) await work.checkpoint();
     const type = node.getAttribute('ContentType');
     if (node.localName === 'Override') {
-      const path = partPath('', node.getAttribute('PartName'));
-      if (overrides.has(path)) return fail('DOCX content types are ambiguous.');
-      overrides.set(path, type);
+      const path = usablePath('', node.getAttribute('PartName'));
+      if (path && !overrides.has(path)) overrides.set(path, type);
     } else if (node.localName === 'Default') {
       const extension = (node.getAttribute('Extension') || '').toLowerCase();
-      if (!extension || defaults.has(extension)) return fail('DOCX content types are ambiguous.');
-      defaults.set(extension, type);
+      if (extension && !defaults.has(extension)) defaults.set(extension, type);
     }
   }
   const contentType = path => (type => type === 'image/svg' ? 'image/svg+xml' : type)(overrides.get(path) || defaults.get(path.slice(path.lastIndexOf('.') + 1).toLowerCase()) || '');
   if (!['document', 'template'].some(kind => contentType(mainPath) === 'application/vnd.openxmlformats-officedocument.wordprocessingml.' + kind + '.main+xml'))
     return fail('Only ordinary DOCX documents and DOTX templates can be imported.');
   const sourceParts = [...(await relationships('')).values()].filter(row => row.type === DOCX_SOURCE.relationship);
-  let canonical = null, base = null, equations = new Map(), recoveryConflict = false, baselineParts = null;
-  const recover = (source, record = {}) => {
-    if (recoveryConflict) return;
-    if (canonical !== null && source !== canonical || base !== null && source !== base) {
-      canonical = base = null; baselineParts = null; equations.clear(); recoveryConflict = true;
-      warn('Conflicting Word recovery metadata was ignored. Current Word content was imported.');
-    } else {
-      if (canonical === null && base === null) base = source;
-      if (Array.isArray(record.equations) && record.equations.length <= DOCX_LIMITS.elements)
-        for (const pair of record.equations) if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string' && mathSourceParts(pair[1]) && source.includes(pair[1])) equations.set(pair[0], pair[1]);
-    }
-  };
+  let canonical = null, base = null, equations = new Map(), baselineParts = null;
   if (sourceParts.length) {
     const sourcePart = sourceParts[0];
     const stored = sourceParts.length === 1 && !sourcePart.external && contentType(sourcePart.path) === DOCX_SOURCE.type ? await readDocxSource(files, sourcePart.path, work) : null;
@@ -1207,52 +1190,16 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if (stored?.exact) canonical = stored.source; else { base = stored?.source ?? null; equations = stored?.equations ?? equations; }
     if (canonical === null) warn('The stored Markdown does not match this Word file. Current Word content was imported.');
   }
-  const customPath = await related('', 'custom-properties');
-  if (customPath) {
-    const priorBytes = xmlBytes, priorElements = elements;
-    let properties;
-    try { properties = await readXml(customPath, 'custom', 'Properties', {carrier: true}); }
-    catch (error) {
-      if (!['docx_invalid','docx_xml_invalid'].includes(error.code)) throw error;
-      work.check(); xmlBytes = priorBytes; elements = priorElements;
-      warn('Invalid Word recovery metadata was ignored. Current Word content was imported.');
-    }
-    const saved = children(properties, 'custom', 'property').filter(node => node.getAttribute('name') === 'RapierMarkdown');
-    if (saved.length) {
-      let source = null;
-      if (saved.length === 1) try { source = await readWordRecovery(child(saved[0], 'vt', 'lpwstr')?.textContent || '', work); }
-      catch (_) { work.check(); }
-      if (source === null) {
-        xmlBytes = priorBytes; elements = priorElements; xmlCache.delete(customPath);
-        warn('Invalid Word recovery metadata was ignored. Current Word content was imported.');
-      }
-      else recover(source, JSON.parse(child(saved[0], 'vt', 'lpwstr').textContent));
-    }
-  }
-  for (const relation of (await relationships(mainPath)).values()) {
-    if (relation.kind !== 'customXml' || relation.external || !entries.has(relation.path)) continue;
-    try {
-      const root = await readXml(relation.path, 'rapier', 'recovery', {carrier: true});
-      let source;
-      try { source = await readWordRecovery(root.textContent, work); }
-      catch (_) { work.check(); source = null; }
-      if (source === null) throw Object.assign(new Error('Invalid recovery'), {code: 'docx_invalid'});
-      recover(source, JSON.parse(root.textContent));
-    } catch (error) {
-      work.check();
-      if (!['docx_invalid', 'docx_xml_invalid'].includes(error.code)) throw error;
-      xmlCache.delete(relation.path);
-    }
-  }
   progress(.2, 'native');
   const main = await readXml(mainPath, 'w', 'document'), body = child(main, 'w', 'body');
   if (!body) return fail('DOCX has no document body.');
   if (canonical !== null && Array.from(descendants(body, 'w')).some(node => ['ins','del','moveFrom','moveTo'].includes(node.localName)) &&
       !wordReview(canonical).changes.length) { base = canonical; canonical = null; }
+  if (inside) canonical = base = null;
   const project = canonical === null;
   if (inspect) return {canonical, pictures: [...entries.keys()].filter(path => path.startsWith('word/media/')).length};
   const carriedLists = project ? await carriedDocxListLayouts(base, baselineParts, files, main, mainPath, work) : new Map();
-  const spacingBody = project && base === null && !sourceParts.length && !customPath &&
+  const spacingBody = project && base === null && !sourceParts.length &&
     ![...entries.keys()].some(path => path === DOCX_SOURCE.path || path === 'docProps/custom.xml' || path.startsWith('customXml/')) &&
     ![...(await relationships(mainPath)).values()].some(row => row.kind === 'customXml') &&
     Array.from(body.children).every(node => is(node, 'w', 'p') || is(node, 'w', 'sectPr')) &&
@@ -1267,16 +1214,16 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   const settingsPath = await related(mainPath, 'settings');
   const nativeSettings = settingsPath ? await readXml(settingsPath, 'w', 'settings') : null;
   const autoHyphens = on(child(nativeSettings, 'w', 'autoHyphenation')) === true;
+  const tracking = on(child(nativeSettings, 'w', 'trackRevisions')) === true;
   const stylesRoot = stylesPath ? await readXml(stylesPath, 'w', 'styles') : null;
   const styles = new Map(), styleCache = new Map();
   let defaultStyle = null;
   for (const node of children(stylesRoot, 'w', 'style')) {
     if ((styles.size & 127) === 0) await work.checkpoint();
     const id = attr(node, 'w', 'styleId');
-    if (!id) continue;
-    if (styles.size >= DOCX_LIMITS.styles) return fail('DOCX style definitions exceed the import limit.');
-    styles.set(id, node);
-    if (attr(node, 'w', 'type') === 'paragraph' && ['1','true','on'].includes(attr(node, 'w', 'default'))) defaultStyle = id;
+    const key = id || '\u0000' + styles.size;
+    styles.set(key, node);
+    if (attr(node, 'w', 'type') === 'paragraph' && ['1','true','on'].includes(attr(node, 'w', 'default'))) defaultStyle = key;
   }
   const fontsPath = await related(mainPath, 'fontTable'), fontAssets = [], seenFonts = new Set(), fontKinds = new Map();
   const builtinFontFamilies = new Set(Object.values(FONT_STACKS).map(stack => stack.name).filter(Boolean));
@@ -1291,8 +1238,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         if (!embedded) continue;
         await work.checkpoint();
         const part = fontRelations.get(attr(embedded, 'r', 'id'));
-        if (!part || part.kind !== 'font' || part.external || !entries.has(part.path))
-          return fail('DOCX is missing an embedded font: ' + family, 'docx_font_invalid');
+        if (!part || part.kind !== 'font' || part.external || !entries.has(part.path)) { builtin = false; warn(FONT_KINDS); continue; }
         const key = family + '\u0000' + part.path;
         if (seenFonts.has(key)) continue;
         seenFonts.add(key);
@@ -1300,7 +1246,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         const bundled = DOCX_FONTS.find(face => (face.family === family || face.also === family) && 'embed' + face.style === ({embedItalic: 'embedRegular', embedBoldItalic: 'embedBold'}[kind] || kind));
         const digest = bundled && type === DOCX_FONT_TYPE && /^\{?[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\}?$/i.test(fontKey || '') ?
           await sha256(obfuscateDocxFont(bytes, fontKey)) : null;
-        const sameBuiltin = !!digest && (digest === bundled.sha256 || digest.startsWith(fontKey.replace(/[{}-]/g, '').toLowerCase()));
+        const own = []; if (digest) for (const face of DOCX_FONTS) if (face.family === bundled.family) own.push(face.sha256, (await wordFace(face)).sha256);
+        const sameBuiltin = !!digest && (own.includes(digest) || digest.startsWith(fontKey.replace(/[{}-]/g, '').toLowerCase()));
         builtin &&= sameBuiltin;
         familyParts.push({name: part.path, family, bytes, key: fontKey, type, subsetted: ['1', 'true', 'on'].includes(attr(embedded, 'w', 'subsetted'))});
       }
@@ -1318,9 +1265,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         try {
           const asset = await readDocxFontPart(part, {asset: project, checkCurrent: work.check});
           if (asset) fontAssets.push(asset);
-        } catch (error) {
+        } catch (_) {
           work.check();
-          if (!part.subsetted || error.code !== 'docx_font_invalid') throw error;
           warn(FONT_KINDS);
         }
         await work.checkpoint();
@@ -1346,10 +1292,10 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   const docDefaults = child(stylesRoot, 'w', 'docDefaults');
   const defaultParagraph = paragraphProperties(child(child(docDefaults, 'w', 'pPrDefault'), 'w', 'pPr'));
   const defaultRun = propertiesOf(child(child(docDefaults, 'w', 'rPrDefault'), 'w', 'rPr'), false);
-  const defaultHalfPoints = integer(val(child(child(styles.get('Normal'), 'w', 'rPr'), 'w', 'sz')) ??
-    val(child(child(child(docDefaults, 'w', 'rPrDefault'), 'w', 'rPr'), 'w', 'sz')), 26, 1, 3276);
+  const defaultHalfPoints = measure(val(child(child(styles.get('Normal'), 'w', 'rPr'), 'w', 'sz')) ??
+    val(child(child(child(docDefaults, 'w', 'rPrDefault'), 'w', 'rPr'), 'w', 'sz')), 26, 1, 3276, 2);
   const defaultLineSpacing = child(child(child(docDefaults, 'w', 'pPrDefault'), 'w', 'pPr'), 'w', 'spacing');
-  const defaultLineTwips = integer(attr(defaultLineSpacing, 'w', 'line'), null, 1, 31680);
+  const defaultLineTwips = measure(attr(defaultLineSpacing, 'w', 'line'), null, 1, 31680);
   const pictureMeasure = {em: defaultHalfPoints / 2 * 12700, body: defaultHalfPoints / 2,
     line: !defaultLineTwips ? defaultHalfPoints / 2 * 1.2 : ['auto', null].includes(attr(defaultLineSpacing, 'w', 'lineRule')) ?
       defaultHalfPoints / 2 * 1.2 * defaultLineTwips / 240 : defaultLineTwips / 20};
@@ -1360,7 +1306,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     }
     return found;
   };
-  const ownExport = project && base === null && !recoveryConflict && [...styles.values()].some(node => val(child(node, 'w', 'name')) === STRUCTURAL_EMPHASIS_NAME)
+  const ownExport = project && base === null && [...styles.values()].some(node => val(child(node, 'w', 'name')) === STRUCTURAL_EMPHASIS_NAME)
     ? ownExportSettings(stylesRoot, styles) : null;
   const ownSpacing = ownExport ? ownExportBlocks(body, ownExport.settings) : new Map();
   const importedSettings = readDocumentSettings(base ?? ''), indentPoints = referenceType(ownExport?.settings ?? importedSettings).body;
@@ -1370,12 +1316,11 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   const legacyCodeSizes = new Set([21, 22, Math.round(legacyCodePoints * .85 * 2), Math.round(Math.round(legacyCodePoints * 2) * .85)]);
   const itemSpace = nativeDocumentSpacing(importedSettings, 'item');
   const listSpace = child(child([...styles].find(([id]) => id.toLowerCase() === 'listparagraph')?.[1], 'w', 'pPr'), 'w', 'spacing');
-  const looseGap = Math.max(240, ...['before', 'after'].map(side => Math.max(itemSpace[side] || 0, integer(attr(listSpace, 'w', side), 0, 0)) + 240));
+  const looseGap = Math.max(240, ...['before', 'after'].map(side => Math.max(itemSpace[side] || 0, measure(attr(listSpace, 'w', side), 0, 0)) + 240));
   const style = (id, chain = []) => {
     if (!id) return {p: {}, r: {}};
     if (styleCache.has(id)) return styleCache.get(id);
-    if (chain.includes(id) || chain.length >= 32) return fail('DOCX contains a circular or excessive style hierarchy.');
-    const node = styles.get(id);
+    const node = chain.includes(id) || chain.length >= 32 ? null : styles.get(id);
     if (!node) { warn('Some referenced styles were missing; their text was retained.'); return {p: {}, r: {}}; }
     const parent = val(child(node, 'w', 'basedOn')), parentNode = styles.get(parent);
     const base = parentNode && attr(parentNode, 'w', 'type') === attr(node, 'w', 'type') ? style(parent, [...chain, id]) : {p: {}, r: {}};
@@ -1387,7 +1332,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const pPrNode = child(node, 'w', 'pPr'), rPrNode = child(node, 'w', 'rPr');
     const keepNext = on(child(pPrNode, 'w', 'keepNext')) ?? base.keepNext;
     const tableRtl = attr(node, 'w', 'type') === 'table' ? on(child(child(node, 'w', 'tblPr'), 'w', 'bidiVisual')) ?? base.tableRtl : undefined;
-    const styleHalfPoints = integer(val(child(rPrNode, 'w', 'sz') || child(rPrNode, 'w', 'szCs')), null, 1, 3276) ?? base.styleHalfPoints ?? null;
+    const styleHalfPoints = measure(val(child(rPrNode, 'w', 'sz') || child(rPrNode, 'w', 'szCs')), null, 1, 3276, 2) ?? base.styleHalfPoints ?? null;
     const result = {p: mergeParagraphProperties(base.p, paragraphProperties(pPrNode)), r: mergeRunStyle(base.r, own),
       keepNext, tableRtl, styleHalfPoints, structuralBold: structuralBold || base.structuralBold && !Object.hasOwn(own, 'bold')};
     styleCache.set(id, result);
@@ -1406,7 +1351,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     return null;
   };
   const semanticHeadingLevel = (id, effectiveProps, warnOnDeep = false) => {
-    const rawOutline = integer(effectiveProps?.outline, null, 0, 9);
+    if (tocLevelOf(id)) return null;
+    const rawOutline = whole(effectiveProps?.outline, null, 0, 9);
     if (rawOutline !== null && rawOutline < 6) return rawOutline + 1;
     if (rawOutline !== null && rawOutline >= 6 && rawOutline < 9) {
       if (warnOnDeep) warn('Headings deeper than level six became ordinary paragraphs.');
@@ -1454,63 +1400,57 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const root = await readXml(numberingPath, 'w', 'numbering');
     for (const node of children(root, 'w', 'abstractNum')) {
       if ((abstracts.size & 127) === 0) await work.checkpoint();
-      const id = integer(attr(node, 'w', 'abstractNumId'));
-      if (id === null || abstracts.has(id)) return fail('DOCX numbering definitions are ambiguous.');
+      const id = whole(attr(node, 'w', 'abstractNumId'));
+      if (id === null || abstracts.has(id)) continue;
       const levels = new Map();
       for (const level of children(node, 'w', 'lvl')) {
-        const index = integer(attr(level, 'w', 'ilvl'), null, 0, 8);
-        if (index === null || levels.has(index)) return fail('DOCX numbering levels are invalid.');
-        levels.set(index, level);
+        const index = whole(attr(level, 'w', 'ilvl'), null, 0, 8);
+        if (index !== null && !levels.has(index)) levels.set(index, level);
       }
       abstracts.set(id, {levels, link: val(child(node, 'w', 'numStyleLink'))});
     }
     for (const node of children(root, 'w', 'num')) {
       if ((numbers.size & 127) === 0) await work.checkpoint();
-      const id = integer(attr(node, 'w', 'numId'));
-      if (id === null || numbers.has(id)) return fail('DOCX numbering instances are ambiguous.');
-      numbers.set(id, node);
+      const id = whole(attr(node, 'w', 'numId'));
+      if (id !== null && !numbers.has(id)) numbers.set(id, node);
     }
   }
   const numberingLevels = (id, chain = []) => {
     if (levelCache.has(id)) return levelCache.get(id);
     const definition = abstracts.get(id);
-    if (!definition) return fail('DOCX references a missing numbering definition.');
-    if (!definition.link) return definition.levels;
-    if (chain.includes(id) || chain.length >= 32) return fail('DOCX contains a circular or excessive numbering style reference.');
-    if (!styles.has(definition.link)) return fail('DOCX references a missing numbering style.');
-    const instance = numbers.get(style(definition.link).p.numId);
-    if (!instance) return fail('DOCX numbering style references a missing instance.');
-    const levels = numberingLevels(integer(val(child(instance, 'w', 'abstractNumId'))), [...chain, id]);
-    levelCache.set(id, levels);
+    if (!definition) return null;
+    const instance = definition.link && !chain.includes(id) && chain.length < 32 && styles.has(definition.link) ? numbers.get(style(definition.link).p.numId) : null;
+    const levels = instance && numberingLevels(whole(val(child(instance, 'w', 'abstractNumId'))), [...chain, id]) || definition.levels;
+    if (!chain.length) levelCache.set(id, levels);
     return levels;
   };
   const numbering = (properties, styleId) => {
     if (!properties.numId) return null;
+    const missing = () => { warn('Some referenced styles were missing; their text was retained.'); return null; };
     const instance = numbers.get(properties.numId);
-    if (!instance) return fail('DOCX references a missing numbering definition.');
-    const abstractId = integer(val(child(instance, 'w', 'abstractNumId'))), levels = numberingLevels(abstractId);
+    if (!instance) return missing();
+    const abstractId = whole(val(child(instance, 'w', 'abstractNumId'))), levels = numberingLevels(abstractId) || new Map();
     let index = properties.level ?? 0;
     if (properties.level == null) for (const [level, node] of levels) if (val(child(node, 'w', 'pStyle')) === styleId) index = level;
-    const override = children(instance, 'w', 'lvlOverride').find(node => integer(attr(node, 'w', 'ilvl'), null, 0, 8) === index);
+    const override = children(instance, 'w', 'lvlOverride').find(node => whole(attr(node, 'w', 'ilvl'), null, 0, 8) === index);
     const level = child(override, 'w', 'lvl') || levels.get(index);
-    if (!level) return fail('DOCX references a missing numbering level.');
+    if (!level) return missing();
     const format = val(child(level, 'w', 'numFmt')) || 'decimal';
     if (format === 'none') return null;
     if (!['decimal','bullet'].includes(format)) warn('Custom list markers became ordinary numbered or bulleted lists.');
     const template = val(child(level, 'w', 'lvlText')) || '';
     if (format !== 'bullet' && template && template !== '%' + (index + 1) + '.' && template !== '%' + (index + 1) + ')')
       warn('Custom list markers became ordinary numbered or bulleted lists.');
-    const start = integer(val(child(override, 'w', 'startOverride')), integer(val(child(level, 'w', 'start')), 1, 0, 999999999), 0, 999999999);
+    const start = whole(val(child(override, 'w', 'startOverride')), whole(val(child(level, 'w', 'start')), 1, 0, 999999999), 0, 999999999);
     const key = abstractId + ':' + index, first = child(override, 'w', 'startOverride') && !restarted.has(properties.numId + ':' + index);
     if (first) restarted.add(properties.numId + ':' + index);
-    const ordinal = first ? start : counts.get(key) ?? start;
-    if (ordinal > 999999999) return fail('DOCX list numbering exceeds Markdown\u2019s nine-digit limit.');
+    const ordinal = Math.min(first ? start : counts.get(key) ?? start, 999999999);
     counts.set(key, ordinal + 1);
     for (const [deeper, candidate] of levels) if (deeper > index) {
-      const restart = integer(val(child(candidate, 'w', 'lvlRestart')), null, 0, 9);
+      const restart = whole(val(child(candidate, 'w', 'lvlRestart')), null, 0, 9);
       if (restart !== 0 && (restart === null || index < restart)) {
         counts.delete(abstractId + ':' + deeper);
-        for (const [numId, number] of numbers) if (integer(val(child(number, 'w', 'abstractNumId'))) === abstractId) restarted.delete(numId + ':' + deeper);
+        for (const [numId, number] of numbers) if (whole(val(child(number, 'w', 'abstractNumId'))) === abstractId) restarted.delete(numId + ':' + deeper);
       }
     }
     return {id: properties.numId, level: index, tag: format === 'bullet' ? 'ul' : 'ol', ordinal, unmarked: format === 'bullet' && !template,
@@ -1532,8 +1472,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   };
   const measuredLevel = levels => {
     const value = Number(levels.toFixed(6));
-    if (value && !indentLevel(value)) return fail('DOCX paragraph indentation exceeds the Markdown limit. Open the original in Word to keep its measurements.', 'docx_indent_limit');
-    return value;
+    return indentLevel(value) ? value : 0;
   };
   const quoteDepthOf = id => {
     const node = styles.get(id), name = val(child(node, 'w', 'name')), deeper = /^Quote([2-9]|[1-9]\d)$/i.exec(id || '');
@@ -1570,9 +1509,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   const blockSpacingOf = (node, id, named, effective, heading, list, quote, definition, tocLevel, context) => {
     if (!activeWordSpacing || context.tableCell || context.note || definition || tocLevel) return null;
     const adjStyle = (el, d) => {
-      const kids = el?.parentNode?.children;
-      const idx = kids ? Array.prototype.indexOf.call(kids, el) : -1;
-      const adj = idx >= 0 ? kids[idx + d] : null;
+      const adj = d < 0 ? el?.previousElementSibling : el?.nextElementSibling;
       return is(adj, 'w', 'p') ? (val(child(child(adj, 'w', 'pPr'), 'w', 'pStyle')) || defaultStyle) : null;
     };
     const sp = resolveTwipsSpacing(effective, named.styleHalfPoints, id != null && adjStyle(node, -1) === id, id != null && adjStyle(node, 1) === id);
@@ -1601,9 +1538,9 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if (align) layout.align = align;
     const step = indentPoints * 40;
     const left = properties.leftIndent ?? base;
-    const indent = measuredLevel((left - base) / step);
+    const indent = list?.id === 'toc-list' ? 0 : measuredLevel((left - base) / step);
     if (indent) layout.indent = indent;
-    if (list && !heading) {
+    if (list && !heading && list.id !== 'toc-list') {
       const hanging = list.tag === 'ol' ? 660 : 240;
       const numberTab = [...(properties.tabs || [])].filter(([, kind]) => kind === 'num' || kind === 'left').sort(([a], [b]) => a - b)[0]?.[0];
       const first = measuredLevel(((numberTab ?? left) - left) / step);
@@ -1625,7 +1562,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       const required = (choice.getAttribute('Requires') || '').trim().split(/\s+/).filter(Boolean);
       if (required.length && required.every(prefix => ['w','a','wp','pic','wps','wpg','wpc','a14','w14','w15'].some(family => NS[family]?.includes(choice.lookupNamespaceURI?.(prefix))))) return choice;
     }
-    return child(node, 'mc', 'Fallback') || children(node, 'mc', 'Choice')[0] || fail('DOCX contains unsupported alternate content.');
+    return child(node, 'mc', 'Fallback') || children(node, 'mc', 'Choice')[0] || {children: []};
   };
   const quoteControl = node => is(node, 'w', 'sdt') && val(child(child(node, 'w', 'sdtPr'), 'w', 'tag')) === 'rapier:quote';
   const consumedDetailsEnds = new WeakSet(), detailsPointCache = new WeakMap(), bookmarkIndexes = new WeakMap();
@@ -1636,17 +1573,31 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       const frame = stack.at(-1), node = frame.nodes[frame.at++];
       if (!node) { stack.pop(); continue; }
       if ((visited++ & 127) === 0) await work.checkpoint();
-      if (is(node, 'w', 'p') || is(node, 'w', 'tbl') || quoteControl(node)) blocks.push(node);
+      if (is(node, 'w', 'p') || is(node, 'w', 'tbl') || is(node, 'w', 'altChunk') || quoteControl(node)) blocks.push(node);
       else if (is(node, 'w', 'sdt')) stack.push({nodes: child(node, 'w', 'sdtContent')?.children || [], at: 0});
       else if (is(node, 'mc', 'AlternateContent')) stack.push({nodes: chooseAlternate(node).children, at: 0});
       else if (is(node, 'w', 'customXml')) {
         stack.push({nodes: node.children, at: 0});
-      } else if (is(node, 'w') && ['ins','del','moveTo','moveFrom'].includes(node.localName))
-        return fail('Decide structural revisions before importing this Word file.', 'docx_revision_structure');
+      } else if (is(node, 'w', 'ins') || is(node, 'w', 'moveTo')) stack.push({nodes: node.children, at: 0});
+      else if (is(node, 'w', 'del') || is(node, 'w', 'moveFrom')) looks++;
       else if (is(node, 'w') && ['commentRangeStart','commentRangeEnd','bookmarkStart','bookmarkEnd'].includes(node.localName)) blocks.push(node);
       else if (is(node, 'w') && ['sectPr','tcPr','tblPr','tblGrid','trPr',...MARKERS].includes(node.localName)) continue;
-      else return fail('DOCX contains an unsupported document block: ' + node.localName);
+      else if ([...descendants(node)].some(inner => is(inner, 'w', 'p') || is(inner, 'w', 'tbl'))) stack.push({nodes: node.children, at: 0});
+      else if (node.textContent.trim() || is(node, 'w', 'r')) blocks.push(holder('p', node));
+      else warn(LEFT_OUT);
     }
+    const broken = new Set();
+    for (;;) {
+      const consumed = [];
+      try { return await disclosed(blocks, broken, consumed); }
+      catch (error) {
+        if (error.code !== 'docx_details_boundary' || !error.ids.some(id => !broken.has(id))) throw error;
+        for (const mark of consumed) consumedDetailsEnds.delete(mark);
+        for (const id of error.ids) broken.add(id);
+      }
+    }
+  };
+  const disclosed = async (blocks, broken, consumed) => {
     const result = [], ranges = [], active = new Map(), used = new Set();
     const destination = () => ranges.at(-1)?.blocks || result;
     const transparent = node => is(node, 'w') && (node.localName.endsWith('Pr') || MARKERS.includes(node.localName) ||
@@ -1659,7 +1610,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       }
       return true;
     };
-    const refuse = mark => fail('DOCX contains an unsupported document block: ' + mark.localName, 'docx_details_boundary');
+    const refuse = (...marks) => { throw Object.assign(new Error('Broken disclosure'), {code: 'docx_details_boundary', ids: marks.flatMap(mark => !mark.nodeType ? mark.id : DETAILS_BOOKMARK.exec(attr(mark, 'w', 'name') || '')?.[2] ?? [])}); };
     const point = mark => {
       if (detailsPointCache.has(mark)) return detailsPointCache.get(mark);
       let root = mark; while (root.parentNode) root = root.parentNode;
@@ -1668,7 +1619,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         index = {starts: new Map(), ends: new Map()};
         for (const [kind, name] of [['starts', 'bookmarkStart'], ['ends', 'bookmarkEnd']])
           for (const node of descendants(root, 'w', name)) {
-            const id = integer(attr(node, 'w', 'id')), values = index[kind].get(id) || [];
+            const id = whole(attr(node, 'w', 'id')), values = index[kind].get(id) || [];
             values.push(node); index[kind].set(id, values);
           }
         bookmarkIndexes.set(root, index);
@@ -1685,8 +1636,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       for (const values of names.values()) {
         let closed = 0;
         for (const node of values) {
-          const id = integer(attr(node, 'w', 'id')), ends = index.ends.get(id) || [];
-          if (id === null || index.starts.get(id)?.length !== 1 || ends.length > 1 || ends.some(end => !group.has(end))) refuse(node);
+          const id = whole(attr(node, 'w', 'id')), ends = index.ends.get(id) || [];
+          if (id === null || index.starts.get(id)?.length !== 1 || ends.length > 1 || ends.some(end => !group.has(end))) refuse(mark, node);
           closed += ends.length;
         }
         if (closed !== 1 || values.length > 2) refuse(mark);
@@ -1703,6 +1654,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         const match = DETAILS_BOOKMARK.exec(attr(mark, 'w', 'name') || '');
         if (!match) continue;
         const id = match[2];
+        if (broken.has(id)) continue;
         if (!standalone && !is(node, 'w', 'p') && !(match[1] === 'end' && active.has(id))) continue;
         const canonical = point(mark);
         if (seen.has(canonical) || consumedDetailsEnds.has(canonical)) continue;
@@ -1719,27 +1671,28 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       if (!standalone) destination().push(node);
       while (endings.size) {
         const range = ranges.at(-1), mark = range && endings.get(range.id);
-        if (!mark) refuse(node);
+        if (!mark) refuse(...ranges.slice(-1), ...[...endings.keys()].map(id => ({id})));
         endings.delete(range.id);
-        ranges.pop(); active.delete(range.id); consumedDetailsEnds.add(mark);
+        ranges.pop(); active.delete(range.id); consumedDetailsEnds.add(mark); consumed.push(mark);
         destination().push({details: range});
       }
     }
-    if (ranges.length) refuse(container);
+    if (ranges.length) refuse(...ranges);
     return result;
   };
   let headed = false;
   const sectionWidth = section => {
     const size = child(section, 'w', 'pgSz'), margins = child(section, 'w', 'pgMar');
-    const width = integer(attr(size, 'w', 'w'), 12240, 1, 31680);
-    const left = integer(attr(margins, 'w', 'left'), 1440, 0, 31680), right = integer(attr(margins, 'w', 'right'), 1440, 0, 31680);
-    const gutter = integer(attr(margins, 'w', 'gutter'), 0, 0, 31680);
-    if (width <= left + right + gutter) return fail('DOCX section has no usable text width.');
+    const width = measure(attr(size, 'w', 'w'), 12240, 1, 31680);
+    const left = measure(attr(margins, 'w', 'left'), 1440, 0, 31680), right = measure(attr(margins, 'w', 'right'), 1440, 0, 31680);
+    const gutter = measure(attr(margins, 'w', 'gutter'), 0, 0, 31680);
+    const usable = width > left + right + gutter, text = usable ? width - left - right - gutter : 9360;
     if (children(section, 'w', 'headerReference').length || children(section, 'w', 'footerReference').length)
       headed = true;
-    if (integer(attr(child(section, 'w', 'cols'), 'w', 'num'), 1, 1, 64) > 1) warn('Multiple columns became one continuous text flow.');
-    const contentWidth = (width - left - right - gutter) * 635;
-    return {width: contentWidth, sectionWidth: contentWidth, assumed: !size || !margins};
+    const columns = whole(attr(child(section, 'w', 'cols'), 'w', 'num'), 1, 1, 64) > 1;
+    if (columns) warn('Multiple columns became one continuous text flow.');
+    const contentWidth = text * 635;
+    return {width: contentWidth, sectionWidth: contentWidth, columns, assumed: !size || !margins || !usable};
   };
   const chartTable = async (chart, context) => {
     warn('Charts became tables of their data.');
@@ -1751,7 +1704,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       const cache = source ? child(source, 'c', 'strCache') || child(source, 'c', 'numCache') || child(source, 'c', 'multiLvlStrCache') : child(node, 'c', 'strLit') || child(node, 'c', 'numLit');
       const level = cache && (child(cache, 'c', 'lvl') || cache);
       for (const point of children(level, 'c', 'pt')) {
-        const index = integer(point.getAttribute('idx'), null, 0, 100000);
+        const index = whole(point.getAttribute('idx'), null, 0, 100000);
         if (index !== null && !values.has(index)) values.set(index, child(point, 'c', 'v')?.textContent ?? '');
       }
       if (!source && !cache && child(node, 'c', 'v')) values.set(0, child(node, 'c', 'v').textContent);
@@ -1779,7 +1732,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       for (let at = node.parentNode; at; at = at.parentNode) {
         if (is(at, 'wpg', 'wgp') || is(at, 'wpg', 'grpSp')) {
           const box = child(child(at, 'wpg', 'grpSpPr'), 'a', 'xfrm');
-          const outer = integer(child(box, 'a', 'ext')?.getAttribute(attribute), null, 1, 27273042316900), inner = integer(child(box, 'a', 'chExt')?.getAttribute(attribute), null, 1, 27273042316900);
+          const outer = measure(child(box, 'a', 'ext')?.getAttribute(attribute), null, 1, 27273042316900, EMU), inner = measure(child(box, 'a', 'chExt')?.getAttribute(attribute), null, 1, 27273042316900, EMU);
           if (outer && inner) factor *= outer / inner;
         }
         if (at === group) break;
@@ -1791,13 +1744,88 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       for (let at = node.parentNode; at; at = at.parentNode) {
         if (is(at, 'wpg', 'wgp') || is(at, 'wpg', 'grpSp')) {
           const box = child(child(at, 'wpg', 'grpSpPr'), 'a', 'xfrm'), on = name => ['1', 'true', 'on'].includes(box?.getAttribute(name));
-          levels.unshift(turnMatrix(integer(box?.getAttribute('rot'), 0, -2147483647) / 60000, on('flipH'), on('flipV')));
+          levels.unshift(turnMatrix(whole(box?.getAttribute('rot'), 0, -2147483647) / 60000, on('flipH'), on('flipV')));
         }
         if (at === group) break;
       }
       return levels.reduce(multiplyTurns, [1, 0, 0, 1]);
     };
     return members.map(member => ({member, scaleX: scale(member, 'cx'), scaleY: scale(member, 'cy'), matrix: turn(member)}));
+  };
+  const leftOut = () => { warn(PICTURE_OUT); return {html: ''}; };
+  const readable = async path => {
+    if (readablePictures.has(path)) return readablePictures.get(path);
+    await work.checkpoint();
+    let info = null;
+    const size = entries.get(path).size, bytes = size && size <= PICTURE_BYTES ? await pictureBytes(path) : null;
+    if (bytes) try {
+      if (isJxl(bytes)) info = {...inspectJPEGXL(bytes, false, {animatedPixels: PLAYBACK_PIXELS}), type: 'image/jxl'};
+      else try { info = inspectRaster(bytes, {maximumPixels: ASSET_PIXELS}); }
+      catch (error) {
+        if (contentType(path) !== 'image/svg+xml') throw error;
+        info = inspectSVG(bytes);
+        if (!sanitizeSvgText(await xmlText(bytes, work))) info = null;
+      }
+    } catch (_) { work.check(); info = null; }
+    readablePictures.set(path, info);
+    return info;
+  };
+  const drawnWords = async (node, context) => {
+    const ids = [...descendants(node, 'dgm', 'relIds')][0], relation = ids && (await relationships(context.path)).get(attr(ids, 'r', 'dm'));
+    const root = relation?.kind === 'diagramData' && entries.has(relation.path) ? await readXml(relation.path, 'dgm', 'dataModel') : node;
+    const lines = [...descendants(root, 'a', 'p')].map(line => [...descendants(line, 'a', 't')].map(text => text.textContent).join('')).filter(line => line.trim());
+    if (!lines.length) return leftOut();
+    warn('Text boxes became normal-flow content in source order.');
+    let html = '';
+    for (const line of lines) html += '<p>' + await imported(line) + '</p>';
+    return {html: project ? html : 'x', block: true, semantic: true};
+  };
+  const chunks = new Map();
+  const chunk = async (node, context) => {
+    if (!chunks.has(node)) chunks.set(node, await chunkHtml(node, context));
+    return chunks.get(node);
+  };
+  const chunkHtml = async (node, context) => {
+    const relation = (await relationships(context.path)).get(attr(node, 'r', 'id')), path = relation?.kind === 'aFChunk' && relation.path;
+    const lost = () => { warn(LEFT_OUT); return ''; };
+    if (!path || !entries.has(path)) return lost();
+    const bytes = await files.read(path), type = contentType(path), order = chunks.size + 1;
+    if (bytes[0] === 80 && bytes[1] === 75) {
+      if (inside) return lost();
+      let read;
+      try { read = await readDocx(new Blob([bytes]), {embedImage, checkCurrent, signal, work, inside: true}); }
+      catch (error) { work.check(); if (![error?.code, error?.message].some(said => /^(?:docx|archive)_/.test(said || ''))) throw error; return lost(); }
+      for (const note of read.warnings) warn(note);
+      return project ? account(read.html.replace(/((?:id|href|data-footnote-label)="#?(?:fn-)?docx-)/g, '$1' + order + '-')) : 'x';
+    }
+    const archive = /^\s*(?:MIME-Version|Content-Type|From|Subject|Date|Message-ID)\s*:/i.test(wordsIn(bytes.subarray(0, 256))) ? webArchive(bytes) : null;
+    const source = archive ? wordsIn(archive.page, archive.charset) : wordsIn(bytes);
+    if (!archive && (/^text\/plain/i.test(type) || /\.te?xt$/i.test(path))) {
+      let html = '';
+      for (const words of source.replace(/^\uFEFF/, '').split(/(?:\r\n?|\n){2,}/)) if (words.trim()) html += '<p>' + (await imported(words.trim())).replace(/\r\n?|\n/g, '<br>') + '</p>';
+      return html;
+    }
+    if (!archive && !/html/i.test(type) && !/<(?:html|body|p|div|h[1-6]|table|ul|ol)\b/i.test(source)) return lost();
+    if (typeof _rapierPreparePasteHtml !== 'function' && typeof RapierParts !== 'undefined') await RapierParts.need('paste');
+    if (typeof _rapierPreparePasteHtml !== 'function') return lost();
+    const page = new DOMParser().parseFromString('<body>' + _rapierPreparePasteHtml(source.replace(/[\uFFFE\uFFFF]/g, '')) + '</body>', 'text/html').body;
+    for (const element of page.querySelectorAll('*')) for (const {name} of Array.from(element.attributes)) if (/^data-rapier-(?!fence-info$)/.test(name)) element.removeAttribute(name);
+    for (const image of Array.from(page.querySelectorAll('img'))) {
+      const address = image.getAttribute('src') || '';
+      let data = null, info = null;
+      try {
+        data = dataImage(address) ? decodeDataImageBytes(address).bytes : archive?.pictures.get(address) ||
+          [...archive?.pictures || []].find(([name]) => address && name.endsWith('/' + address.replace(/^\.\//, '')))?.[1];
+        if (data?.length && data.length <= PICTURE_BYTES) info = isJxl(data) ? {...inspectJPEGXL(data, false, {animatedPixels: PLAYBACK_PIXELS}), type: 'image/jxl'} : inspectRaster(data, {maximumPixels: ASSET_PIXELS});
+      } catch (_) { info = null; }
+      if (!info || stats.uniqueImages >= DOCX_LIMITS.images) { warn(PICTURE_OUT); image.remove(); continue; }
+      const reference = 'docx-pending-' + imageRequests.length, placed = image.ownerDocument.createElement('img');
+      placed.setAttribute('data-rapier-asset', reference); placed.setAttribute('alt', image.getAttribute('alt') || ''); image.replaceWith(placed);
+      stats.images++; stats.uniqueImages++;
+      imageRequests.push({reference, image: {name: 'picture', path, bytes: data, mime: info.type, type: info.type, alt: image.getAttribute('alt') || '', width: null, transform: {crop: {left:0, top:0, right:0, bottom:0}, rotation:0, flipH:false, flipV:false}, displayWidth: null, displayHeight: null}});
+    }
+    if (!page.textContent.trim() && !page.querySelector('img')) return '';
+    return project ? account(page.innerHTML) : 'x';
   };
   const picture = async (node, context, grouped = null) => {
     const boxes = [...descendants(node, 'w', 'txbxContent')].filter(box => {
@@ -1825,30 +1853,25 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       }
       const chart = !image && !wsp && child(data, 'c', 'chart');
       if (drawing && chart) return chartTable(chart, context);
-      if (!drawing || (!image && !wsp)) return fail('DOCX contains a drawing that is not an embedded raster picture.');
+      if (!drawing || (!image && !wsp)) return drawnWords(node, context);
       const fill = image ? child(image, 'pic', 'blipFill') : child(child(wsp, 'wps', 'spPr'), 'a', 'blipFill');
       const blip = child(fill, 'a', 'blip'), crop = child(fill, 'a', 'srcRect');
       const shape = image ? child(image, 'pic', 'spPr') : child(wsp, 'wps', 'spPr'), drawingTransform = child(shape, 'a', 'xfrm');
       for (const [source, target] of [['l','left'], ['t','top'], ['r','right'], ['b','bottom']]) transform.crop[target] = cropFraction(crop?.getAttribute(source));
-      transform.rotation = ((integer(drawingTransform?.getAttribute('rot'), 0, -2147483647) / 60000) % 360 + 360) % 360;
+      transform.rotation = ((whole(drawingTransform?.getAttribute('rot'), 0, -2147483647) / 60000) % 360 + 360) % 360;
       for (const name of ['flipH','flipV']) transform[name] = ['1','true','on'].includes(drawingTransform?.getAttribute(name));
       if (grouped) Object.assign(transform, rightAngles(multiplyTurns(grouped.matrix, turnMatrix(transform.rotation, transform.flipH, transform.flipV))));
       const fix = child(blip, 'a', 'alphaModFix');
-      if (children(blip, 'a').some(effect => effect.localName !== 'extLst' && effect !== fix))
-        return fail('DOCX picture color or transparency effects are not supported.');
+      if (children(blip, 'a').some(effect => effect.localName !== 'extLst' && effect !== fix) || child(fill, 'a', 'tile')) warn(EFFECTS_OUT);
       if (fix) opacity = alphaOpacity(fix.getAttribute('amt'));
-      if (child(fill, 'a', 'tile')) return fail('DOCX tiled picture fills are not supported.');
       const fillRect = child(child(fill, 'a', 'stretch'), 'a', 'fillRect');
-      if (fillRect && ['l','t','r','b'].some(key => cropFraction(fillRect.getAttribute(key)) !== 0)) return fail('DOCX inset picture fills are not supported.');
+      if (fillRect && ['l','t','r','b'].some(key => cropFraction(fillRect.getAttribute(key)) !== 0)) warn('Padding around pictures was not kept.');
       const geometry = child(shape, 'a', 'prstGeom');
-      if (child(shape, 'a', 'custGeom')) return fail('DOCX shaped picture masks are not supported.');
-      if (geometry && geometry.getAttribute('prst') && geometry.getAttribute('prst') !== 'rect') warn('Shaped picture masks became rectangular images.');
-      if (child(shape, 'a', 'effectDag')) return fail('DOCX picture effect diagrams are not supported.');
+      if (child(shape, 'a', 'custGeom') || geometry && geometry.getAttribute('prst') && geometry.getAttribute('prst') !== 'rect') warn('Shaped picture masks became rectangular images.');
       const line = child(shape, 'a', 'ln');
-      if (child(shape, 'a', 'effectLst')?.children.length || line && !child(line, 'a', 'noFill')) warn('Picture borders and shadows were not imported.');
+      if (child(shape, 'a', 'effectLst')?.children.length || child(shape, 'a', 'effectDag') || line && !child(line, 'a', 'noFill')) warn(EFFECTS_OUT);
       const extensions = children(child(blip, 'a', 'extLst'), 'a', 'ext');
-      const vectors = extensions.flatMap(extension => children(extension, 'svg', 'svgBlip'));
-      if (vectors.length > 1 || vectors.some(vector => attr(vector, 'r', 'link'))) return fail('DOCX contains ambiguous or linked SVG artwork.');
+      const given = extensions.flatMap(extension => children(extension, 'svg', 'svgBlip')), vectors = given.length === 1 && !attr(given[0], 'r', 'link') ? given : [];
       const plain = !Object.values(transform.crop).some(Boolean) && !transform.flipH && !transform.flipV;
       const originals = extensions.flatMap(extension => children(extension, 'rapier', 'original')), original = originals.length === 1 && attr(originals[0], 'r', 'embed');
       const kept = original && (await relationships(context.path)).get(original);
@@ -1865,12 +1888,12 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
             new RegExp('^<svg\\b[^>]*\\sdata-rapier-math="' + (display ? 'display' : 'inline') + '"').test(new TextDecoder().decode((await files.read(relation.path)).subarray(0, 4096))))
           return {html: project ? account('<span class="math-rendered" data-math-src="' + escape(encodeURIComponent(alt)) + '">' + escape(alt) + '</span>') : 'x', semantic: true, displayMath: display};
       }
-      extent = integer(child(drawing, 'wp', 'extent')?.getAttribute('cx'), null, 1, 27273042316900);
-      extentHeight = integer(child(drawing, 'wp', 'extent')?.getAttribute('cy'), null, 1, 27273042316900);
+      extent = measure(child(drawing, 'wp', 'extent')?.getAttribute('cx'), null, 1, 27273042316900, EMU);
+      extentHeight = measure(child(drawing, 'wp', 'extent')?.getAttribute('cy'), null, 1, 27273042316900, EMU);
       if (grouped) {
         const own = child(drawingTransform, 'a', 'ext');
-        extent = Math.round(integer(own?.getAttribute('cx'), 0, 0, 27273042316900) * grouped.scaleX) || null;
-        extentHeight = Math.round(integer(own?.getAttribute('cy'), 0, 0, 27273042316900) * grouped.scaleY) || null;
+        extent = Math.round(measure(own?.getAttribute('cx'), 0, 0, 27273042316900, EMU) * grouped.scaleX) || null;
+        extentHeight = Math.round(measure(own?.getAttribute('cy'), 0, 0, 27273042316900, EMU) * grouped.scaleY) || null;
       } else if (is(drawing, 'wp', 'anchor')) {
         const position = child(drawing, 'wp', 'positionH'), value = child(position, 'wp', 'align')?.textContent;
         if (['left','center','right'].includes(value)) align = value;
@@ -1879,10 +1902,10 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         else if (['wrapTight', 'wrapThrough'].some(name => child(drawing, 'wp', name))) wrap = 'around';
         else if (child(drawing, 'wp', 'wrapNone')) wrap = ['1', 'true', 'on'].includes(drawing.getAttribute('behindDoc')) ? 'behind' : 'front';
         else warn('Floating pictures became normal-flow images in source order.');
-        const left = integer(child(position, 'wp', 'posOffset')?.textContent?.trim(), null, -27273042316900, 27273042316900);
+        const left = measure(child(position, 'wp', 'posOffset')?.textContent?.trim(), null, -27273042316900, 27273042316900, EMU);
         if (wrap && left > 0 && position?.getAttribute('relativeFrom') === 'column' && extent && left + extent <= context.width)
           x = Math.round((left + extent / 2) / context.width * 10000) / 100;
-        const top = integer(child(vertical, 'wp', 'posOffset')?.textContent?.trim(), null, -27273042316900, 27273042316900);
+        const top = measure(child(vertical, 'wp', 'posOffset')?.textContent?.trim(), null, -27273042316900, 27273042316900, EMU);
         if (wrap && top && vertical?.getAttribute('relativeFrom') === 'paragraph' && !child(vertical, 'wp', 'align'))
           y = Math.max(-50, Math.round(top / pictureMeasure.em * 100) / 100) || null;
         if (square && square.getAttribute('wrapText') === 'right' && position?.getAttribute('relativeFrom') === 'character' &&
@@ -1901,12 +1924,10 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       for (const key of ['left','top','right','bottom']) transform.crop[key] = cropFraction(image.getAttribute('crop' + key), true);
       const styleText = shape.getAttribute('style') || '';
       const rotation = /(?:^|;)\s*rotation\s*:\s*(-?\d+(?:\.\d+)?)\s*(?:;|$)/i.exec(styleText);
-      if (!rotation && /(?:^|;)\s*rotation\s*:/i.test(styleText)) return fail('DOCX contains an unsupported legacy picture rotation.');
       if (rotation) transform.rotation = ((Number(rotation[1]) % 360) + 360) % 360;
       const flip = /(?:^|;)\s*flip\s*:\s*(x|y|xy|yx)\s*(?:;|$)/i.exec(styleText);
-      if (!flip && /(?:^|;)\s*flip\s*:/i.test(styleText)) return fail('DOCX contains an unsupported legacy picture flip.');
       if (flip) { transform.flipH = flip[1].toLowerCase().includes('x'); transform.flipV = flip[1].toLowerCase().includes('y'); }
-      if (['gain','blacklevel','gamma','chromakey','bilevel','grayscale'].some(key => image.hasAttribute(key))) return fail('DOCX legacy picture color effects are not supported.');
+      if (['gain','blacklevel','gamma','chromakey','bilevel','grayscale'].some(key => image.hasAttribute(key))) warn(EFFECTS_OUT);
       const width = /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)(pt|in|cm|mm|px)\s*(?:;|$)/i.exec(styleText);
       if (width) extent = Number(width[1]) * ({pt:12700, in:914400, cm:360000, mm:36000, px:9525}[width[2].toLowerCase()]);
       const height = /(?:^|;)\s*height\s*:\s*(\d+(?:\.\d+)?)(pt|in|cm|mm|px)\s*(?:;|$)/i.exec(styleText);
@@ -1918,13 +1939,13 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       warn('Padding around pictures was not kept.');
       for (const side in transform.crop) transform.crop[side] = Math.max(0, transform.crop[side]);
     }
-    if (transform.crop.left + transform.crop.right >= 1 || transform.crop.top + transform.crop.bottom >= 1 || !Number.isFinite(transform.rotation))
-      return fail('DOCX picture crop leaves no usable image.');
+    if (transform.crop.left + transform.crop.right >= 1 || transform.crop.top + transform.crop.bottom >= 1) transform.crop = {left:0, top:0, right:0, bottom:0};
+    if (!Number.isFinite(transform.rotation)) transform.rotation = 0;
     const rotate = transform.rotation ? foldRotationDegrees(transform.rotation) : 0;
     transform.rotation = 0;
-    if (extent !== null && (!Number.isFinite(extent) || extent <= 0 || extent > 27273042316900) ||
-        extentHeight !== null && (!Number.isFinite(extentHeight) || extentHeight <= 0 || extentHeight > 27273042316900)) return fail('DOCX picture dimensions are invalid.');
-    if (++stats.images > DOCX_LIMITS.images) return fail('DOCX contains too many pictures.');
+    const sound = size => Number.isFinite(size) && size > 0 && size <= 27273042316900 ? size : null;
+    extent = sound(extent); extentHeight = sound(extentHeight);
+    stats.images++;
     let relation = id ? (await relationships(context.path)).get(id) : null;
     if (!relation || relation.kind !== 'image' || relation.external || !entries.has(relation.path)) {
       const width = Math.max(1, Math.round((extent || 1828800) / 9525)), height = Math.max(1, Math.round((extentHeight || (extent || 1828800) * .75) / 9525)), path = 'rapier-missing-' + width + 'x' + height + '.svg';
@@ -1939,18 +1960,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       warn('Pictures in formats Rapier cannot keep (such as EMF, WMF or a cropped GIF) were not imported.');
       return {html: ''};
     }
-    if (!entries.get(path).size) return fail('DOCX contains an empty picture.');
-    if (entries.get(path).size > PICTURE_BYTES) return fail('DOCX picture exceeds the 16 MiB image limit.', 'docx_image_invalid');
-    if (contentType(path) !== 'image/svg+xml') {
-      if (!readablePictures.has(path)) {
-        await work.checkpoint();
-        const bytes = await files.read(path);
-        let readable = true;
-        if (!isJxl(bytes)) try { inspectRaster(bytes); } catch (error) { if (error?.code === 'RASTER_SIGNATURE') readable = false; }
-        readablePictures.set(path, readable);
-      }
-      if (!readablePictures.get(path)) { warn('Pictures Rapier cannot read were not imported.'); return {html: ''}; }
-    }
+    if (!await readable(path)) return leftOut();
     alt ??= name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
     const altSource = grouped && extent ? alt.replace(/[\\[\]|]/g, '\\$&') + '|' + Math.max(1, Math.round(extent / 9525)) : null;
     let width = extent ? Math.max(0.01, Math.min(100, Math.round(extent / context.width * 10000) / 100)) : null;
@@ -1968,6 +1978,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if (context.assumed && extent) warn('Missing page dimensions used a standard text width for picture sizing.');
     const key = path + '\n' + JSON.stringify(transform) + '\n' + (extent && extentHeight ? Math.round(extent / extentHeight * 1000000) : '');
     if (!converted.has(key)) {
+      if (stats.uniqueImages >= DOCX_LIMITS.images) return leftOut();
       const reference = 'docx-pending-' + imageRequests.length;
       imageRequests.push({reference, image: {name, path, alt, width, type: contentType(path), transform,
         displayWidth: extent, displayHeight: extentHeight}});
@@ -1976,26 +1987,25 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     return {image: project ? account('<img data-rapier-asset="' + converted.get(key) + '" alt="' + attributeText(alt) + '"' + (altSource ? ' data-rapier-image-alt-source="' + attributeText(altSource) + '" width="' + altSource.slice(altSource.lastIndexOf('|') + 1) + '"' : '') + (title === null ? '' : ' title="' + attributeText(title) + '"') + '>') : '<img>', width: lines ? null : width, align, rotate, opacity, wrap, x, y, lines, lock};
   };
   const noteParts = new Map(), notes = new Map();
-  const notePart = async (kind, required = true) => {
+  const notePart = async kind => {
     if (!noteParts.has(kind)) {
-      const path = await related(mainPath, kind + 's', required);
+      const path = await related(mainPath, kind + 's');
       if (!path) return null;
       const root = await readXml(path, 'w', kind + 's'), records = new Map();
       for (const record of children(root, 'w', kind)) {
         if ((records.size & 127) === 0) await work.checkpoint();
         const type = attr(record, 'w', 'type');
         if (type && type !== 'normal') continue;
-        const key = integer(attr(record, 'w', 'id'));
-        if (key === null || records.has(key)) return fail('DOCX notes have missing or duplicate identifiers.');
-        records.set(key, record);
+        const key = whole(attr(record, 'w', 'id'));
+        if (key !== null && !records.has(key)) records.set(key, record);
       }
       noteParts.set(kind, {path, records});
     }
     return noteParts.get(kind);
   };
   const registerNote = async (kind, id, context) => {
-    const part = await notePart(kind), content = part.records.get(id), label = 'docx-' + ({footnote:'fn-', endnote:'en-', comment:'comment-'}[kind]) + id;
-    if (!content) return fail('DOCX is missing the text of a referenced note.');
+    const part = await notePart(kind), content = part?.records.get(id), label = 'docx-' + ({footnote:'fn-', endnote:'en-', comment:'comment-'}[kind]) + id;
+    if (!content) { warn(LEFT_OUT); return ''; }
     if (!notes.has(label)) {
       const ordinal = notes.size + 1;
       const review = kind === 'comment' ? commentInfo.get(id) : null;
@@ -2008,23 +2018,19 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     return project ? '<sup class="footnote-ref"><a href="#fn-' + label + '" data-footnote-label="' + label + '">' + notes.get(label).ordinal + '</a></sup>' : 'x';
   };
   const noteReference = async (node, context) => {
-    if (context.note) return fail('DOCX contains a note reference inside another note.');
     const kind = node.localName === 'footnoteReference' ? 'footnote' : node.localName === 'endnoteReference' ? 'endnote' : 'comment';
-    const id = integer(attr(node, 'w', 'id'));
-    if (id === null) return fail('DOCX contains an invalid note reference.');
+    const id = whole(attr(node, 'w', 'id'));
     if (['1','true','on'].includes(attr(node, 'w', 'customMarkFollows'))) warn('Custom note marks became automatic Markdown note numbers.');
     return registerNote(kind, id, context);
   };
-  const commentPart = await notePart('comment', false);
+  const commentPart = await notePart('comment');
   const commentInfo = new Map(), commentByParagraph = new Map(), activeComments = new Set(), commentGroups = [];
 
   for (const [id, node] of commentPart?.records || []) {
     let paragraph;
     for (const item of descendants(node)) { if (is(item, 'w', 'p')) paragraph = item; await work.checkpoint(); }
     const paraId = attr(paragraph, 'w14', 'paraId');
-    if (paraId && (!/^[\da-f]{8}$/i.test(paraId) || commentByParagraph.has(paraId.toUpperCase())))
-      return fail('DOCX comments have ambiguous paragraph identifiers.', 'docx_comments_invalid');
-    if (paraId) commentByParagraph.set(paraId.toUpperCase(), id);
+    if (/^[\da-f]{8}$/i.test(paraId || '') && !commentByParagraph.has(paraId.toUpperCase())) commentByParagraph.set(paraId.toUpperCase(), id);
     commentInfo.set(id, {id, node, parent: null, resolved: false, date: attr(node, 'w', 'date'), starts: [], ends: []});
   }
   stats.comments = commentInfo.size;
@@ -2035,9 +2041,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       if ((seen.size & 127) === 0) await work.checkpoint();
       const key = attr(node, 'w15', 'paraId')?.toUpperCase(), parent = attr(node, 'w15', 'paraIdParent')?.toUpperCase();
       const info = commentInfo.get(commentByParagraph.get(key)), done = attr(node, 'w15', 'done');
-      if (!info || seen.has(key) || parent && !commentByParagraph.has(parent) || done != null && !['0','1','true','false','on','off'].includes(done))
-        return fail('DOCX comment threads have invalid links or state.', 'docx_comments_invalid');
-      seen.add(key); info.parent = parent ? commentByParagraph.get(parent) : null; info.resolved = ['1','true','on'].includes(done);
+      if (!info || seen.has(key)) continue;
+      seen.add(key); info.parent = commentByParagraph.get(parent) ?? null; info.resolved = ['1','true','on'].includes(done);
     }
   }
   const commentIdsPath = commentPart && await related(mainPath, 'commentsIds'), extensiblePath = commentPart && await related(mainPath, 'commentsExtensible');
@@ -2047,7 +2052,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       if ((durable.size & 127) === 0) await work.checkpoint();
       const key = attr(node, 'w16cid', 'durableId')?.toUpperCase(), paragraph = attr(node, 'w16cid', 'paraId')?.toUpperCase();
       if (!/^[\da-f]{8}$/i.test(key || '') || durable.has(key) || !commentByParagraph.has(paragraph))
-        return fail('DOCX comment identifiers are invalid.', 'docx_comments_invalid');
+        continue;
       durable.set(key, commentInfo.get(commentByParagraph.get(paragraph)));
     }
     if (extensiblePath) {
@@ -2055,7 +2060,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       for (const node of children(await readXml(extensiblePath, 'w16cex', 'commentsExtensible'), 'w16cex', 'commentExtensible')) {
         if ((seen.size & 127) === 0) await work.checkpoint();
         const key = attr(node, 'w16cex', 'durableId')?.toUpperCase(), info = durable.get(key);
-        if (!info || seen.has(key)) return fail('DOCX extended comments have invalid identifiers.', 'docx_comments_invalid');
+        if (!info || seen.has(key)) continue;
         seen.add(key);
         const date = attr(node, 'w16cex', 'dateUtc');
         if (date != null) info.date = date;
@@ -2068,8 +2073,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     if ((visitedComments++ & 127) === 0) await work.checkpoint();
     if (!is(node, 'w')) continue;
     if (!['commentRangeStart','commentRangeEnd','commentReference'].includes(node.localName)) continue;
-    const id = integer(attr(node, 'w', 'id')), info = commentInfo.get(id);
-    if (!info) return fail('DOCX is missing the text of a referenced comment.', 'docx_comments_invalid');
+    const id = whole(attr(node, 'w', 'id')), info = commentInfo.get(id);
+    if (!info) { warn(LEFT_OUT); continue; }
     if (node.localName !== 'commentReference') info[node.localName === 'commentRangeStart' ? 'starts' : 'ends'].push(reviewOrder++);
   }
   const commentRoots = new Map(), groupsById = new Map();
@@ -2095,7 +2100,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   }
   const commentMarker = '\uFFFERapierWordComment\uFFFF';
   const commentBoundary = node => {
-    const id = integer(attr(node, 'w', 'id'));
+    const id = whole(attr(node, 'w', 'id'));
     return groupsById.has(id) ? project ? sourceToken(commentMarker + id + (node.localName === 'commentRangeStart' ? 'S' : 'E') + commentMarker) : 'x' : '';
   };
   if ([...commentInfo.keys()].some(id => !activeComments.has(id))) warn('Comments without an attached range became Markdown notes.');
@@ -2246,10 +2251,9 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
           return result;
         };
         let currentFormatting = linkFormatting(href), runKey = JSON.stringify([currentFormatting, href || '', title ?? null]), last = pieces.at(-1);
-        const wrap = words => (href ? linkOpen(href, false, title) : '') + textStyle(words, currentFormatting) + (href ? '</a>' : '');
         const flush = () => { if (!text) return;
-          if (project && (last?.runKey === runKey || context.tocLevel && text === ' ' && last?.words != null && last.href === href && last.title === title) && last === pieces.at(-1)) { last.words += text; last.html = wrap(last.words); }
-          else pieces.push(project ? {html: wrap(text), words: text, runKey, formatting: currentFormatting, href, title} : {html:
+          if (project && (last?.runKey === runKey || context.tocLevel && text === ' ' && last?.words != null && last.href === href && last.title === title) && last === pieces.at(-1)) { last.words += text; last.html = null; }
+          else pieces.push(project ? styledWords(text, runKey, currentFormatting, href, title) : {html:
             projected.smallCaps || projected.highlight && projected.highlight !== 'default' && !Object.values(DOCX_HIGHLIGHT_TO_RAPIER).includes(projected.highlight) ? 'x' : text});
           text = ''; };
         for (const piece of await inline(node, context, formatting)) {
@@ -2267,23 +2271,25 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       } else if (is(node, 'w', 'bookmarkStart') && bookmarkSpans.has(node)) {
         if (project) pieces.push({html: sourceToken('<span id="' + attributeText(bookmarkSpans.get(node)) + '"></span>'), semantic: true});
       } else if (is(node, 'w', 't') || is(node, 'w', 'delText')) {
-        const cleanText = (node.textContent || '').replace(/[\r\n]+/g, ' ');
+        const cleanText = wordLetters(node);
         if (context.fields?.some(field => field.inInstruction)) { context.fields.at(-1).instruction += cleanText; continue; }
         if (context.fields?.some(field => field.ffCheck)) continue;
-        if (context.tocLevel && context.fields?.some(field => field.kind === 'PAGEREF')) continue;
+        const pageField = context.tocLevel && context.fields?.find(field => field.kind === 'PAGEREF');
+        if (pageField) {
+          const words = cleanText.slice(0, Math.max(0, pageField.title)); pageField.title -= cleanText.length;
+          if (words) pieces.push(fieldText(await imported(words)));
+          continue;
+        }
         for (const f of context.fields || []) if (!f.inInstruction) f.emitted = (f.emitted || 0) + 1;
         pieces.push(fieldText(await imported(cleanText)));
       }
       else if (is(node, 'w', 'tab') || is(node, 'w', 'ptab')) {
-        if (context.tocLevel) { if (!child(child(node.parentNode, 'w', 'rPr'), 'w', 'webHidden')) pieces.push(fieldText(' ')); continue; }
+        if (context.tocLevel) { const page = context.fields?.find(field => field.kind === 'PAGEREF'); if (page) { page.title--; continue; } if (!child(child(node.parentNode, 'w', 'rPr'), 'w', 'webHidden')) pieces.push(fieldText(' ')); continue; }
         pieces.push(fieldText(project ? sourceToken('&#9;') : 'x')); warn('Tab characters were retained; custom tab stops became ordinary text flow.');
       }
       else if (is(node, 'w', 'sym')) {
         const encoded = attr(node, 'w', 'char'), code = /^[0-9a-f]{1,4}$/i.test(encoded || '') ? parseInt(encoded, 16) : -1;
-        if (code < 0 || code >= 0xd800 && code <= 0xdfff || code >= 0xfffe) return fail('DOCX contains an invalid symbol character.');
-        const font = attr(node, 'w', 'font')?.toLowerCase(), legacy = code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code;
-        let glyph = font === 'symbol' ? legacy >= 65 && legacy <= 90 ? SYMBOL_GREEK[legacy - 65] : legacy >= 97 && legacy <= 122 ? SYMBOL_GREEK[26 + legacy - 97] : SYMBOL_SIGNS[legacy] || (legacy >= 48 && legacy <= 57 ? String.fromCharCode(legacy) : null) : font === 'wingdings' ? WINGDINGS_SIGNS[legacy] : null;
-        if (!glyph && code >= 0x100 && !(code >= 0xd800 && code <= 0xf8ff) && code < 0xfffe) glyph = String.fromCodePoint(code);
+        let glyph = shownSign(node);
         if (!glyph) { glyph = '•'; warn('Some symbols became bullets because their original font mapping is unavailable.'); }
         pieces.push(fieldText(await imported(glyph)));
       }
@@ -2295,7 +2301,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       }
       else if (is(node, 'w', 'br') || is(node, 'w', 'cr')) {
         const type = attr(node, 'w', 'type') || node.getAttribute?.('type');
-        if (type === 'page') pieces.push({pageBreak: true, semantic: true});
+        if (type === 'page' || type === 'column' && !context.columns && !context.tableCell && !context.note) pieces.push({pageBreak: true, semantic: true});
         else {
           pieces.push(fieldText('<br>'));
           if (type === 'column') warn('Column breaks became line breaks.');
@@ -2335,7 +2341,6 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         if (checkbox) {
           const chkNode = child(checkbox, 'w14', 'checked');
           const checked = attr(chkNode, 'w14', 'val') ?? attr(chkNode, 'w', 'val') ?? chkNode?.getAttribute('w14:val') ?? chkNode?.getAttribute('val');
-          if (checked != null && !['0','1','true','false','on','off'].includes(checked)) return fail('DOCX has an invalid checkbox value.');
           const isChecked = ['1','true','on'].includes(checked);
           if (context.unmarkedList && !context.taskState?.done) {
             context.taskState.done = true;
@@ -2351,7 +2356,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         } else await inline(child(node, 'w', 'sdtContent') || node, context, inherited, pieces);
       }
       else if (is(node, 'mc', 'AlternateContent')) await inline(chooseAlternate(node), context, inherited, pieces);
-      else if (is(node, 'w') && ['ins','del','moveTo','moveFrom'].includes(node.localName)) {
+      else if (context.path !== mainPath && isRevision(node)) { if (is(node, 'w', 'ins') || is(node, 'w', 'moveTo')) await inline(node, context, inherited, pieces); }
+      else if (isRevision(node)) {
         const row = revision(node), included = ['ins','moveTo'].includes(node.localName) === (revisionMode === 'accepted');
         if (project) pieces.push({html: sourceToken(reviewMarker + row.id + 'S' + reviewMarker), semantic: true, edge: row.id + 'S'});
         await inline(node, {...context, omitRevision: context.omitRevision || !included}, inherited, pieces);
@@ -2380,7 +2386,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         if (reading) { pieces.push({html: '('}); await inline(reading, context, inherited, pieces); pieces.push({html: ')'}); }
         warn('Phonetic guides became readings in parentheses.');
       }
-      else if (is(node, 'w', 'commentReference') && activeComments.has(integer(attr(node, 'w', 'id')))) continue;
+      else if (is(node, 'w', 'commentReference') && activeComments.has(whole(attr(node, 'w', 'id')))) continue;
       else if (is(node, 'w') && ['footnoteReference','endnoteReference','commentReference'].includes(node.localName)) pieces.push({html: await noteReference(node, context), semantic: true});
       else if (is(node, 'w') && ['instrText','delInstrText','fldChar'].includes(node.localName)) {
         const fields = context.fields || [], type = attr(node, 'w', 'fldCharType'), field = fields.at(-1);
@@ -2421,14 +2427,16 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
           field.inInstruction = false;
           if (!field.ffInfo) {
             const resolved = resolveFieldInstruction(field.instruction);
-            if (resolved) Object.assign(field, resolved);
+            if (resolved) Object.assign(field, resolved, resolved.kind === 'PAGEREF' ? {title: titleBeforePage(node)} : {});
             else warn('Fields became their stored displayed text.');
           }
         } else if (field && !type) field.instruction += node.textContent;
       }
       else if (is(node, 'w') && ['commentRangeStart','commentRangeEnd'].includes(node.localName)) pieces.push({html: commentBoundary(node), semantic: true});
-      else if (is(node, 'w') && ['pPr','rPr','lastRenderedPageBreak','footnoteRef','endnoteRef','annotationRef',...MARKERS].includes(node.localName)) continue;
-      else return fail('DOCX contains unsupported inline content: ' + node.localName);
+      else if (is(node, 'w') && ['pPr','rPr','sdtPr','sdtEndPr','lastRenderedPageBreak','footnoteRef','endnoteRef','annotationRef',...MARKERS].includes(node.localName)) continue;
+      else if (node.children.length) await inline(node, context, inherited, pieces);
+      else if (node.textContent.trim()) pieces.push(fieldText(await imported(node.textContent)));
+      else warn(LEFT_OUT);
     }
     return pieces;
   };
@@ -2549,7 +2557,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     }
     const section = child(properties, 'w', 'sectPr');
     if (section && newPage(section) && !pieces.at(-1)?.pageBreak) pieces.push({pageBreak: true, semantic: true});
-    if (effective.pageBreakBefore) pieces.unshift({pageBreak: true, semantic: true});
+    const ahead = node.previousElementSibling, behind = child(child(ahead, 'w', 'pPr'), 'w', 'sectPr');
+    if (effective.pageBreakBefore && ahead && !(behind && newPage(behind))) pieces.unshift({pageBreak: true, semantic: true});
     const annotation = layout => {
       if (carried && !context.tableCell) return carried.marker ? ' data-md-layout="' + escape(encodeURIComponent(carried.marker)) + '"' : '';
       if (!context.tableCell) return layoutAttribute(layout);
@@ -2762,7 +2771,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     for (let i = 0; i < nodes.length; i++) {
       const p = nodes[i], properties = child(child(p, 'w', 'pPr'), 'w', 'rPr');
       const mark = child(properties, 'w', 'ins') || child(properties, 'w', 'del');
-      if (!is(p, 'w', 'p') || !mark) continue;
+      if (!is(p, 'w', 'p') || !mark || context.path !== mainPath) continue;
       const aside = nodes[i + 1] && !is(nodes[i + 1], 'w', 'p');
       if (aside && !whollyRevised(p, mark.localName)) { if (revisionNodes.has(mark)) revisionNodes.get(mark).within = true; continue; }
       const innerRevs = Array.from(p.children).filter(part => !is(part, 'w', 'pPr')).flatMap(part => is(part, 'w', mark.localName) ? [part] : Array.from(descendants(part, 'w', mark.localName)));
@@ -2811,7 +2820,12 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       const node = nodes[index], active = sectionContexts ? {...context, ...sectionContexts[index]} : context;
       if (node.details) {
         const [summary, ...content] = node.details.blocks;
-        if (!is(summary, 'w', 'p')) return fail('DOCX details has no summary paragraph.');
+        if (!is(summary, 'w', 'p')) {
+          const flat = await renderBlocks(node.details.blocks, active);
+          if (previous) yield previous;
+          previous = {html: () => flat, list: null};
+          continue;
+        }
         const lead = await paragraph(summary, active);
         const label = lead.html(0).replace(/^<p(?: [^>]*)?>([\s\S]*)<\/p>$/, '$1');
         const bodyContext = {...active, quoteDepth: (active.quoteDepth || 0) + (lead.quote || 0)};
@@ -2825,7 +2839,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       }
       if (quoteControl(node)) {
         const content = child(node, 'w', 'sdtContent');
-        if (!content) return fail('DOCX contains an unsupported document block: ' + node.localName);
+        if (!content) continue;
         const html = await renderBlocks(await sequence(content), {...active, quoteDepth: (active.quoteDepth || 0) + 1});
         if (previous) yield previous;
         previous = {html: () => html, list: null, quote: 1};
@@ -2862,10 +2876,10 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         previous = block;
       }
       else {
-        const html = is(node, 'w', 'tbl') ? await table(node, active) : commentBoundary(node);
+        const html = is(node, 'w', 'tbl') ? await table(node, active) : is(node, 'w', 'altChunk') ? await chunk(node, active) : commentBoundary(node);
         if (previous) yield previous;
         const tableQuote = is(node, 'w', 'tbl') && [...descendants(node, 'w', 'p')].length > 0 && [...descendants(node, 'w', 'p')].every(paragraph => quoteRule(child(paragraph, 'w', 'pPr')));
-        const inset = Math.max(0, integer(attr(child(child(node, 'w', 'tblPr'), 'w', 'tblInd'), 'w', 'w'), 0, -2147483647));
+        const inset = Math.max(0, measure(attr(child(child(node, 'w', 'tblPr'), 'w', 'tblInd'), 'w', 'w'), 0, -2147483647));
         const title = is(node, 'w', 'tbl') && descendants(node, 'w', 'p').next().value;
         const depth = title && calloutKind(title) ? quoteDepthOf(val(child(child(title, 'w', 'pPr'), 'w', 'pStyle'))) : tableQuote ? 1 + Math.floor(inset / QUOTE_STEP) : 0;
         previous = {html: () => html, list: null, quote: Math.max(0, depth - (active.quoteDepth || 0))};
@@ -2885,15 +2899,17 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       else if (is(node, 'w') && ignored.includes(node.localName)) continue;
       else if (is(node, 'w', 'sdt')) {
         const content = child(node, 'w', 'sdtContent');
-        if (!content) return fail('DOCX table content control has no content.');
+        if (!content) continue;
         stack.push({nodes: content.children, at: 0});
       } else if (is(node, 'w', 'customXml')) {
         stack.push({nodes: node.children, at: 0});
       } else if (is(node, 'mc', 'AlternateContent')) stack.push({nodes: chooseAlternate(node).children, at: 0});
-      else if (is(node, 'w') && ['ins','del','moveTo','moveFrom'].includes(node.localName))
-        return fail('Decide table structure revisions before importing this Word file.', 'docx_revision_structure');
+      else if (is(node, 'w', 'ins') || is(node, 'w', 'moveTo')) stack.push({nodes: node.children, at: 0});
+      else if (is(node, 'w', 'del') || is(node, 'w', 'moveFrom')) looks++;
       else if (is(node, 'w') && ['commentRangeStart','commentRangeEnd'].includes(node.localName)) continue;
-      else return fail('DOCX contains unsupported table content: ' + node.localName);
+      else if (descendants(node, 'w', name).next().value) stack.push({nodes: node.children, at: 0});
+      else if (is(node, 'w', 'p') || is(node, 'w', 'tbl') || node.textContent.trim()) result.push(holder(name, node));
+      else warn(LEFT_OUT);
     }
     return result;
   };
@@ -2923,25 +2939,25 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const only = children(node, 'w', 'tr'), cell = only.length === 1 && children(only[0], 'w', 'tc').length === 1 && child(only[0], 'w', 'tc');
     const inner = cell && children(cell, 'w').filter(part => part.localName !== 'tcPr');
     if (inner.length > 1 && inner.every(part => is(part, 'w', 'p')) && calloutKind(inner[0])) return callout(calloutKind(inner[0]), inner.slice(1), context);
-    const float = child(properties, 'w', 'tblpPr'), cellWidth = float && integer(attr(child(properties, 'w', 'tblW'), 'w', 'w'), 0);
+    const float = child(properties, 'w', 'tblpPr'), cellWidth = float && measure(attr(child(properties, 'w', 'tblW'), 'w', 'w'), 0);
     if (float && cellWidth && inner.length === 2 && inner.every(part => is(part, 'w', 'p')) && !descendants(inner[0], 'w', 'drawing').next().done && captionOf(inner[1], inner[0])) {
       const percent = value => Math.max(0, Math.min(100, Math.round(value / context.width * 10000) / 100));
       const wrap = val(child(properties, 'w', 'tblOverlap')) === 'never' ? 'box' : 'around';
-      const top = integer(attr(float, 'w', 'tblpY'), 0, -31680, 31680), y = top ? Math.max(-50, Math.round(top * 635 / pictureMeasure.em * 100) / 100) : null;
-      return renderBlocks(inner, {...context, figure: {wrap, x: percent((integer(attr(float, 'w', 'tblpX'), 0) + cellWidth / 2) * 635), ...(y ? {y} : {}), width: percent(cellWidth * 635)}});
+      const top = measure(attr(float, 'w', 'tblpY'), 0, -31680, 31680), y = top ? Math.max(-50, Math.round(top * 635 / pictureMeasure.em * 100) / 100) : null;
+      return renderBlocks(inner, {...context, figure: {wrap, x: percent((measure(attr(float, 'w', 'tblpX'), 0) + cellWidth / 2) * 635), ...(y ? {y} : {}), width: percent(cellWidth * 635)}});
     }
     stats.tables++;
     if (project && !context.tableCell && !context.note) {
       let cols = children(child(node, 'w', 'tblGrid'), 'w', 'gridCol')
-        .map(col => integer(attr(col, 'w', 'w'), null, 0, 3168000))
+        .map(col => measure(attr(col, 'w', 'w'), null, 0, 3168000))
         .filter(w => w !== null && w > 0);
       if (!cols.length) {
         const firstRow = children(node, 'w', 'tr')[0];
         if (firstRow) {
           const derived = [];
           for (const tc of children(firstRow, 'w', 'tc')) {
-            const p = child(tc, 'w', 'tcPr'), span = integer(val(child(p, 'w', 'gridSpan')), 1, 1, DOCX_LIMITS.tableColumns);
-            const tcW = child(p, 'w', 'tcW'), wType = attr(tcW, 'w', 'type'), wVal = integer(attr(tcW, 'w', 'w'), null, 0, 3168000);
+            const p = child(tc, 'w', 'tcPr'), span = whole(val(child(p, 'w', 'gridSpan')), 1, 1, DOCX_LIMITS.tableColumns);
+            const tcW = child(p, 'w', 'tcW'), wType = attr(tcW, 'w', 'type'), wVal = measure(attr(tcW, 'w', 'w'), null, 0, 3168000);
             const tw = wVal && wType === 'dxa' ? wVal : wVal && wType === 'pct' ? Math.round((context.width / 635) * wVal / 5000) : 0;
             if (tw > 0) for (let s = 0; s < span; s++) derived.push(Math.max(1, Math.round(tw / span)));
           }
@@ -2954,38 +2970,35 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const rows = await tableParts(node, 'tr', ['tblPr','tblGrid',...MARKERS]), output = [], spanning = new Map();
     for (const row of rows) {
       await work.checkpoint();
-      if (child(child(row, 'w', 'trPr'), 'w', 'del')) { warn('Version history removed.'); continue; }
+      if (goneRow(row)) continue;
       const rawCells = await tableParts(row, 'tc', ['trPr','tblPrEx',...MARKERS]), rendered = []; let column = 0;
-      const before = integer(val(child(child(row, 'w', 'trPr'), 'w', 'gridBefore')), 0, 0, DOCX_LIMITS.tableColumns);
+      const before = whole(val(child(child(row, 'w', 'trPr'), 'w', 'gridBefore')), 0, 0, DOCX_LIMITS.tableColumns);
       for (; column < before; column++) { rendered.push({html:'', span:1, rows:1}); spanning.delete(column); }
       const cells = [];
       for (const cell of rawCells) {
-        const p = child(cell, 'w', 'tcPr'), baseSpan = integer(val(child(p, 'w', 'gridSpan')), 1, 1, DOCX_LIMITS.tableColumns);
+        const p = child(cell, 'w', 'tcPr'), baseSpan = whole(val(child(p, 'w', 'gridSpan')), 1, 1, DOCX_LIMITS.tableColumns);
         const hMerge = child(p, 'w', 'hMerge');
         if (hMerge && val(hMerge) !== 'restart') {
           const prev = cells.at(-1);
-          if (!prev || !prev.hMergeActive) return fail('DOCX contains an invalid merged table cell.');
-          const contBlocks = await sequence(cell);
-          const contHtml = await renderBlocks(contBlocks, {...context, quoteDepth: 0, tableCell: true, rapierTable, width: context.width, p: mergeParagraphProperties(context.p, named.p)});
-          if (contHtml.replace(/<[^>]*>/g, '').trim() || /<img\b/.test(contHtml)) return fail('DOCX contains content inside a continued merged cell.');
-          prev.span += baseSpan;
-          continue;
+          if (prev?.hMergeActive) { prev.span += baseSpan; prev.covered.push(cell); continue; }
         }
-        cells.push({cell, p, span: baseSpan, hMergeActive: !!hMerge});
+        cells.push({cell, p, span: baseSpan, covered: [], hMergeActive: !!hMerge});
       }
-      for (const {cell, p, span} of cells) {
-        if (child(p, 'w', 'cellDel') || child(p, 'w', 'cellMerge')) return fail('DOCX tracked table-cell changes must be resolved before importing.');
-        if (column + span > DOCX_LIMITS.tableColumns) return fail('DOCX table exceeds the column limit.');
+      for (const {cell, p, span: said, covered} of cells) {
+        const span = Math.max(1, Math.min(said, DOCX_LIMITS.tableColumns - column));
         const vertical = child(p, 'w', 'vMerge'), continuation = vertical && val(vertical) !== 'restart';
-        const cellWidth = child(p, 'w', 'tcW'), widthType = attr(cellWidth, 'w', 'type'), widthValue = integer(attr(cellWidth, 'w', 'w'), null, 0, 3168000);
+        const cellWidth = child(p, 'w', 'tcW'), widthType = attr(cellWidth, 'w', 'type'), widthValue = measure(attr(cellWidth, 'w', 'w'), null, 0, 3168000);
         const width = widthValue && widthType === 'dxa' ? widthValue * 635 : widthValue && widthType === 'pct' ? context.width * widthValue / 5000 : context.width / Math.max(1, cells.length);
         const cellBlocks = await sequence(cell);
-        const html = await renderBlocks(cellBlocks, {...context, quoteDepth: 0, tableCell: true, tableHeader: on(child(child(row, 'w', 'trPr'), 'w', 'tblHeader')) === true, rapierTable,
-          width: Math.min(context.width, width), p: mergeParagraphProperties(context.p, named.p)});
+        const cellContext = {...context, quoteDepth: 0, tableCell: true, tableHeader: on(child(child(row, 'w', 'trPr'), 'w', 'tblHeader')) === true, rapierTable,
+          width: Math.min(context.width, width), p: mergeParagraphProperties(context.p, named.p)};
+        const written = html => html.replace(/<(?!input\b|img\b|hr\b)[^>]*>/g, '').trim() ? html : '';
+        let html = await renderBlocks(cellBlocks, cellContext);
+        for (const hidden of covered) html += written(await renderBlocks(await sequence(hidden), cellContext));
         const previous = spanning.get(column);
-        if (continuation) {
-          if (!previous || previous.span !== span) return fail('DOCX contains an invalid merged table cell.');
-          if (html.replace(/<[^>]*>/g, '').trim() || /<img\b/.test(html)) return fail('DOCX contains content inside a continued merged cell.');
+        if (column >= DOCX_LIMITS.tableColumns) { rendered.at(-1).html += written(html); continue; }
+        if (continuation && previous?.span === span) {
+          previous.html += written(html);
           previous.rows++;
         } else {
           const firstParagraph = cellBlocks.find(candidate => is(candidate, 'w', 'p'));
@@ -3051,7 +3064,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     [...abstracts.values()].some(def => [...def.levels.values()].some(lvl => !!child(child(lvl, 'w', 'pPr'), 'w', 'spacing'))) ||
     !descendants(body, 'w', 'spacing').next().done
   );
-  activeWordSpacing = project && base === null && !rapierNativeExport && !recoveryConflict && hasXmlSpacing;
+  activeWordSpacing = project && base === null && !rapierNativeExport && hasXmlSpacing;
   if (activeWordSpacing) {
     const rawDocSpacing = {};
     const normalDeclared = Boolean(defaultParagraph.hasSpacing || style(defaultStyle).p.hasSpacing || (!!child(stylesRoot, 'w', 'latentStyles') && !!defaultStyle));
@@ -3075,9 +3088,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
         listRows.push(docSpacingRowOf(resolveTwipsSpacing(merged, named.styleHalfPoints, true, true)));
       } else if (!isDef && !isCode && !isQuote && !tocLevelOf(id)) {
         const adjStyle = (el, d) => {
-          const kids = el?.parentNode?.children;
-          const idx = kids ? Array.prototype.indexOf.call(kids, el) : -1;
-          const adj = idx >= 0 ? kids[idx + d] : null;
+          const adj = d < 0 ? el?.previousElementSibling : el?.nextElementSibling;
           return is(adj, 'w', 'p') ? (val(child(child(adj, 'w', 'pPr'), 'w', 'pStyle')) || defaultStyle) : null;
         };
         proseRows.push(docSpacingRowOf(resolveTwipsSpacing(merged, named.styleHalfPoints, id != null && adjStyle(p, -1) === id, id != null && adjStyle(p, 1) === id)));
@@ -3130,8 +3141,9 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const items = [];
     for (const note of notes.values()) {
       await work.checkpoint();
+      const body = await renderBlocks(await sequence(note.content), note.context);
       items.push('<li id="fn-' + note.label + '" data-footnote-label="' + note.label + '">' +
-        note.metadata + await renderBlocks(await sequence(note.content), note.context) + '</li>');
+        note.metadata + (body.replace(/<(?!img)[^>]*>/g, '').trim() ? body : '<p><br></p>') + '</li>');
     }
     const content = '<section class="footnotes"><ol>' + items.join('') + '</ol></section>';
     if (rawLabels.size) {
@@ -3163,27 +3175,8 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   work.check();
   if (html.length > ARCHIVE_LIMITS.bytes || new Blob([html]).size > ARCHIVE_LIMITS.bytes) return fail('Converted DOCX exceeds 128 MiB.');
   progress(.75, 'integrity');
-  const admittedImages = new Map();
-  for (const request of imageRequests) {
-    const {path, type} = request.image;
-    if (admittedImages.has(path)) { request.image.mime = admittedImages.get(path).type; continue; }
-    await work.checkpoint();
-    const bytes = await pictureBytes(path);
-    if (!bytes.length || bytes.length > PICTURE_BYTES) return fail('DOCX picture exceeds the 16 MiB image limit.', 'docx_image_invalid');
-    let info;
-    if (isJxl(bytes)) info = {...inspectJPEGXL(bytes, false, {animatedPixels: PLAYBACK_PIXELS}), type: 'image/jxl'};
-    else {
-      try { info = inspectRaster(bytes, {maximumPixels: ASSET_PIXELS}); }
-      catch (error) {
-        if (type !== 'image/svg+xml') throw error;
-        info = inspectSVG(bytes);
-        const source = await xmlText(bytes, work);
-        if (!sanitizeSvgText(source)) return fail('DOCX contains an invalid SVG picture.', 'docx_image_invalid');
-      }
-    }
-    request.image.mime = info.type;
-    admittedImages.set(path, info);
-  }
+  const pictureCount = new Set(imageRequests.map(({image}) => image.bytes ?? image.path)).size;
+  for (const request of imageRequests) request.image.mime ??= readablePictures.get(request.image.path).type;
   await files.verify();
   work.check();
   let spacing = computedDocSpacing;
@@ -3207,8 +3200,9 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   } return left; };
   leaveHidden(body);
   const activeBodyParagraphs = stylesPath ? pageParagraphs(body) : [];
+  const keptText = async path => { let text = await xmlText(await files.read(path), work); if (text.includes('purl.oclc.org/ooxml')) for (const [plain, strict] of Object.values(NS)) if (strict) text = text.replaceAll('"' + strict + '"', '"' + plain + '"'); return text; };
   const wordStyle = stylesPath ? {name: String(name).replace(/\.(?:docx|dotx)$/i, '') + '.dotx',
-    styles: await xmlText(await files.read(stylesPath), work),
+    styles: await keptText(stylesPath),
     paragraphs: activeBodyParagraphs.map(wordParagraph)} : null;
   const wordPages = async () => {
     const parts = [], media = [], known = new Map(), pictures = new Map(); let bytes = 0;
@@ -3216,7 +3210,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       const link = (await relationships(mainPath)).get(id), kind = link?.kind;
       if (!['header', 'footer'].includes(kind) || link.external || !entries.has(link.path)) return null;
       if (known.has(link.path)) return known.get(link.path);
-      const rawXml = await xmlText(await files.read(link.path), work);
+      const rawXml = await keptText(link.path);
       const {xml, usedIds} = sanitizePagePartXml(rawXml, leaveHidden), links = [];
       if (bytes + xml.length > PAGE_BYTES) return null;
       let partOk = true;
@@ -3250,7 +3244,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       const hostP = node.parentNode === body ? null : node.parentNode?.parentNode;
       if (node.parentNode !== body && !paragraphs.has(hostP)) continue;
       const refs = [];
-      for (const ref of [...children(node, 'w', 'headerReference'), ...children(node, 'w', 'footerReference')]) { const at = await part(attr(ref, 'r', 'id')); if (at !== null) refs.push([attr(ref, 'w', 'type') || 'default', at]); }
+      for (const ref of [...children(node, 'w', 'headerReference'), ...children(node, 'w', 'footerReference')]) { const at = await part(attr(ref, 'r', 'id')); const type = attr(ref, 'w', 'type') || 'default'; if (at !== null && ['default', 'first', 'even'].includes(type)) refs.push([type, at]); }
       let sectEnd = paragraphs.size;
       if (hostP) {
         sectEnd = paragraphs.get(hostP);
@@ -3262,12 +3256,13 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       made.push({end: sectEnd, pr: sectionProperties(node), refs});
     }
     if (made.at(-1)?.end !== paragraphs.size) return null;
-    return {sections: made, parts, media, ...(on(child(nativeSettings, 'w', 'evenAndOddHeaders')) ? {even: true} : {})};
+    return {sections: made, parts, media};
   };
   const wordTheme = await related(mainPath, 'theme');
-  if (wordStyle && wordTheme) wordStyle.theme = await xmlText(await files.read(wordTheme), work);
+  if (wordStyle) wordStyle.settings = nativeSettings ? keptSettings(nativeSettings) : '<w:settings xmlns:w="' + NS.w[0] + '"></w:settings>';
+  if (wordStyle && wordTheme) wordStyle.theme = (await keptText(wordTheme)).replace(/<a:blipFill\b[\s\S]*?<\/a:blipFill>/g, '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>');
   if (wordStyle && numberingPath) {
-    wordStyle.numbering = await xmlText(await files.read(numberingPath), work);
+    wordStyle.numbering = await keptText(numberingPath);
     if (/<(?:\w+:)?(?:numPicBullet|lvlPicBulletId)\b/.test(wordStyle.numbering)) {
       const root = new DOMParser().parseFromString(wordStyle.numbering, 'application/xml').documentElement;
       const pictures = [...descendants(root)].filter(node => is(node, 'w', 'numPicBullet') || is(node, 'w', 'lvlPicBulletId'));
@@ -3279,12 +3274,25 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   if (wordStyle && wordTables.length) wordStyle.tables = wordTables;
   const tableLooks = wordStyle && wordTableLooks(body, activeBodyParagraphs);
   if (tableLooks) wordStyle.looks = tableLooks;
-  const formFields = wordStyle && wordFieldsOf(body, activeBodyParagraphs);
-  if (formFields) wordStyle.fields = formFields;
+  const contents = wordStyle && wordContentsOf(activeBodyParagraphs, wordStyle.paragraphs, node => tocLevelOf(val(child(child(node, 'w', 'pPr'), 'w', 'pStyle'))));
+  if (contents) wordStyle.contents = contents;
+  const formFields = wordStyle && wordFieldsOf(body, activeBodyParagraphs)?.filter(field => field.kind !== 'fld' || !wordStyle.paragraphs[field.p].page);
+  if (formFields?.length) wordStyle.fields = formFields;
   const boxes = wordStyle && await wordBoxesOf(body, activeBodyParagraphs, entries, files, mainPath, relationships);
   if (boxes) wordStyle.boxes = boxes;
+  if (wordStyle) for (const kind of ['footnote', 'endnote']) {
+    const look = wordNoteLook((await notePart(kind, false))?.records || new Map(), kind);
+    if (look) (wordStyle.notes ||= {})[kind] = look;
+    const changed = [...(await notePart(kind, false))?.records.values() || []].filter(note => [...descendants(note)].some(isRevision));
+    if (look && changed.length) look.whole = changed.map(note => [noteWords(note), wholePart(note)]);
+  }
   const pages = wordStyle && await wordPages();
   if (pages) wordStyle.pages = pages;
+  if (wordStyle?.fields) {
+    const inColumns = at => /<w:cols\b[^>]*\bw:num="(?!1")/.test(pages?.sections.find(section => at <= section.end)?.pr || '');
+    wordStyle.fields = wordStyle.fields.filter(field => field.kind !== 'column' || inColumns(field.p));
+    if (!wordStyle.fields.length) delete wordStyle.fields;
+  }
   if (headed && !pages?.parts.length) warn('Headers and footers were not imported.');
   if (wordStyle) admitWordStyle(wordStyle);
   xmlCache.clear(); relationCache.clear(); styles.clear(); styleCache.clear();
@@ -3293,11 +3301,18 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   nodes.length = 0; contexts.length = 0;
   progress(.8, 'images');
   const references = new Map(), imageResults = [];
-  const made = [], make = async ({image}, turn) => embedImage({...image, turn, bytes: await pictureBytes(image.path), count: admittedImages.size});
+  const made = [], make = async ({image}, turn) => embedImage({...image, turn, bytes: image.bytes ?? await pictureBytes(image.path), count: pictureCount});
   for (const [index, request] of imageRequests.entries()) {
     await work.checkpoint();
     while (made.length < imageRequests.length && made.length < index + imagesAtOnce) { const next = make(imageRequests[made.length], made.length); next.catch(() => {}); made.push(next); }
-    const result = await made[index], reference = result?.reference;
+    let result;
+    try { result = await made[index]; }
+    catch (error) {
+      work.check();
+      if (!['EncodingError', 'InvalidStateError'].includes(error?.name) && !/^(?:IMAGE|RASTER)_/.test(error?.code || '')) throw error;
+      warn(PICTURE_OUT); continue;
+    }
+    const reference = result?.reference;
     made[index] = null;
     work.check();
     if (typeof reference !== 'string' || !/^[a-z0-9-]+$/i.test(reference))
@@ -3306,11 +3321,13 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     const url = result?.url;
     if (!dataImage(url))
       return fail('DOCX picture conversion did not return embedded image bytes.', 'docx_image_conversion');
-    imageResults.push({reference, url});
+    imageResults.push({request: request.reference, reference, url});
     progress(.8 + .15 * imageResults.length / imageRequests.length, 'images');
   }
+  const urls = new Map(imageResults.map(image => [image.request, image.url]));
+  const present = value => value.replace(/<img\b[^>]*\bdata-rapier-asset="(docx-pending-\d+)"[^>]*>/g, (tag, key) => urls.has(key) ? tag : '');
   if (rawBlocks.length) {
-    const urls = new Map(imageResults.map((image, index) => ['docx-pending-' + index, image.url])), portableBlocks = new Map();
+    const portableBlocks = new Map();
     const replaceRawBlocks = (value, asToken = true) => value.replace(/<p><span class="rapier-source-token" data-rapier-source="[^"]*" data-rapier-visible="[^"]*">[^<]*<\/span><\/p>/g,
       token => {
         const portable = portableBlocks.get(token);
@@ -3318,7 +3335,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
       });
     for (const block of rawBlocks) {
       await work.checkpoint();
-      portableBlocks.set(block.placeholder, docxPortableHtml(replaceRawBlocks(block.html, false), urls));
+      portableBlocks.set(block.placeholder, docxPortableHtml(present(replaceRawBlocks(block.html, false)), urls));
     }
     html = replaceRawBlocks(html);
     if (rejectedHtml !== null) rejectedHtml = replaceRawBlocks(rejectedHtml);
@@ -3327,8 +3344,7 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     }
     rawBlocks.length = 0;
   }
-  const urls = new Map(imageResults.map((image, index) => ['docx-pending-' + index, image.url]));
-  const replaceImages = value => value.replace(/<img\b[^>]*\bdata-rapier-asset="(docx-pending-\d+)"[^>]*>/g, (tag, key) =>
+  const replaceImages = value => present(value).replace(/<img\b[^>]*\bdata-rapier-asset="(docx-pending-\d+)"[^>]*>/g, (tag, key) =>
     tag.replace('data-rapier-asset="' + key + '"', /\btitle="/.test(tag) ? 'src="' + attributeText(urls.get(key)) + '"' :
       'data-rapier-asset="' + references.get(key) + '"'));
   html = replaceImages(html);
@@ -3336,6 +3352,12 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
   if (html.length > ARCHIVE_LIMITS.bytes || new Blob([html]).size > ARCHIVE_LIMITS.bytes) return fail('Converted DOCX exceeds 128 MiB.');
   for (const thread of comments.threads) for (const message of thread.messages)
     message.html = replaceImages(message.html);
+  if (inside) {
+    const marks = new RegExp('<span class="rapier-source-token"[^>]*>(?:' + commentMarker + '\\d+[SE]' + commentMarker + '|' + reviewMarker + '\\d+[SE]' + reviewMarker + ')</span>', 'g');
+    const remarks = comments.threads.flatMap(thread => thread.messages.map(message => message.html));
+    if (remarks.length) warn('Comments without an attached range became Markdown notes.');
+    return {html: (html + remarks.join('')).replace(marks, ''), warnings: [...warnings]};
+  }
   const detailsOpen = {marker: '\uFFFERapierWordDetailsOpen\uFFFF'};
   while ([html, rejectedHtml, base].some(value => typeof value === 'string' && value.includes(detailsOpen.marker))) detailsOpen.marker += 'x';
   let guardedDetails = false;
@@ -3369,21 +3391,24 @@ export async function readDocx(blob, {embedImage, checkCurrent, signal, onProgre
     .map(mark => mark.replaceAll('0S', '\\d+[SE]')).join('|'), 'g'), '');
   if (missingPlaces.size) warn(missingPlaces.size === 1 ? '1 picture is missing from this Word file.' : missingPlaces.size + ' pictures are missing from this Word file.');
   progress(1, 'complete');
-  const finalSect = child(body, 'w', 'sectPr'), pgSz = child(finalSect, 'w', 'pgSz'), pgMar = child(finalSect, 'w', 'pgMar');
-  const pgW = integer(attr(pgSz, 'w', 'w'), 12240, 1, 31680), pgH = integer(attr(pgSz, 'w', 'h'), 15840, 1, 31680);
+  const lengths = new Map(); let section = child(body, 'w', 'sectPr');
+  for (const node of Array.from(body.children).reverse()) { section = child(child(node, 'w', 'pPr'), 'w', 'sectPr') || section; lengths.set(section, (lengths.get(section) || 0) + 1); }
+  const mainSection = [...lengths].reduce((best, row) => row[1] >= best[1] ? row : best, [section, 0])[0], pgSz = child(mainSection, 'w', 'pgSz'), pgMar = child(mainSection, 'w', 'pgMar');
+  const pgW = measure(attr(pgSz, 'w', 'w'), 12240, 1, 31680), pgH = measure(attr(pgSz, 'w', 'h'), 15840, 1, 31680);
   const PAPERS = {letter: [12240, 15840], legal: [12240, 20160], tabloid: [15840, 24480], a3: [16838, 23811], a4: [11906, 16838], a5: [8391, 11906]};
   const papersize = Object.entries(PAPERS).find(([name, [w, h]]) => name !== 'letter' && Math.abs(pgW - w) <= 20 && Math.abs(pgH - h) <= 20)?.[0] ?? null;
-  const marTop = Math.abs(integer(attr(pgMar, 'w', 'top'), 1440, -31680, 31680)), marRight = integer(attr(pgMar, 'w', 'right'), 1440, 0, 31680),
-    marBottom = Math.abs(integer(attr(pgMar, 'w', 'bottom'), 1440, -31680, 31680)), marLeft = integer(attr(pgMar, 'w', 'left'), 1440, 0, 31680);
+  const marTop = Math.abs(measure(attr(pgMar, 'w', 'top'), 1440, -31680, 31680)), marRight = measure(attr(pgMar, 'w', 'right'), 1440, 0, 31680),
+    marBottom = Math.abs(measure(attr(pgMar, 'w', 'bottom'), 1440, -31680, 31680)), marLeft = measure(attr(pgMar, 'w', 'left'), 1440, 0, 31680);
   const geometry = (marTop !== 1440 || marRight !== 1440 || marBottom !== 1440 || marLeft !== 1440)
     ? (marTop === marRight && marRight === marBottom && marBottom === marLeft
       ? `margin=${+(marTop / 1440).toFixed(2)}in`
       : `top=${+(marTop / 1440).toFixed(2)}in, right=${+(marRight / 1440).toFixed(2)}in, bottom=${+(marBottom / 1440).toFixed(2)}in, left=${+(marLeft / 1440).toFixed(2)}in`)
     : null;
+  if (looks && (plain || !revisions.length)) warn('Version history removed.');
   if (plain) return {html: html.replace(/ data-md-layout="[^"]*"/g, ''), warnings: [...warnings], stats, ...(comments.threads.length ? {comments} : {}),
     ...(guardedDetails ? {detailsOpen} : {}), ...(mathFences.tails.length ? {mathFences} : {})};
   return {html, warnings: [...warnings], stats, ...(comments.threads.length ? {comments} : {}),
-    ...(wordStyle ? {wordStyle} : {}), ...(revisions.length ? {review: {marker: reviewMarker, changes: revisions.filter(row => !row.within), html: rejectedHtml, acceptedHtml}} : {}),
+    ...(wordStyle ? {wordStyle} : {}), ...(revisions.length ? {review: {marker: reviewMarker, looks, changes: revisions.filter(row => !row.within), html: rejectedHtml, acceptedHtml}} : {}),
     ...(guardedDetails ? {detailsOpen} : {}),
     ...(mathFences.tails.length ? {mathFences} : {}),
     ...(fontAssets.length ? {fontAssets} : {}),
@@ -3743,24 +3768,22 @@ function finishDocxText(source, result, {convertHtml} = {}) {
     body += source.slice(cursor, event.at); event.range[event.edge] = body.length; cursor = event.at + event.token.length;
   }
   body += source.slice(cursor);
-  const attached = [], fallback = [];
+  const wordAt = at => {
+    const from = body.lastIndexOf('\n', at - 1) + 1, before = body.slice(from, at), after = body.slice(at).split(/[\n<]/, 1)[0];
+    const left = /[\p{L}\p{N}]*$/u.exec(before)[0].length, right = /^[\p{L}\p{N}]*/u.exec(after)[0].length;
+    if (left + right) return {start: at - left, end: at + right};
+    const near = /([\p{L}\p{N}]+)[^\p{L}\p{N}<>]*$/u.exec(before), next = /^[^\p{L}\p{N}]*?([\p{L}\p{N}]+)/u.exec(after);
+    if (near && !/\]\([^)\s]*$/.test(before.slice(0, near.index))) return {start: from + near.index, end: from + near.index + near[1].length};
+    return next ? {start: at + next[0].length - next[1].length, end: at + next[0].length} : null;
+  };
+  const attached = [];
   for (const thread of review.threads) {
     const range = ranges.get(thread);
+    if (!range.invalid && range.start === range.end && range.start !== undefined) Object.assign(range, wordAt(range.start));
     const messages = thread.messages.map(({html, ...message}) => ({...message, text: convertHtml(html).trim()}));
-    if (thread.document || !range.invalid && range.end > range.start) attached.push({id: thread.id, resolved: thread.resolved, messages,
-      anchor: commentAnchor(thread.document ? 'document' : 'text', range.start, range.end, body, parseComments(body))});
-    else fallback.push({thread, messages});
+    const placed = !thread.document && !range.invalid && range.end > range.start;
+    attached.push({id: thread.id, resolved: thread.resolved, messages, anchor: commentAnchor(placed ? 'text' : 'document', placed ? range.start : undefined, placed ? range.end : undefined, body, parseComments(body))});
   }
-  for (const {thread, messages} of fallback) {
-    const label = 'docx-comment-' + thread.wordId;
-    const content = messages.map(message => [message.id, convertHtml('<p>' + importedText(message.author.name) + '</p>').trim(),
-      message.date || '', thread.resolved ? 'Resolved' : '', message.replyTo ? 'Reply to ' + message.replyTo : '',
-      message.text].filter(Boolean).join('\n\n')).join('\n\n');
-    body += (body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n') + '[^' + label + ']\n\n[^' + label + ']: ' + content.replace(/\n/g, '\n    ') + '\n';
-  }
-  if (fallback.length && !result.warnings.includes('Comments without an attached range became Markdown notes.'))
-    result.warnings.push('Comments without an attached range became Markdown notes.');
-  if (!attached.length) return finishFonts(body);
   const parsed = parseComments(body), splice = writeComments(body, [...commentThreads(body, parsed), ...attached], parsed);
   return finishFonts(body.slice(0, splice.pos) + splice.inserted + body.slice(splice.pos + splice.removed.length));
 }
@@ -3787,7 +3810,7 @@ function ffInfoOf(ff) {
   if (dd) {
     const entries = children(dd, 'w', 'listEntry').map(e => val(e) ?? '');
     const res = child(dd, 'w', 'result') || child(dd, 'w', 'default');
-    const idx = integer(val(res), 0, 0, Math.max(0, entries.length - 1));
+    const idx = whole(val(res), 0, 0, Math.max(0, entries.length - 1));
     return {sub: 'dd', entries, text: entries[idx] ?? entries[0] ?? ''};
   }
   const ti = child(ff, 'w', 'textInput');
@@ -3827,10 +3850,11 @@ function wordNodeText(node, state) {
   }
   if (is(node, 'w', 't') || is(node, 'w', 'delText')) {
     if (state?.stack.some(f => f.inInst || f.info?.sub === 'cb')) return '';
-    const v = (node.textContent || '').replace(/[\r\n]+/g, ' ');
+    const v = wordLetters(node);
     if (state) for (const f of state.stack) if (!f.inInst) f.emitted++;
     return v;
   }
+  if (is(node, 'w', 'sym')) return shownSign(node) || '•';
   if (is(node, 'w', 'tab')) return state?.stack.some(f => f.inInst || f.info?.sub === 'cb') ? '' : '\t';
   if (is(node, 'mc', 'AlternateContent')) {
     const br = activeMcBranch(node);
@@ -3840,6 +3864,14 @@ function wordNodeText(node, state) {
   if (is(node, 'w') && ['drawing','pict','object','footnoteReference','endnoteReference'].includes(node.localName) || is(node, 'm', 'oMath')) return '\uFFFC';
   return Array.from(node.children || [], c => wordNodeText(c, state)).join('');
 }
+const wordLetters = node => {
+  const text = (node.textContent || '').replace(/[\r\n]+/g, ' '), fonts = child(child(node.parentNode, 'w', 'rPr'), 'w', 'rFonts');
+  return fonts || /[\uf000-\uf0ff]/.test(text) ? plainWord(text, attr(fonts, 'w', 'ascii') || '', attr(fonts, 'w', 'hAnsi') || '', (code, font) => signOf(code, font) || String.fromCharCode(code)) : text;
+};
+const shownSign = node => {
+  const code = parseInt(attr(node, 'w', 'char'), 16), font = attr(node, 'w', 'font');
+  return code >= 0xf000 && code <= 0xf0ff || symbolFont(font) ? signOf(code, font) : code >= 0x100 && (code < 0xd800 || code > 0xf8ff) && code < 0xfffe ? String.fromCharCode(code) : '';
+};
 function wordText(node) {
   return wordNodeText(node, is(node, 'w', 'p') ? {stack: []} : null);
 }
@@ -3848,7 +3880,8 @@ function wordParagraph(node) {
   const properties = node => {
     if (!node) return '';
     const copy = node.cloneNode(true);
-    for (const part of Array.from(descendants(copy))) if (is(part, 'w') && ['sectPr','pPrChange','rPrChange','ins','del','moveFrom','moveTo'].includes(part.localName)) part.remove();
+    for (const part of Array.from(descendants(copy))) if (is(part, 'w') && (['sectPr','pPrChange','rPrChange','ins','del','moveFrom','moveTo'].includes(part.localName) ||
+        part.localName === 'rFonts' && symbolFont(attr(part, 'w', 'ascii')))) part.remove();
     return wordXml(copy);
   };
   const walk = parent => {
@@ -3893,39 +3926,66 @@ function wordPart(source, kind) {
 }
 const TABLE_ORDER = {tblPr: 'tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook tblCaption tblDescription',
   tblPrEx: 'tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook',
-  trPr: '', tcPr: 'cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark'};
+  trPr: 'ins del', tcPr: 'cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark cellIns cellDel cellMerge'};
+const isRevision = node => is(node, 'w') && ['ins','del','moveTo','moveFrom'].includes(node.localName);
+const goneRow = row => !!child(child(row, 'w', 'trPr'), 'w', 'del');
+const inGoneRow = node => { for (let up = node.parentNode; up; up = up.parentNode) if (is(up, 'w', 'tr') && goneRow(up)) return true; return false; };
+const CHANGE_MARKS = ['ins','del','cellIns','cellDel','cellMerge'];
+function wholePart(node) {
+  const copy = node.cloneNode(true);
+  for (const part of [...descendants(copy)]) {
+    if (!part.parentNode) continue;
+    if (/^(?:hyperlink|fldSimple|smartTag|customXml|sdtContent|sdt)$/.test(part.localName)) part.replaceWith(...part.children);
+    else if (!is(part, 'w') || /Change$|Range(?:Start|End)$|^(?:sdtPr|sdtEndPr|smartTagPr|customXmlPr|drawing|pict|object|control|fldChar|instrText|delInstrText|bookmarkStart|bookmarkEnd|commentReference|footnoteReference|endnoteReference|proofErr|sectPr|subDoc)$/.test(part.localName)) part.remove();
+  }
+  for (const part of [copy, ...descendants(copy)]) for (const row of Array.from(part.attributes))
+    if (!row.name.startsWith('w:') && !row.name.startsWith('xmlns') && row.name !== 'xml:space' || /^w:rsid/.test(row.name) || row.name === 'w:id' && (isRevision(part) || CHANGE_MARKS.includes(part.localName))) part.removeAttribute(row.name);
+  return wordXml(copy);
+}
+const wholeNode = (xml, kind) => undeclared(wordPart(xml.includes('xmlns:w=') ? xml : xml.replace('<w:' + kind, '<w:' + kind + ' xmlns:w="' + NS.w[0] + '"'), kind));
+function numberMarks(xml) {
+  let next = Math.max(0, ...Array.from(xml.matchAll(/ w:id="(\d{1,9})"/g), match => Number(match[1])));
+  return xml.replace(/<w:(?:ins|del|moveTo|moveFrom|cellIns|cellDel|cellMerge)\b(?![^>]*\bw:id=)/g, tag => tag + ' w:id="' + ++next + '"');
+}
 const ownTable = node => { for (let at = node.parentNode; at; at = at.parentNode) if (is(at, 'w', 'tbl')) return at; return null; };
-const rowsOf = table => children(table, 'w', 'tr'), cellsOf = row => children(row, 'w', 'tc');
+const through = (node, name) => Array.from(node?.children || []).flatMap(part => is(part, 'w', name) ? [part] : is(part, 'w', 'sdt') ? through(child(part, 'w', 'sdtContent'), name) : is(part, 'w', 'customXml') ? through(part, name) : []);
+const rowsOf = table => through(table, 'tr'), cellsOf = row => through(row, 'tc');
 function wordTableLooks(body, paragraphs) {
-  const looks = [], known = new Map(), frames = [], seats = [], index = new Map();
+  const looks = [], known = new Map(), frames = [], seats = [], gone = [], index = new Map();
   const keep = (node, kind) => {
     if (!node) return 0;
     const copy = node.cloneNode(true);
-    for (const part of [...descendants(copy)]) if (!is(part, 'w') || /Change$|^(?:ins|del|cellIns|cellDel|cellMerge|cnfStyle)$/.test(part.localName)) part.remove();
-    for (const part of [copy, ...descendants(copy)]) for (const row of Array.from(part.attributes)) if (!row.name.startsWith('w:') && !row.name.startsWith('xmlns')) part.removeAttribute(row.name);
+    for (const part of [...descendants(copy)]) if (!is(part, 'w') || /Change$|^cnfStyle$/.test(part.localName)) part.remove();
+    for (const part of [copy, ...descendants(copy)]) for (const row of Array.from(part.attributes)) if (CHANGE_MARKS.includes(part.localName) && row.name === 'w:id' || !row.name.startsWith('w:') && !row.name.startsWith('xmlns')) part.removeAttribute(row.name);
     const xml = Array.from(copy.children, wordXml).join(''), key = kind + xml;
     if (!known.has(key)) { looks.push([kind, xml]); known.set(key, looks.length); }
     return known.get(key);
   };
   for (const table of activeDescendants(body, 'w', 'tbl')) {
-    const cols = children(child(table, 'w', 'tblGrid'), 'w', 'gridCol').map(col => integer(attr(col, 'w', 'w'), 0, 0, 3168000));
+    const cols = children(child(table, 'w', 'tblGrid'), 'w', 'gridCol').map(col => whole(attr(col, 'w', 'w'), 0, 0, 3168000));
     if (cols.length > DOCX_LIMITS.tableColumns) continue;
+    const liveRows = rowsOf(table).filter(row => !goneRow(row)), goneRows = [];
+    if (!liveRows.length) {
+      const order = [...descendants(body, 'w')], here = order.indexOf(table), at = paragraphs.findIndex(node => !inGoneRow(node) && order.indexOf(node) > here);
+      if (rowsOf(table).length) gone.push([at, wholePart(table)]);
+      continue;
+    }
     index.set(table, frames.length);
-    const liveRows = rowsOf(table).filter(row => !child(child(row, 'w', 'trPr'), 'w', 'del'));
+    for (const [at, row] of rowsOf(table).entries()) if (goneRow(row)) goneRows.push([rowsOf(table).slice(0, at).filter(row => !goneRow(row)).length, wholePart(row)]);
     const ex = liveRows.map(row => keep(child(row, 'w', 'tblPrEx'), 'tblPrEx'));
-    frames.push({cols, look: keep(child(table, 'w', 'tblPr'), 'tblPr'), ...(ex.some(Boolean) ? {ex} : {}),
+    frames.push({cols, look: keep(child(table, 'w', 'tblPr'), 'tblPr'), ...(ex.some(Boolean) ? {ex} : {}), ...(goneRows.length ? {gone: goneRows} : {}),
       rows: liveRows.map(row => [keep(child(row, 'w', 'trPr'), 'trPr'), ...cellsOf(row).map(cell => keep(child(cell, 'w', 'tcPr'), 'tcPr'))])});
   }
-  if (!frames.length) return null;
+  if (!frames.length && !gone.length) return null;
   for (const [at, node] of paragraphs.entries()) {
     const table = ownTable(node);
     if (table && index.has(table)) {
       let row = node.parentNode; while (row && !is(row, 'w', 'tr')) row = row.parentNode;
-      const place = rowsOf(table).filter(row => !child(child(row, 'w', 'trPr'), 'w', 'del')).indexOf(row);
+      const place = rowsOf(table).filter(row => !goneRow(row)).indexOf(row);
       if (place >= 0) seats.push([at, index.get(table), place]);
     }
   }
-  return {looks, frames, seats};
+  return {looks, frames, seats, ...(gone.length ? {gone} : {})};
 }
 function admitTableLooks(tables) {
   const bad = () => fail('Invalid Word table look.', 'docx_template_invalid'), count = (value, max) => Number.isSafeInteger(value) && value >= 0 && value < max;
@@ -3934,6 +3994,8 @@ function admitTableLooks(tables) {
     if (!Array.isArray(look) || !Object.hasOwn(TABLE_ORDER, look[0]) || typeof look[1] !== 'string') return bad();
     wordPart('<w:' + look[0] + ' xmlns:w="' + NS.w[0] + '">' + look[1] + '</w:' + look[0] + '>', look[0]);
   }
+  const whole = (rows, kind) => { if (rows !== undefined && (!Array.isArray(rows) || rows.some(row => !Array.isArray(row) || !Number.isSafeInteger(row[0]) || typeof row[1] !== 'string' || !wholeNode(row[1], kind)))) bad(); };
+  whole(tables.gone, 'tbl'); for (const frame of tables.frames) whole(frame?.gone, 'tr');
   let cells = 0;
   for (const frame of tables.frames) if (!frame || !Array.isArray(frame.cols) || frame.cols.length > DOCX_LIMITS.tableColumns || frame.cols.some(width => !count(width, 3168001)) || !count(frame.look, tables.looks.length + 1) ||
     !Array.isArray(frame.rows) || frame.rows.some(row => !Array.isArray(row) || (cells += row.length) > DOCX_LIMITS.elements || row.some(look => !count(look, tables.looks.length + 1))) ||
@@ -3965,8 +4027,10 @@ function isInternalSdt(node) {
   const tagVal = val(child(pr, 'w', 'tag')) || '', aliasVal = val(child(pr, 'w', 'alias')) || '';
   return /^(?:rapier:|rapier-)/.test(tagVal) || /^(?:rapier:|rapier-)/.test(aliasVal);
 }
+const KEPT_FIELD = /^\s*(?:REF|PAGEREF|NOTEREF|SEQ|STYLEREF|PAGE|NUMPAGES|SECTION|SECTIONPAGES|DATE|TIME|CREATEDATE|SAVEDATE|PRINTDATE|TITLE|SUBJECT|AUTHOR|FILENAME|NUMWORDS)\b[^\r\n]{0,1000}$/i;
+const CROSS_REFERENCE = /^\s*(?:REF|PAGEREF|NOTEREF)\s+"?([^\s"\\]{1,255})/i;
 function wordFieldsOf(body, paragraphs) {
-  const fields = [], pIndex = new Map(paragraphs.map((p, i) => [p, i]));
+  const fields = [], marks = new Map(), pIndex = new Map(paragraphs.map((p, i) => [p, i]));
   const blockWalk = parent => {
     for (const node of parent?.children || []) {
       if (is(node, 'mc', 'AlternateContent')) {
@@ -4002,8 +4066,13 @@ function wordFieldsOf(body, paragraphs) {
           if (ch) inlineWalk(ch);
           continue;
         }
-        if (is(node, 'w', 'bookmarkStart')) { openBkm = attr(node, 'w', 'name') || null; continue; }
-        if (is(node, 'w', 'bookmarkEnd')) { openBkm = null; continue; }
+        if (is(node, 'w', 'bookmarkStart')) { openBkm = attr(node, 'w', 'name') || null; if (openBkm) marks.set(attr(node, 'w', 'id'), {name: openBkm, p: pIdx, from: pos}); continue; }
+        if (is(node, 'w', 'bookmarkEnd')) { openBkm = null; const mark = marks.get(attr(node, 'w', 'id')); if (mark?.p === pIdx) mark.to = pos; continue; }
+        if (is(node, 'w', 'fldSimple')) {
+          const from = pos, instr = attr(node, 'w', 'instr') || ''; inlineWalk(node);
+          if (KEPT_FIELD.test(instr) && pos > from) fields.push({kind: 'fld', p: pIdx, from, to: pos, instr});
+          continue;
+        }
         if (is(node, 'w', 'sdt') && !isInternalSdt(node)) {
           const pr = child(node, 'w', 'sdtPr'), cb = child(pr, 'w14', 'checkbox');
           const from = pos;
@@ -4025,20 +4094,22 @@ function wordFieldsOf(body, paragraphs) {
                 if (ff && info) {
                   const fname = val(child(ff, 'w', 'name')) || '';
                   ffRecords.push({ff: true, sub: info.sub, from: startAt, xml: cleanFormPart(ff), bkm: fname || openBkm || ''});
-                } else ffRecords.push({ff: false});
+                } else { if (ffRecords.length) ffRecords.at(-1).holds = true; ffRecords.push({ff: false, instr: '', from: startAt}); }
               } else if (ft === 'separate') {
                 wordNodeText(part, state);
                 const top = ffRecords.at(-1);
-                if (top?.ff && top.sub !== 'cb') top.from = pos;
+                if (top && top.sub !== 'cb') top.from = pos;
               } else if (ft === 'end') {
                 const chunk = wordNodeText(part, state);
                 pos += chunk.length;
                 const top = ffRecords.pop();
                 if (top?.ff) {
                   fields.push({kind: 'ff', sub: top.sub, p: pIdx, from: top.from, to: pos, xml: top.xml, ...(top.bkm ? {bkm: top.bkm} : {})});
-                }
+                } else if (top && !top.holds && KEPT_FIELD.test(top.instr) && pos > top.from) fields.push({kind: 'fld', p: pIdx, from: top.from, to: pos, instr: top.instr});
               }
             } else {
+              if (is(part, 'w', 'br') && attr(part, 'w', 'type') === 'column') fields.push({kind: 'column', p: pIdx, from: pos, to: pos});
+              if (is(part, 'w', 'instrText') && ffRecords.at(-1)?.ff === false) ffRecords.at(-1).instr += part.textContent;
               pos += wordNodeText(part, state).length;
             }
           }
@@ -4049,7 +4120,82 @@ function wordFieldsOf(body, paragraphs) {
     };
     inlineWalk(p);
   });
+  const spoken = new Set(fields.flatMap(field => CROSS_REFERENCE.exec(field.instr || '')?.[1] || []));
+  for (const {name, p, from, to} of marks.values()) if (to !== undefined && spoken.has(name)) fields.push({kind: 'mark', p, from, to, name});
   return fields.length ? fields : null;
+}
+const CONTENTS_FIELD = /^\s*TOC\b[^\r\n]{0,1000}$/i;
+function titleBeforePage(separate) {
+  let text = '', depth = 0;
+  for (let at = separate.parentNode; at; at = at.nextElementSibling) for (const part of descendants(at)) {
+    if (part === separate) { text = ''; continue; }
+    const type = is(part, 'w', 'fldChar') && attr(part, 'w', 'fldCharType');
+    if (type === 'begin') depth++;
+    if (type === 'end' && !depth--) return Math.max(0, text.lastIndexOf('\t'));
+    if (is(part, 'w', 't') || is(part, 'w', 'tab')) text += wordNodeText(part);
+  }
+  return 0;
+}
+function wordContentsOf(paragraphs, rows, levelOf) {
+  const found = [], open = [];
+  for (const [at, node] of paragraphs.entries()) {
+    const row = rows[at], drops = !!levelOf(node), page = []; let pos = 0, shown = '';
+    const isPage = field => /^\s*PAGEREF\s/i.test(field.instr), walk = parent => {
+      for (const part of parent.children) {
+        if (is(part, 'w') && ['del','moveFrom','pPr','rPr','txbxContent'].includes(part.localName) || is(part, 'v', 'textbox')) continue;
+        if (is(part, 'w', 'fldChar')) {
+          const type = attr(part, 'w', 'fldCharType'), top = open.at(-1);
+          if (type === 'begin') open.push({instr: '', at, from: pos});
+          else if (type === 'separate' && top) { top.shows = true; const title = drops && isPage(top) ? titleBeforePage(part) : 0; top.from = pos + title + (title ? 1 : 0); }
+          else if (type === 'end' && top) {
+            open.pop();
+            if (CONTENTS_FIELD.test(top.instr)) found.push({from: top.at, to: at, instr: top.instr});
+            else if (drops && isPage(top)) page.push(top.from, pos);
+          }
+        } else if (is(part, 'w', 'instrText')) { if (open.length) open.at(-1).instr += part.textContent; }
+        else if (is(part, 'w', 't') || is(part, 'w', 'tab')) {
+          const text = wordNodeText(part), tab = text === '\t', page = drops && open.find(field => field.shows && isPage(field));
+          const words = page ? text.slice(0, Math.max(0, page.from - 1 - pos)) : tab && drops && child(child(parent, 'w', 'rPr'), 'w', 'webHidden') ? '' : text;
+          pos += text.length; shown += words.replace(/\t/g, ' ');
+        } else if (is(part, 'mc', 'AlternateContent')) { const branch = activeMcBranch(part); if (branch) walk(branch); }
+        else if (part.children.length) walk(part);
+        else { const text = wordNodeText(part); pos += text.length; shown += text; }
+      }
+    };
+    walk(node);
+    if (page.length === 2 && page[1] <= row.text.length) { row.page = page; row.shown = shown; }
+  }
+  return found.length ? found : null;
+}
+function admitWordContents(contents, paragraphs) {
+  if (!Array.isArray(contents) || contents.length > 1000 || contents.some(row => !row || ![row.from, row.to].every(Number.isSafeInteger) || row.from < 0 || row.to < row.from || typeof row.instr !== 'string' || !CONTENTS_FIELD.test(row.instr)) ||
+      paragraphs.some(row => row.page !== undefined && (!Array.isArray(row.page) || row.page.length !== 2 || !row.page.every(Number.isSafeInteger) || row.page[0] < 0 || row.page[1] < row.page[0] || typeof row.shown !== 'string')))
+    return fail('Invalid Word contents list.', 'docx_template_invalid');
+}
+function restoreWordContents(documentXml, house) {
+  const root = nativeWordDocument(documentXml), now = wordParagraphs(root), places = new Map([...wordMatches(house.paragraphs, now)].map(([at, prior]) => [prior, now[at]]));
+  const put = (parent, nodes, next = null) => { for (const node of nodes) next ? parent.insertBefore(node, next) : parent.appendChild(node); };
+  const runs = xml => Array.from(wordParagraphNode(xml).children), field = (instr, pr, inner = '') => ['begin', 'separate', 'end'].map(type => (type === 'end' ? inner : '') +
+    '<w:r>' + pr + '<w:fldChar w:fldCharType="' + type + '"/></w:r>' + (type === 'begin' ? '<w:r>' + pr + '<w:instrText xml:space="preserve">' + escape(instr) + '</w:instrText></w:r>' : '')).join('');
+  for (const {from, to, instr} of house.contents) {
+    const lines = [];
+    for (let at = from; at <= to; at++) {
+      const node = places.get(at), row = house.paragraphs[at];
+      if (!node) continue;
+      lines.push(node);
+      if (!row.page) continue;
+      const link = child(node, 'w', 'hyperlink'), anchor = attr(link, 'w', 'anchor'), [start, end] = row.page, digits = row.text.slice(start, end);
+      const look = at => row.runs.find(run => run.from <= at && at < run.to)?.pr || '';
+      if (row.text[start - 1] === '\t') put(link || node, runs('<w:r>' + look(start - 1) + '<w:tab/></w:r>'));
+      const shown = '<w:r>' + look(start) + tXml(digits).replace(/^<w:r>/, '');
+      put(link || node, runs(anchor ? field(' PAGEREF ' + anchor + ' \\h ', look(start), shown) : shown));
+    }
+    if (!lines.length || lines.some(node => node.parentNode !== lines[0].parentNode)) continue;
+    const [begin, code, separate, end] = runs(field(instr, '')), first = child(lines[0], 'w', 'pPr');
+    put(lines[0], [begin, code, separate], first ? first.nextElementSibling : lines[0].firstElementChild);
+    put(lines.at(-1), [end]);
+  }
+  return wordXml(root);
 }
 function admitWordFields(fields) {
   const bad = () => fail('Invalid Word form field record.', 'docx_template_invalid');
@@ -4066,6 +4212,9 @@ function admitWordFields(fields) {
       if (!['cb', 'dd', 'ti'].includes(fld.sub) || !Number.isSafeInteger(fld.p) || fld.p < 0 || !Number.isSafeInteger(fld.from) || !Number.isSafeInteger(fld.to) || fld.from < 0 || fld.to < fld.from || typeof fld.xml !== 'string') return bad();
       if (fld.bkm !== undefined && (typeof fld.bkm !== 'string' || fld.bkm.length > 255)) return bad();
       wordPart('<w:ffData' + FORM_DECL + '>' + fld.xml + '</w:ffData>', 'ffData');
+    } else if (['fld', 'mark', 'column'].includes(fld.kind)) {
+      if (![fld.p, fld.from, fld.to].every(Number.isSafeInteger) || fld.p < 0 || fld.from < 0 || fld.to < fld.from ||
+        (fld.kind === 'fld' ? typeof fld.instr !== 'string' || !KEPT_FIELD.test(fld.instr) : fld.kind === 'mark' && (typeof fld.name !== 'string' || !fld.name || fld.name.length > 255))) return bad();
     } else return bad();
   }
 }
@@ -4113,7 +4262,7 @@ function restoreWordFields(documentXml, house) {
   const parsed = xmlParser().parseFromString(documentXml, 'application/xml'), root = parsed.documentElement;
   declareWord(root, FORM_NS);
   const paras = wordParagraphs(root);
-  const matches = completeParagraphMatches(wordMatches(house.paragraphs, paras), house.paragraphs.length, paras.length);
+  const matches = wordMatches(house.paragraphs, paras);
   const origToCurr = new Map();
   for (const [currIdx, origIdx] of matches) if (!origToCurr.has(origIdx)) origToCurr.set(origIdx, currIdx);
 
@@ -4194,10 +4343,12 @@ function restoreWordFields(documentXml, house) {
       continue;
     }
 
-    const planned = [];
+    const planned = [], places = [], columns = [];
     let cursor = 0;
     const nowText = wordText(p);
     for (const fld of list) {
+      if (fld.kind === 'column') { columns.push(spanMap(oldText, nowText, fld.from, fld.from)[0]); continue; }
+      if (fld.kind === 'mark') { places.push([fld.name, ...spanMap(oldText, nowText, fld.from, fld.to)]); continue; }
       let [nf, nt] = spanMap(oldText, nowText, fld.from, fld.to);
       if (fld.cb || fld.sub === 'cb') {
         let boxAt = -1;
@@ -4216,6 +4367,7 @@ function restoreWordFields(documentXml, house) {
         if (nt < nf) nt = nf;
         cursor = nt;
       }
+      if (fld.kind === 'fld' && nowText.slice(nf, nt) !== oldText.slice(fld.from, fld.to)) continue;
       planned.push({fld, nf, nt, slice: nowText.slice(nf, nt)});
     }
 
@@ -4260,6 +4412,11 @@ function restoreWordFields(documentXml, house) {
           }
         }
         putBeforeEnd(sdtNode);
+      } else if (fld.kind === 'fld') {
+        if (!between.length) continue;
+        const char = type => '<w:r>' + rPrXml + '<w:fldChar w:fldCharType="' + type + '"/></w:r>';
+        for (const n of makeFrag(char('begin') + '<w:r>' + rPrXml + '<w:instrText xml:space="preserve">' + escape(fld.instr) + '</w:instrText></w:r>' + char('separate'))) p.insertBefore(n, between[0]);
+        for (const n of makeFrag(char('end'))) putBeforeEnd(n);
       } else {
         const [ffNode] = makeFrag('<w:ffData>' + fld.xml + '</w:ffData>');
         const bkmId = fld.bkm ? nextBkmId++ : -1;
@@ -4322,6 +4479,16 @@ function restoreWordFields(documentXml, house) {
           for (const n of tailSeq) putBeforeEnd(n);
         }
       }
+    }
+    for (const at of columns.reverse()) {
+      const behind = splitParagraphRunsAt(p, nowText[at] === '\n' ? at + 1 : at), shown = nowText[at] === '\n' && splitParagraphRunsAt(p, at), [turn] = makeFrag('<w:r><w:br w:type="column"/></w:r>');
+      behind ? p.insertBefore(turn, behind) : p.appendChild(turn);
+      if (shown && is(shown, 'w', 'r') && wordText(shown) === '\n') shown.remove();
+    }
+    for (const [name, from, to] of places) {
+      const id = nextBkmId++, [start, end] = makeFrag('<w:bookmarkStart w:id="' + id + '" w:name="' + escape(name) + '"/><w:bookmarkEnd w:id="' + id + '"/>');
+      const behind = splitParagraphRunsAt(p, to), ahead = splitParagraphRunsAt(p, from);
+      behind ? p.insertBefore(end, behind) : p.appendChild(end); ahead ? p.insertBefore(start, ahead) : p.insertBefore(start, end);
     }
   }
 
@@ -4575,7 +4742,7 @@ function restoreWordBoxes(documentXml, house) {
     return boxed && !/\S/.test(text.replace(/\uFFFC/g, '')) && (text.match(/\uFFFC/g) || []).length <= hostUnits.get(origIdx) ? [] : [{origIdx, text: normAlign(text, boxed)}];
   });
   const flowAfter = paras.map(p => ({text: normAlign(wordText(p), false)}));
-  const flowMatches = completeParagraphMatches(wordMatches(flowBefore, flowAfter), flowBefore.length, flowAfter.length);
+  const flowMatches = wordMatches(flowBefore, flowAfter);
   const matches = new Map();
   for (const [ci, fi] of flowMatches) if (flowBefore[fi]) matches.set(ci, flowBefore[fi].origIdx);
   const origToCurr = new Map();
@@ -4667,6 +4834,9 @@ function restoreWordBoxes(documentXml, house) {
       const target = insertBeforeNode?.parentNode === home ? insertBeforeNode : child(home, 'w', 'sectPr');
       target ? home.insertBefore(holder, target) : home.appendChild(holder);
     }
+    const own = slotBlocks.flatMap(blocks => blocks || []);
+    let within = holder; while (within && !own.includes(within)) within = within.parentNode;
+    if (within) continue;
     hostHolders.set(item.host, holder);
 
     let lastSectCarrier = holder;
@@ -4752,18 +4922,17 @@ function completeParagraphMatches(matches, beforeLen, afterLen) {
   return full;
 }
 function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
-  const {looks, frames, seats} = house.looks, seat = new Map(seats.map(([p, frame, row]) => [p, [frame, row]]));
+  const nodes = house.looks.gone && wordParagraphs(current), {looks, frames, seats} = house.looks, seat = new Map(seats.map(([p, frame, row]) => [p, [frame, row]]));
   const tablesOf = root => [...descendants(root, 'w', 'tbl')].filter(table => {
     const rows = rowsOf(table), pr = child(table, 'w', 'tblPr'), edges = child(pr, 'w', 'tblBorders');
     return !(rows.length === 1 && cellsOf(rows[0]).length === 1 && (child(pr, 'w', 'tblpPr') || val(child(edges, 'w', 'top')) === 'nil' && val(child(edges, 'w', 'bottom')) === 'nil'));
   });
   const shape = rows => rows.map(cells => cells.length).join(), shapes = tables => tables.map(table => shape(rowsOf(table).map(cellsOf)));
   const kept = frames.map(frame => shape(frame.rows.map(row => row.slice(1)))).join(';');
-  const place = (root, rawMatches) => {
+  const place = (root, matches) => {
     const rootParas = wordParagraphs(root);
-    const matches = completeParagraphMatches(rawMatches, house.paragraphs.length, rootParas.length);
     const tables = tablesOf(root), found = new Map();
-    if (shapes(tables).join(';') === kept) {
+    if (tables.length === frames.length && shapes(tables).join(';') === kept) {
       tables.forEach((table, i) => {
         const rs = rowsOf(table).map((_, r) => r);
         found.set(table, {frame: i, rows: rs, explicit: rs.map(() => true)});
@@ -4805,20 +4974,21 @@ function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
     return found;
   };
   const now = place(current, nowMatches), was = new Map([...place(baseline, thenMatches)].map(([table, row]) => [row.frame, {table, rows: row.rows}]));
-  const look = (id, before, node, kind) => {
+  const look = (id, before, node, kind, own = true) => {
     if (!id) return;
     const xml = propertyDelta('<w:' + kind + '>' + looks[id - 1][1] + '</w:' + kind + '>', before ? wordXml(before) : wordXml(node), wordXml(node), kind) || '<w:' + kind + '></w:' + kind + '>';
-    const next = wordPart(xml.replace('<w:' + kind, '<w:' + kind + ' xmlns:w="' + NS.w[0] + '"'), kind);
+    const next = undeclared(wordPart(xml.replace('<w:' + kind, '<w:' + kind + ' xmlns:w="' + NS.w[0] + '"'), kind));
     if (kind === 'tcPr') for (const name of ['gridSpan', 'vMerge', 'hMerge']) {
       const own = child(node, 'w', name), old = child(next, 'w', name); old?.remove(); if (own) next.appendChild(own.cloneNode(true));
     }
+    if (!own) for (const name of CHANGE_MARKS) child(next, 'w', name)?.remove();
     const order = TABLE_ORDER[kind].split(' ');
     if (order.length > 1) for (const part of Array.from(next.children).sort((a, b) => order.indexOf(a.localName) - order.indexOf(b.localName))) next.appendChild(part);
     node.parentNode.replaceChild(next, node);
   };
   const ensure = (parent, kind) => {
     const found = child(parent, 'w', kind); if (found) return found;
-    const made = wordPart('<w:' + kind + ' xmlns:w="' + NS.w[0] + '"></w:' + kind + '>', kind);
+    const made = undeclared(wordPart('<w:' + kind + ' xmlns:w="' + NS.w[0] + '"></w:' + kind + '>', kind));
     const after = kind === 'trPr' && child(parent, 'w', 'tblPrEx');
     const target = kind === 'tblPrEx' ? parent.firstChild : after ? after.nextSibling : parent.firstChild;
     target ? parent.insertBefore(made, target) : parent.appendChild(made);
@@ -4840,16 +5010,24 @@ function restoreTableLooks(current, baseline, house, nowMatches, thenMatches) {
       const exLook = explicit[r] && frame.ex ? frame.ex[origR] || 0 : 0;
       if (exLook) look(exLook, old && child(old, 'w', 'tblPrEx'), ensure(row, 'tblPrEx'), 'tblPrEx');
       if (cells.length === cellLooks.length) {
-        look(rowLook, old && ensure(old, 'trPr'), ensure(row, 'trPr'), 'trPr');
-        cells.forEach((cell, c) => look(cellLooks[c], olds.length === cells.length ? ensure(olds[c], 'tcPr') : null, ensure(cell, 'tcPr'), 'tcPr'));
+        look(rowLook, old && ensure(old, 'trPr'), ensure(row, 'trPr'), 'trPr', explicit[r]);
+        cells.forEach((cell, c) => look(cellLooks[c], olds.length === cells.length ? ensure(olds[c], 'tcPr') : null, ensure(cell, 'tcPr'), 'tcPr', explicit[r]));
       } else if (cells.length > cellLooks.length && cellLooks.length > 0) {
         const pad = Math.min(cells.length - cellLooks.length, gridBeforeOf(rowLook));
         cellLooks.forEach((cLook, c) => {
           const targetCell = cells[pad + c];
-          if (targetCell) look(cLook, olds.length === cells.length ? ensure(olds[pad + c], 'tcPr') : null, ensure(targetCell, 'tcPr'), 'tcPr');
+          if (targetCell) look(cLook, olds.length === cells.length ? ensure(olds[pad + c], 'tcPr') : null, ensure(targetCell, 'tcPr'), 'tcPr', explicit[r]);
         });
       }
     });
+    const live = rowsOf(table);
+    for (const [at, xml] of frame.gone || []) table.insertBefore(wholeNode(xml, 'tr'), live.find((_, r) => explicit[r] && rows[r] >= at) || live.at(-1).nextSibling);
+  }
+  const body = child(current, 'w', 'body');
+  for (const [at, xml] of house.looks.gone || []) {
+    let next = at < 0 ? null : nodes[[...nowMatches].filter(([, prior]) => prior >= at).sort(([, a], [, b]) => a - b)[0]?.[0]];
+    while (next && next.parentNode !== body) next = next.parentNode;
+    body.insertBefore(wholeNode(xml, 'tbl'), next || child(body, 'w', 'sectPr'));
   }
 }
 const PAGE_BYTES = 1 << 20, PAGE_LINKS = /^(?:https?|mailto):/i, SECTION_ORDER = ('footnotePr endnotePr type pgSz pgMar paperSrc pgBorders lnNumType pgNumType cols formProt vAlign noEndnote titlePg textDirection bidi rtlGutter docGrid').split(' ');
@@ -4977,10 +5155,11 @@ function restoreWordPages(current, baseline, house, matches) {
 function admitWordStyle(style) {
   wordPart(style.styles, 'styles');
   if (style.theme) wordPart(style.theme, 'theme');
+  if (style.settings) wordPart(style.settings, 'settings');
   if (style.numbering) wordPart(style.numbering, 'numbering');
   if (!Array.isArray(style.paragraphs) || style.paragraphs.length > DOCX_LIMITS.paragraphs)
     return fail('The carried Word template exceeds the paragraph limit.', 'docx_template_invalid');
-  let runs = 0;
+  let runs = 0; const seen = new Set();
   for (const p of style.paragraphs) {
     if (typeof p.text !== 'string' || !Array.isArray(p.runs)) return fail('Invalid Word style binding.', 'docx_template_invalid');
     let end = 0;
@@ -4991,10 +5170,18 @@ function admitWordStyle(style) {
       end = r.to;
     }
     for (const [kind, value] of [['pPr', p.pr], ...p.runs.map(r => ['rPr', r.pr])])
-      if (value) wordPart('<w:' + kind + ' xmlns:w="' + NS.w[0] + '" xmlns:w14="' + NS.w14[0] + '">' + value + '</w:' + kind + '>', kind);
+      if (value && !seen.has(kind + value)) {
+        wordPart('<w:' + kind + ' xmlns:w="' + NS.w[0] + '" xmlns:w14="' + NS.w14[0] + '">' + value + '</w:' + kind + '>', kind); seen.add(kind + value);
+      }
   }
   if (style.looks !== undefined) admitTableLooks(style.looks);
   if (style.pages !== undefined) admitWordPages(style.pages);
+  for (const look of Object.values(style.notes || {})) {
+    if (!look || typeof look.pr !== 'string' || typeof look.ref !== 'string' || !['', ' ', '\t'].includes(look.gap) ||
+      look.whole !== undefined && (!Array.isArray(look.whole) || look.whole.some(row => !Array.isArray(row) || typeof row[0] !== 'string' || typeof row[1] !== 'string'))) return fail('Invalid Word note look.', 'docx_template_invalid');
+    for (const [kind, value] of [['pPr', look.pr], ['rPr', look.ref]]) if (value) wordPart(value.replace('<w:' + kind, '<w:' + kind + ' xmlns:w="' + NS.w[0] + '" xmlns:w14="' + NS.w14[0] + '"'), kind);
+  }
+  if (style.contents !== undefined) admitWordContents(style.contents, style.paragraphs);
   if (style.fields !== undefined) admitWordFields(style.fields);
   if (style.boxes !== undefined) admitWordBoxes(style.boxes);
   if (style.tables !== undefined) {
@@ -5164,10 +5351,11 @@ export function finishDocxMarkdown(source, result, options = {}) {
   const fences = result?.mathFences, unguard = text => fences && /^\uFFFERapierWordMathFence\uFFFFx*$/.test(fences.marker) &&
     Array.isArray(fences.tails) && fences.tails.length > 0 && fences.tails.length <= DOCX_LIMITS.elements && fences.tails.every(tail => typeof tail === 'string' && /^[ \t]+$/.test(tail))
     ? text.replace(new RegExp('[ \\t]*\\n[ \\t>]*' + fences.marker + '(\\d+)' + fences.marker, 'g'), (whole, index) => fences.tails[Number(index)] ?? whole) : text;
-  source = restoreDetails(unguard(source));
+  const opened = text => text.replace(/^(\s*)---(?=[ \t]*(?:\n|$))/, '$1***');
+  source = opened(restoreDetails(unguard(source)));
   if (typeof options.convertHtml === 'function') {
     const convert = options.convertHtml;
-    options = {...options, convertHtml: html => restoreDetails(unguard(convert(html)))};
+    options = {...options, convertHtml: html => opened(restoreDetails(unguard(convert(html))))};
   }
   const strip = text => {
     const edges = new Map(), marker = result.review?.marker;
@@ -5198,7 +5386,7 @@ export function finishDocxMarkdown(source, result, options = {}) {
   };
   let body = project(source);
   const styleSource = text => { const {record: comments} = parseComments(text); return unpictured(comments ? text.slice(0, comments.start) + text.slice(comments.end) : text); };
-  const record = result.wordStyle ? {style: {...result.wordStyle, source: styleSource(body)}} : {};
+  const record = {...(result.wordStyle ? {style: {...result.wordStyle, source: styleSource(body)}} : {}), ...(result.tracking && !result.wordStyle ? {tracking: true} : {})};
   if (result.review) {
     if (typeof options.convertHtml !== 'function') throw new TypeError('docx_review_writer_required');
     const rejected = strip(options.convertHtml(result.review.html) + '\n');
@@ -5258,7 +5446,9 @@ export function finishDocxMarkdown(source, result, options = {}) {
         if (stays?.sign && !given.has(stays.start) && !brought(rejected, stays.start) && kind(stays.sign) === kind(ends.sign) && text.slice(at.to - ends.sign.length, at.to) === ends.sign) at.to -= ends.sign.length;
         if (exact || at.from < at.to || at.before) changes.push([{...row, ...at}, b.S]);
       }
-      const rows = changes.sort(([a, x], [b, y]) => a.from - b.from || a.to - b.to || x - y).map(([row]) => row);
+      let reach = -1;
+      const rows = changes.sort(([a, x], [b, y]) => a.from - b.from || a.to - b.to || x - y).map(([row]) => row)
+        .filter(row => { const gone = row.from === row.to && !row.before && row.from < reach; reach = Math.max(reach, row.to); return !gone; });
       const goesOn = /^\n(?!1[.)])\d{1,9}[.)][ \t]/, plain = () => /^[^\s\d>|<#*+-]|^\*\*|^\d+[^\d.)]/.test(line);
       let line = '', cursor = 0; const more = part => { const cut = part.lastIndexOf('\n'); line = cut < 0 ? line + part : part.slice(cut + 1); };
       for (const row of rows) {
@@ -5280,7 +5470,8 @@ export function finishDocxMarkdown(source, result, options = {}) {
     }
     changes ||= place(body, true);
     if (changes.length) record.review = {source: body, changes};
-    if (unkept) result.warnings?.push(changes.length ? unkept + ' of ' + result.review.changes.length + " tracked changes couldn't be kept."
+    unkept += result.review.looks;
+    if (unkept) result.warnings?.push(changes.length ? unkept + ' of ' + (result.review.changes.length + result.review.looks) + " tracked changes couldn't be kept."
       : 'Version history removed.');
   }
   return Object.keys(record).length ? writeWordSidecar(body, record) : body;
@@ -5289,22 +5480,25 @@ export function finishDocxMarkdown(source, result, options = {}) {
 function nativeWordDocument(source) {
   const root = xmlParser().parseFromString(source, 'application/xml').documentElement;
   if (!is(root, 'w', 'document')) return fail('Invalid native Word projection.', 'docx_review_projection');
+  declareWord(root, BOX_NS_PAIRS);
   return root;
 }
 const wordParagraphs = root => Array.from(activeDescendants(root, 'w', 'p'));
 const wordOpen = node => '<' + node.nodeName + Array.from(node.attributes, a => ' ' + a.name + '="' + escape(a.value) + '"').join('') + '>';
-const wordParagraphNode = inner => xmlParser().parseFromString('<w:p ' + ['w','r','a','wp','pic','m','w14','mc'].map(key => 'xmlns:' + key + '="' + NS[key][0] + '"').join(' ') + '>' + inner + '</w:p>', 'application/xml').documentElement;
-const wordStream = rows => rows.map(row => typeof row.text === 'string' ? row.text : wordText(row)).join('\u2029');
+const undeclared = node => { for (const [name] of BOX_NS_PAIRS) node.removeAttribute('xmlns:' + name); return node; };
+const wordParagraphNode = inner => undeclared(xmlParser().parseFromString('<w:p' + BOX_NS_DECL + '>' + inner + '</w:p>', 'application/xml').documentElement);
+const shownText = row => row.shown ?? row.text ?? wordText(row);
+const wordStream = rows => rows.map(shownText).join('\u2029');
 function wordMatches(before, after) {
   const a = wordStream(before), b = wordStream(after), map = alignedText(a, b), targets = [];
   let offset = 0;
   for (let index = 0; index < after.length; index++) {
-    const size = (after[index].text ?? wordText(after[index])).length;
+    const size = shownText(after[index]).length;
     targets.push({from: offset, to: offset + size, index}); offset += size + 1;
   }
   const matches = new Map(), quality = new Map(); offset = 0;
   for (let index = 0; index < before.length; index++) {
-    const size = (before[index].text ?? wordText(before[index])).length, scores = new Map();
+    const size = shownText(before[index]).length, scores = new Map();
     for (let i = offset; i <= offset + size; i++) if (map[i] >= 0) {
       let lo = 0, hi = targets.length;
       while (lo < hi) { const mid = (lo + hi) >>> 1; if (targets[mid].to < map[i]) lo = mid + 1; else hi = mid; }
@@ -5315,14 +5509,41 @@ function wordMatches(before, after) {
     if (best && best[1] > (quality.get(best[0]) || 0)) { matches.set(best[0], index); quality.set(best[0], best[1]); }
     offset += size + 1;
   }
-  if (before.length === after.length) for (let i = 0; i < before.length; i++) if (!matches.has(i) && ![...matches.values()].includes(i)) matches.set(i, i);
-  return matches;
+  return completeParagraphMatches(matches, before.length, after.length);
 }
+const noteMark = (kind, ref = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>', gap = ' ') => '<w:r>' + ref + '<w:' + kind + 'Ref/></w:r>' + (gap && tXml(gap));
+function wordNoteLook(records, kind) {
+  for (const record of records.values()) {
+    const first = child(record, 'w', 'p'), mark = first && [...activeDescendants(first, 'w', kind + 'Ref')][0], {text, pr, runs} = first ? wordParagraph(first) : {};
+    if (mark) return {pr, ref: wordXml(child(mark.parentNode, 'w', 'rPr')), gap: /^[ \t]?/.exec(text)[0], ...(runs.length ? {} : {gap: ' '})};
+  }
+  return null;
+}
+const noteWords = note => [...activeDescendants(note, 'w', 'p')].map(node => wordParagraph(node).text).join('\n').replace(/\s+/g, ' ').trim();
+function restoreWordNotes(xml, kind, look) {
+  const root = xmlParser().parseFromString(xml, 'application/xml').documentElement;
+  declareWord(root, BOX_NS_PAIRS);
+  const whole = [...look.whole || []];
+  for (const note of children(root, 'w', kind)) {
+    const at = attr(note, 'w', 'type') ? -1 : whole.findIndex(([words]) => words === noteWords(note));
+    if (at >= 0) { note.replaceChildren(...wholeNode(whole.splice(at, 1)[0][1], kind).children); continue; }
+    if (!attr(note, 'w', 'type')) for (const node of children(note, 'w', 'p')) {
+    const pr = child(node, 'w', 'pPr'); if (child(pr, 'w', 'pStyle') || child(pr, 'w', 'numPr')) continue;
+    child(pr, 'w', 'spacing')?.remove();
+    const rest = Array.from(node.children).filter(part => part !== pr), marked = rest[0] && child(rest[0], 'w', kind + 'Ref');
+    node.parentNode.replaceChild(wordParagraphNode(propertyDelta(look.pr, '', wordXml(pr), 'pPr') + (marked ? noteMark(kind, look.ref, look.gap) : '') + rest.slice(marked ? 2 : 0).map(wordXml).join('')), node);
+    }
+  }
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + wordXml(root);
+}
+const PROPERTY_ORDER = {pPr: 'pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE autoSpaceDN bidi adjustRightInd snapToGrid spacing ind contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange'.split(' '),
+  rPr: 'rStyle rFonts b bCs i iCs caps smallCaps strike dstrike outline shadow emboss imprint noProof snapToGrid vanish webHidden color spacing w kern position sz szCs highlight u effect bdr shd fitText vertAlign rtl cs em lang eastAsianLayout specVanish oMath rPrChange'.split(' ')};
 function propertyDelta(original, before, after, kind) {
   const read = source => source ? wordPart('<w:' + kind + ' xmlns:w="' + NS.w[0] + '" xmlns:w14="' + NS.w14[0] + '">' + source + '</w:' + kind + '>', kind).firstElementChild : null;
   const key = node => node.namespaceURI + ':' + node.localName;
   const entries = node => new Map(Array.from(node?.children || [], child => [key(child), wordXml(child)]));
   const old = entries(read(original)), base = entries(read(before)), now = entries(read(after));
+  for (const row of [base, now]) for (const name of ['bidi', 'rtl']) if (/ w:val="0"/.test(row.get(NS.w[0] + ':' + name))) row.delete(NS.w[0] + ':' + name);
   const attributes = xml => new Map(Array.from(read(xml)?.attributes || [], a => [a.name, a.value]).filter(([name]) => !name.startsWith("xmlns")));
   const spacing = (name, original, before, after) => {
     const merged = attributes(original), was = attributes(before), next = attributes(after);
@@ -5340,12 +5561,14 @@ function propertyDelta(original, before, after, kind) {
       continue;
     }
     if (now.has(name)) old.set(name, now.get(name));
-    else if (kind === 'rPr' && /:(?:b|i|strike|smallCaps|caps|vanish)$/.test(name)) old.set(name, '<w:' + name.slice(name.lastIndexOf(':') + 1) + ' w:val="0"/>');
+    else if (kind === 'rPr' && /:(?:b|i|strike|smallCaps|caps|vanish|rtl)$/.test(name) || /:bidi$/.test(name)) old.set(name, '<w:' + name.slice(name.lastIndexOf(':') + 1) + ' w:val="0"/>');
     else old.delete(name);
   }
-  return old.size ? '<w:' + kind + '>' + [...old.values()].join('') + '</w:' + kind + '>' : '';
+  const place = name => { const at = (PROPERTY_ORDER[kind] || []).indexOf(name.slice(name.lastIndexOf(':') + 1)); return name.startsWith(NS.w[0]) && at >= 0 ? at : Infinity; };
+  const rows = [...old].map(([name, xml]) => [place(name), xml]).sort(([a], [b]) => a === b ? 0 : a - b);
+  return rows.length ? '<w:' + kind + '>' + rows.map(row => row[1]).join('') + '</w:' + kind + '>' : '';
 }
-function restoreWordStyle(currentXml, baselineXml, house) {
+function restoreWordStyle(currentXml, baselineXml, house, withGone = false) {
   const current = nativeWordDocument(currentXml), after = wordParagraphs(current), baselineRoot = nativeWordDocument(baselineXml), baseline = wordParagraphs(baselineRoot);
   const original = house.paragraphs;
   let nativeMatches = wordMatches(original, after);
@@ -5365,8 +5588,10 @@ function restoreWordStyle(currentXml, baselineXml, house) {
     nativeMatches = completeParagraphMatches(pick, original.length, after.length);
   }
   const baselineMatches = wordMatches(baseline, after);
+  const ownPage = wordOwnPage(house.styles), twice = [];
+  const pageOver = node => { const over = node?.previousElementSibling; return over && is(over, 'w', 'p') && !wordText(over).trim() && attr(child(child(over, 'w', 'r'), 'w', 'br'), 'w', 'type') === 'page' ? over : null; };
   for (let index = 0; index < after.length; index++) {
-    const prior = original[nativeMatches.get(index)], baselineNode = baseline[baselineMatches.get(index)], node = after[index];
+    const prior = original[nativeMatches.get(index)], node = after[index], baselineNode = baseline[baselineMatches.get(index)] || (withGone && !original[nativeMatches.get(index)]?.text ? node : null);
     if (!prior || prior.added || !baselineNode) continue;
     const actual = wordParagraph(node), projected = wordParagraph(baselineNode), originalMap = alignedText(actual.text, prior.text), baselineMap = alignedText(actual.text, projected.text);
     let at = 0, previous = prior.runs[0]; const properties = new Map();
@@ -5377,17 +5602,22 @@ function restoreWordStyle(currentXml, baselineXml, house) {
         if (is(n, 'w', 'pPr')) continue;
         if (is(n, 'w', 'r')) {
           const text = wordText(n), start = at; at += text.length;
+          const called = child(n, 'w', 'footnoteReference') || child(n, 'w', 'endnoteReference'), caller = called && n.children.length <= 2 && prior.text[originalMap[start]] === '\uFFFC' && runAt(prior.runs, originalMap[start]);
+          if (caller) { xml += '<w:r>' + propertyDelta(caller.pr, runAt(projected.runs, baselineMap[start])?.pr || '', wordXml(child(n, 'w', 'rPr')), 'rPr') + wordXml(called) + '</w:r>'; continue; }
           if (Array.from(n.children).some(child => !is(child, 'w') || !['rPr','t','tab','br','cr'].includes(child.localName) ||
               is(child, 'w', 'br') && (attr(child, 'w', 'type') || attr(child, 'w', 'clear')))) { xml += wordXml(n); continue; }
           let buffer = '', props = null;
           const flush = () => { if (buffer) xml += '<w:r>' + props + tXml(buffer).replace(/^<w:r>|<\/w:r>$/g, ''); buffer = ''; if (props !== null) xml += '</w:r>'; };
           for (let i = 0; i < text.length; i++) {
-            const origin = runAt(prior.runs, originalMap[start + i]) || previous, base = runAt(projected.runs, baselineMap[start + i]);
-            const values = [origin?.pr || '', base?.pr ?? projected.runs.at(-1)?.pr ?? '', wordXml(child(n, 'w', 'rPr'))], key = JSON.stringify(values);
-            if (!properties.has(key)) properties.set(key, propertyDelta(...values, 'rPr'));
-            const pr = properties.get(key);
-            if (pr !== props) { if (props !== null) flush(); props = pr; }
-            buffer += text[i]; previous = origin;
+            const first = originalMap[start + i - 1] + 1, next = originalMap[start + i + 1], spaces = text[i] === ' ' && next - first > 1 && /^ +$/.test(prior.text.slice(first, next));
+            for (let k = spaces ? first : originalMap[start + i], end = spaces ? next : k + 1; k < end; k++) {
+              const origin = runAt(prior.runs, k) || previous, base = runAt(projected.runs, baselineMap[start + i]);
+              const values = [origin?.pr || '', base?.pr ?? projected.runs.at(-1)?.pr ?? '', wordXml(child(n, 'w', 'rPr'))], key = JSON.stringify(values);
+              if (!properties.has(key)) properties.set(key, propertyDelta(...values, 'rPr'));
+              const pr = properties.get(key);
+              if (pr !== props) { if (props !== null) flush(); props = pr; }
+              buffer += text[i]; previous = origin;
+            }
           }
           if (props !== null) flush();
           if (!text) xml += wordXml(n);
@@ -5396,6 +5626,8 @@ function restoreWordStyle(currentXml, baselineXml, house) {
       }
       return xml;
     };
+    const page = pageOver(baselineNode) && ownPage(prior.pr), over = page && pageOver(node);
+    if (over) twice.push(over); else if (page) actual.pr = (actual.pr || '<w:pPr></w:pPr>').replace('</w:pPr>', '<w:pageBreakBefore w:val="0"/></w:pPr>');
     const inner = propertyDelta(prior.pr, projected.pr, actual.pr, 'pPr') + walk(node);
     const replacement = wordParagraphNode(inner);
     node.parentNode.replaceChild(replacement, node);
@@ -5426,9 +5658,9 @@ function restoreWordStyle(currentXml, baselineXml, house) {
       if (!spec) continue;
       existingCols.forEach((col, i) => col.setAttributeNS(NS.w[0], 'w:w', String(spec.cols[i])));
       for (const tr of children(tbl, 'w', 'tr')) {
-        let colAt = integer(val(child(child(tr, 'w', 'trPr'), 'w', 'gridBefore')), 0, 0, DOCX_LIMITS.tableColumns);
+        let colAt = whole(val(child(child(tr, 'w', 'trPr'), 'w', 'gridBefore')), 0, 0, DOCX_LIMITS.tableColumns);
         for (const tc of children(tr, 'w', 'tc')) {
-          const tcPr = child(tc, 'w', 'tcPr'), span = integer(val(child(tcPr, 'w', 'gridSpan')), 1, 1, DOCX_LIMITS.tableColumns);
+          const tcPr = child(tc, 'w', 'tcPr'), span = whole(val(child(tcPr, 'w', 'gridSpan')), 1, 1, DOCX_LIMITS.tableColumns);
           const tcW = child(tcPr, 'w', 'tcW');
           if (tcW && colAt + span <= spec.cols.length) {
             let sum = 0;
@@ -5441,13 +5673,42 @@ function restoreWordStyle(currentXml, baselineXml, house) {
       }
     }
   }
+  for (const node of twice) node.remove();
   return wordXml(current);
+}
+function wordOwnPage(styleXml) {
+  const styles = new Map(children(wordPart(styleXml, 'styles'), 'w', 'style').map(node => [attr(node, 'w', 'styleId'), child(node, 'w', 'pPr') || node]));
+  return source => {
+    let pr = source && wordPart(source.replace('<w:pPr', '<w:pPr' + BOX_NS_DECL), 'pPr'), said, left = 32;
+    while (pr && said === undefined && left--) {
+      said = on(child(pr, 'w', 'pageBreakBefore'));
+      pr = styles.get(val(child(pr, 'w', 'pStyle') || child(is(pr, 'w', 'pPr') ? pr.parentNode : pr, 'w', 'basedOn')));
+    }
+    return said === true;
+  };
 }
 function wordTemplateProjection(xml, source) {
   const settings = readDocumentSettings(source);
   if (settings.mainfont || settings.defaultfont || [...documentFontUsage(source).keys()].some(isSansFamily)) return xml;
   return xml.replace(/<w:rFonts\b[^>]*\/>/g, tag =>
     ['ascii','hAnsi','eastAsia','cs'].every(name => tag.includes('w:' + name + '="' + SANS_FAMILY + '"')) ? '' : tag);
+}
+const WORD_SETTINGS = 'embedTrueTypeFonts saveSubsetFonts mirrorMargins alignBordersAndEdges bordersDoNotSurroundHeader bordersDoNotSurroundFooter gutterAtTop trackRevisions doNotTrackMoves doNotTrackFormatting documentProtection defaultTabStop autoHyphenation consecutiveHyphenLimit hyphenationZone doNotHyphenateCaps evenAndOddHeaders bookFoldRevPrinting bookFoldPrinting bookFoldPrintingSheets drawingGridHorizontalSpacing drawingGridVerticalSpacing displayHorizontalDrawingGridEvery displayVerticalDrawingGridEvery doNotUseMarginsForDrawingGridOrigin drawingGridHorizontalOrigin drawingGridVerticalOrigin doNotShadeFormData noPunctuationKerning characterSpacingControl printTwoOnOne strictFirstAndLastChars noLineBreaksAfter noLineBreaksBefore footnotePr endnotePr compat themeFontLang clrSchemeMapping decimalSymbol listSeparator'.split(' ');
+function keptSettings(root) {
+  const copy = root.cloneNode(true);
+  for (const node of [...copy.children]) if (node.nodeName !== 'w:' + node.localName || !WORD_SETTINGS.includes(node.localName) || /^(?:embed|saveSubset)/.test(node.localName)) node.remove();
+  for (const kind of ['footnotePr', 'endnotePr']) for (const node of [...child(copy, 'w', kind)?.children || []]) if (/^(?:foot|end)note$/.test(node.localName)) node.remove();
+  return wordXml(copy);
+}
+function wordSettingsXml(fonts, hyphenation, kept = '', tracking = false) {
+  const rows = new Map(kept ? Array.from(wordPart(kept, 'settings').children, node => [node.localName, wordXml(node)]) : [['compat', '<w:compat>' +
+    [['compatibilityMode', 15], ['overrideTableStyleFontSizeAndJustification', 1], ['enableOpenTypeFeatures', 1], ['doNotFlipMirrorIndents', 1], ['differentiateMultirowTableHeaders', 1]]
+      .map(([name, value]) => '<w:compatSetting w:name="' + name + '" w:uri="http://schemas.microsoft.com/office/word" w:val="' + value + '"/>').join('') + '</w:compat>']]);
+  if (tracking) rows.set('trackRevisions', '<w:trackRevisions/>');
+  if (fonts) for (const name of ['embedTrueTypeFonts', 'saveSubsetFonts']) rows.set(name, '<w:' + name + '/>');
+  if (hyphenation) for (const [name, value] of [['autoHyphenation'], ['consecutiveHyphenLimit', 2], ['hyphenationZone', 0], ['doNotHyphenateCaps']])
+    rows.set(name, '<w:' + name + (value === undefined ? '' : ' w:val="' + value + '"') + '/>');
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="' + NS.w[0] + '">' + WORD_SETTINGS.map(name => rows.get(name) || '').join('') + '</w:settings>';
 }
 function appendWordNumbering(existing, generated) {
   const root = wordPart(existing, 'numbering'), extra = wordPart(generated, 'numbering'), maps = new Map();
@@ -5465,7 +5726,8 @@ function appendWordNumbering(existing, generated) {
     const id = maps.get('abstractNum').get(val(n));
     if (id) n.setAttributeNS(NS.w[0], 'w:val', id);
   }
-  for (const n of Array.from(extra.children)) root.appendChild(n);
+  const end = child(root, 'w', 'numIdMacAtCleanup'), first = child(root, 'w', 'num') || end;
+  for (const n of Array.from(extra.children)) { const next = is(n, 'w', 'abstractNum') ? first : end; next ? root.insertBefore(n, next) : root.appendChild(n); }
   return {xml: wordXml(root), added: [...maps].flatMap(([kind, ids]) => [...ids.values()].map(id => [kind, id])),
     remap: xml => xml.replace(/(<w:numId\b[^>]*\bw:val=")([^"]+)(")/g,
     (whole, before, id, after) => before + (maps.get('num').get(id) || id) + after)};
@@ -5608,6 +5870,7 @@ function reviewPlaces(rows, source, projectSource, stream) {
   if (/[^\s\u2029]/.test(plain)) find(0, rows.length); else rows.forEach((row, i) => places.set(i, [0, 0]));
   return places;
 }
+const withinLinks = (value, mark) => value.split(/(<w:hyperlink\b[^>]*>|<\/w:hyperlink>)/).map((part, i) => i % 2 || !part ? part : mark(part)).join('');
 function reviewedWordXml(currentXml, beforeXml, review, source, projectSource) {
   const current = nativeWordDocument(currentXml), now = wordParagraphs(current), then = wordParagraphs(nativeWordDocument(beforeXml));
   const rows = review.changes, kept = new Set(), was = []; let shift = 0, id = 0;
@@ -5621,10 +5884,10 @@ function reviewedWordXml(currentXml, beforeXml, review, source, projectSource) {
     const {author, date} = rows[row];
     return '<w:' + kind + ' w:id="' + id++ + '" w:author="' + escape(String(author || 'Unattributed').slice(0, 256)) + '"' + (date && validCommentDate(date) ? ' w:date="' + escape(date) + '"' : '');
   };
-  const wrap = (kind, value, row) => value ? tag(kind, row) + '>' + value + '</w:' + kind + '>' : '';
+  const wrap = (kind, value, row) => withinLinks(value, part => tag(kind, row) + '>' + part + '</w:' + kind + '>');
   const properties = (node, kind, row) => {
     const props = (wordXml(child(node, 'w', 'pPr')) || (kind ? '<w:pPr></w:pPr>' : '')).replace(kind === 'del' ? /<w:sectPr\b[\s\S]*?<\/w:sectPr>/ : '', '');
-    if (!kind) return props;
+    if (!kind || props.includes('<w:' + kind + ' ')) return props;
     const mark = tag(kind, row) + '/>';
     if (/<w:rPr\b[^>]*\/>/.test(props)) return props.replace(/<w:rPr\b[^>]*\/>/, '<w:rPr>' + mark + '</w:rPr>');
     return /<w:rPr\b[^>]*>/.test(props) ? props.replace(/<w:rPr\b[^>]*>/, whole => whole + mark) : props.replace('</w:pPr>', '<w:rPr>' + mark + '</w:rPr></w:pPr>');
@@ -5755,7 +6018,7 @@ function trackedWordXml(currentXml, beforeXml, options, review, source, projectS
     if (typeof author !== 'string' || author.length > 256 || date && !validCommentDate(date)) return fail('Invalid Word review author.', 'docx_revision_invalid');
     return ' w:id="' + id++ + '" w:author="' + escape(author) + '"' + (date ? ' w:date="' + escape(date) + '"' : '');
   };
-  const revision = (kind, value, start, end) => value ? '<w:' + kind + attributes(start, end) + '>' + value + '</w:' + kind + '>' : '';
+  const revision = (kind, value, start, end) => withinLinks(value, part => '<w:' + kind + attributes(start, end) + '>' + part + '</w:' + kind + '>');
   const seat = node => JSON.stringify([wordText(node), context(node)]), aSeats = a.map(seat), bSeats = b.map(seat);
   const pairs = []; let ai = 0, bi = 0;
   while (ai < a.length || bi < b.length) {
@@ -5880,7 +6143,25 @@ const DOCX_HEADING_SCALE = Object.freeze([2.2, 1.75, 1.5, 1.25, 1.1, 1]);
 const PNG_SIG = Object.freeze([137, 80, 78, 71, 13, 10, 26, 10]);
 const HIGHLIGHT_TO_DOCX = Object.freeze({...Object.fromEntries(Object.keys(DOCX_HIGHLIGHT_HEX).map(name => [name,name])), purple:'magenta', default:'yellow'});
 
-const packDocx = entries => zipStored(entries.map(entry => ({...entry, modified: 0})), {utf8Flag: false});
+function neededCuts(written, stylesXml) {
+  const styles = new Map([...stylesXml.matchAll(/<w:style\b[^>]*\bw:styleId="([^"]*)"[\s\S]*?<\/w:style>/g)].map(([xml, id]) => [id, xml])), worn = new Set();
+  const wear = xml => { for (const [, id] of xml.matchAll(/<w:(?:pStyle|rStyle|tblStyle|basedOn)\b[^>]*\bw:val="([^"]*)"/g)) if (styles.has(id) && !worn.has(id)) { worn.add(id); wear(styles.get(id)); } };
+  for (const [id, xml] of styles) if (/<w:style\b[^>]*\bw:default="1"/.test(xml)) { worn.add(id); wear(xml); }
+  wear(written);
+  const bold = xml => /<w:b(?: w:val="(?:1|true|on)")?(?:\/>|><\/w:b>)/.test(xml), looks = [...worn].map(id => styles.get(id)).join('') + (/<w:docDefaults>[\s\S]*?<\/w:docDefaults>/.exec(stylesXml)?.[0] || ''),
+    heavy = new Set([...worn].filter(id => { for (let left = 32; id && left--; id = /<w:basedOn\b[^>]*\bw:val="([^"]*)"/.exec(styles.get(id) || '')?.[1]) if (bold(styles.get(id) || '')) return true; return false; })), paragraphs = written.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || [];
+  return (family, slot) => {
+    const named = '"' + family + '"', everywhere = looks.includes(named);
+    if (!everywhere && !written.includes(named)) return false;
+    return slot === 'Regular' || heavy.size > 0 && everywhere || paragraphs.some(xml => (everywhere || xml.includes(named)) &&
+      (bold(xml) || [...xml.matchAll(/<w:[pr]Style\b[^>]*\bw:val="([^"]*)"/g)].some(([, id]) => heavy.has(id))));
+  };
+}
+const packDocx = async (entries, work) => {
+  const rows = [];
+  for (const entry of entries) rows.push({...(/\.(?:xml|rels|json|odttf|svg)$/.test(entry.name) ? await deflated(entry) : entry), modified: 0});
+  return work ? zipStoredAsync(rows, {utf8Flag: false, work}) : zipStored(rows, {utf8Flag: false});
+};
 
 function xmlBytes(text) { return utf8.encode(text); }
 function isPng(bytes) { return bytes.length >= 8 && PNG_SIG.every((value, index) => bytes[index] === value); }
@@ -6781,6 +7062,8 @@ function* docxBlocksFromDomSteps(root, {canonical, willTokens = [], pointSize = 
       if (INLINE_TAGS.has(tag)) yield* runsOf(child, next, out, mathPointSize);
       else yield* runsOf(child, style, out, mathPointSize);
     }
+    const last = out.at(-1);
+    if (last?.type === 'text' && !last.code && node.hasAttribute?.('data-md-layout') && /(?:^|\S) $/.test(last.text)) { last.text = last.text.slice(0, -1); if (!last.text) out.pop(); }
     if (bookmark) out.push({type: 'bookmarkEnd', bookmark});
     return out;
   };
@@ -7213,10 +7496,27 @@ function corePropertiesXml(settings) {
 
 export function writeDocx(input, options = {}) { return buildDocx(input, options); }
 
+const wordFaces = new Map();
+async function wordFace(font) {
+  if (!wordFaces.has(font)) {
+    const bytes = font.read(), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const sum = (from, length) => { let total = 0; for (let at = from; at < from + length; at += 4) total = (total + view.getUint32(at)) >>> 0; return total; };
+    if (font.weight % 100) {
+      const rows = Array.from({length: view.getUint16(4)}, (_, i) => 12 + 16 * i), row = tag => rows.find(at => String.fromCharCode(...bytes.subarray(at, at + 4)) === tag), os2 = row('OS/2'), head = view.getUint32(row('head') + 8);
+      view.setUint16(view.getUint32(os2 + 8) + 4, font.style === 'Bold' ? 700 : 400);
+      view.setUint32(os2 + 4, sum(view.getUint32(os2 + 8), view.getUint32(os2 + 12)));
+      view.setUint32(head + 8, 0); view.setUint32(head + 8, (0xB1B0AFBA - sum(0, bytes.length)) >>> 0);
+    }
+    wordFaces.set(font, {bytes, sha256: font.weight % 100 ? await sha256(bytes) : font.sha256});
+  }
+  const {bytes, sha256: digest} = wordFaces.get(font);
+  return {bytes: bytes.slice(), sha256: digest};
+}
 async function buildDocx(input, {convertImage, rewriteDocument, canonical, comparison, onReview, bom = false, work, wordLayout = false, houseFonts = []} = {}, native = false, finalParts = false) {
   check(work);
   const carriedWord = typeof canonical === 'string' ? readWordSidecar(canonical) : null;
   if (carriedWord?.record?.style) admitWordStyle(carriedWord.record.style);
+  const tracking = carriedWord?.record?.tracking === true;
   const equations = [];
   const encodeXml = text => work ? finishAsync(encodeUtf8Steps(text), work) : xmlBytes(text);
   let emitted = 0;
@@ -7243,16 +7543,15 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   for (const [index, font] of DOCX_FONTS.entries()) {
     if (authoredFamilies.has(font.family.toLowerCase())) continue;
     await tick();
-    const digits = font.sha256.slice(0, 32).toUpperCase();
+    const {bytes, sha256: digest} = await wordFace(font), digits = digest.slice(0, 32).toUpperCase();
     const key = '{' + digits.slice(0, 8) + '-' + digits.slice(8, 12) + '-' + digits.slice(12, 16) + '-' + digits.slice(16, 20) + '-' + digits.slice(20) + '}';
-    const bytes = font.read();
     const resource = {id: 'rIdBaseFont' + index, name: 'base-font' + index + '.odttf', key,
       bytes: deferBaseFontObfuscation ? bytes : obfuscateDocxFont(bytes, key), obfuscateKey: deferBaseFontObfuscation ? key : null, subsetted: false};
     const family = baseFamilies.get(font.family) || {family: font.family, embeddings: []};
     family.embeddings.push({slot: font.style, resource}); baseFamilies.set(font.family, family);
   }
   fonts.push(...baseFamilies.values());
-  const carrySource = typeof canonical === 'string';
+  const carrySource = typeof canonical === 'string', carriedSource = carrySource && !native ? sourceForOthers(withoutTakenOut(canonical), true) : '';
   const templatePage = carrySource && isTemplatePage(canonical);
   let pageBorder = null;
   const quoteDepths = new Set();
@@ -7281,7 +7580,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     return id;
   };
   const stylesRid = nextRid(), numberingRid = nextRid(), footnotesRid = nextRid();
-  const fontTableRid = fonts.length ? nextRid() : '', settingsRid = fonts.length ? nextRid() : '';
+  const fontTableRid = fonts.length ? nextRid() : '', settingsRid = nextRid();
   const numbering = {abstracts: [
     {id: 1, format: 'bullet', text: '•'},
     {id: 2, format: 'decimal', text: null},
@@ -7302,7 +7601,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     if (!decoded) return fail('DOCX export needs embedded image bytes (a data URL).');
     let {bytes, type} = decoded, width, height, vector = null;
     if (type === 'image/svg+xml') {
-      const source = new TextDecoder('utf-8', {fatal: true}).decode(bytes), safe = sanitizeSvgText(source);
+      const source = new TextDecoder('utf-8', {fatal: true}).decode(bytes), safe = drawingWithoutSteps(sanitizeSvgText(source));
       if (safe !== source) bytes = new TextEncoder().encode(safe);
       vector = {bytes, type, preferred: true};
       svgElements(safe, {inspect: false, visit: node => {
@@ -7323,6 +7622,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       return fail('JPEG XL must arrive as PNG in the DOCX (picture format law).');
     const png = isPng(bytes);
     if (!png && !isJpeg(bytes)) return fail('DOCX pictures must be PNG or JPEG.');
+    if (!png) bytes = jpegWithoutPlace(bytes).bytes;
     const size = png ? pngSize(bytes) : jpegSize(bytes);
     return {bytes, type: png ? 'image/png' : 'image/jpeg', width: width || size.width, height: height || size.height, vector};
   };
@@ -7506,7 +7806,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       }
       const text = run.text ?? '';
       if (!text) continue;
-      const resolved = run.href && (!run.href.startsWith('#') || targets.resolve(run.href));
+      const resolved = run.href && (native || !run.href.startsWith('#') || targets.resolve(run.href));
       xml += link(commentedTextXml(text, resolved ? {...run, underline: true} : run));
     }
     return xml + (abbreviation ? '</w:sdtContent></w:sdt>' : '');
@@ -7725,8 +8025,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       const border = '<w:pBdr><w:left w:val="single" w:sz="24" w:space="8" w:color="' + color.slice(1) + '"/></w:pBdr>';
       const parts = [paragraphPart(label, calloutTitleProps(border, block.direction)), paragraphPart(body || tXml(''), {borders: border, direction: block.direction})];
       bodyParts.push({xml: '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>' + tableInd + '<w:tblBorders>' +
-        (block.direction === 'rtl' ? '<w:left w:val="nil"/><w:right' : '<w:right w:val="nil"/><w:left') + ' w:val="single" w:sz="24" w:space="0" w:color="' + color.slice(1) + '"/>' +
-        '<w:top w:val="nil"/><w:bottom w:val="nil"/>' +
+        ['top', 'left', 'bottom', 'right'].map(side => '<w:' + side + (side === (block.direction === 'rtl' ? 'right' : 'left') ? ' w:val="single" w:sz="24" w:space="0" w:color="' + color.slice(1) + '"/>' : ' w:val="nil"/>')).join('') +
         '</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="9000" w:type="dxa"/></w:tcPr>' +
         writeBlocks(parts, true) + '</w:tc></w:tr></w:tbl>'});
       continue;
@@ -7862,7 +8161,8 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         '<w:right w:w="180" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
         Array.from({length: cols}, () => '<w:gridCol w:w="' + width + '"/>').join('') + '</w:tblGrid>';
       for (const row of grid) {
-        tbl += '<w:tr>' + (row.header ? '<w:trPr><w:tblHeader/></w:trPr>' : '');
+        const unnamed = row.header && row.cells.every(value => !value.continuation && !value.runs?.length && (value.blocks || []).every(part => part.type === 'paragraph' && !part.runs?.length));
+        tbl += '<w:tr>' + (row.header ? '<w:trPr>' + (unnamed ? '<w:trHeight w:val="20" w:hRule="exact"/>' : '') + '<w:tblHeader/></w:trPr>' : '');
         let end = 0;
         for (const value of row.cells) { tbl += await cell(value); end = value.column + value.colspan; }
         for (; end < cols; end++) tbl += await cell({});
@@ -7960,7 +8260,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     const parts = typeof note.content === 'string' ? [paragraph(tXml(note.content))] : await emitBlocks(note.content.blocks);
     for (const part of parts) if (part.props) { const space = nativeDocumentSpacing(settings, 'footnote'); part.props = {...part.props, line: space.line, lineRule: space.lineRule}; part.before = space.before; part.after = space.after; }
     const body = writeBlocks(parts, false, true);
-    const marked = body.replace(/<w:p>(<w:pPr>[\s\S]*?<\/w:pPr>)?/, (open) => open + '<w:r><w:' + note.kind + 'Ref/></w:r>');
+    const marked = body.replace(/<w:p>(<w:pPr>[\s\S]*?<\/w:pPr>)?/, (open) => open + noteMark(note.kind));
     noteXml[note.kind].push('<w:' + note.kind + ' w:id="' + note.id + '">' + marked + '</w:' + note.kind + '>');
   }
 
@@ -8037,6 +8337,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
 
   const notesXml = kind => noteXml[kind].length ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:' + kind + 's xmlns:w="' + NS.w[0] +
     '" xmlns:r="' + NS.r[0] + '" xmlns:a="' + NS.a[0] + '" xmlns:wp="' + NS.wp[0] + '" xmlns:pic="' + NS.pic[0] + '">' +
+    [['separator', -1], ['continuationSeparator', 0]].map(([type, id]) => '<w:' + kind + ' w:type="' + type + '" w:id="' + id + '"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:' + type + '/></w:r></w:p></w:' + kind + '>').join('') +
     noteXml[kind].join('') + '</w:' + kind + 's>' : null;
   let footnoteXml = notesXml('footnote'), endnoteXml = notesXml('endnote');
   let commentsXml = commentXml.length ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments xmlns:w="' + NS.w[0] +
@@ -8057,6 +8358,13 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       '" Target="' + escape(row.target) + '"' + (row.external ? ' TargetMode="External"' : '') + '/>').join('') +
     '</Relationships>';
 
+  if (!carriedWord?.record?.style && !comparison && !(carrySource && wordReview(canonical).changes.length)) {
+    const needed = neededCuts([documentXml, footnoteXml, endnoteXml, headerXml, commentsXml].filter(Boolean).join(''), stylesXml);
+    for (const font of baseFamilies.values()) {
+      font.embeddings = font.embeddings.filter(({slot}) => needed(font.family, slot));
+      if (!font.embeddings.length) fonts.splice(fonts.indexOf(font), 1);
+    }
+  }
   if (deferBaseFontObfuscation) {
     await tick();
     const finalDocXml = typeof rewriteDocument === 'function' ? rewriteDocument(documentXml) : null;
@@ -8070,15 +8378,12 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         '<w:embed' + slot + ' r:id="' + resource.id + '" w:fontKey="' + resource.key + '"' + (resource.subsetted ? ' w:subsetted="true"' : '') + '/>').join('') + '</w:font>').join('') +
       portable.map(([family, kind, pitch]) => '<w:font w:name="' + family + '"><w:family w:val="' + kind + '"/><w:pitch w:val="' + pitch + '"/></w:font>').join('') + '</w:fonts>' : null;
     const fontTableRelsXml = fonts.length ? relXml(fontResources.map(resource => ({id: resource.id, type: 'font', target: 'fonts/' + resource.name}))) : null;
-    const settingsXml = fonts.length || hyphenation ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="' + NS.w[0] + '">' +
-      (fonts.length ? '<w:embedTrueTypeFonts/><w:saveSubsetFonts/>' : '') +
-      (hyphenation ? '<w:autoHyphenation/><w:consecutiveHyphenLimit w:val="2"/><w:hyphenationZone w:val="0"/><w:doNotHyphenateCaps/>' : '') +
-      '</w:settings>' : null;
+    const settingsXml = wordSettingsXml(fonts.length > 0, hyphenation, '', tracking);
     const baseMainRels = [
       {id: stylesRid, type: 'styles', target: 'styles.xml'},
       {id: numberingRid, type: 'numbering', target: 'numbering.xml'},
       ...(fonts.length ? [{id: fontTableRid, type: 'fontTable', target: 'fontTable.xml'}] : []),
-      ...(fonts.length || hyphenation ? [{id: settingsRid || nextRid(), type: 'settings', target: 'settings.xml'}] : []),
+      {id: settingsRid, type: 'settings', target: 'settings.xml'},
       ...(footnoteXml ? [{id: footnotesRid, type: 'footnotes', target: 'footnotes.xml'}] : []),
       ...(endnoteXml ? [{id: nextRid(), type: 'endnotes', target: 'endnotes.xml'}] : []),
       ...(headerId ? [{id: headerId, type: 'header', target: 'header1.xml'}] : []),
@@ -8086,9 +8391,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       ...(commentsXml ? [{id: nextRid(), type: 'comments', target: 'comments.xml'},
         {id: nextRid(), type: 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended', target: 'commentsExtended.xml'}] : []),
     ];
-    const recoveryRelId = nextRid();
-    const mainRelsWithoutRecovery = relXml([...baseMainRels, ...rels]);
-    const mainRelsWithRecovery = relXml([...baseMainRels, {id: recoveryRelId, type: 'customXml', target: '../customXml/item1.xml'}, ...rels]);
+    const mainRelsXml = relXml([...baseMainRels, ...rels]);
     const types = ['png', 'jpeg', 'svg', 'gif'].filter(ext => media.some(row => row.name.endsWith('.' + ext)));
     const defaultType = (extension, mime) => '<Default Extension="' + extension + '" ContentType="' + mime + '"/>';
     const defaults = defaultType('rels', 'application/vnd.openxmlformats-package.relationships+xml') +
@@ -8098,7 +8401,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     const overrides = [wordOverride('document', 'document.main'), wordOverride('styles'), wordOverride('numbering')];
     for (const [kind, xml] of [['footnotes', footnoteXml], ['endnotes', endnoteXml]]) if (xml) overrides.push(wordOverride(kind));
     if (fonts.length) overrides.push(wordOverride('fontTable'));
-    if (fonts.length || hyphenation) overrides.push(wordOverride('settings'));
+    overrides.push(wordOverride('settings'));
     if (headerId) overrides.push(wordOverride('header1', 'header'));
     if (footerId) overrides.push(wordOverride('footer1', 'footer'));
     if (commentsXml) overrides.push(wordOverride('comments'), wordOverride('commentsExtended'));
@@ -8106,14 +8409,12 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     if (coreXml) overrides.push('<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>');
     overrides.push('<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>');
     if (carrySource) overrides.push('<Override PartName="/' + DOCX_SOURCE.path + '" ContentType="' + DOCX_SOURCE.type + '"/>');
-    const contentTypesWithoutRecovery = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="' + NS.ct[0] + '">' + defaults + overrides.join('') + '</Types>';
-    const contentTypesWithRecovery = contentTypesWithoutRecovery.replace('</Types>', '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/><Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/></Types>');
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="' + NS.ct[0] + '">' + defaults + overrides.join('') + '</Types>';
     const basePkgRel = relXml([{id: 'rIdDoc', type: 'officeDocument', target: 'word/document.xml'}]);
     const pkgExtra = (coreXml ? '<Relationship Id="rIdCore" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' : '') +
       '<Relationship Id="rIdApp" Type="' + NS.r[0] + '/extended-properties" Target="docProps/app.xml"/>' +
       (carrySource ? '<Relationship Id="rIdRapierSource" Type="' + DOCX_SOURCE.relationship + '" Target="' + DOCX_SOURCE.path + '"/>' : '');
-    const packageRelsWithoutRecovery = basePkgRel.replace('</Relationships>', pkgExtra + '</Relationships>');
-    const packageRelsWithRecovery = basePkgRel.replace('</Relationships>', pkgExtra + '<Relationship Id="rIdRapierMarkdown" Type="' + NS.r[0] + '/custom-properties" Target="docProps/custom.xml"/></Relationships>');
+    const packageRelsXml = basePkgRel.replace('</Relationships>', pkgExtra + '</Relationships>');
     const noteExtras = [];
     for (const [kind, xml] of [['footnotes', footnoteXml], ['endnotes', endnoteXml]]) {
       if (!xml) continue;
@@ -8125,8 +8426,6 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     const commentRelsList = commentsXml ? rels.filter(row => new Set([...commentsXml.matchAll(/\br:(?:id|embed)="([^"]+)"/g)].map(m => m[1])).has(row.id)) : [];
     const commentRelsXml = commentRelsList.length ? relXml(commentRelsList) : null;
     const appXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="' + NS.r[0].replace('relationships', 'extended-properties') + '"><Application>Rapier</Application></Properties>';
-    const itemPropsXml = '<?xml version="1.0" encoding="UTF-8"?><ds:datastoreItem ds:itemID="{269337D1-9D12-4B7F-AD04-DDBBD639D277}" xmlns:ds="' + NS.r[0].replace('relationships', 'customXml') + '"><ds:schemaRefs><ds:schemaRef ds:uri="' + NS.rapier[0] + '"/></ds:schemaRefs></ds:datastoreItem>';
-    const itemRelsXml = relXml([{id: 'rIdProps', type: 'customXmlProps', target: 'itemProps1.xml'}]);
     await tick();
     const fontFiles = [];
     for (const r of fontResources) {
@@ -8141,9 +8440,8 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
     await tick();
     const packedOut = await globalThis._rapierExportWorkerCall('docx-pack', {
       carrySource, bom: bom === true, equations,
-      nsRapier: NS.rapier[0], nsCustom: NS.custom[0], nsVt: NS.vt[0],
       docxSourcePath: DOCX_SOURCE.path,
-      limits: {xmlBytes: DOCX_LIMITS.xmlBytes, totalXmlBytes: DOCX_LIMITS.totalXmlBytes, recoveryBytes: DOCX_LIMITS.recoveryBytes, archiveBytes: ARCHIVE_LIMITS.bytes},
+      limits: {xmlBytes: DOCX_LIMITS.xmlBytes, totalXmlBytes: DOCX_LIMITS.totalXmlBytes, archiveBytes: ARCHIVE_LIMITS.bytes},
       documentXml, finalDocXml, stylesXml, numberingXml,
       fontTableXml, fontTableRelsXml,
       fontFiles,
@@ -8151,38 +8449,27 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       headerXml: headerId ? headerXml : null, headerRelsXml,
       footerXml: footerId ? pageNumberFooterXml() : null,
       commentsXml, commentsExtendedXml, commentRelsXml,
-      coreXml, appXml, itemPropsXml, itemRelsXml,
-      contentTypesWithoutRecovery, contentTypesWithRecovery,
-      packageRelsWithoutRecovery, packageRelsWithRecovery,
-      mainRelsWithoutRecovery, mainRelsWithRecovery,
+      coreXml, appXml,
+      contentTypes, packageRelsXml, mainRelsXml,
       media: mediaFiles,
-    }, [], work, carrySource ? canonical : '');
+    }, [], work, carriedSource);
     if (packedOut.errorCode) return fail(packedOut.errorMessage, packedOut.errorCode);
     await pause(work, .94);
-    const complete = await zipStoredAsync(packedOut.entries.map(entry => ({...entry, modified: 0})), {utf8Flag: false, work});
+    const complete = await packDocx(packedOut.entries, work);
     if (complete.length > ARCHIVE_LIMITS.bytes) return fail('DOCX exceeds 128 MiB.');
     return complete;
   }
-  let recovery = null;
-  if (carrySource && !native) {
-    try { recovery = await wordRecoveryRecord((bom ? '\uFEFF' : '') + canonical, work, equations); }
-    catch (error) { if (error?.code !== 'docx_recovery_limit') throw error; }
-    const pictures = media.reduce((sum, row) => sum + row.bytes.length, 0);
-    if (recovery && pictures + utf8.encode(canonical).length + recovery.length * 2 + documentXml.length + 1024 * 1024 > ARCHIVE_LIMITS.bytes) recovery = null;
-  }
-  const carryRecovery = recovery !== null;
   const mainRels = [
     {id: stylesRid, type: 'styles', target: 'styles.xml'},
     {id: numberingRid, type: 'numbering', target: 'numbering.xml'},
     ...(fonts.length ? [{id: fontTableRid, type: 'fontTable', target: 'fontTable.xml'}] : []),
-    ...(fonts.length || hyphenation ? [{id: settingsRid || nextRid(), type: 'settings', target: 'settings.xml'}] : []),
+    {id: settingsRid, type: 'settings', target: 'settings.xml'},
     ...(footnoteXml ? [{id: footnotesRid, type: 'footnotes', target: 'footnotes.xml'}] : []),
     ...(endnoteXml ? [{id: nextRid(), type: 'endnotes', target: 'endnotes.xml'}] : []),
     ...(headerId ? [{id: headerId, type: 'header', target: 'header1.xml'}] : []),
     ...(footerId ? [{id: footerId, type: 'footer', target: 'footer1.xml'}] : []),
     ...(commentsXml ? [{id: nextRid(), type: 'comments', target: 'comments.xml'},
       {id: nextRid(), type: 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended', target: 'commentsExtended.xml'}] : []),
-    ...(carryRecovery ? [{id: nextRid(), type: 'customXml', target: '../customXml/item1.xml'}] : []),
     ...rels
   ];
   const types = ['png', 'jpeg', 'svg', 'gif'].filter(ext => media.some(row => row.name.endsWith('.' + ext)));
@@ -8195,7 +8482,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   for (const [kind, xml] of [['footnotes', footnoteXml], ['endnotes', endnoteXml]])
     if (xml) overrides.push(wordOverride(kind));
   if (fonts.length) overrides.push(wordOverride('fontTable'));
-  if (fonts.length || hyphenation) overrides.push(wordOverride('settings'));
+  overrides.push(wordOverride('settings'));
   if (headerId) overrides.push(wordOverride('header1', 'header'));
   if (footerId) overrides.push(wordOverride('footer1', 'footer'));
   if (commentsXml) overrides.push(wordOverride('comments'), wordOverride('commentsExtended'));
@@ -8209,8 +8496,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   const packageRels = relXml([{id: 'rIdDoc', type: 'officeDocument', target: 'word/document.xml'}])
     .replace('</Relationships>', (coreXml ? '<Relationship Id="rIdCore" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' : '') +
       '<Relationship Id="rIdApp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
-      (carrySource ? '<Relationship Id="rIdRapierSource" Type="' + DOCX_SOURCE.relationship + '" Target="' + DOCX_SOURCE.path + '"/>' : '') +
-      (carryRecovery ? '<Relationship Id="rIdRapierMarkdown" Type="' + NS.r[0] + '/custom-properties" Target="docProps/custom.xml"/>' : '') + '</Relationships>');
+      (carrySource ? '<Relationship Id="rIdRapierSource" Type="' + DOCX_SOURCE.relationship + '" Target="' + DOCX_SOURCE.path + '"/>' : '') + '</Relationships>');
   const entries = [
     {name: '[Content_Types].xml', bytes: await encodeXml(contentTypesXml)},
     {name: '_rels/.rels', bytes: await encodeXml(packageRels)},
@@ -8233,11 +8519,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         ({id: resource.id, type: 'font', target: 'fonts/' + resource.name}))))});
     for (const resource of resources.values()) entries.push({name: 'word/fonts/' + resource.name, bytes: resource.bytes});
   }
-  if (fonts.length || hyphenation) entries.push({name: 'word/settings.xml', bytes: await encodeXml(
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings xmlns:w="' + NS.w[0] + '">' +
-    (fonts.length ? '<w:embedTrueTypeFonts/><w:saveSubsetFonts/>' : '') +
-    (hyphenation ? '<w:autoHyphenation/><w:consecutiveHyphenLimit w:val="2"/><w:hyphenationZone w:val="0"/><w:doNotHyphenateCaps/>' : '') +
-    '</w:settings>')});
+  entries.push({name: 'word/settings.xml', bytes: await encodeXml(wordSettingsXml(fonts.length > 0, hyphenation, '', tracking))});
   for (const [kind, xml] of [['footnotes', footnoteXml], ['endnotes', endnoteXml]]) {
     if (!xml) continue;
     entries.push({name: 'word/' + kind + '.xml', bytes: await encodeXml(xml)});
@@ -8260,18 +8542,8 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   if (coreXml) entries.push({name: 'docProps/core.xml', bytes: await encodeXml(coreXml)});
   entries.push({name: 'docProps/app.xml', bytes: await encodeXml('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Rapier</Application></Properties>')});
-  if (carryRecovery) {
-    entries.push({name: 'customXml/item1.xml', bytes: await encodeXml('<?xml version="1.0" encoding="UTF-8"?><rapier:recovery xmlns:rapier="' + NS.rapier[0] + '">' + escape(recovery) + '</rapier:recovery>')});
-    entries.push({name: 'customXml/itemProps1.xml', bytes: await encodeXml('<?xml version="1.0" encoding="UTF-8"?><ds:datastoreItem ds:itemID="{269337D1-9D12-4B7F-AD04-DDBBD639D277}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="' + NS.rapier[0] + '"/></ds:schemaRefs></ds:datastoreItem>')});
-    entries.push({name: 'customXml/_rels/item1.xml.rels', bytes: await encodeXml(relXml([{id: 'rIdProps', type: 'customXmlProps', target: 'itemProps1.xml'}]))});
-    entries.push({name: 'docProps/custom.xml', bytes: await encodeXml('<?xml version="1.0" encoding="UTF-8"?>' +
-      '<Properties xmlns="' + NS.custom[0] + '" xmlns:vt="' + NS.vt[0] + '"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="RapierMarkdown"><vt:lpwstr>' +
-      escape(recovery) + '</vt:lpwstr></property></Properties>')});
-    entries[0].bytes = await encodeXml(contentTypesXml.replace('</Types>', '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/><Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/></Types>'));
-  }
   for (const row of media) entries.push({name: 'word/media/' + row.name, bytes: row.bytes});
   if (native) return entries;
-  const carriedSource = typeof canonical === 'string' ? withoutTakenOut(canonical) : canonical;
   if (typeof canonical === 'string') {
     const carried = carriedWord, review = wordReview(canonical);
     const projectSource = source => {
@@ -8284,6 +8556,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       if (row) row.bytes = utf8.encode(value); else entries.push({name: path, bytes: utf8.encode(value)});
     };
     let house = null, originalXml = null, ownStyles = xml => xml;
+    const added = new Set();
     const addedNumbering = [];
     if (carried.record?.style) {
       house = admitWordStyle(carried.record.style);
@@ -8306,7 +8579,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       for (const node of children(generated, 'w', 'style')) {
         const id = attr(node, 'w', 'styleId');
         if (known.has(id)) continue;
-        if (own.has(styleKey(node))) alias.set(id, own.get(styleKey(node))); else extras.push(wordXml(node));
+        if (own.has(styleKey(node))) alias.set(id, own.get(styleKey(node))); else { extras.push(wordXml(node)); added.add(id); }
       }
       ownStyles = xml => !alias.size ? xml : xml.replace(/(<w:(?:pStyle|rStyle|tblStyle|basedOn|next|link)\b[^>]*\bw:val=")([^"]*)"/g,
         (tag, head, id) => head + (alias.get(id) ?? id) + '"');
@@ -8327,6 +8600,8 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
             '<Relationship Id="rIdWordBoxL' + i + '" Type="' + NS.r[0] + '/hyperlink" Target="' + escape(url) + '" TargetMode="External"/>').join('') + '</Relationships>'));
         }
       }
+      for (const [kind, look] of Object.entries(house.notes || {})) if (['footnote', 'endnote'].includes(kind) && get(entries, 'word/' + kind + 's.xml'))
+        set('word/' + kind + 's.xml', restoreWordNotes(get(entries, 'word/' + kind + 's.xml'), kind, look));
       for (const part of ['document', 'footnotes', 'endnotes', 'comments']) if (get(entries, 'word/' + part + '.xml')) set('word/' + part + '.xml', ownStyles(get(entries, 'word/' + part + '.xml')));
       set('word/styles.xml', wordXml(template).replace(/<\/[^>]+>$/, ownStyles(extras.join('')) + '</' + template.nodeName + '>'));
       if (house.theme) {
@@ -8337,7 +8612,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
           '<Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>'));
       }
       if (house.pages?.parts.length) {
-        const {parts, media, even} = house.pages, names = media.map((row, i) => 'media/page' + (i + 1) + '.' + row.type);
+        const {parts, media} = house.pages, names = media.map((row, i) => 'media/page' + (i + 1) + '.' + row.type);
         media.forEach((row, i) => entries.push({name: 'word/' + names[i], bytes: fromBase64(row.data)}));
         parts.forEach((part, i) => {
           entries.push({name: 'word/' + part.kind + (i + 101) + '.xml', bytes: utf8.encode(part.xml)});
@@ -8349,7 +8624,6 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         const types = get(entries, '[Content_Types].xml'), more = [...new Set(media.map(row => row.type))].filter(type => !types.includes('Extension="' + type + '"'));
         set('[Content_Types].xml', types.replace(/(<Types\b[^>]*>)/, (whole) => whole + more.map(type => defaultType(type, PAGE_TYPES[type])).join(''))
           .replace('</Types>', parts.map((part, i) => wordOverride(part.kind + (i + 101), part.kind)).join('') + '</Types>'));
-        if (even && get(entries, 'word/settings.xml')) set('word/settings.xml', get(entries, 'word/settings.xml').replace('</w:settings>', '<w:evenAndOddHeaders/></w:settings>'));
       }
     }
     if (comparison || review.changes.length) {
@@ -8377,7 +8651,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       const numbering = appendWordNumbering(get(entries, 'word/numbering.xml'), get(before, 'word/numbering.xml'));
       addedNumbering.push(...numbering.added);
       set('word/numbering.xml', numbering.xml); beforeXml = numbering.remap(beforeXml);
-      if (house) beforeXml = ownStyles(restoreWordStyle(wordTemplateProjection(beforeXml, beforeSource), numbering.remap(originalXml), house));
+      if (house) beforeXml = ownStyles(restoreWordStyle(wordTemplateProjection(beforeXml, beforeSource), numbering.remap(originalXml), house, true));
       const relationships = xmlParser().parseFromString(get(before, 'word/_rels/document.xml.rels'), 'application/xml').documentElement;
       for (const relation of relationships.children) {
         const type = relation.getAttribute('Type'), oldId = relation.getAttribute('Id');
@@ -8406,6 +8680,26 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
         comparison || {}, review, canonical, projectSource, get(entries, 'word/numbering.xml'),
         await reviewRelationKeys(get(entries, 'word/_rels/document.xml.rels'), entries)));
     }
+    if (house) for (const part of ['document', 'footnotes', 'endnotes']) { const xml = get(entries, 'word/' + part + '.xml'); if (xml) set('word/' + part + '.xml', numberMarks(xml)); }
+    if (house?.contents) set('word/document.xml', restoreWordContents(get(entries, 'word/document.xml'), house));
+    if (house) {
+      const styles = wordPart(get(entries, 'word/styles.xml'), 'styles'), spare = new Map(children(styles, 'w', 'style').map(node => [attr(node, 'w', 'styleId'), node]).filter(([id]) => added.has(id)));
+      const keep = text => { for (const [, id] of text.matchAll(/<w:(?:pStyle|rStyle|tblStyle|basedOn|next|link)\b[^>]*\bw:val="([^"]*)"/g)) { const node = spare.get(id); if (spare.delete(id)) keep(wordXml(node)); } };
+      for (const row of entries) if (/^word\/(?!styles)[^/]*\.xml$/.test(row.name)) keep(get(entries, row.name));
+      for (const node of spare.values()) node.remove();
+      set('word/styles.xml', wordXml(styles));
+      const needed = neededCuts(entries.filter(row => /^word\/(?!fontTable|styles)[^/]*\.xml$/.test(row.name)).map(row => get(entries, row.name)).join(''), wordXml(styles));
+      const without = (path, wanted) => set(path, get(entries, path).replace(wanted, ''));
+      for (const {family, embeddings} of baseFamilies.values()) {
+        const gone = embeddings.filter(({slot}) => !needed(family, slot));
+        if (gone.length === embeddings.length) { without('word/fontTable.xml', new RegExp('<w:font w:name="' + family + '">.*?</w:font>')); fonts.splice(fonts.findIndex(font => font.family === family), 1); }
+        for (const {resource: {id, name}} of gone) {
+          entries.splice(entries.findIndex(row => row.name === 'word/fonts/' + name), 1);
+          without('word/fontTable.xml', new RegExp('<w:embed\\w+ r:id="' + id + '"[^>]*/>')); without('word/_rels/fontTable.xml.rels', new RegExp('<Relationship\\b[^>]*Id="' + id + '"[^>]*/>'));
+        }
+      }
+      if (house.settings) set('word/settings.xml', wordSettingsXml(fonts.length > 0, hyphenation, house.settings));
+    }
     if (addedNumbering.length) {
       const root = wordPart(get(entries, 'word/numbering.xml'), 'numbering'), used = new Set();
       for (const row of entries) if (/^word\/.*\.xml$/.test(row.name) && row.name !== 'word/numbering.xml')
@@ -8417,18 +8711,10 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
       set('word/numbering.xml', wordXml(root));
     }
   }
-  if (carryRecovery && carriedSource !== canonical) {
-    const now = escape(await wordRecoveryRecord((bom ? '\uFEFF' : '') + carriedSource, work, equations));
-    for (const name of ['customXml/item1.xml', 'docProps/custom.xml']) {
-      const row = entries.find(row => row.name === name);
-      row.bytes = await encodeXml(new TextDecoder().decode(row.bytes).replace(escape(recovery), () => now));
-    }
-  }
   let nativeXmlBytes = 0;
   for (const entry of entries) if (/\.(?:xml|rels)$/.test(entry.name)) {
-    const carrier = entry.name === 'customXml/item1.xml' || entry.name === 'docProps/custom.xml';
-    if (!carrier) nativeXmlBytes += entry.bytes.length;
-    if (entry.bytes.length > (carrier ? DOCX_LIMITS.recoveryBytes : DOCX_LIMITS.xmlBytes) || nativeXmlBytes > DOCX_LIMITS.totalXmlBytes)
+    nativeXmlBytes += entry.bytes.length;
+    if (entry.bytes.length > DOCX_LIMITS.xmlBytes || nativeXmlBytes > DOCX_LIMITS.totalXmlBytes)
       return fail('This document is too large for a Word file. Use fewer or smaller pictures, or export a PDF or an HTML page.', 'docx_too_large');
   }
   await pause(work, .87);
@@ -8440,7 +8726,7 @@ async function buildDocx(input, {convertImage, rewriteDocument, canonical, compa
   if (finalParts) return entries;
   if (carrySource) entries.push({name: DOCX_SOURCE.path, bytes: await docxSourceRecord(entries, (bom === true ? '\uFEFF' : '') + carriedSource, work, equations)});
   await pause(work, .94);
-  const complete = work ? await zipStoredAsync(entries.map(entry => ({...entry, modified: 0})), {utf8Flag: false, work}) : packDocx(entries);
+  const complete = await packDocx(entries, work);
   if (complete.length > ARCHIVE_LIMITS.bytes) return fail('DOCX exceeds 128 MiB.');
   return complete;
 }

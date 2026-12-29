@@ -138,15 +138,16 @@ async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet
     const embedImage = async image => {
       const turn = image.turn ?? asked++;
       await work.checkpoint();
-      const bytes = image.bytes instanceof Uint8Array ? image.bytes : new Uint8Array(image.bytes);
+      let bytes = image.bytes instanceof Uint8Array ? image.bytes : new Uint8Array(image.bytes);
       if (!bytes.length || bytes.length > RapierImageAssets.PICTURE_BYTES) throw new Error('Images must be smaller than 16 MiB.');
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       checkCurrent();
-      if (typeof _rapierCanonicalImportedTransform !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
+      if (typeof _rapierPictureWithoutPlace !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
       const transform = _rapierCanonicalImportedTransform(image.transform);
       const key = RapierBundleIO.toBase64(new Uint8Array(digest)) + ':' + JSON.stringify(transform);
       if (!converted.has(key)) converted.set(key, (async () => {
         ++imageCount;
+        bytes = await _rapierPictureWithoutPlace(bytes, work.signal);
         const isJxl = RapierImageAssets.isJxl(bytes), info = isJxl ? RapierImageAssets.inspectJPEGXL(bytes, false, {animatedPixels: RapierImageAssets.PLAYBACK_PIXELS}) : image.mime === 'image/svg+xml' ? null : RapierImageAssets.inspectRaster(bytes, {maximumPixels: RapierImageAssets.ASSET_PIXELS});
         const effort = image.count > 10 ? info?.width * info?.height <= 2e5 ? 3 : 5 : 7;
         const raster = profile => _rapierNormaliseRaster(null, profile, transform, {
@@ -174,7 +175,7 @@ async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet
     };
     const imagesAtOnce = globalThis.matchMedia?.('(pointer: coarse)').matches || globalThis.navigator?.deviceMemory <= 4 ? 1 : 4;
     _rapierImportProgress(run, words);
-    const reader = kind === 'docx' ? globalThis.RapierDocxImport.readDocx : globalThis.RapierPdf.readPdf;
+    const reader = kind === 'docx' ? globalThis.RapierDocxImport.readDocx : mode === 'text' && await _rapierPartReady('words') ? globalThis.RapierPictureWords.readPdf : globalThis.RapierPdf.readPdf;
     const result = await reader(file, {name, mode, embedImage, imagesAtOnce, checkCurrent, signal: work.signal, onProgress, work, plain});
     await work.checkpoint();
     const ordered = [...assets.values()].sort((a, b) => a.turn - b.turn);
@@ -431,7 +432,7 @@ async function _rapierReadTextPackDocument(file, options = {}) {
           progress: fraction => { work.check(); work.onProgress?.({fraction: .2 + .6 * (completed + fraction) / destinations.length}); }};
         if ((mime === 'image/svg+xml' ? typeof _rapierNormaliseVector : typeof _rapierNormaliseRaster) !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
         const normalized = mime === 'image/svg+xml' ? await _rapierNormaliseVector(null, conversion) :
-          await _rapierNormaliseRaster(null, profile, null, conversion);
+          await _rapierNormaliseRaster(null, profile, null, {...conversion, input: {...input, bytes: await _rapierPictureWithoutPlace(input.bytes, work.signal)}});
         const {id, label, url, title: assetTitle} = normalized.asset;
         converted.set(key, {dataUrl: normalized.dataUrl, reference: normalized.reference, asset: {id, label, url, title: assetTitle}});
         await work.checkpoint();

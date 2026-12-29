@@ -1,8 +1,9 @@
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import acorn from '../agent/vendor/acorn.mjs';
+import {locationAt, parseTree} from './parse-cache.mjs';
 import {checkBottomSurfaces} from './check-bottom-surfaces.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, readGateTextSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SINK_KINDS = Object.freeze(['sanitized-document', 'static-template', 'probe', 'untrusted-parse', 'empty']);
@@ -46,17 +47,17 @@ function ownerName(ancestors) {
 
 export function scanSource(source, sourceType) {
 	const sinks = [];
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType, locations: true});
+	const ast = parseTree(source, sourceType);
 	const walk = (node, ancestors) => {
 		if (!node || typeof node.type !== 'string') return;
 		const here = [...ancestors, node];
 		if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression' && SINK_PROPERTIES.has(propertyName(node.left))) {
-			sinks.push({line: node.loc.start.line, sink: propertyName(node.left), owner: ownerName(ancestors)});
+			sinks.push({line: locationAt(source, node.start).line, sink: propertyName(node.left), owner: ownerName(ancestors)});
 		}
 		if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
 			const name = propertyName(node.callee);
-			if (SINK_CALLS.has(name) && (name !== 'write' && name !== 'writeln' || node.callee.object.type === 'Identifier' && node.callee.object.name === 'document')) sinks.push({line: node.loc.start.line, sink: name, owner: ownerName(ancestors)});
-			if (name === 'parseFromString' && isHtmlMime(node.arguments[1])) sinks.push({line: node.loc.start.line, sink: 'parseFromString', owner: ownerName(ancestors)});
+			if (SINK_CALLS.has(name) && (name !== 'write' && name !== 'writeln' || node.callee.object.type === 'Identifier' && node.callee.object.name === 'document')) sinks.push({line: locationAt(source, node.start).line, sink: name, owner: ownerName(ancestors)});
+			if (name === 'parseFromString' && isHtmlMime(node.arguments[1])) sinks.push({line: locationAt(source, node.start).line, sink: 'parseFromString', owner: ownerName(ancestors)});
 		}
 		for (const key of Object.keys(node)) {
 			if (key === 'loc' || key === 'type') continue;
@@ -82,9 +83,41 @@ export function scanHtmlSinks() {
 }
 
 export function checkHtmlSinks(inventoryPath = join(ROOT, 'security', 'html-sinks.json')) {
-	const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8')).sinks;
-	const found = scanHtmlSinks();
-	const problems = checkBottomSurfaces().problems.map(problem => 'bottom surfaces: ' + problem);
+	const {text: inventoryText, hash: inventoryHash} = readGateTextSync(inventoryPath);
+	const bottomProblems = checkBottomSurfaces().problems.map(problem => 'bottom surfaces: ' + problem);
+	const tool = cachedCodeIdentitySync([import.meta.url]), runtime = runtimeIdentitySync();
+	const rows = [];
+	for (const path of sourceFiles()) {
+		const file = relative(ROOT, path).split('\\').join('/');
+		const sourceType = /\.mjs$/.test(path) ? 'module' : 'script';
+		const {text: source, hash} = readGateTextSync(path);
+		rows.push({file, sourceType, source, hash});
+	}
+	const wholeKey = stepKey('html-sinks', {
+		tool, runtime,
+		inventory: inventoryHash,
+		bottomProblems,
+		files: rows.map(row => [row.file, row.sourceType, row.hash]),
+	});
+	const wholeHit = cachedStepSync(wholeKey, value => value && Array.isArray(value.problems) && typeof value.total === 'number' && typeof value.files === 'number');
+	if (wholeHit) return wholeHit;
+
+	const found = {};
+	for (const {file, sourceType, source, hash} of rows) {
+		const fileKey = stepKey('html-sink-file', {tool, runtime, sourceType, source: hash});
+		let owners = cachedStepSync(fileKey, value => value !== undefined);
+		if (owners === null) {
+			const sinks = scanSource(source, sourceType);
+			if (sinks.length) {
+				owners = {};
+				for (const sink of sinks) owners[sink.owner] = (owners[sink.owner] || 0) + 1;
+			} else owners = false;
+			keepStepSync(fileKey, owners);
+		}
+		if (owners) found[file] = owners;
+	}
+	const inventory = JSON.parse(inventoryText).sinks;
+	const problems = [...bottomProblems];
 	for (const [file, owners] of Object.entries(found)) {
 		for (const [owner, count] of Object.entries(owners)) {
 			const entry = inventory[file]?.[owner];
@@ -98,7 +131,9 @@ export function checkHtmlSinks(inventoryPath = join(ROOT, 'security', 'html-sink
 		for (const owner of Object.keys(owners)) if (!found[file]?.[owner]) problems.push(`${file} ${owner}: named in security/html-sinks.json but no longer a sink`);
 	}
 	const total = Object.values(found).reduce((sum, owners) => sum + Object.values(owners).reduce((a, b) => a + b, 0), 0);
-	return {problems, total, files: Object.keys(found).length};
+	const result = {problems, total, files: Object.keys(found).length};
+	keepStepSync(wholeKey, result);
+	return result;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

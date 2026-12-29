@@ -28,6 +28,8 @@ const original = {readFileSync: fs.readFileSync, readdirSync: fs.readdirSync, st
   realpathSync: fs.realpathSync, lstatSync: fs.lstatSync,
   readFile: fsp.readFile, writeFile: fsp.writeFile, mkdir: fsp.mkdir, rename: fsp.rename, spawnSync: childProcess.spawnSync};
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+let execSha256 = null;
+export const executableSha256 = () => execSha256 ||= sha256(original.readFileSync(process.execPath));
 const json = value => JSON.stringify(value);
 const localPath = path => path instanceof URL ? fileURLToPath(path) : typeof path === 'string' || Buffer.isBuffer(path) ? resolve(String(path)) : null;
 const portable = (root, path) => relative(root, path).split('\\').join('/');
@@ -53,6 +55,7 @@ export function buildShellSource(source) {
   for (const name of ['JXL', 'BACKUP_WORKER', 'SHARED_AGENT', 'APPS_BRIDGE', 'RUNTIME', 'PAINT'])
     text = text.replace(new RegExp('<!-- RAPIER_' + name + '_BEGIN -->[\\s\\S]*?<!-- RAPIER_' + name + '_END -->\\s*', 'g'), '');
   text = text.replace(/<script id="rapier-charset">[\s\S]*?<\/script>\s*/, '');
+  text = text.replace(/<script id="rapier-first-keys">[\s\S]*?<\/script>\s*/, '');
   text = text.replace(/<script id="rapier-boot-theme">[\s\S]*?<\/script>\s*<style id="rapier-boot-theme-style">[\s\S]*?<\/style>\s*/, '');
   text = text.replace(/<meta name=["']?rapier-words["']? content=(?:"[^"]*"|'[^']*')>\s*/g, '');
   text = text.replace(/<script(?: id=["']?rapier-jxl-language["']?)?>\s*\(l=>l&&fetch\([\s\S]*?<\/script>\s*/g, '');
@@ -96,7 +99,10 @@ function record(observation, module = false) {
 }
 
 function fileObservation(path, bytes, encoding = null, kind = 'file') {
-  const buffer = typeof bytes === 'string' ? Buffer.from(bytes, encoding || 'utf8') : Buffer.from(bytes);
+  if (typeof bytes === 'string' && (!encoding || encoding === 'utf8' || encoding === 'utf-8')) {
+    return {kind, path, encoding, bytes: Buffer.byteLength(bytes, 'utf8'), sha256: sha256(bytes)};
+  }
+  const buffer = typeof bytes === 'string' ? Buffer.from(bytes, encoding || 'utf8') : bytes;
   return {kind, path, encoding, bytes: buffer.length, sha256: sha256(buffer)};
 }
 function directoryObservation(path, options, result) {
@@ -379,13 +385,13 @@ function configuration(profile, env, names = [...(state()?.environment || [])], 
     [key, sha256(json(key === 'RAPIER_PROFILE' ? profile : env[key] ?? null))]));
   const flags = buildRuntimeArguments();
   return {profile, environment, flags, cwd: portable(root, cwd),
-    runtime: {node: process.version, versions: process.versions, platform: process.platform, arch: process.arch, executable: sha256(original.readFileSync(process.execPath))}};
+    runtime: {node: process.version, versions: process.versions, platform: process.platform, arch: process.arch, executable: executableSha256()}};
 }
 function validatePath(root, path) {
   if (typeof path !== 'string' || isAbsolute(path) || path.split('/').includes('..') && !outsideInput(path)) throw new Error('receipt path escapes the source tree');
   return resolve(root, path);
 }
-async function observe(root, expected) {
+async function observe(root, expected, readCache = null) {
   const path = validatePath(root, expected.path);
   if (expected.kind === 'absent') {
     try { original.statSync(path); return {kind: 'absent', path, absent: false}; }
@@ -399,17 +405,30 @@ async function observe(root, expected) {
   if (expected.kind === 'shell') return fileObservation(path, buildShellSource(await original.readFile(path, 'utf8')), 'utf8', 'shell');
   if (expected.kind === 'notice') return fileObservation(path, shellNotice(await original.readFile(path, 'utf8')), 'utf8', 'notice');
   if (expected.kind !== 'file') throw new Error('unknown build input observation');
+  if (readCache && (!expected.encoding || expected.encoding === 'utf8' || expected.encoding === 'utf-8')) {
+    let base = readCache.get(path);
+    if (!base) {
+      const buf = await original.readFile(path);
+      base = {bytes: buf.length, sha256: sha256(buf)};
+      readCache.set(path, base);
+    }
+    return {kind: 'file', path, encoding: expected.encoding, bytes: base.bytes, sha256: base.sha256};
+  }
   return fileObservation(path, await original.readFile(path, expected.encoding || undefined), expected.encoding);
 }
 const withoutPath = row => { const {path, ...value} = row; return value; };
 export async function changedObservations(root, observations) {
-  const changed = [];
-  for (const expected of observations) {
-    try {
-      const actual = await observe(root, expected);
-      const same = expected.kind === 'absent' ? actual.absent : json(withoutPath(actual)) === json(withoutPath(expected));
-      if (!same) changed.push(expected.path);
-    } catch (_) { changed.push(expected.path); }
+  const changed = [], readCache = new Map();
+  for (let i = 0; i < observations.length; i += 32) {
+    const batch = observations.slice(i, i + 32);
+    const results = await Promise.all(batch.map(async expected => {
+      try {
+        const actual = await observe(root, expected, readCache);
+        const same = expected.kind === 'absent' ? actual.absent : json(withoutPath(actual)) === json(withoutPath(expected));
+        return same ? null : expected.path;
+      } catch (_) { return expected.path; }
+    }));
+    for (const path of results) if (path !== null) changed.push(path);
   }
   return [...new Set(changed)];
 }
@@ -459,7 +478,9 @@ export async function reuseBuildAssembly({root = ROOT, profile = 'full'} = {}) {
     if (result.reusable) {
       const receipt = JSON.parse(await original.readFile(resolve(root, 'dist/BUILD.json'), 'utf8'));
       const envelope = result.receipt.reuse.envelope;
-      await original.writeFile(resolve(root, 'dist/BUILD.json'), json({...receipt, ...envelope, profiles: receipt.profiles}) + '\n');
+      const receiptPath = resolve(root, 'dist/BUILD.json'), tmpPath = receiptPath + '.' + process.pid + '.reuse.part';
+      await original.writeFile(tmpPath, json({...receipt, ...envelope, profiles: receipt.profiles}) + '\n');
+      await original.rename(tmpPath, receiptPath);
       console.log(JSON.stringify({buildReuse: {profile, skipped: true, reason: result.reason, builtAt: result.receipt.builtAt, gates: 'passed'}}));
       return true;
     }
@@ -479,16 +500,25 @@ export async function finishBuildReuse({root = ROOT, profile = 'full'} = {}) {
   const inputs = [...current.inputs.values()].map(row => ({...row, path: portable(root, row.path)})).sort((a, b) => a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind));
   const changedInputs = await changedObservations(root, inputs);
   for (const path of changedInputs) current.unknown.add('input changed during build: ' + path);
+  const writtenPaths = [...current.written].filter(path => path !== receiptPath && !path.endsWith('.part')).sort();
   const outputs = [];
-  for (const path of [...current.written].sort()) {
-    if (path === receiptPath || path.endsWith('.part')) continue;
-    try { outputs.push({...fileObservation(path, await original.readFile(path)), path: portable(root, path)}); }
-    catch (_) { current.unknown.add('output unavailable: ' + portable(root, path)); }
+  for (let i = 0; i < writtenPaths.length; i += 32) {
+    const batch = writtenPaths.slice(i, i + 32);
+    const rows = await Promise.all(batch.map(async path => {
+      try { return {ok: true, value: {...fileObservation(path, await original.readFile(path)), path: portable(root, path)}}; }
+      catch (_) { return {ok: false, path: portable(root, path)}; }
+    }));
+    for (const row of rows) {
+      if (row.ok) outputs.push(row.value);
+      else current.unknown.add('output unavailable: ' + row.path);
+    }
   }
   const {profiles, ...envelope} = receipt;
   const certificate = {schema: SCHEMA, profile, configuration: configuration(profile, process.env), inputs, outputs, gateOutputs: current.gateOutputs || [], unknown: [...current.unknown].sort(), envelope};
   certificate.digest = sha256(json(certificate));
   receipt.profiles[profile].reuse = certificate;
-  await original.writeFile(receiptPath, JSON.stringify(receipt, null, 2) + '\n');
+  const tmpReceipt = receiptPath + '.' + process.pid + '.reuse.part';
+  await original.writeFile(tmpReceipt, JSON.stringify(receipt, null, 2) + '\n');
+  await original.rename(tmpReceipt, receiptPath);
   console.log(JSON.stringify({buildReuse: {profile, skipped: false, inputs: inputs.length, outputs: outputs.length, reusable: !certificate.unknown.length, unknown: certificate.unknown}}));
 }

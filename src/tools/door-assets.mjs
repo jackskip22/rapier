@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {readFile, readdir, rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {unobservedBuildIO} from './build-reuse.mjs';
+import {atomicWriteFile} from './build-cache.mjs';
 import {join} from 'node:path';
 import {DOORS, GUIDES, doorAssetPath, doorPage, llmsTxt, robotsTxt} from '../door-worker.js';
 import {guideSection} from './seo-page.mjs';
@@ -12,8 +13,8 @@ export const GUIDE_ASSET_NAMES = Object.freeze(Object.keys(GUIDES).map(path => d
 
 export async function writeSiteSurfaces(directory) {
 	await Promise.all([
-		writeFile(join(directory, 'robots.txt'), robotsTxt()),
-		writeFile(join(directory, 'llms.txt'), llmsTxt()),
+		atomicWriteFile(join(directory, 'robots.txt'), robotsTxt()),
+		atomicWriteFile(join(directory, 'llms.txt'), llmsTxt()),
 	]);
 	return ['robots.txt', 'llms.txt'];
 }
@@ -64,7 +65,7 @@ export function splitSitePage(text) {
 	return {page, files};
 }
 
-export async function writeDoorAssets(directory, page, guides = null, firstScreen = null) {
+export async function writeDoorAssets(directory, page, guides = null, firstScreen = null, {transformPage = null} = {}) {
 	let bytes = page instanceof Uint8Array ? page : new Uint8Array(page), runtimes = null;
 	{
 		const text = new TextDecoder().decode(bytes), named = siteRuntimeFiles(text);
@@ -76,7 +77,7 @@ export async function writeDoorAssets(directory, page, guides = null, firstScree
 		}
 	}
 	const produced = [];
-	const sitePage = async (body, path) => {
+	const sitePage = async (body, path, rel) => {
 		let text = new TextDecoder().decode(body);
 		{
 			const anchor = text.indexOf('<div id="rapier-first-screen"></div>'), start = text.lastIndexOf('<template id="rapier-first-early" ', anchor);
@@ -89,26 +90,44 @@ export async function writeDoorAssets(directory, page, guides = null, firstScree
 			if (text.split(slot).length !== 2 || !version) throw new Error('The site page needs its first-screen anchor and version');
 			text = text.replace(slot, () => firstScreenElement(early, version) + slot);
 		}
-		return text;
+		return transformPage ? transformPage(rel, text) : text;
 	};
 	for (const path of Object.keys(DOORS)) {
 		const body = doorPage(bytes, path);
 		if (body === bytes) continue;
-		produced.push([doorAssetPath(path).slice(1), await sitePage(body, path)]);
+		const rel = doorAssetPath(path).slice(1);
+		produced.push([rel, await sitePage(body, path, rel), path]);
 	}
 	if (guides) for (const path of Object.keys(GUIDES)) {
 		const body = doorPage(bytes, path, guideSection(guides[path], path));
-		if (body !== bytes) produced.push([doorAssetPath(path).slice(1), await sitePage(body, path)]);
+		if (body !== bytes) {
+			const rel = doorAssetPath(path).slice(1);
+			produced.push([rel, await sitePage(body, path, rel), path]);
+		}
 	}
-	await removeDoorAssets(directory, runtimes.map(runtime => runtime.name));
-	if (produced.length !== DOOR_ASSET_NAMES.length + (guides ? GUIDE_ASSET_NAMES.length : 0)) return [];
+	if (produced.length !== DOOR_ASSET_NAMES.length + (guides ? GUIDE_ASSET_NAMES.length : 0)) {
+		await removeDoorAssets(directory, runtimes.map(runtime => runtime.name));
+		return [];
+	}
+	const indexBody = await sitePage(bytes, '/', 'index.html');
 	try {
-		for (const runtime of runtimes) if (runtime.bytes) await writeFile(join(directory, runtime.name), runtime.bytes);
-		for (const [name, body] of produced) await writeFile(join(directory, name), body);
-		await writeFile(join(directory, 'index.html'), await sitePage(bytes, '/'));
+		await Promise.all([
+			...runtimes.filter(runtime => runtime.bytes).map(runtime => atomicWriteFile(join(directory, runtime.name), runtime.bytes)),
+			...produced.map(([name, body]) => atomicWriteFile(join(directory, name), body)),
+			atomicWriteFile(join(directory, 'index.html'), indexBody),
+		]);
+		const keepRuntimes = runtimes.map(runtime => runtime.name);
+		await unobservedBuildIO(async () => {
+			const obsolete = (await readdir(directory)).filter(name => SITE_RUNTIME_FILE.test(name) && !keepRuntimes.includes(name));
+			await Promise.all(obsolete.map(name => rm(join(directory, name), {force: true})));
+		});
 	} catch (error) {
 		await removeDoorAssets(directory);
 		throw error;
 	}
-	return produced.map(([name]) => name);
+	const out = produced.map(([name]) => name);
+	const hashes = {'/': createHash('sha256').update(indexBody).digest('hex')};
+	for (const [, body, path] of produced) if (Object.hasOwn(DOORS, path)) hashes[path] = createHash('sha256').update(body).digest('hex');
+	out.hashes = hashes;
+	return out;
 }

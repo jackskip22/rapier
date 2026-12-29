@@ -309,7 +309,7 @@ export function createWorkspaceNotes({url = globalThis.location?.href, fetch: se
 		const lease = {name, id: token(), revisions: new Map(), active: false, abort: new AbortController()};
 		let renewal, timer, result, error, acquired = false, attempted = false, retryDelay = 100;
 		const install = answer => {
-			if (answer?.acquired !== true || !Number.isSafeInteger(answer.expiresAt) || answer.expiresAt <= clock()) throw fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.');
+			if (answer?.acquired !== true || !Number.isSafeInteger(answer.expiresAt) || answer.expiresAt <= clock()) throw Object.assign(fail('busy', 'Another Rapier is writing these notes. Try again when it has finished or closed.'), {elsewhere: true});
 			lease.expiresAt = answer.expiresAt; lease.active = true;
 		};
 		const renew = () => { timer = timers.setTimeout(() => {

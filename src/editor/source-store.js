@@ -1,40 +1,20 @@
 globalThis.RapierSourceStore = (() => {
 
 const MAX_BYTES = 64 * 1024 * 1024;
-const sourceEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
-const utf8Length = text => {
-	if (typeof text === 'string' && !/[^\x00-\x7f]/.test(text)) return text.length;
-	if (sourceEncoder) return sourceEncoder.encode(text).length;
-	const str = String(text == null ? '' : text);
-	return scanSpan(str, 0, str.length, scanState(), true).bytes;
-};
+const sourceEncoder = new TextEncoder();
+const utf8Length = text =>
+	typeof text === 'string' && !/[^\x00-\x7f]/.test(text) ? text.length : sourceEncoder.encode(text).length;
 const PIECE_CHARS = 65536;
 const MERGE_CHARS = 4096;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const WORD_SEGMENT_SCRIPT = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Ethiopic}\p{sc=Tibetan}]/u;
-const ASCII_CHAR_CLASS = (() => {
-	const table = new Uint8Array(128);
-	for (let code = 0; code < 128; code++) {
-		if (code === 9 || code === 10 || code === 11 || code === 12 || code === 13 || code === 32) table[code] = 1;
-		else if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) table[code] = 2;
-	}
-	return table;
-})();
-let fullCharClass = null;
-function charClass(code) {
-	if (code < 128) return ASCII_CHAR_CLASS[code];
-	if (!fullCharClass) {
-		const table = new Uint8Array(65536);
-		table.set(ASCII_CHAR_CLASS);
-		for (let c = 128; c < 65536; c++) {
-			if (c >= 0xd800 && c <= 0xdfff) { table[c] = 4; continue; }
-			const ch = String.fromCharCode(c);
-			if (c === 0x1361 || /\s/.test(ch)) table[c] = 1;
-			else if (WORD_CHAR.test(ch)) table[c] = WORD_SEGMENT_SCRIPT.test(ch) ? 3 : 2;
-		}
-		fullCharClass = table;
-	}
-	return fullCharClass[code];
+const CHAR_CLASS = new Uint8Array(65536).fill(255);
+function charClass(code) { const known = CHAR_CLASS[code]; return known === 255 ? CHAR_CLASS[code] = findCharClass(code) : known; }
+function findCharClass(code) {
+	if (code >= 0xd800 && code <= 0xdfff) return 4;
+	const ch = String.fromCharCode(code);
+	if (code === 0x1361 || /\s/.test(ch)) return 1;
+	return WORD_CHAR.test(ch) ? WORD_SEGMENT_SCRIPT.test(ch) ? 3 : 2 : 0;
 }
 const MARKDOWN_SYNTAX_HINT = /[<$&[`~:\d]/;
 const MARKDOWN_ORDERED_HINT = /\d[.)]/;
@@ -1240,9 +1220,9 @@ function create(value, restoredRootId = '', snapshot = null, preparation = null)
 		get initialRootId() { return initialRootNow(); },
 	});
 	if (!preparation) return store;
-	let cursor = 0, finished = false, settled = false, failure = null, resolveComplete, rejectComplete;
+	let cursor = 0, finished = false, settled = false, failure = null;
 	const state = scanState();
-	const complete = new Promise((resolve, reject) => { resolveComplete = resolve; rejectComplete = reject; });
+	const {promise: complete, resolve: resolveComplete, reject: rejectComplete} = Promise.withResolvers();
 	complete.catch(() => {});
 	const aborted = () => Object.assign(new Error('Canceled'), {name: 'AbortError'});
 	const fail = error => {

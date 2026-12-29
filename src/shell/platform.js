@@ -195,7 +195,7 @@ const RapierTextCodec = (readRecords => Object.freeze({
 			let bom = false, bytes = 0;
 			for (let start = 0; start < size; start += 1048576) {
 				if (options.signal?.aborted) throw new DOMException('Canceled', 'AbortError');
-				const chunk = new Uint8Array(await blob.slice(start, start + 1048576).arrayBuffer());
+				const chunk = await blob.slice(start, start + 1048576).bytes();
 				if (options.signal?.aborted) throw new DOMException('Canceled', 'AbortError');
 				if (chunk.length !== Math.min(1048576, size - start)) throw new Error('document byte length is invalid');
 				if (!start) bom = chunk.length >= 3 && chunk[0] === 0xef && chunk[1] === 0xbb && chunk[2] === 0xbf;
@@ -220,7 +220,7 @@ const RapierTextCodec = (readRecords => Object.freeze({
 			let buffer = new Uint8Array(0), utf8 = 0, read = 0;
 			for (let start = 0; start < size; start += 1048576) {
 				if (options.signal?.aborted) throw new DOMException('Canceled', 'AbortError');
-				const chunk = new Uint8Array(await blob.slice(start, start + 1048576).arrayBuffer());
+				const chunk = await blob.slice(start, start + 1048576).bytes();
 				if (options.signal?.aborted) throw new DOMException('Canceled', 'AbortError');
 				if (chunk.length !== Math.min(1048576, size - start)) throw new Error('document byte length is invalid');
 				const part = decoder.decode(chunk, {stream: true});
@@ -283,8 +283,7 @@ const _rapierProviders = Object.seal({
 	lettersets: null,
 });
 const _rapierBootstrapRuntime = Object.seal({ pendingIntake: null, complete: false, failed: false, opened: false });
-let _rapierPublishBootFacts;
-const _rapierBootFactsPublished = new Promise(resolve => { _rapierPublishBootFacts = resolve; });
+const {promise: _rapierBootFactsPublished, resolve: _rapierPublishBootFacts} = Promise.withResolvers();
 const RAPIER_PLATFORM_FACETS = Object.freeze([
 	'environment', 'preferences', 'pro', 'water', 'media', 'files',
 	'recovery', 'resources', 'host', 'installation', 'operations',
@@ -956,6 +955,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		return _nativeHostRuntime.transport;
 	}
 
+	var _nativeNotesFiles = null;
 	function _nativeHostCall(operation, args, timeoutMs, generation) {
 		if (!hasNative) return Promise.reject(Object.assign(new Error('native host is unavailable'), {nativeNotSent: true}));
 		var id = 'host-' + Date.now().toString(36) + '-' + (++_nativeHostRuntime.sequence).toString(36);
@@ -1043,8 +1043,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		if (options?.sealed !== true || !_nativeCapability('windowClose') || _nativeCloseRuntime.active || _platformPersistencePending() ||
 				_nativeCloseRuntime.sequence >= Number.MAX_SAFE_INTEGER)
 			throw Object.assign(new Error('Close requires a current sealed caller.'), {closeNotSent: true});
-		var attempt = {token: ++_nativeCloseRuntime.sequence, cancelled: null, cancelRequested: false, resolve: null, reject: null};
-		var completion = new Promise(function (resolve, reject) { attempt.resolve = resolve; attempt.reject = reject; });
+		var {promise: completion, resolve, reject} = Promise.withResolvers();
+		var attempt = {token: ++_nativeCloseRuntime.sequence, cancelled: null, cancelRequested: false, resolve, reject};
 		_nativeCloseRuntime.active = attempt;
 		Promise.resolve().then(function () {
 			if (attempt.cancelRequested || attempt.cancelled) return;
@@ -1090,9 +1090,12 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		var pageEpoch = hasEpoch ? detail.pageEpoch : 0;
 		var stamp = function (body) { if (hasEpoch) body.pageEpoch = pageEpoch; return body; };
 		var id = detail && typeof detail.id === 'string' ? detail.id : '';
+		var answer = function (body) {
+			_nativeHostCall('controls.result', stamp(body)).catch(function (error) { if (error.nativeTimeout) answer(body); });
+		};
 		var controls = globalThis.RapierControls;
 		if (!id || !controls || typeof controls.invoke !== 'function') {
-			_nativeHostNotify('controls.result', stamp({ requestId: requestId, ok: false, reason: !id ? 'invalid' : 'unavailable' }));
+			answer({ requestId: requestId, ok: false, reason: !id ? 'invalid' : 'unavailable' });
 			return;
 		}
 		Promise.resolve().then(function () {
@@ -1102,9 +1105,9 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			var reply = { requestId: requestId, ok: ok };
 			if (result && Object.hasOwn(result, 'value') && result.value !== undefined) reply.value = result.value;
 			if (!ok) reply.reason = String(result && result.reason || 'failed');
-			_nativeHostNotify('controls.result', stamp(reply));
+			answer(reply);
 		}, function (error) {
-			_nativeHostNotify('controls.result', stamp({ requestId: requestId, ok: false, reason: String(error && error.message || 'failed').slice(0, 240) }));
+			answer({ requestId: requestId, ok: false, reason: String(error && error.message || 'failed').slice(0, 240) });
 		});
 	}
 
@@ -1213,7 +1216,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		if (name === 'window.accent') { _nativeApplyAccent(detail && detail.accent); return; }
 		if (name === 'window.checkpointRequested') {
 			var checkpoint = Number(detail && detail.checkpoint), kept = _platformCheckpoint(checkpoint);
-			if (Number.isSafeInteger(checkpoint) && checkpoint > 0) kept.then(function (value) {
+			if (Number.isSafeInteger(checkpoint) && checkpoint > 0) kept.then(async function (value) {
+				var writing = detail.file === true && value && _rapierKeptOwes();
+				_nativeHostNotify('window.checkpointCompleted', Object.assign({checkpoint: checkpoint, kept: value}, writing ? {writing: true} : {}));
+				if (!writing) return;
+				try { await _rapierKeptWriteNow(); } catch (_) {}
 				_nativeHostNotify('window.checkpointCompleted', {checkpoint: checkpoint, kept: value});
 			});
 			return;
@@ -1411,6 +1418,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				purpose: message.purpose,
 				pasteToken: message.pasteToken == null ? null : String(message.pasteToken),
 				transient: message.transient === true,
+				fromFile: message.fromFile === true,
 				contentType: String(message.contentType || ''),
 				decoder: message.binary === true ? null : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }),
 				parts: [],
@@ -1442,6 +1450,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 					purpose: finished.purpose,
 					pasteToken: finished.pasteToken,
 					transient: finished.transient === true,
+					fromFile: finished.fromFile,
 					contentType: finished.contentType,
 					admittedBytes: finished.receivedBytes,
 				};
@@ -1711,7 +1720,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 					scope.onmessage = async event => {
 						try {
 							const value = event.data, digest = await globalThis.crypto.subtle.digest('SHA-256', await value.arrayBuffer());
-							scope.postMessage({bytes: value.size, algorithm: 'sha256', digest: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')});
+							scope.postMessage({bytes: value.size, algorithm: 'sha256', digest: new Uint8Array(digest).toHex()});
 						} catch (error) { scope.postMessage({error: String(error.message || error)}); }
 					};
 				};
@@ -1728,10 +1737,10 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				} catch (_) {}
 			}
 			var digest = await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-			return { bytes: blob.size, algorithm: 'sha256', digest: Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('') };
+			return { bytes: blob.size, algorithm: 'sha256', digest: new Uint8Array(digest).toHex() };
 		}
 		var hash = globalThis.RapierLedger.sha256State();
-		for (var at = 0; at < blob.size; at += 1048576) hash.update(new Uint8Array(await blob.slice(at, at + 1048576).arrayBuffer()));
+		for (var at = 0; at < blob.size; at += 1048576) hash.update(await blob.slice(at, at + 1048576).bytes());
 		return { bytes: blob.size, algorithm: 'sha256', digest: hash.finish() };
 	}
 
@@ -1752,9 +1761,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 
 	function _saveVerificationError(cause) {
-		var error = new Error('saved file could not be verified; Rapier did not rewrite the destination after readback');
+		var error = new Error('saved file could not be verified; Rapier did not rewrite the destination after readback', cause ? {cause: cause} : undefined);
 		error.code = 'save_verification_failed';
-		if (cause) error.cause = cause;
 		return error;
 	}
 
@@ -1772,9 +1780,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			: name === 'QuotaExceededError' ? 'disk_full'
 			: name === 'AbortError' ? 'write_stopped' : '';
 		if (!code) return error;
-		var mapped = new Error(error.message || code);
+		var mapped = new Error(error.message || code, {cause: error});
 		mapped.code = code;
-		mapped.cause = error;
 		return mapped;
 	}
 
@@ -2142,7 +2149,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			var sequence = 0;
 			for (var offset = 0; offset < blob.size; offset += chunkBytes) {
 				if (options.check) options.check();
-				var part = new Uint8Array(await blob.slice(offset, offset + chunkBytes).arrayBuffer());
+				var part = await blob.slice(offset, offset + chunkBytes).bytes();
 				if (options.check) options.check();
 				await _nativeHostCall('transfer.chunk', {
 					requestId: requestId,
@@ -2463,7 +2470,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			if (begin?.generation !== generation || !Number.isSafeInteger(begin.chunkBytes) ||
 				begin.chunkBytes < 1 || begin.chunkBytes > NATIVE_TRANSFER_CHUNK_BYTES) throw new Error('Invalid attachment transfer.');
 			for (var offset = 0, sequence = 0; offset < file.size; sequence++) {
-				var bytes = new Uint8Array(await file.slice(offset, offset + begin.chunkBytes).arrayBuffer());
+				var bytes = await file.slice(offset, offset + begin.chunkBytes).bytes();
 				var answer = await _nativeHostCall('notes.attachment.chunk', {requestId, sequence, bytes}, 30000, begin.generation);
 				offset += bytes.length;
 				if (answer?.sequence !== sequence || answer.received !== offset) throw new Error('The attachment transfer is incomplete.');
@@ -3275,7 +3282,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 	async function _srRecoveryPayload(content) {
 		if (!(content instanceof Blob)) throw new Error('Invalid Rapier recovery payload.');
-		var bytes = new Uint8Array(await content.arrayBuffer());
+		var bytes = await content.bytes();
 		if (bytes.byteLength < 8 ||
 				!_SR_RECOVERY_MAGIC.every(function (byte, index) { return bytes[index] === byte; })) {
 			throw new Error('Invalid Rapier recovery envelope.');
@@ -3871,42 +3878,54 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}
 		if (_rapierKeptRuntime.held || !_rapierKeptRuntime.dirty || !_rapierKeptAutosaves(authority)) { clearInterval(_rapierKeptRuntime.timer); _rapierKeptRuntime.timer = 0; return; }
 		if (_rapierKeptRuntime.timer) return;
-		_rapierKeptRuntime.timer = setInterval(function () {
-			var tickAuthority = _engineDocumentAuthority();
-			if (!_rapierKeptAutosaves(tickAuthority) || !_rapierKeptRuntime.dirty || _rapierKeptRuntime.held) { _rapierKeptAutosave(); return; }
-			if (_rapierKeptRuntime.saving || _nativeCloseRuntime.active || Date.now() < (_rapierKeptRuntime.next || 0)) return;
-			var started = _rapierKeptOwner();
-			if (!started || started.authority !== String(tickAuthority)) { _rapierKeptAutosave(); return; }
-			if (!_rapierKeptRuntime.owner || _rapierKeptRuntime.owner.authority !== started.authority || _rapierKeptRuntime.owner.epoch !== started.epoch || _rapierKeptRuntime.owner.loadToken !== started.loadToken) {
-				_rapierKeptRuntime.owner = started;
+		_rapierKeptRuntime.timer = setInterval(_rapierKeptBeat, 700);
+	}
+	function _rapierKeptBeat() {
+		var tickAuthority = _engineDocumentAuthority();
+		if (!_rapierKeptAutosaves(tickAuthority) || !_rapierKeptRuntime.dirty || _rapierKeptRuntime.held) { _rapierKeptAutosave(); return; }
+		if (_rapierKeptRuntime.saving || _nativeCloseRuntime.active || Date.now() < (_rapierKeptRuntime.next || 0)) return;
+		var started = _rapierKeptOwner();
+		if (!started || started.authority !== String(tickAuthority)) { _rapierKeptAutosave(); return; }
+		if (!_rapierKeptRuntime.owner || _rapierKeptRuntime.owner.authority !== started.authority || _rapierKeptRuntime.owner.epoch !== started.epoch || _rapierKeptRuntime.owner.loadToken !== started.loadToken) {
+			_rapierKeptRuntime.owner = started;
+			_rapierKeptRuntime.notice = false; _rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
+			_rapierKeptRuntime.held = false;
+			_rapierKeptRuntime.told = false;
+			_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
+		}
+		var episode = _rapierKeptRuntime.episode || 0;
+		_rapierKeptRuntime.saving = true;
+		var saving = Promise.resolve().then(function () {
+			var keptSave = globalThis.RapierKeptSave, save = keptSave && keptSave.save;
+			if (typeof save !== 'function' || !_rapierKeptOwns(started, episode))
+				return {status: 'superseded', saved: false};
+			return save({quiet: true, returnReceipt: true});
+		}).then(function (result) {
+			if (!_rapierKeptOwns(started)) return;
+			if (result === true || result && result.saved === true) {
+				if (_rapierKeptRuntime.notice) try { globalThis.RapierKeptSave?.through?.(); } catch (_) {}
 				_rapierKeptRuntime.notice = false; _rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
-				_rapierKeptRuntime.held = false;
-				_rapierKeptRuntime.told = false;
-				_rapierKeptRuntime.episode = (_rapierKeptRuntime.episode || 0) + 1;
+				if ((_rapierKeptRuntime.episode || 0) === episode) _rapierKeptRuntime.told = false;
+				return;
 			}
-			var episode = _rapierKeptRuntime.episode || 0;
-			_rapierKeptRuntime.saving = true;
-			var saving = Promise.resolve().then(function () {
-				var keptSave = globalThis.RapierKeptSave, save = keptSave && keptSave.save;
-				if (typeof save !== 'function' || !_rapierKeptOwns(started, episode))
-					return {status: 'superseded', saved: false};
-				return save({quiet: true, returnReceipt: true});
-			}).then(function (result) {
-				if (!_rapierKeptOwns(started)) return;
-				if (result === true || result && result.saved === true) {
-					if (_rapierKeptRuntime.notice) try { globalThis.RapierKeptSave?.through?.(); } catch (_) {}
-					_rapierKeptRuntime.notice = false; _rapierKeptRuntime.next = 0; _rapierKeptRuntime.misses = 0;
-					if ((_rapierKeptRuntime.episode || 0) === episode) _rapierKeptRuntime.told = false;
-					return;
-				}
-				if (_rapierKeptOwns(started, episode) && _rapierKeptTerminal(result)) _rapierKeptFail(result);
-			}).catch(function () {
-				if (_rapierKeptOwns(started, episode)) _rapierKeptFail();
-			}).finally(function () {
-				if (_rapierKeptRuntime.saveTask === saving) { _rapierKeptRuntime.saveTask = null; _rapierKeptRuntime.saving = false; }
-			});
-			_rapierKeptRuntime.saveTask = saving;
-		}, 700);
+			if (_rapierKeptOwns(started, episode) && _rapierKeptTerminal(result)) _rapierKeptFail(result);
+		}).catch(function () {
+			if (_rapierKeptOwns(started, episode)) _rapierKeptFail();
+		}).finally(function () {
+			if (_rapierKeptRuntime.saveTask === saving) { _rapierKeptRuntime.saveTask = null; _rapierKeptRuntime.saving = false; }
+		});
+		_rapierKeptRuntime.saveTask = saving;
+	}
+	function _rapierKeptOwes() {
+		return _rapierKeptRuntime.dirty === true && !_rapierKeptRuntime.held && _rapierKeptAutosaves(_engineDocumentAuthority());
+	}
+	async function _rapierKeptWriteNow() {
+		_rapierKeptRuntime.next = 0;
+		for (var turn = 0; turn < 3 && _rapierKeptOwes(); turn++) {
+			if (!_rapierKeptRuntime.saveTask) _rapierKeptBeat();
+			if (!_rapierKeptRuntime.saveTask) return;
+			await _rapierKeptRuntime.saveTask;
+		}
 	}
 	function _rapierKeptFiles(raw) {
 		return Object.freeze({
@@ -4107,6 +4126,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get noteDocument() { return authority => !!_rapierKeptBinding(authority)?.noteDocument; },
 			get keptNotes() { return () => { const all = new Map(_rapierKeptStoredList().map(row => [row.authority, row]));
 				for (const [authority, bound] of _rapierKeptRuntime.bindings) if (bound) all.set(authority, bound); return [...all].map(([authority, {id, file}]) => ({authority, id, file})); }; },
+			get keepAs() { return (from, to) => { const bound = _rapierKeptBinding(from); if (bound) _rapierKeptBind(to, bound, bound.document?.editablePage); }; },
 			get forgetKept() { return authorities => { for (const authority of authorities) _rapierKeptUnbind(authority); }; },
 			get hasWritable() { return kept('hasWritable', 'hasWritableHandle'); },
 			get openedReadOnly() { return authority => _platformBindingRuntime.readOnly.has(String(authority || '')); },
@@ -4271,7 +4291,6 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	}
 
 	const _WEB_PRO_STORAGE_KEY = 'rapier:pro:license';
-	const _WEB_PRO_B64U = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 	const _webProRuntime = Object.seal({
 		state: Object.freeze({ available: true, unlocked: false, billingStatus: 'checking', purchasePending: false, message: '' }),
 		memoryLicense: '',
@@ -4282,28 +4301,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		grantTicket: 0,
 	});
 
-	function _webProToB64Url(bytes) {
-		var out = '', i = 0;
-		for (; i + 2 < bytes.length; i += 3) {
-			var n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-			out += _WEB_PRO_B64U[(n >> 18) & 63] + _WEB_PRO_B64U[(n >> 12) & 63] + _WEB_PRO_B64U[(n >> 6) & 63] + _WEB_PRO_B64U[n & 63];
-		}
-		var rem = bytes.length - i;
-		if (rem === 1) { var n1 = bytes[i] << 16; out += _WEB_PRO_B64U[(n1 >> 18) & 63] + _WEB_PRO_B64U[(n1 >> 12) & 63]; }
-		else if (rem === 2) { var n2 = (bytes[i] << 16) | (bytes[i + 1] << 8); out += _WEB_PRO_B64U[(n2 >> 18) & 63] + _WEB_PRO_B64U[(n2 >> 12) & 63] + _WEB_PRO_B64U[(n2 >> 6) & 63]; }
-		return out;
-	}
-
 	function _webProFromB64Url(input) {
-		if (typeof input !== 'string' || !input || input.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(input)) return null;
-		var std = input.replace(/-/g, '+').replace(/_/g, '/');
-		var padded = std + '==='.slice((std.length + 3) % 4);
-		var bin;
-		try { bin = atob(padded); } catch (_) { return null; }
-		var out = new Uint8Array(bin.length);
-		for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-		if (_webProToB64Url(out) !== input) return null;
-		return out;
+		if (typeof input !== 'string' || !input || !/^[A-Za-z0-9_-]+$/.test(input)) return null;
+		var out;
+		try { out = Uint8Array.fromBase64(input, {alphabet: 'base64url'}); } catch (_) { return null; }
+		return out.toBase64({alphabet: 'base64url', omitPadding: true}) === input ? out : null;
 	}
 
 	function _webProConfig() {
@@ -4311,8 +4313,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			var el = document.getElementById('rapier-pro-config');
 			var parsed = el && el.textContent ? JSON.parse(el.textContent) : null;
 			if (!parsed || typeof parsed.pro !== 'string' || typeof parsed.publicKey !== 'string') return null;
-			var u = new URL(parsed.pro);
-			if (u.protocol !== 'https:' || u.hostname !== 'buy.stripe.com' || u.username || u.password || u.port) return null;
+			var u = URL.parse(parsed.pro);
+			if (!u || u.protocol !== 'https:' || u.hostname !== 'buy.stripe.com' || u.username || u.password || u.port) return null;
 			var key = _webProFromB64Url(parsed.publicKey);
 			if (!key || key.length !== 32) return null;
 			return { checkoutUrl: u.href, publicKey: key };
@@ -4561,10 +4563,10 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			async saveAs(blob, filename, options) {
 				current();
 				if (options?.beforeWrite) await options.beforeWrite;
-				const bytes = new Uint8Array(await blob.arrayBuffer());
+				const bytes = await blob.bytes();
 				current();
 				const held = new Blob([bytes], {type: blob.type});
-				const read = new Uint8Array(await held.arrayBuffer());
+				const read = await held.bytes();
 				if (read.length !== bytes.length || read.some((value, at) => value !== bytes[at])) throw new Error('The benchmark capture changed.');
 				current();
 				session.capture.saved = {blob: held, filename, options, bytes: held.size};
@@ -4575,7 +4577,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 
 	function _nativeResourceRead(id) {
 		return fetch('/plugins/' + encodeURIComponent(String(id || '')), { cache: 'no-store', credentials: 'omit' }).then(function (response) {
-			return response.ok ? response.blob().then(function (blob) { return { content: blob }; }) : null;
+			return response.ok ? response.arrayBuffer().then(function (held) { return { content: new Uint8Array(held) }; }) : null;
 		});
 	}
 
@@ -4674,7 +4676,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 					await call('write.begin', {id, name, size: blob.size, digest: proof.digest,
 						...(Object.hasOwn(options, 'expectedDigest') ? {expectedDigest: options.expectedDigest} : {})});
 					for (var offset = 0; offset < blob.size;) {
-						var bytes = new Uint8Array(await blob.slice(offset, offset + 49152).arrayBuffer());
+						var bytes = await blob.slice(offset, offset + 49152).bytes();
 						var reply = await call('write.chunk', {id, offset, bytes}); offset += bytes.length;
 						if (reply.offset !== offset) throw new Error('Recovery did not keep the complete byte range');
 					}
@@ -4926,10 +4928,11 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				_nativeSaveRuntime.booted = true;
 				_nativeHostNotify('page.ready');
 				void _nativeReplaySaveResults();
-				if (state && state.documentConsumed === true) return;
+				if (state && state.documentConsumed === true) return false;
 				var payload = _rapierBootstrapRuntime.pendingIntake || _nativeIntakeRuntime.last;
-				if (!payload) return;
-				try { window.dispatchEvent(new CustomEvent('rapier:platform-open', { detail: payload })); } catch (_) {}
+				if (!payload) return _nativeIntakePending();
+				try { window.dispatchEvent(new CustomEvent('rapier:platform-open', { detail: payload })); } catch (_) { return false; }
+				return true;
 			},
 			clearDocumentIntake: function (payload) {
 				if (!payload) {
@@ -5083,6 +5086,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get openLockedNote() { return _nativeCapability('notesStore') && !_nativeCapability('lockedNotes')
 				? id => _nativeHostCall('notes.store.locked.open', {id}) : null; },
 			get notesStore() {
+				if (_nativePlatformId === 'windows' && _nativeCapability('notesStore')) return _nativeNotesFiles ||= window.RapierNativeTransport.createNativeFileLine(_nativeHostCall);
 				return _nativeCapability('notesStore') ? function (operation, args) { return _nativeHostCall(operation, args); } : null;
 			},
 			get noteDrafts() { return _nativeCapability('notesBackup') ? {put: (key, serial) => _nativeHostCall('notes.draft.put', {key, serial}),

@@ -14,7 +14,8 @@ function _rapierCheckExternalBoundFile() {
 		const cleanKind = ['ora', 'svg', 'drawing'].includes(docKind) ? docKind : (/\.svg$/i.test(cleanName) ? 'svg' : 'ora');
 		return {filename: cleanName, docKind: cleanKind};
 	}
-	const KEEP_DB = 'rapier-watercolor', KEEP_STORE = 'current', KEEP_KEY = 'current';
+	const KEEP_DB = 'rapier-watercolor', KEEP_STORE = 'current';
+	const keepKey = () => 'current' + (globalThis.__RAPIER_NATIVE_WINDOW > 1 ? '#' + globalThis.__RAPIER_NATIVE_WINDOW : '');
 	let serial = 0, openTicket = 0, closing = false;
 	function load(source = '', filename = '', docKind = 'ora', authority = '', carriedLedger = null) {
 		serial += 1;
@@ -71,7 +72,7 @@ function _rapierCheckExternalBoundFile() {
 				const tx = db.transaction(KEEP_STORE, 'readwrite');
 				tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(); };
 				tx.onerror = tx.onabort = () => { try { db.close(); } catch (_) {} resolve(); };
-				tx.objectStore(KEEP_STORE).put(record, KEEP_KEY);
+				tx.objectStore(KEEP_STORE).put(record, keepKey());
 			} catch (_) { try { db.close(); } catch (_) {} resolve(); }
 		});
 	}
@@ -83,7 +84,7 @@ function _rapierCheckExternalBoundFile() {
 				const tx = db.transaction(KEEP_STORE, 'readwrite');
 				tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(); };
 				tx.onerror = tx.onabort = () => { try { db.close(); } catch (_) {} resolve(); };
-				tx.objectStore(KEEP_STORE).delete(KEEP_KEY);
+				tx.objectStore(KEEP_STORE).delete(keepKey());
 			} catch (_) { try { db.close(); } catch (_) {} resolve(); }
 		});
 	}
@@ -93,7 +94,7 @@ function _rapierCheckExternalBoundFile() {
 		return await new Promise(resolve => {
 			try {
 				const tx = db.transaction(KEEP_STORE, 'readonly');
-				const req = tx.objectStore(KEEP_STORE).get(KEEP_KEY);
+				const req = tx.objectStore(KEEP_STORE).get(keepKey());
 				req.onsuccess = () => { try { db.close(); } catch (_) {} resolve(req.result || null); };
 				req.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
 			} catch (_) { try { db.close(); } catch (_) {} resolve(null); }
@@ -140,6 +141,10 @@ function _rapierCheckExternalBoundFile() {
 			} catch (_) {}
 		}
 	}
+	function holdOpen() {
+		return typeof _rapierDrawPart !== 'undefined' && typeof _rapierDrawPart?.holdWatercolorOpen === 'function' && _rapierDrawPart?.state?.open
+			? _rapierDrawPart.holdWatercolorOpen() : () => {};
+	}
 	async function admitPayload(picked, opts = {}) {
 		if (!picked || typeof picked !== 'object') return false;
 		const files = globalThis.RapierPlatform?.files;
@@ -167,6 +172,10 @@ function _rapierCheckExternalBoundFile() {
 					return false;
 				}
 				if (!ora.editable) {
+					if (!isBoot && !holdOpen()) {
+						try { files?.clearIntake?.(picked); } catch (_) {}
+						return false;
+					}
 					const prior = doc.authority;
 					load('', name, 'ora', preserveAuthority);
 					if (!preserveAuthority) {
@@ -186,7 +195,7 @@ function _rapierCheckExternalBoundFile() {
 				return false;
 			}
 		} else if (blob && globalThis._rapierWatercolorPictureCandidate?.(name, mime)) {
-			const opened = !!(await globalThis._rapierWatercolorOpenPicture?.(blob, name));
+			const opened = (isBoot || !!holdOpen()) && !!(await globalThis._rapierWatercolorOpenPicture?.(blob, name));
 			if (opened || !isBoot) { try { files?.clearIntake?.(picked); } catch (_) {} }
 			return opened;
 		} else if (/\.svg$/i.test(name) || mime === 'image/svg+xml') {
@@ -209,13 +218,10 @@ function _rapierCheckExternalBoundFile() {
 			}
 			return false;
 		}
-		let releaseHold = null;
-		if (!isBoot && typeof _rapierDrawPart !== 'undefined' && typeof _rapierDrawPart?.holdWatercolorOpen === 'function' && _rapierDrawPart?.state?.open) {
-			releaseHold = _rapierDrawPart.holdWatercolorOpen();
-			if (!releaseHold) {
-				try { files?.clearIntake?.(picked); } catch (_) {}
-				return false;
-			}
+		const releaseHold = isBoot ? null : holdOpen();
+		if (!isBoot && !releaseHold) {
+			try { files?.clearIntake?.(picked); } catch (_) {}
+			return false;
 		}
 		try {
 			const prior = doc.authority;
@@ -236,6 +242,19 @@ function _rapierCheckExternalBoundFile() {
 		}
 		backHold();
 		return true;
+	}
+
+	function sayNotSaved(code) {
+		if (typeof showToast === 'function') showToast(code === 'external_file_changed' ? 'File changed elsewhere. Use Save As.' : 'Couldn’t save the painting.', 'error');
+	}
+	async function takeFile(result, name, quiet) {
+		doc.filename = String(result.destinationName || name);
+		doc.docKind = /\.svg$/i.test(doc.filename) ? 'svg' : 'ora';
+		try { result.applyBinding?.(); } catch (_) {}
+		await keepSave({authority: doc.authority, filename: doc.filename, docKind: doc.docKind, source: doc.source, ...(doc.ledger ? {ledger: doc.ledger} : {})});
+		publishTitle(doc.filename);
+		publishDirty(false);
+		if (quiet !== true && typeof showToast === 'function') showToast('Saved ' + doc.filename, 'success');
 	}
 
 	globalThis.RapierDocumentPort = Object.freeze({
@@ -277,24 +296,18 @@ function _rapierCheckExternalBoundFile() {
 				if (error?.nativeSaveTerminal && typeof error.acknowledge === 'function') {
 					try { await error.acknowledge(true); } catch (_) {}
 				}
+				if (options.quiet !== true && error?.name !== 'AbortError') sayNotSaved(error?.code);
 				return options.returnReceipt === true ? receipt(false, error?.name === 'AbortError' ? 'cancelled' : 'failed') : false;
 			}
 			const saved = result?.confirmed === true && result?.verified === true && doc.authority === authority;
 			if (saved) {
-				if (result.destinationName && result.destinationName !== doc.filename) doc.filename = String(result.destinationName);
-				try { result.applyBinding?.(); } catch (_) {}
+				await takeFile(result, name, options.quiet);
 				if (typeof result.acknowledge === 'function') { try { await result.acknowledge(true); } catch (_) {} }
-				await keepSave({authority: doc.authority, filename: doc.filename || name, docKind: doc.docKind, source: doc.source, ...(doc.ledger ? {ledger: doc.ledger} : {})});
-				publishTitle(doc.filename || name);
-				publishDirty(false);
-				if (options.quiet !== true && typeof showToast === 'function') showToast('Saved ' + (doc.filename || name), 'success');
 			} else {
 				if (typeof result?.acknowledge === 'function' && result.status && result.status !== 'pending') {
 					try { await result.acknowledge(false); } catch (_) {}
 				}
-				if (options.quiet !== true && String(result?.status || '') !== 'cancelled' && typeof showToast === 'function') {
-					showToast(result?.errorCode === 'external_file_changed' ? 'File changed elsewhere. Use Save As.' : 'Couldn’t save the painting.', 'error');
-				}
+				if (options.quiet !== true && String(result?.status || '') !== 'cancelled') sayNotSaved(result?.errorCode);
 			}
 			return options.returnReceipt === true ? receipt(saved, saved ? 'confirmed' : String(result?.status || 'failed'), {fileGeneration: result?.fileGeneration}) : saved;
 		},
@@ -329,10 +342,9 @@ function _rapierCheckExternalBoundFile() {
 				}
 			}
 			const kept = await keepRead();
-			if (kept && kept.source && (kept.docKind === 'ora' || isPaintingSvg(kept.filename, kept.source))) {
+			if (kept?.source) {
 				const authority = kept.authority && (!boundAuthority || kept.authority === boundAuthority) ? String(kept.authority) : '';
-				const keptKind = kept.docKind === 'ora' || /\.ora$/i.test(String(kept.filename || '')) ? 'ora' : 'svg';
-				load(kept.source, kept.filename, keptKind, authority, kept.ledger || null);
+				load(kept.source, kept.filename, /\.svg$/i.test(String(kept.filename || '')) ? 'svg' : 'ora', authority, kept.ledger || null);
 				publishTitle(kept.filename);
 				publishDirty(false);
 			}
@@ -424,6 +436,14 @@ function _rapierCheckExternalBoundFile() {
 		if (typeof window.addEventListener === 'function') {
 			window.addEventListener('rapier:platform-open', event => {
 				if (event?.detail) void admitPayload(event.detail, {external: true, dispatch: true});
+			});
+			window.addEventListener('rapier:platform-save-recovered', event => {
+				const {intent, result, waitUntil} = event.detail;
+				const written = intent.documentAuthority === doc.authority && intent.documentRevision === doc.revision && intent.documentGeneration === doc.generation;
+				waitUntil(written ? takeFile(result, doc.filename).then(() => {
+					if (typeof _rapierDrawPart !== 'undefined') _rapierDrawPart?.watercolorSavedLate?.();
+					return true;
+				}) : true);
 			});
 			window.addEventListener('rapier:platform-open-failed', event => {
 				const detail = event?.detail || {};

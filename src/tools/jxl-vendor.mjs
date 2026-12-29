@@ -10,8 +10,8 @@ import {stripperFor} from './strip-comments.mjs';
 import {JXL_LAST_PUBLISHED} from './changelog.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url)), codec = join(repo, 'images/jxl'), vendor = join(repo, 'images/vendor/rapier-jxl');
-export const stillFiles = version => Number(String(version).split('.')[0]) >= 9 ? ['rapier.mjs', 'rapier.browser.mjs'] : ['index.mjs', 'index.browser.mjs'];
-export const vendoredFor = version => Object.freeze([...stillFiles(version), 'jpeg.mjs', 'jpeg.browser.mjs', 'decode.mjs', 'decode.browser.mjs', 'animation.mjs', 'animation.browser.mjs', 'max.mjs', 'max.browser.mjs', 'hdr.mjs']);
+export const stillFiles = () => ['rapier.mjs', 'rapier.browser.mjs'];
+export const vendoredFor = () => Object.freeze([...stillFiles(), 'jpeg.mjs', 'jpeg.browser.mjs', 'decode.mjs', 'decode.browser.mjs', 'animation.mjs', 'animation.browser.mjs', 'max.mjs', 'max.browser.mjs', 'hdr.mjs']);
 export const pinnedVersion = () => JSON.parse(readFileSync(join(vendor, 'PIN.json'), 'utf8')).version;
 export const VENDORED = vendoredFor(pinnedVersion());
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

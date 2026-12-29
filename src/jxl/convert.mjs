@@ -113,7 +113,7 @@ const DROPS = '(hover: hover) and (pointer: fine)';
 export const pickWords = () => globalThis.matchMedia?.(DROPS).matches ? 'Choose/drop files' : 'Choose files';
 export function pickLabel(span) {
 	span.textContent = pickWords();
-	globalThis.matchMedia?.(DROPS).addEventListener?.('change', () => { if (span.isConnected) span.textContent = pickWords(); });
+	globalThis.matchMedia?.(DROPS).addEventListener('change', () => { if (span.isConnected) span.textContent = pickWords(); });
 	return span;
 }
 
@@ -137,7 +137,7 @@ export function showMade(blob, cls, alt) {
 	return shown;
 }
 
-const PASTED_MEDIA = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|jxl|svg|exr|hdr|dng|bmp|ico|cur|tiff?|mp4|m4v|mov|webm|ogv|mkv|avi)$/i;
+const PASTED_MEDIA = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|hif|jxl|svg|exr|hdr|dng|bmp|ico|cur|tiff?|mp4|m4v|mov|webm|ogv|mkv|avi)$/i;
 export function pastedFiles(clipboard) {
 	const direct = [...clipboard?.files || []];
 	const list = direct.length ? direct : [...clipboard?.items || []].filter(item => item?.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
@@ -190,6 +190,8 @@ export function resultOf(bytes, type = 'image/jxl') {
 	return {blob: new Blob([bytes], {type}), crc: crc >>> 0, size: bytes.length};
 }
 
+const carriesJpeg = bytes => { try { return !!globalThis.RapierImageAssets.inspectJPEGXL(bytes.subarray(0, Math.min(bytes.length, 4 << 20)), true).reconstruction; } catch (_) { return false; } };
+
 async function convertBack(bytes, {location = true, strip = false, complete, signal, say, progress, codec}) {
 	const assets = globalThis.RapierImageAssets, before = bytes.length;
 	let info = null;
@@ -215,17 +217,18 @@ async function convertBack(bytes, {location = true, strip = false, complete, sig
 		rawPng = await encodeRgbaPng(outW, outH, pixels.data, colors);
 	} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
 	if (!rawPng && !info?.alpha && await globalThis.RapierEmbeddedImages.whenJxlDisplayKnown?.() === true) {
-		const canvas = document.createElement('canvas');
+		let canvas = null, bitmap = null;
 		try {
-			const bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/jxl'}));
-			outW = canvas.width = bitmap.width; outH = canvas.height = bitmap.height;
-			canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close();
+			bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/jxl'}));
+			outW = bitmap.width; outH = bitmap.height;
+			canvas = new OffscreenCanvas(outW, outH);
+			canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close(); bitmap = null;
 			signal?.throwIfAborted();
 			say('Making the file');
-			const blob = await new Promise((done, fail) => canvas.toBlob(made => made ? done(made) : fail(Object.assign(new Error('Not converted: the PNG could not be made.'), {shown: true})), 'image/png'));
-			rawPng = new Uint8Array(await blob.arrayBuffer());
+			const blob = await canvas.convertToBlob({type: 'image/png'});
+			rawPng = await blob.bytes();
 		} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
-		finally { canvas.width = canvas.height = 0; }
+		finally { bitmap?.close(); if (canvas) canvas.width = canvas.height = 0; }
 	}
 	if (!rawPng) {
 		let pixels = info?.alpha ? (await readJXL(bytes, {limit: {edge: 65536, pixels: PIXELS}, signal}).catch(() => null))?.pixels : null;
@@ -317,16 +320,13 @@ async function traceToSvg(file, bytes, kind, {side = 0, crop = null, trace = '',
 		let traceIn = cropped;
 		if (Math.max(cropped.width, cropped.height) > maxSide) {
 			const scaled = recommendedSize(cropped.width, cropped.height, maxSide);
-			const srcCanvas = document.createElement('canvas'), dstCanvas = document.createElement('canvas');
-			srcCanvas.width = cropped.width; srcCanvas.height = cropped.height;
-			dstCanvas.width = scaled.width; dstCanvas.height = scaled.height;
+			const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(cropped.data.buffer, cropped.data.byteOffset, cropped.width * cropped.height * 4), cropped.width, cropped.height), {resizeWidth: scaled.width, resizeHeight: scaled.height, resizeQuality: 'high'});
+			const dstCanvas = new OffscreenCanvas(scaled.width, scaled.height);
 			try {
-				srcCanvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(cropped.data.buffer, cropped.data.byteOffset, cropped.width * cropped.height * 4), cropped.width, cropped.height), 0, 0);
 				const ctx = dstCanvas.getContext('2d', {willReadFrequently: true});
-				ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-				ctx.drawImage(srcCanvas, 0, 0, scaled.width, scaled.height);
+				ctx.drawImage(bitmap, 0, 0);
 				traceIn = {width: scaled.width, height: scaled.height, data: new Uint8Array(ctx.getImageData(0, 0, scaled.width, scaled.height).data.buffer)};
-			} finally { srcCanvas.width = srcCanvas.height = dstCanvas.width = dstCanvas.height = 0; }
+			} finally { bitmap.close(); dstCanvas.width = dstCanvas.height = 0; }
 		}
 		say('Tracing picture');
 		traced = await tracer.traceRgba(traceIn.data, traceIn.width, traceIn.height, {colors: 'auto', detail: 'high', shapes: false, ...traceOf(trace)}, {signal, progress: p => progress(0.08 + 0.92 * p)});
@@ -379,22 +379,32 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	mode = lossless ? 'lossless' : mode === 'lossless' ? 'high' : mode;
 	maxBytes = Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : 0;
 	side = Number.isSafeInteger(side) && side > 0 ? side : 0;
-	const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+	const head = await file.slice(0, 64).bytes();
 	if (kindOf(head) === 'other' && mediaKind(head, file.type) === 'video') {
 		if (to === 'svg') throw Object.assign(new Error('Choose a still picture to trace to SVG.'), {shown: true});
 		if (to === 'jpeg') throw stillJpeg();
 		if (to === 'copy') return null;
 		return convertMedia(file, null, 'video', {mode, quality, effortFor, resultOf, signal, say, progress, codec, complete, side, box, maxBytes, mark, ...(budget ? {budget} : {})});
 	}
-	const bytes = new Uint8Array(await file.arrayBuffer());
+	const bytes = await file.bytes();
 	if (to !== 'copy' && pictureBroken(bytes)) throw new Error('This picture is damaged.');
 	const kind = kindOf(bytes), before = bytes.length;
-	if (to === 'copy') { const copy = withoutLocation(bytes); return copy && {...resultOf(copy.bytes, file.type), before, removed: copy.removed}; }
+	if (to === 'copy') {
+		const copy = withoutLocation(await unpackedMetadata(bytes, codec, {complete, signal}));
+		if (kind === 'jxl' && copy?.removed && carriesJpeg(bytes)) {
+			const jpeg = await codec('restore', bytes.slice(), {}, {signal}), clean = jpegWithoutPlace(jpeg);
+			if (!clean.removed && !(await metadataOf(bytes, {location: false}))?.removed) return {...resultOf(bytes, file.type), before, removed: false};
+			const again = await convert(new File([clean.bytes], 'picture.jpg', {type: 'image/jpeg'}), {mode: 'lossless', effort, signal, progress, codec});
+			if (!again.exact) throw new Error('notexact');
+			return {...again, before, removed: true};
+		}
+		return copy && {...resultOf(copy.bytes, file.type), before, removed: copy.removed, ...(copy.unread && {unread: true})};
+	}
 	if (kind === 'other' && isDng(bytes)) {
 		if (to === 'svg') throw Object.assign(new Error('Choose a still picture to trace to SVG.'), {shown: true});
 		if (to === 'jpeg') throw stillJpeg();
 		say('Making the DNG');
-		const made = await toJxlDng(bytes, {codec, effort, location, signal, progress});
+		const made = await toJxlDng(bytes, {codec: codec.besides || codec, effort, location, signal, progress});
 		return {...resultOf(made.bytes, 'image/x-adobe-dng'), before, exact: false, mode: 'lossless', ext: '.jxl.dng', width: made.width, height: made.height, located: made.located};
 	}
 	const isSvg = kind === 'other' && /^\s*(?:\uFEFF)?(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)*(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(new TextDecoder().decode(bytes.subarray(0, 1024)));

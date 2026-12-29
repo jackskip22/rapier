@@ -22,48 +22,23 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		referrerPolicy: 'no-referrer', redirect: 'error', signal: AbortSignal.timeout(15000)});
 	if (!response.ok) return null;
 	const blob = await response.blob(), type = blob.type.split(';', 1)[0].toLowerCase();
-	return {type, bytes: new Uint8Array(await blob.arrayBuffer())};
+	return {type, bytes: await blob.bytes()};
 }
 
 (() => {
 	const state = typeof _rapierOcr === 'object' && _rapierOcr ? _rapierOcr : {
 		provider: null, reader: null, cache: null, bound: false, dismissed: false,
-		input: 0, pointers: new Set(), composing: false, turn: 0, readings: new Map(), readingsStore: null, clearing: Promise.resolve(),
+		asked: 0, input: 0, pointers: new Set(), composing: false, turn: 0, readings: new Map(), readingsStore: null, clearing: Promise.resolve(),
 	};
+	state.asked ||= 0;
 	if (state.provider && typeof state.provider.check !== 'function') state.provider = null;
 	const MAX_SIDE = 2048;
 	const moduleOf = () => globalThis.RapierOcr;
 	const live = () => state.provider?.status === 'ready';
 	const busy = () => state.composing || state.pointers.size > 0 || Date.now() - state.input < 1500;
 	async function idle(current) {
-		while (current() && (document.hidden || busy())) await new Promise(resolve => setTimeout(resolve, 250));
+		while (current() && !state.asked && (document.hidden || busy())) await new Promise(resolve => setTimeout(resolve, 250));
 		return current();
-	}
-	async function stream(bytes, transform, limit = Infinity) {
-		const reader = new Blob([bytes]).stream().pipeThrough(transform).getReader(), parts = [];
-		let length = 0, complete = false;
-		try {
-			for (;;) {
-				const {done, value} = await reader.read();
-				if (done) { complete = true; break; }
-				length += value.byteLength;
-				if (length > limit) throw new Error('unexpected text reader size');
-				parts.push(value);
-			}
-			const out = new Uint8Array(length);
-			let at = 0;
-			for (const part of parts) { out.set(part, at); at += part.byteLength; }
-			return out;
-		} finally {
-			if (!complete) void reader.cancel().catch(() => {});
-			reader.releaseLock();
-		}
-	}
-	function pack(bytes) { return stream(bytes, new CompressionStream('gzip')); }
-	async function unpack(value) {
-		const bytes = RapierBundleIO.bytes(value);
-		return bytes && bytes[0] === 0x1f && bytes[1] === 0x8b
-			? stream(bytes, new DecompressionStream('gzip'), Math.max(...moduleOf().OCR_FILES.map(file => file.bytes))) : bytes;
 	}
 	function createWorker() {
 		let url = URL.createObjectURL(new Blob([moduleOf().ocrWorkerSource()], {type: 'text/javascript'}));
@@ -74,7 +49,7 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		const waiting = new Map();
 		let serial = 0, stopped = null;
 		const fail = error => { release(); stopped = error; for (const [, w] of waiting) { clearTimeout(w.timer); w.reject(error); } waiting.clear(); worker.terminate(); };
-		worker.onmessage = event => { release(); const w = waiting.get(event.data?.id); if (!w) return; clearTimeout(w.timer); waiting.delete(event.data.id); if (event.data.ok) w.resolve(event.data); else w.reject(new Error(event.data.error || 'The text reader failed')); };
+		worker.onmessage = event => { release(); if (event.data?.part !== undefined) { state.tell?.(event.data.part); return; } const w = waiting.get(event.data?.id); if (!w) return; clearTimeout(w.timer); waiting.delete(event.data.id); if (event.data.ok) w.resolve(event.data); else w.reject(new Error(event.data.error || 'The text reader failed')); };
 		worker.onerror = event => { event.preventDefault?.(); fail(new Error(event.message || 'The text reader stopped')); };
 		worker.onmessageerror = () => fail(new Error('The text reader returned an unreadable result'));
 		return {
@@ -117,7 +92,9 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 	async function extractPixels(source) {
 		const image = new Image(), canvas = document.createElement('canvas');
 		const bytes = source.type === 'image/svg+xml' ? moduleOf().prepareSvgForOcr(globalThis.RapierImageAssets.normalizeSVG(source.bytes)) : source.bytes;
-		const url = URL.createObjectURL(new Blob([bytes], {type: source.type}));
+		const picture = source.type === 'image/jxl' && globalThis.RapierEmbeddedImages ? await globalThis.RapierEmbeddedImages.previewBlob(bytes).catch(() => null) : new Blob([bytes], {type: source.type});
+		if (!picture) return null;
+		const url = URL.createObjectURL(picture);
 		image.decoding = 'async'; image.src = url;
 		try {
 			await image.decode();
@@ -154,30 +131,44 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 			for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, event => { state.pointers.delete(event.pointerId); touched(); }, {capture: true, passive: true});
 			window.addEventListener('blur', () => { state.pointers.clear(); state.composing = false; touched(); });
 			window.addEventListener('rapier:ocrplugin', event => apply(event.detail || {}));
+			window.addEventListener('online', bringLater);
 			const overlay = document.getElementById('ocr-plugin-overlay');
 			overlay?.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
 		}
-		state.provider = RapierPluginLoader.files({key: 'ocr', noun: 'text reader', dash: ' — ', version: M.OCR_VERSION, files: M.OCR_FILES, timeoutMs: 180000, pack, unpack});
-		state.reader = M.createOcrReader(state.provider, createWorker);
+		state.provider = RapierPluginLoader.files({key: 'ocr', noun: 'text reader', dash: ' — ', version: M.OCR_VERSION, files: M.OCR_FILES, timeoutMs: 180000});
+		state.later = {whole: false, coming: null, files: Object.fromEntries(M.ocrLater(navigator.languages).map(file => [file.name, RapierPluginLoader.data({key: 'ocr-' + file.name,
+			noun: 'text reader', dash: ' — ', version: M.OCR_VERSION, files: [file], timeoutMs: 180000, store: RapierBundleIO.store('ocr-' + file.name)})])),
+			bytes: async () => Object.assign({}, ...await Promise.all(Object.values(state.later.files).map(held => held.bytes())))};
+		state.reader = M.createOcrReader(state.provider, createWorker, state.later);
 		state.cache = M.createPictureReadings({
 			store: {get: key => readingsStore().get(key), put: (key, value) => readingsStore().put(key, value),
-				keys: () => readingsStore().keys(), remove: key => readingsStore().remove(key)},
+				keys: async () => (await readingsStore().keys()).filter(key => !String(key).startsWith('pdf:')), remove: key => readingsStore().remove(key)},
 			available: live, close: () => state.reader.close(),
 			read: async (source, current) => {
 				if (!await idle(current)) return null;
 				const pixels = await extractPixels(source);
 				if (!await idle(current)) return null;
 				if (!pixels) return null;
-				const answer = await state.reader.read(pixels.rgba, pixels.width, pixels.height, collectUserWords());
-				return {width: answer.width, height: answer.height, lines: answer.lines};
+				const answer = await state.reader.read(pixels.rgba, pixels.width, pixels.height, collectUserWords(), state.asked > 0);
+				return {width: answer.width, height: answer.height, lines: answer.lines, ...(answer.unfinished ? {unfinished: true} : {})};
 			},
 		});
 		state.readings = state.cache.readings;
 	}
 	function providerOf() { setup(); return state.provider; }
+	function bringLater() {
+		const {later, turn} = state;
+		if (!later || later.whole || later.coming || !live()) return;
+		later.coming = (async () => {
+			for (const held of Object.values(later.files)) if (await held.check() !== 'ready') await held.install();
+			if (turn !== state.turn || !live()) return;
+			later.whole = true;
+			if (state.cache.renew()) window.dispatchEvent(new CustomEvent('rapier:ocrplugin', {detail: {status: 'ready', installed: true, error: null, progress: 100}}));
+		})().catch(() => {}).finally(() => { later.coming = null; });
+	}
 	function apply(detail) {
 		paint();
-		if (detail.status === 'ready') closeDialog(document.getElementById('ocr-plugin-overlay'));
+		if (detail.status === 'ready') { closeDialog(document.getElementById('ocr-plugin-overlay')); bringLater(); }
 		else {
 			state.turn++;
 			if (detail.status === 'absent') {
@@ -191,7 +182,7 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		const provider = providerOf();
 		if (!provider) return false;
 		const removed = await provider.forget();
-		if (removed) await state.clearing;
+		if (removed) { state.later.whole = false; await Promise.all([state.clearing, ...Object.values(state.later.files).map(held => held.forget())]); }
 		return removed;
 	}
 	function labelOf(provider) {
@@ -221,7 +212,7 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		const hostWords = phase => window.RapierPlatform?.resources.installMessage?.('ocr', phase) || '';
 		document.getElementById('ocr-plugin-body').textContent = status === 'error'
 			? hostWords('error') || (window.RapierPlatform?.environment.native === true ? 'Rapier could not read or verify its text reader. Tap retry.' : 'Rapier could not reach or verify the text reader. Check your internet connection and tap retry.')
-			: hostWords('prompt') || '• Search finds words in pictures.\n• ' + Math.round((M ? M.OCR_TRANSFER_BYTES : 0) / 1e6) + ' MB, once.\n• Pictures never leave your device.';
+			: hostWords('prompt') || '• Search finds words in pictures.\n• ' + Math.round((M ? M.ocrLater(navigator.languages).reduce((sum, file) => sum + file.bytes, M.OCR_TRANSFER_BYTES) : 0) / 1e6) + ' MB, once.\n• Pictures never leave your device.';
 		document.getElementById('ocr-plugin-body').style.whiteSpace = 'pre-line';
 		const progress = document.getElementById('ocr-plugin-progress'), error = document.getElementById('ocr-plugin-error'), installBtn = document.getElementById('ocr-plugin-install');
 		progress.hidden = !isBusy;
@@ -263,7 +254,7 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		if (!live()) return null;
 		const turn = state.turn;
 		const source = await _rapierOcrSource(url, options);
-		return source && live() && turn === state.turn ? state.cache.reading(source) : null;
+		return source && live() && turn === state.turn ? state.cache.reading(source, !!options?.asked) : null;
 	}
 	async function cached(url) {
 		if (!live()) return null;
@@ -271,7 +262,18 @@ async function _rapierOcrSource(url, {linked = false} = {}) {
 		const source = await _rapierOcrSource(url);
 		return source && live() && turn === state.turn ? state.cache.cached(source) : null;
 	}
-	state.impl = {paint, request, install, dismiss, forget, reading, cached};
+	async function page(url, options) {
+		state.asked++;
+		state.tell = options?.onProgress || null;
+		try {
+			let read = await reading(url, {...options, asked: true});
+			if (read?.unfinished && state.later?.coming) { await Promise.race([state.later.coming, new Promise(done => setTimeout(done, 30000))]); read = await reading(url, {...options, asked: true}); }
+			const pixels = read && await extractPixels(await _rapierOcrSource(url, options));
+			return pixels && pixels.width === read.width && pixels.height === read.height ? moduleOf().ocrCore().upright({reading: read, ...pixels}) : null;
+		} finally { state.asked--; state.tell = null; }
+	}
+
+	state.impl = {paint, request, install, dismiss, forget, reading, cached, page};
 	setTimeout(setup, 0);
 	setup();
 })();

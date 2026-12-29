@@ -1,3 +1,5 @@
+Copyright 2026 The Gothic Web Project Authors
+
 Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
 with Reserved Font Name 'Pretendard'.
 

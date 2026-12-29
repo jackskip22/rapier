@@ -141,30 +141,30 @@ const inkDrawing = () => {
 				return;
 			}
 		};
-		const observer = typeof view.MutationObserver === 'function' ? new view.MutationObserver(onMutation) : null;
-		observer?.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden'] });
-		const sizes = typeof view.ResizeObserver === 'function' ? new view.ResizeObserver(schedule) : null;
-		sizes?.observe(root);
+		const observer = new view.MutationObserver(onMutation);
+		observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'open', 'hidden'] });
+		const sizes = new view.ResizeObserver(schedule);
+		sizes.observe(root);
 		root.addEventListener('load', schedule, true);
 		root.addEventListener('toggle', schedule, true);
 		view.addEventListener('resize', schedule);
 		view.addEventListener('pageshow', schedule);
 		view.addEventListener('beforeprint', draw);
 		view.addEventListener('afterprint', schedule);
-		doc.fonts?.addEventListener?.('loadingdone', schedule);
-		Promise.resolve(doc.fonts?.ready).then(schedule, schedule);
+		doc.fonts.addEventListener('loadingdone', schedule);
+		doc.fonts.ready.then(schedule, schedule);
 		schedule();
 		return Object.freeze({ draw, destroy() {
 			stopped = true;
 			if (frame) view.cancelAnimationFrame(frame);
-			observer?.disconnect(); sizes?.disconnect();
+			observer.disconnect(); sizes.disconnect();
 			root.removeEventListener('load', schedule, true);
 			root.removeEventListener('toggle', schedule, true);
 			view.removeEventListener('resize', schedule);
 			view.removeEventListener('pageshow', schedule);
 			view.removeEventListener('beforeprint', draw);
 			view.removeEventListener('afterprint', schedule);
-			doc.fonts?.removeEventListener?.('loadingdone', schedule);
+			doc.fonts.removeEventListener('loadingdone', schedule);
 		} });
 	}
 	return { LAYER_CLASS, SPAN_SELECTOR, inkPath, inkLayerOf, inkFragments, drawInk, watchInk };

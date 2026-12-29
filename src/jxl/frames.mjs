@@ -150,7 +150,6 @@ async function readVideoElement(file, {signal, say, progress, start, end, fps, l
 	document.body.append(video);
 	try {
 		say('Opening the video');
-		if (typeof video.requestVideoFrameCallback !== 'function') throw playbackFailure('This browser cannot play this video.');
 		video.src = url;
 		await once(video, 'loadedmetadata', signal);
 		if (!video.videoWidth || !video.videoHeight) throw playbackFailure('This file has no picture.');

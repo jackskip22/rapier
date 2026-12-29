@@ -1,10 +1,11 @@
 import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import acorn from '../agent/vendor/acorn.mjs';
+import {locationAt, parseTree} from './parse-cache.mjs';
 import parseCSS from './vendor/postcss-parse.cjs';
 import {SURFACE_ROLES} from '../layout/occlusion.mjs';
 import {checkSurfaceCases} from './bottom-surfaces-cases.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, readGateTextSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EDGES = new Set(['bottom', 'inset', 'inset-block', 'inset-block-end', 'inset-block-start', 'inset-inline', 'inset-inline-end', 'inset-inline-start']);
@@ -72,7 +73,7 @@ const staticString = node => {
 };
 
 export function scanScriptStyles(source, file = 'layout/browser.js') {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'script', locations: true});
+	const ast = parseTree(source, 'script');
 	const nodes = [];
 	const walk = node => { if (!node || typeof node.type !== 'string') return; nodes.push(node); for (const value of Object.values(node)) if (Array.isArray(value)) value.forEach(walk); else if (value && typeof value === 'object') walk(value); };
 	walk(ast);
@@ -82,12 +83,12 @@ export function scanScriptStyles(source, file = 'layout/browser.js') {
 		if (node.type === 'NewExpression' && node.callee.name === 'CSSStyleSheet') throw new Error(file + ': constructed stylesheet needs a declared static source');
 	}
 	for (const node of nodes) {
-		if (node.type === 'CallExpression' && ['insertRule', 'addRule', 'replaceSync', 'replace'].includes(property(node.callee)) && (property(node.callee) !== 'replace' || styles.has(node.callee.object?.name))) throw new Error(file + ': unscanned stylesheet mutation at ' + node.loc.start.line);
+		if (node.type === 'CallExpression' && ['insertRule', 'addRule', 'replaceSync', 'replace'].includes(property(node.callee)) && (property(node.callee) !== 'replace' || styles.has(node.callee.object?.name))) throw new Error(file + ': unscanned stylesheet mutation at ' + locationAt(source, node.start).line);
 		if (node.type === 'CallExpression' && ['append', 'appendChild', 'insertAdjacentHTML'].includes(property(node.callee)) && styles.has(node.callee.object?.name)) throw new Error(file + ': stylesheet write must use a static textContent assignment');
 		if (node.type !== 'AssignmentExpression' || node.left.type !== 'MemberExpression' || !styles.has(node.left.object?.name)) continue;
 		if (!['textContent', 'innerHTML'].includes(property(node.left))) continue;
 		const css = staticString(node.right), binding = node.left.object.name;
-		if (css === null || node.operator !== '=') throw new Error(file + ': dynamic stylesheet ' + binding + ' at ' + node.loc.start.line);
+		if (css === null || node.operator !== '=') throw new Error(file + ': dynamic stylesheet ' + binding + ' at ' + locationAt(source, node.start).line);
 		const occurrence = (writes.get(binding) || 0) + 1; writes.set(binding, occurrence);
 		records.push(...scanCSS(css, file, 'style:' + binding + ':' + occurrence));
 	}
@@ -147,10 +148,39 @@ export function compareInventory(found, inventory) {
 }
 
 export function checkBottomSurfaces(root = ROOT) {
-	const found = scanBottomSurfaces(root), inventory = JSON.parse(readFileSync(join(root, 'layout/bottom-surfaces.json'), 'utf8'));
-	const cases = JSON.parse(readFileSync(join(root, 'tools/witnesses/fixtures/bottom-surfaces-cases.json'), 'utf8'));
-	return {problems: [...compareInventory(found, inventory), ...checkSurfaceCases(inventory, cases)], rules: new Set(found.map(({file, rule, line}) => JSON.stringify([file, rule.origin, line]))).size,
+	const cssFiles = [];
+	const collect = dir => {
+		for (const entry of readdirSync(dir, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) collect(path);
+			else if (entry.name.endsWith('.css')) cssFiles.push(path);
+		}
+	};
+	collect(join(root, 'editor/styles'));
+	cssFiles.push(join(root, 'spec/markdown-style.css'));
+	const cssRows = cssFiles.map(path => {
+		const rel = relative(root, path).split('\\').join('/'), {text, hash} = readGateTextSync(path);
+		return {rel, text, hash};
+	});
+	const {text: browserText, hash: browserHash} = readGateTextSync(join(root, 'layout/browser.js'));
+	const {text: inventoryText, hash: inventoryHash} = readGateTextSync(join(root, 'layout/bottom-surfaces.json'));
+	const {text: casesText, hash: casesHash} = readGateTextSync(join(root, 'tools/witnesses/fixtures/bottom-surfaces-cases.json'));
+	const key = stepKey('bottom-surfaces', {
+		tool: cachedCodeIdentitySync([import.meta.url]),
+		runtime: runtimeIdentitySync(),
+		css: cssRows.map(r => [r.rel, r.hash]),
+		browser: browserHash,
+		inventory: inventoryHash,
+		cases: casesHash,
+	});
+	const hit = cachedStepSync(key, value => value && Array.isArray(value.problems));
+	if (hit) return hit;
+	const found = [...cssRows.flatMap(r => scanCSS(r.text, r.rel)), ...scanScriptStyles(browserText)];
+	const inventory = JSON.parse(inventoryText), cases = JSON.parse(casesText);
+	const result = {problems: [...compareInventory(found, inventory), ...checkSurfaceCases(inventory, cases)], rules: new Set(found.map(({file, rule, line}) => JSON.stringify([file, rule.origin, line]))).size,
 		selectors: found.length, surfaces: inventory.surfaces.length, localRules: inventory.localRules.length, files: new Set(found.map(entry => entry.file)).size};
+	keepStepSync(key, result);
+	return result;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

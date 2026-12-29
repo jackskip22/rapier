@@ -587,8 +587,7 @@ async function fetchSameOriginPair(jsUrl, wasmUrl, origin, verifyPinned) {
 		fetch(safeWasm, {credentials: 'same-origin'}),
 	]);
 	if (!jsRes.ok || !wasmRes.ok) return null;
-	const [jsBuf, wasmBuf] = await Promise.all([jsRes.arrayBuffer(), wasmRes.arrayBuffer()]);
-	const jsBytes = new Uint8Array(jsBuf), wasmBytes = new Uint8Array(wasmBuf);
+	const [jsBytes, wasmBytes] = await Promise.all([jsRes.bytes(), wasmRes.bytes()]);
 	if (jsBytes.length < 64 || wasmBytes.length < 8 || wasmBytes[0] !== 0x00 || wasmBytes[1] !== 0x61 || wasmBytes[2] !== 0x73 || wasmBytes[3] !== 0x6D) {
 		return null;
 	}
@@ -687,7 +686,7 @@ async function fetchLibheifAssets() {
 			throw Object.assign(new Error('This picture could not be opened: the HEIC decoder is unavailable offline.'), {code: 'IMAGE_UNSUPPORTED'});
 		}
 
-		const store = globalThis.RapierBundleIO?.store?.('heic') || null;
+		const store = typeof RapierBundleIO === 'object' ? RapierBundleIO.store?.('heic') : null;
 		const jsKey = 'runtime:' + HEIC_VERSION, wasmKey = 'wasm:' + HEIC_VERSION;
 		if (store) {
 			try {
@@ -730,7 +729,7 @@ async function fetchLibheifAssets() {
 			const loaded = await fetchSameOriginPair(jUrl, wUrl, origin, pinned);
 			if (loaded) {
 				if (store && pinned) {
-					Promise.all([store.put(jsKey, loaded.jsBytes), store.put(wasmKey, loaded.wasmBytes)]).catch(() => {});
+					await Promise.all([store.put(jsKey, loaded.jsBytes), store.put(wasmKey, loaded.wasmBytes)]).catch(() => {});
 				}
 				return {jsText: loaded.jsText, wasmBytes: loaded.wasmBytes};
 			}
@@ -1054,7 +1053,7 @@ export function resetHeicWorker() {
 async function toBytesFromInput(input) {
 	const direct = toBytes(input);
 	if (direct) return direct;
-	if (input && typeof input.arrayBuffer === 'function') return new Uint8Array(await input.arrayBuffer());
+	if (input && typeof input.bytes === 'function') return input.bytes();
 	return null;
 }
 
@@ -1128,23 +1127,10 @@ async function encodePngBytes(width, height, rgba8, icc, meta) {
 		rawRows[y * (stride + 1)] = 0;
 		rawRows.set(rgba8.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
 	}
-	let idat;
-	if (typeof CompressionStream === 'function') {
-		const stream = new Blob([rawRows]).stream().pipeThrough(new CompressionStream('deflate'));
-		idat = new Uint8Array(await new Response(stream).arrayBuffer());
-	} else {
-		const zlibMod = await import('node:' + 'zlib');
-		idat = new Uint8Array(zlibMod.deflateSync(rawRows));
-	}
+	const idat = await new Response(new Blob([rawRows]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
 	const chunks = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), makePngChunk('IHDR', ihdr)];
 	if (icc?.length) {
-		let compIcc;
-		if (typeof CompressionStream === 'function') {
-			compIcc = new Uint8Array(await new Response(new Blob([icc]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
-		} else {
-			const zlibMod = await import('node:' + 'zlib');
-			compIcc = new Uint8Array(zlibMod.deflateSync(icc));
-		}
+		const compIcc = await new Response(new Blob([icc]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
 		const namePrefix = Uint8Array.from('ICC Profile\0\0', c => c.charCodeAt(0));
 		chunks.push(makePngChunk('iCCP', concatBytes([namePrefix, compIcc])));
 	}
@@ -1154,15 +1140,12 @@ async function encodePngBytes(width, height, rgba8, icc, meta) {
 }
 
 export async function heicToBitmap(input, {signal = null} = {}) {
-	if (input instanceof Blob && typeof createImageBitmap === 'function') {
+	if (input instanceof Blob) {
 		try { return await createImageBitmap(input); } catch (_) {}
 	}
 	const decoded = await decodeHeic(input, {wide: false, signal});
 	const rgba8 = decoded.data instanceof Uint16Array ? downscale16To8(decoded.data) : decoded.data;
-	if (typeof createImageBitmap === 'function' && typeof ImageData === 'function') {
-		return createImageBitmap(new ImageData(new Uint8ClampedArray(rgba8.buffer, rgba8.byteOffset, rgba8.byteLength), decoded.width, decoded.height));
-	}
-	return {width: decoded.width, height: decoded.height, data: rgba8, close() {}};
+	return createImageBitmap(new ImageData(new Uint8ClampedArray(rgba8.buffer, rgba8.byteOffset, rgba8.byteLength), decoded.width, decoded.height));
 }
 
 export async function heicToBlob(input, {type = 'image/png', quality = 0.92, signal = null} = {}) {

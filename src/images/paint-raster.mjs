@@ -40,7 +40,7 @@ function paintPNGWork(makePNG) {
 	globalThis.onmessage = async ({data: {operation, value}}) => {
 		try {
 			const result = await (operation === 'encode' ? codec.verifiedBytes(value) : operation === 'deflate'
-				? new Response(new ReadableStream({start(c) { c.enqueue(value); c.close(); }}).pipeThrough(new CompressionStream('deflate'))).arrayBuffer().then(bytes => new Uint8Array(bytes)) : codec.decode(value));
+				? new Response(new ReadableStream({start(c) { c.enqueue(value); c.close(); }}).pipeThrough(new CompressionStream('deflate'))).bytes() : codec.decode(value));
 			globalThis.postMessage({result}, result ? [operation === 'decode' ? result.data.buffer : result.buffer] : []);
 		} catch (error) { globalThis.postMessage({error: String(error.message || error)}); }
 	};
@@ -131,7 +131,7 @@ export function paintSVGEnvelope(raster, width, height) {
 }
 function jxlInfo(bytes) {
 	let info;
-	try { info = inspectJPEGXL(bytes); } catch (error) { throw ['JXL_SIGNATURE', 'JXL_CONTAINER', 'JXL_INPUT', 'JXL_DECODE'].includes(error?.code) ? Object.assign(damaged(), {cause: error}) : error; }
+	try { info = inspectJPEGXL(bytes); } catch (error) { throw ['JXL_SIGNATURE', 'JXL_CONTAINER', 'JXL_INPUT', 'JXL_DECODE'].includes(error?.code) ? damaged(error) : error; }
 	if (info.width > PICTURE_EDGE || info.height > PICTURE_EDGE || info.width * info.height > 12000000) throw new Error('Painting raster exceeds its pixel budget');
 	return {bytes, info};
 }
@@ -144,8 +144,8 @@ function jxlBytes(raster, bytes) {
 	if (raster.length > 24 * 1024 * 1024) throw new Error('Painting raster exceeds its byte budget');
 	return jxlInfo(bytes || base64Bytes(raster));
 }
-const damaged = () => Object.assign(new Error('Damaged painting JPEG XL'), {code: 'paint_raster_damaged'});
-const unavailable = cause => Object.assign(new Error('This browser cannot verify this painting JPEG XL.'), {code: 'paint_raster_decoder_unavailable', cause});
+const damaged = cause => Object.assign(new Error('Damaged painting JPEG XL', cause === undefined ? undefined : {cause}), {code: 'paint_raster_damaged'});
+const unavailable = cause => Object.assign(new Error('This browser cannot verify this painting JPEG XL.', {cause}), {code: 'paint_raster_decoder_unavailable'});
 async function readNative(read, signal) {
 	check(signal);
 	let got;

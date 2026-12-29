@@ -2,7 +2,7 @@ import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import acorn from '../agent/vendor/acorn.mjs';
+import {locationAt, parseTree} from './parse-cache.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RENDER_OWNERS = ['kit/render-work.mjs', 'kit/render.mjs', 'kit/render-core.mjs', 'kit/render-html-export.mjs', 'kit/render-docx.mjs', 'kit/render-markdown.mjs', 'kit/render-styles.mjs', 'kit/render-sanitize.mjs', 'kit/render-print.mjs'];
@@ -35,7 +35,7 @@ function documentObject(node) {
 }
 
 export function scanSinksAST(source, sourceType = 'module') {
-  const tree = acorn.parse(source, {ecmaVersion: 'latest', sourceType, locations: true});
+  const tree = parseTree(source, sourceType);
   const sinks = [], stack = [{node: tree, parent: null, owner: '(top level)'}];
   let computedMembers = 0, dynamicParseMime = 0;
   while (stack.length) {
@@ -54,7 +54,7 @@ export function scanSinksAST(source, sourceType = 'module') {
         if (mime === null) dynamicParseMime++;
       }
     }
-    if (sink) sinks.push({owner, sink, line: node.loc.start.line, column: node.loc.start.column});
+    if (sink) { const loc = locationAt(source, node.start); sinks.push({owner, sink, line: loc.line, column: loc.column}); }
     const children = [];
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) { for (const child of value) if (child?.type) children.push(child); }

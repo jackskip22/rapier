@@ -127,6 +127,21 @@ function _rapierTableSwallowClick(pressed) {
 	setTimeout(() => document.removeEventListener('click', swallow, true), 800);
 }
 
+function _rapierHtmlSplitParagraph(editDiv, range, paragraph) {
+	const rest = paragraph.cloneNode(false);
+	range.setEnd(paragraph, paragraph.childNodes.length);
+	rest.append(range.extractContents());
+	paragraph.after(rest);
+	const [, caret] = [paragraph, rest].map(half => {
+		let leaf = half;
+		if (!half.textContent && !half.querySelector('img, br')) { while (leaf.lastElementChild) leaf = leaf.lastElementChild; leaf.append(document.createElement('br')); }
+		return leaf;
+	});
+	_setCursorCharOffset(rest, 0);
+	if (caret !== rest) window.getSelection().collapse(caret, 0);
+	_markEditDivDirty(editDiv);
+}
+
 function _rapierTableEnter(editDiv, wrapper, block, cell, opts = {}) {
 	const position = _rapierTableActionPosition(editDiv);
 	const selection = window.getSelection && window.getSelection();
@@ -137,7 +152,7 @@ function _rapierTableEnter(editDiv, wrapper, block, cell, opts = {}) {
 	const offset = _charOffsetForRangePoint(cell, range.startContainer, range.startOffset);
 	const firstParagraph = cell.querySelector(':scope > p');
 	const firstLine = !firstParagraph || firstParagraph.contains(range.startContainer) || range.startContainer === cell && range.startOffset === 0;
-	if (position.rowIndex === 0 && position.cellIndex === 0 && offset === 0 && firstLine &&
+	if (editDiv.querySelector('th, td') === cell && offset === 0 && firstLine &&
 			_rapierShownWrappers(_editorHostEl())[0] === wrapper && !_rapierNotesOwnTheDocument()) {
 		const raw = opts.sourceCheckpointed ? _tableRawFromEdit(block.id) : block.raw;
 		return _replaceOneBlockWithRawSet(block, [_rapierEmptyParagraphRaw(rapier.document.blocks.length + 1), raw], 1, 0);
@@ -152,6 +167,11 @@ function _rapierTableEnter(editDiv, wrapper, block, cell, opts = {}) {
 		return _tableApply(block.id, _tableRawFromDom(block.id, table), { ...position, lineIndex, charOffset: 0 });
 	}
 	let paragraph = _nodeAsElement(range.startContainer)?.closest('p');
+	if (_rapierHtmlTableCells(block.raw)) {
+		if (paragraph?.parentElement === cell) _rapierHtmlSplitParagraph(editDiv, range, paragraph); else _insertSoftBreak(editDiv, range);
+		_rapierCheckpointEdit(editDiv, true);
+		return true;
+	}
 	if (!paragraph || paragraph.parentElement !== cell) {
 		paragraph = document.createElement('p');
 		while (cell.firstChild) paragraph.appendChild(cell.firstChild);
@@ -177,7 +197,7 @@ function _rapierTableEnterOwnsCaret(editDiv) {
 	const offset = _charOffsetForRangePoint(cell, range.startContainer, range.startOffset), firstParagraph = cell.querySelector(':scope > p');
 	const firstLine = !firstParagraph || firstParagraph.contains(range.startContainer) || range.startContainer === cell && range.startOffset === 0;
 	const wrapper = editDiv.closest('.block-wrapper');
-	if (position.rowIndex === 0 && position.cellIndex === 0 && offset === 0 && firstLine &&
+	if (editDiv.querySelector('th, td') === cell && offset === 0 && firstLine &&
 			_rapierShownWrappers(_editorHostEl())[0] === wrapper && !_rapierNotesOwnTheDocument()) return true;
 	return !cell.querySelector('p') && !!_rapierTableTypedRowText(cell, position, offset);
 }
@@ -232,6 +252,7 @@ function _rapierTableGrips(wrapper, position) {
 	const rtl = getComputedStyle(table).direction === 'rtl', k = _rapierTableScaleOf(table);
 	const firstCell = _rapierTableCellsOf(row)[0], firstStyle = firstCell && getComputedStyle(firstCell);
 	rowGrip.hidden = false;
+	rowGrip.dir = rtl ? 'rtl' : 'ltr';
 	let rowLeft = (rtl ? Math.min(t.right, scrolled.right) : Math.max(t.left, scrolled.left)) - 22;
 	const wordsAt = !firstCell ? (rtl ? -Infinity : Infinity) : rtl
 		? firstCell.getBoundingClientRect().right - (parseFloat(firstStyle.paddingRight) + parseFloat(firstStyle.borderRightWidth)) * k
@@ -242,7 +263,7 @@ function _rapierTableGrips(wrapper, position) {
 	rowGrip.style.clipPath = over > 0 ? (rtl ? 'inset(0 0 0 ' + Math.ceil(over) + 'px)' : 'inset(0 ' + Math.ceil(over) + 'px 0 0)') : '';
 	rowGrip.style.top = Math.round(r.top + r.height / 2 - box.top - 22) + 'px';
 	rowGrip.dataset.index = String(position.rowIndex);
-	const centre = c.left + c.width / 2, top = Math.round(t.top - box.top - 36) + 'px';
+	const centre = c.left + c.width / 2, top = Math.round(t.top - box.top - 30) + 'px';
 	const edge = rtl ? Math.max(Math.min(c.left, centre - 44), box.left + 22) : Math.min(Math.max(c.right, centre + 44), box.right - 22);
 	const edgeLeft = Math.round(edge - box.left - 22);
 	edgeGrip.hidden = rtl ? (c.left > clip.right || c.left < clip.left - 22) : (c.right < clip.left || c.right > clip.right + 22);
@@ -418,6 +439,11 @@ function _rapierTableMove(blockId, axis, from, to, position) {
 
 function _rapierTableKey(editDiv, event) {
 	if (event.defaultPrevented || event.isComposing) return false;
+	if (event.key === 'Escape' && _rapierHtmlCellAt(window.getSelection()?.anchorNode)) {
+		event.preventDefault();
+		_leaveAllEditingBlocks();
+		return true;
+	}
 	const chord = _rapierChordOf(event), keys = _rapierTableKeys(), arrow = chord.replace(/^.*\+/, '');
 	const step = chord === keys.pick + ' ' ? ['pick', 'col'] : chord === keys.pick + 'Shift+ ' ? ['pick', 'row']
 		: chord === keys.move + arrow ? { Up: ['row', -1], Down: ['row', 1], Left: ['col', -1], Right: ['col', 1] }[arrow]
@@ -820,9 +846,63 @@ function _rapierTableCellUnchanged(live, source) {
 	return own(live) === own(source);
 }
 
+function _rapierHtmlCellSource(cell, source, looks, pictures = []) {
+	const copy = document.createElement('td');
+	copy.append(...cell.cloneNode(true).childNodes);
+	if (!/\sdir\s*=/i.test(source)) copy.querySelectorAll('[dir]').forEach(node => node.removeAttribute('dir'));
+	if (copy.childNodes.length === 1 && copy.firstChild.nodeName === 'BR' && !/<br\b/i.test(source)) copy.firstChild.remove();
+	copy.querySelectorAll('span[style]:not([data-md-color], [data-md-size], [data-md-font], [data-md-typography-open])').forEach(span => { if (!looks.has(span.getAttribute('style'))) span.replaceWith(...span.childNodes); });
+	copy.querySelectorAll('.table-scroll-wrap').forEach(box => box.replaceWith(...box.childNodes));
+	for (const image of copy.querySelectorAll('img, span[data-rapier-remote-src]')) {
+		const at = pictures.findIndex(row => row.key === _rapierHtmlPictureKey(image));
+		if (at >= 0) image.replaceWith('\uE0A2' + at + '\uE0A2');
+	}
+	const table = document.createElement('table');
+	table.insertRow().append(copy);
+	return _rapierHtmlTableSource(table).replace(/^[\s\S]*?<td>/, '').replace(/<\/td>(?:<\/[a-z]+>)*$/, '').replace(/\uE0A2(\d+)\uE0A2/g, (_, at) => pictures[at].tag);
+}
+const _rapierHtmlPictureKey = image => image.getAttribute('data-rapier-asset') || image.getAttribute('data-rapier-remote-src') ||
+	image.getAttribute('data-rapier-image-url') || image.getAttribute('src') || '';
+
+function _rapierHtmlSameEnds(a, b) {
+	let head = 0, wrote = 0, tail = 0, left = 0;
+	for (let step; head < a.length && wrote < b.length; head++, wrote += step) if (!(step = a[head] === b[wrote] ? 1 : a[head] === ' ' && b.startsWith('&nbsp;', wrote) ? 6 : 0)) break;
+	for (let step; tail < a.length - head && left < b.length - wrote; tail++, left += step)
+		if (!(step = a.at(-1 - tail) === b.at(-1 - left) ? 1 : a.at(-1 - tail) === ' ' && b.endsWith('&nbsp;', b.length - left) && b.length - left - 6 >= wrote ? 6 : 0)) break;
+	return [head, wrote, tail, left];
+}
+
+function _rapierHtmlTableRaw(raw, spans, table) {
+	const {root} = _rapierHtmlTableRaw.drawn?.raw === raw ? _rapierHtmlTableRaw.drawn : _rapierHtmlTableRaw.drawn = {raw, root: _rapierRenderedMarkProbe(raw, 'bold').root};
+	const looks = new Set(Array.from(root.querySelectorAll('span[style]'), span => span.getAttribute('style')));
+	const was = root.querySelectorAll('td, th, caption'), now = table.querySelectorAll('td, th, caption'), edits = [];
+	if (was.length !== spans?.length || now.length !== spans.length) return null;
+	const own = cell => { const copy = cell.cloneNode(true); copy.querySelectorAll('td, th, caption').forEach(inner => inner.replaceChildren()); return _rapierHtmlCellSource(copy, raw, looks); };
+	spans.forEach(({start, end}, index) => {
+		const before = was[index], after = now[index];
+		if (edits.at(-1)?.cell >= end || before.innerHTML === after.innerHTML || before.querySelector('td, th, caption') && own(before) === own(after)) return;
+		const source = raw.slice(start, end), tags = source.match(/<img\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi) || [];
+		const images = Array.from(before.querySelectorAll('img, span[data-rapier-remote-src]'));
+		const pictures = images.length === tags.length ? images.map((image, at) => ({key: _rapierHtmlPictureKey(image), tag: tags[at]})) : [];
+		const from = _rapierHtmlCellSource(before, source, looks, pictures), to = _rapierHtmlCellSource(after, source, looks, pictures);
+		if (from === to || /^(?:\s|&#10;)*$/.test(from + to)) return;
+		let [head, wrote, tail, left] = _rapierHtmlSameEnds(from, to), stop = from.length - tail, words = to.slice(wrote, to.length - left).replace(/&nbsp;/g, ' ');
+		if (stop === head) while (words.endsWith(' ') && from[head - 1] === ' ') { words = ' ' + words.slice(0, -1); stop = --head; }
+		const beside = /(?:\s|&nbsp;)$/.test(from.slice(0, head)), beyond = /^(?:\s|&nbsp;)/.test(from.slice(stop));
+		words = words.replace(/ +/g, (run, at, all) => at === 0 && beside || at + run.length === all.length && beyond
+			? '&nbsp;'.repeat(run.length) : '&nbsp;'.repeat(run.length - 1) + ' ');
+		const [same, , last] = _rapierHtmlSameEnds(from, source);
+		if (stop <= same) edits.push({start: start + head, end: start + stop, text: words, cell: end});
+		else if (head >= from.length - last) edits.push({start: end - from.length + head, end: end - from.length + stop, text: words, cell: end});
+		else edits.push({start, end, text: from.slice(0, head) + words + from.slice(stop), cell: end});
+	});
+	return edits.reduceRight((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), raw);
+}
+
 function _tableRawFromDom(blockId, table) {
 	if (!table) return null;
 	const original = rapier.document.blocks.find(block => block.id === blockId);
+	if (/^ {0,3}<table[\s>]/i.test(original?.raw || '')) return _rapierHtmlTableRaw(original.raw, _rapierHtmlTableCells(original.raw), table);
 	if (_rapierHtmlTableNeedsHtml(table, {paragraphsAsLines: !!original && _isTableBlock(original.raw)})) {
 		const copy = table.cloneNode(true);
 		if (original && !/\bcaret-color\s*:/i.test(String(original.raw || ''))) {
@@ -950,7 +1030,7 @@ function _rapierTableCellActivation(root, target, clientX, clientY) {
 	const row = cell.closest('tr');
 	const table = cell.closest('table');
 	if (!row || !table || !root.contains(table)) return null;
-	const rows = Array.from(table.querySelectorAll('tr'));
+	const rows = Array.from(root.querySelectorAll('tr'));
 	const cells = Array.from(row.children).filter(node => /^(TH|TD)$/.test(node.tagName));
 	const rowIndex = rows.indexOf(row);
 	const cellIndex = cells.indexOf(cell);
@@ -1067,9 +1147,24 @@ function _rapierMoveTableCaret(editDiv, rowIndex, cellIndex, atEnd = false, sele
 	return true;
 }
 
+function _rapierHtmlTableTab(editDiv, here, event) {
+	const holds = cell => { const copy = cell.cloneNode(true); copy.querySelectorAll('table').forEach(table => table.remove()); return !!copy.textContent.trim(); };
+	const cells = Array.from(editDiv.querySelectorAll('td, th, caption')).filter(cell => cell === here || !cell.querySelector('table') || holds(cell));
+	const cell = cells[cells.indexOf(here) + (event.shiftKey ? -1 : 1)];
+	if (!cell && !(event instanceof Event)) return false;
+	event.preventDefault();
+	if (!cell) return true;
+	_rapierCheckpointEdit(editDiv);
+	if (cell.textContent.trim() && !cell.querySelector('img, table, [data-rapier-remote-src]')) _rapierSetSelectionCharOffsets(cell, 0, cell.textContent.length);
+	else _setCursorCharOffset(cell, 0);
+	return true;
+}
+
 function _rapierHandleTableTab(editDiv, event) {
 	if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || rapier.view.tabReleases) return false;
 	if (!editDiv || event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return false;
+	const here = _rapierHtmlCellAt(window.getSelection()?.anchorNode);
+	if (here) return _rapierHtmlTableTab(editDiv, here, event);
 	const wrapper = editDiv.closest('.block-wrapper--editing.block-wrapper--table');
 	if (!wrapper) return false;
 	const position = _rapierTableActionPosition(editDiv);
@@ -1250,7 +1345,7 @@ function _rapierPlanTableCells(raw, cells, plan) {
 	if (info.sepIdx < 0) return null;
 	const rowAt = info.rowLines;
 	let changed = false;
-	for (const cell of cells.slice().sort((a, b) => b.row - a.row || b.col - a.col)) {
+	for (const cell of cells.toSorted((a, b) => b.row - a.row || b.col - a.col)) {
 		const at = rowAt[cell.row];
 		if (!Number.isInteger(at) || at >= lines.length) continue;
 		const line = lines[at], spans = _rapierTableCellSpans(line), own = _tableSplitRow(line);
@@ -1266,7 +1361,7 @@ function _rapierPlanTableCells(raw, cells, plan) {
 function _rapierTableFromSelection() {
 	const editDiv = _rapierActiveEditDiv();
 	const selection = window.getSelection && window.getSelection();
-	if (!editDiv || !selection || !selection.rangeCount || selection.isCollapsed) return false;
+	if (!editDiv || !selection || !selection.rangeCount || selection.isCollapsed || _rapierHtmlCellAt(selection.anchorNode)) return false;
 	const range = selection.getRangeAt(0);
 	if (!_rangePointInside(editDiv, range.startContainer) || !_rangePointInside(editDiv, range.endContainer)) return false;
 	const wrapper = editDiv.closest('.block-wrapper');

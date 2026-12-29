@@ -183,7 +183,7 @@ function _rapierSheetGestureEnd(x, y, event, cancelled) {
 function _rapierSheetGestureSettle(targetOpen) {
 	const host = _rapierSheetGesture.host;
 	const extent = Math.max(1, _rapierSheetGesture.width || _rapierSheetExtent());
-	const reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	const duration = reduced ? 0 : 180;
 	const overlay = _rapierSheetGestureOverlay();
 	const settings = overlay === host.settings().overlay;

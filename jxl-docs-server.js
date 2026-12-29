@@ -22,7 +22,7 @@ const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SLUG_RE = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
 const SAFE_REL_RE = /^[A-Za-z0-9._/-]+$/;
 
-const HTML_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; font-src data:; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+const HTML_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self' data:; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 const GROUPS = [
   ['Encode', ['rapier', 'max', 'upload', 'capture', 'capture-complete', 'animation', 'jpeg', 'format']],
@@ -994,7 +994,7 @@ export function sha256Hex(text) {
 const RENDERER_BEGIN = '// --- renderer begin ---';
 const RENDERER_END = '// --- renderer end ---';
 
-export const DOCS_TEMPLATE_HASH = '96b41ac459964c7c';
+export const DOCS_TEMPLATE_HASH = 'f7ea9c372f0b3a5d';
 
 export function verifyRendererSourceHash(sourceText) {
   const start = sourceText.indexOf(RENDERER_BEGIN);
@@ -1039,9 +1039,7 @@ function scheduleWrite(ctx, promise) {
 }
 
 async function fetchWithTimeout(fetcher, url, timeoutMs) {
-  const init = {headers: {accept: '*/*'}};
-  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') init.signal = AbortSignal.timeout(timeoutMs);
-  return fetcher(url, init);
+  return fetcher(url, {headers: {accept: '*/*'}, signal: AbortSignal.timeout(timeoutMs)});
 }
 
 async function notFound(request, env, url) {

@@ -753,10 +753,10 @@
 		picturesNote.setAttribute('role', 'status');
 		const barInfoBtn = makeInfoBtn();
 		barInfoBtn.hidden = true;
-		const trackedNote = make('p', 'rapier-signature-bar-note');
+		const trackedNote = make('p', 'rapier-signature-bar-note', 'This paper has tracked changes.');
 		trackedNote.hidden = true;
 		trackedNote.setAttribute('role', 'status');
-		const commentsNote = make('p', 'rapier-signature-bar-note');
+		const commentsNote = make('p', 'rapier-signature-bar-note', 'This paper has comments.');
 		commentsNote.hidden = true;
 		commentsNote.setAttribute('role', 'status');
 		doneWrap.append(nameInput, lettersNote, picturesNote, trackedNote, commentsNote, barInfoBtn, doneBtn, nextBtn);
@@ -1264,11 +1264,17 @@
 		}
 	}
 
-	function tellOfPaper({tracked, comments}, sending = false) {
-		view.trackedNote.textContent = !sending ? 'This paper has tracked changes.' : comments ? 'The other person gets the tracked changes and comments too.' : 'The other person gets the tracked changes too.';
+	function tellOfPaper({tracked, comments} = {}) {
 		view.trackedNote.hidden = !tracked;
-		view.commentsNote.textContent = sending ? 'The other person gets the comments too.' : 'This paper has comments.';
-		view.commentsNote.hidden = !comments || sending && tracked;
+		view.commentsNote.hidden = !comments;
+	}
+
+	const pdfWritten = self => isPageMode(self.mode) && self.lettersBase?.bytes === self.pdfBytes ? self.lettersBase : null;
+	async function openAsPdf(markdown, name, flow, charts = false) {
+		const stem = String(name || 'document').replace(/\.[^.]+$/, '') || 'document';
+		const base = await runtime().renderMarkdownBasePdf(markdown, null, {title: stem});
+		Object.assign(ensureShell(), {lettersBase: {bytes: base.pdfBytes, boxed: base.boxed, pictures: base.pictures || charts}, lettersKey: ''});
+		return openPdf(base.pdfBytes, stem + '.pdf', {flow, presetBoxes: base.placements});
 	}
 
 	function closePdfSession() {
@@ -1346,7 +1352,7 @@
 		if (self.flow === 'pathway1-preview' || (self.flow === 'pathway2' && self.fromCompose)) {
 			self.fromCompose = false;
 			const synced = await syncCurrentMarkdownBoxes(self.markdown);
-			self.editor.value = await rt.compactMarkdownForLink(synced, self.boxes);
+			self.editor.value = await rt.compactMarkdownForLink(await placeless(synced), self.boxes);
 			showSurface('compose', 'pathway1-compose');
 			return;
 		}
@@ -1356,7 +1362,7 @@
 			return;
 		}
 		self.p1Alert.hidden = true;
-		const compact = await rt.compactMarkdownForLink(self.editor.value);
+		const compact = await rt.compactMarkdownForLink(await placeless(self.editor.value));
 		self.editor.value = compact;
 		self.fromCompose = true;
 		self.rawBytes = null;
@@ -1403,7 +1409,7 @@
 	};
 	async function keepDocument() {
 		if (view?.flow !== 'pathway2') return;
-		const kept = {...await signingPayload(view), fromCompose: view.fromCompose === true, signerName: view.p2NameInput.value, at: Date.now()};
+		const kept = {...await signingPayload(view), base: pdfWritten(view), paper: {tracked: !view.trackedNote.hidden, comments: !view.commentsNote.hidden}, fromCompose: view.fromCompose === true, signerName: view.p2NameInput.value, at: Date.now()};
 		await keptStore('readwrite', store => store.put(kept, 'document'));
 	}
 	async function takeKeptDocument() {
@@ -1425,7 +1431,10 @@
 		if (!kept) return;
 		self.fromCompose = kept.fromCompose;
 		const options = {flow: 'pathway2', presetBoxes: kept.boxes};
-		if (kept.kind === 'pdf') await openPdf(kept.bytes, kept.filename, options);
+		if (kept.kind === 'pdf') {
+			if (kept.base) self.lettersBase = {...kept.base, bytes: kept.bytes};
+			if (await openPdf(kept.bytes, kept.filename, options)) tellOfPaper(kept.paper);
+		}
 		else if (kept.kind === 'ora') await openOra(kept.bytes, kept.filename, options);
 		else if (kept.kind === 'markdown') await openMarkdown({...options, markdown: new TextDecoder().decode(kept.bytes), filename: kept.filename, ...(kept.fromCompose ? {} : {rawBytes: kept.bytes})});
 		else await openStructuredDocument(kept.bytes, kept.filename, {...options, kind: kept.kind});
@@ -1811,6 +1820,11 @@
 		}
 	}
 
+	const placeless = async text => typeof _rapierSourceWithoutPlace === 'function' ? _rapierSourceWithoutPlace(text, {docKind: 'markdown'}) : text;
+	async function placelessBytes(bytes) {
+		const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes), clean = await placeless(text);
+		return clean === text ? bytes : encoder.encode(clean);
+	}
 	async function signingPayload(self) {
 		const rt = runtime();
 		const pageLike = isPageMode(self.mode);
@@ -1823,8 +1837,8 @@
 		const bytes = self.fromCompose || !self.rawBytes
 			? (pageLike
 				? self.pdfBytes
-				: encoder.encode(await rt.compactMarkdownForLink(await syncCurrentMarkdownBoxes(self.markdown), self.boxes)))
-			: kind === 'markdown' ? rt.markdownBytesForLink(self.rawBytes) : self.rawBytes;
+				: encoder.encode(await rt.compactMarkdownForLink(await placeless(await syncCurrentMarkdownBoxes(self.markdown)), self.boxes)))
+			: kind === 'markdown' ? await placelessBytes(rt.markdownBytesForLink(self.rawBytes)) : self.rawBytes;
 		const boxes = pageLike
 			? self.boxes.map(b => ({
 				id: b.id,
@@ -2078,7 +2092,7 @@
 
 	async function openChosen(file, options) {
 		try { await intakeFile(file, options); }
-		catch (error) { if (error?.name !== 'AbortError') showToast(error?.code === 'font_unavailable' ? told(error.message) : "Couldn't open this document.", 'error', null, error); }
+		catch (error) { if (error?.name !== 'AbortError') showToast("Couldn't open this document.", 'error', null, error); }
 	}
 
 	async function intakeFile(file, {pathwayTwo = false, flow: explicitFlow = null, presetBoxes = null} = {}) {
@@ -2122,17 +2136,14 @@
 			return;
 		}
 
-		const openConvertedForOwn = async markdownText => {
+		const openConvertedForOwn = async (markdownText, charts) => {
 			let md = String(markdownText || '');
 			const found = rt.findMarkdownSignatureBoxes(md);
 			if (!found.length) {
 				const candidates = rt.detectMarkdownSignatures(md);
 				if (candidates.length) md = await rt.applyDetectedMarkdownBoxes(md, candidates);
 			}
-			const stem = String(name || 'document').replace(/\.[^.]+$/, '') || 'document';
-			const base = await rt.renderMarkdownBasePdf(md, null, {title: stem});
-			ensureShell().lettersBase = {bytes: base.pdfBytes, boxed: base.boxed, pictures: base.pictures};
-			await openPdf(base.pdfBytes, stem + '.pdf', {flow: 'sign-own', presetBoxes: base.placements});
+			await openAsPdf(md, name, 'sign-own', charts);
 		};
 		const importKind = typeof _rapierImportKind === 'function' ? _rapierImportKind(lower, type) : null;
 		if (importKind === 'textpack' || importKind === 'ora') {
@@ -2149,7 +2160,7 @@
 		}
 		if (kind && kind !== 'markdown') {
 			const inspected = await rt.inspectSignatureDocument({kind, filename: name, bytes: rawBytes});
-			await openConvertedForOwn(await rt.stageMarkdown(inspected));
+			await openConvertedForOwn(await rt.stageMarkdown(inspected), inspected.charts);
 			tellOfPaper(inspected);
 			return;
 		}
@@ -2301,13 +2312,13 @@
 		if (!self) return;
 		const signs = self.flow === 'client-link' || self.flow === 'sign-own', short = self.flow === 'client-link' && self.linkSession?.pathway === 1;
 		const texts = signs && (short || self.docKind === 'pdf') ? [self.nameInput.value && runtime().signedBy(self.nameInput.value, runtime().pageLanguage()), ...(self.flow === 'sign-own' ? self.textBoxes || [] : []).map(item => item.text)] : [];
-		const key = JSON.stringify([texts, short && self.linkSession.id, self.pdfBytes === self.lettersBase?.bytes]);
+		const key = JSON.stringify([texts, short && self.linkSession.id, Boolean(pdfWritten(self))]);
 		if (self.lettersKey === key) return;
 		self.lettersKey = key;
 		let boxed = [], pictures = false;
 		try {
 			boxed = (await runtime().lettersFor(texts)).boxed();
-			const base = short ? await runtime().renderMarkdownBasePdf(self.linkSession.markdown) : self.flow === 'sign-own' && self.lettersBase?.bytes === self.pdfBytes ? self.lettersBase : null;
+			const base = short ? await runtime().renderMarkdownBasePdf(self.linkSession.markdown) : pdfWritten(self);
 			if (base) { boxed.push(...base.boxed); pictures = base.pictures; }
 		} catch { if (self.lettersKey === key) self.lettersKey = ''; return; }
 		if (self.lettersKey === key) { self.lettersNote.hidden = !boxed.length; self.picturesNote.hidden = !pictures; }
@@ -3884,8 +3895,13 @@
 		const flow = options.flow || 'none';
 		const kind = options.kind || rt.classifySignatureFormat(filename) || 'text';
 		const inspected = await rt.inspectSignatureDocument({kind, filename, bytes: rawBytes});
+		if (flow === 'pathway2' && (inspected.tracked || inspected.comments)) {
+			if (!inspected.boxes.length) inspected.boxes.push({id: 'sig-1', label: 'Signature', viewW: rt.DEFAULT_SIGNATURE_WIDTH, viewH: rt.DEFAULT_SIGNATURE_HEIGHT, strokes: [], existingPaths: []});
+			if (await openAsPdf(await rt.stageMarkdown(inspected), filename, flow, inspected.charts)) tellOfPaper(inspected);
+			return;
+		}
 		closePdfSession();
-		tellOfPaper(inspected, flow === 'pathway2');
+		tellOfPaper(inspected);
 		self.docKind = kind;
 		self.rawBytes = rawBytes;
 		self.docName = String(filename || rt.defaultFilenameForKind(kind));
@@ -4596,7 +4612,7 @@
 				? await rt.writeSignedPdf(view.pdfBytes, placements, {signedAt, documentSha256: docSha, signerName, signerLanguage: rt.pageLanguage()}, textPlacements)
 				: view.pdfBytes.slice();
 			const stem = String(view.pdfName || 'document.pdf').replace(/\.pdf$/i, '') || 'document';
-			const outName = stem.endsWith('-signed') ? stem + '.pdf' : stem + '-signed.pdf';
+			const outName = stem + (placements.length && !stem.endsWith('-signed') ? '-signed.pdf' : '.pdf');
 			view.lastSavedPdf = {name: outName, bytes: signedBytes};
 			const savedFlow = view.flow;
 			const exported = savedFlow === 'sign-own'
@@ -4608,7 +4624,7 @@
 				try { await openPdf(signedBytes, outName, {flow: savedFlow === 'sign-own' ? 'sign-own' : 'none'}); }
 				finally { optionsIsReopen = false; }
 			}
-			announce('Document signed');
+			if (placements.length) announce('Document signed');
 			return true;
 		}
 

@@ -1133,6 +1133,32 @@
       }
     },
     {
+      "id": "pdf-sheet",
+      "selector": ".rapier-pdf-sheet",
+      "rule": {
+        "file": "editor/styles/rapier-notes.css",
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "basis": "production CSS; synthetic component content, not an app-opening receipt",
+      "component": {
+        "kind": "dialog",
+        "classes": "rapier-recording-sheet rapier-pdf-sheet",
+        "controlClass": "rapier-notes-btn",
+        "attributes": {
+          "aria-hidden": "false"
+        }
+      }
+    },
+    {
       "id": "embed-status",
       "selector": ".embed-status",
       "rule": {
@@ -1825,7 +1851,7 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--edge-top) + 58px)",
+            "value": "calc(var(--edge-top) + 56px)",
             "important": false
           }
         ]
@@ -1973,7 +1999,7 @@
       "id": "diff-view",
       "selector": ".rapier-diff-view",
       "rule": {
-        "file": "editor/styles/rapier-diff.css",
+        "file": "editor/styles/rapier-tool-view.css",
         "origin": "stylesheet",
         "at": [],
         "occurrence": 1,

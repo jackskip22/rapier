@@ -545,10 +545,10 @@ function _rapierEmbedClearDraft(revision) {
 	} catch (_) {}
 }
 function _rapierEmbedSaveCompletion() {
-	let settle;
+	const { promise, resolve: settle } = Promise.withResolvers();
 	const state = {
 		settled: false,
-		promise: new Promise(resolve => { settle = resolve; }),
+		promise,
 		resolve(value) {
 			if (state.settled) return false;
 			state.settled = true;
@@ -640,8 +640,8 @@ function _rapierEmbedLedgerAdmit(kind, data) {
 		if (found.digest !== digest) return { outcome: 'conflict' };
 		return { outcome: found.state === 'pending' ? 'join' : 'replay', entry: found };
 	}
-	const entry = { digest, state: 'pending', type: null, payload: null, settle: null, promise: null };
-	entry.promise = new Promise(resolve => { entry.settle = resolve; });
+	const { promise, resolve: settle } = Promise.withResolvers();
+	const entry = { digest, state: 'pending', type: null, payload: null, settle, promise };
 
 	while (ledger.size >= _RAPIER_EMBED_LEDGER_LIMIT) {
 		let evicted = false;
@@ -1519,7 +1519,7 @@ async function rapierEmbedSave(options) {
 	}
 	if (options.hostRequestId && _rapierEmbed.capabilities?.includes('changes') && !_rapierIsDirty() && !_rapierEmbed.pendingSave && !_rapierEmbed.pendingCloseId &&
 			_rapierEmbedValidRevision(_rapierEmbed.baseRevision) && _rapierEmbedPost('document-state', _rapierEmbedStateNow(), options.hostRequestId)) return true;
-	const content = (captured.metadata.bom === true ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata), limit = _rapierEmbed.settings?.limits.documentBytes || RapierTextCodec.maxDocumentBytes;
+	const content = (captured.metadata.bom === true ? '\uFEFF' : '') + await _rapierFileText(captured.canonical, captured.metadata), limit = _rapierEmbed.settings?.limits.documentBytes || RapierTextCodec.maxDocumentBytes;
 	if (new Blob([content]).size > limit) {
 		options.refusal = {code: 'document_too_large', limit};
 		_rapierEmbedFailure('The document is too large for the embed protocol.');
@@ -1672,7 +1672,7 @@ function rapierEmbedCloseAnyway() {
 async function rapierEmbedCopyRecovery() {
 	const captured = await _rapierCaptureSettledExternalDocument();
 	if (!captured || !_rapierMutationStampIsCurrent(captured.stamp)) return false;
-	const text = _rapierFileSource(captured.canonical, captured.metadata);
+	const text = await _rapierFileText(captured.canonical, captured.metadata);
 	try { await navigator.clipboard.writeText(text); showToast('Copied'); return true; }
 	catch (_) { showToast('Couldn’t copy.', 'error'); return false; }
 }

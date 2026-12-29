@@ -54,7 +54,7 @@ function appendAvailable(source, asset) {
 
 export async function importPictures(source, options = {}) {
   if (typeof source !== 'string') throw new TypeError('picture_source_invalid');
-  const {rootId = '', sourceName = '', pictures = [], convert} = options || {};
+  const {rootId = '', sourceName = '', pictures = [], convert, clean = bytes => bytes} = options || {};
   const original = source, warnings = [];
   source = keepImportCharacters(source, warnings, 'picture source');
 	if (!source.includes('!') && !source.includes('<')) return finishImportCharacters({text: source, warnings, embedded: [], unresolved: [], changed: source !== original});
@@ -103,7 +103,7 @@ export async function importPictures(source, options = {}) {
           if (!bytesOf(converted?.bytes) || !SUPPORTED.has(converted?.codec)) throw new Error('image_conversion_invalid');
           return converted;
         }
-        return {bytes, codec: mime === 'image/svg+xml' || /\.svg$/i.test(nameOf(picture)) ? 'image/svg+xml' : undefined};
+        return {bytes: clean(bytes), codec: mime === 'image/svg+xml' || /\.svg$/i.test(nameOf(picture)) ? 'image/svg+xml' : undefined};
       })());
       const assetKey = JSON.stringify([key, title]);
       if (!assets.has(assetKey)) assets.set(assetKey, ready.get(key).then(data => createAsset(data.bytes, null, {codec: data.codec, title})));

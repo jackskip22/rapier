@@ -87,7 +87,7 @@ const _rapierPersonal = globalThis.__rapierServerRenderHost === true ? null : ((
 		ready.then(async () => { const profile = await owner.snapshot(); await apply(profile); await recordDrawing(profile.records); }).catch(report);
 	});
 	ready.catch(report);
-	if (!transient) Promise.all([ready, _rapierBootFactsPublished]).then(() => (globalThis.requestIdleCallback || setTimeout)(async () => {
+	if (!transient) Promise.all([ready, _rapierBootFactsPublished]).then(() => _yieldToIdle(async () => {
 		const host = globalThis.RapierPlatform?.environment;
 		try {
 			await owner.firstDay(new Date().toISOString().slice(0, 10));

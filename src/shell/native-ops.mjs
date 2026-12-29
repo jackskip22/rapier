@@ -58,7 +58,7 @@ const ENTRIES = [
 	op('window.requestClose', ALL, {}, [], 'Ask the native host to begin its window or activity close negotiation.'),
 	op('window.closeApproved', ALL, { closeToken: 'number' }, ['closeToken', 'closing', 'cancelled'], 'Confirm that the page has settled state for a close token and may close.'),
 	op('window.cancelClose', ALL, { closeToken: 'number' }, ['closeToken', 'closing', 'cancelled'], 'Withdraw or cancel a pending native window close negotiation by token.'),
-	op('window.checkpointCompleted', ALL, { checkpoint: 'number', kept: 'boolean' }, [], 'Report completion of a host-requested pause or departure recovery checkpoint.', {
+	op('window.checkpointCompleted', ALL, { checkpoint: 'number', kept: 'boolean', writing: 'boolean?' }, [], 'Report completion of a host-requested pause or departure recovery checkpoint.', {
 		disagreements: [
 			'android reads checkpoint and ignores kept (RapierBridge.kt:618) because only desktop departure retention tracks kept',
 		],
@@ -350,13 +350,13 @@ const ENTRIES = [
 	], 'Return any interrupted locked-note seal transfer awaiting ordinary-copy cleanup.', {
 		resultType: 'object|null',
 	}),
-	op('notes.store.seal.begin', ANDROID_WINDOWS, { size: 'number', digest: 'string' }, ['id'], 'Verify Pro and user identity and begin sealing a note into an encrypted container.'),
+	op('notes.store.seal.begin', ANDROID_WINDOWS, {}, ['id'], 'Verify Pro and user identity, before the page reads the note, and begin sealing it into an encrypted container.'),
 	op('notes.store.seal.chunk', ANDROID_WINDOWS, {
 		id: 'string',
 		offset: 'number',
 		base64: 'string',
 	}, ['offset'], 'Append base64 packet bytes to an in-progress locked-note seal transfer.'),
-	op('notes.store.seal.stage', ANDROID_WINDOWS, { id: 'string' }, ['sealed'], 'Verify and stage all encrypted files of a locked-note seal transfer.'),
+	op('notes.store.seal.stage', ANDROID_WINDOWS, { id: 'string', size: 'number', digest: 'string' }, ['sealed'], 'Verify and stage all encrypted files of a locked-note seal transfer.'),
 	op('notes.store.seal.commit', ANDROID_WINDOWS, { id: 'string' }, ['locked'], 'Mark a staged locked note ready and open its isolated native editor window.'),
 	op('notes.store.seal.cancel', ANDROID_WINDOWS, {}, [], 'Cancel and wipe an unfinished locked-note seal transfer.'),
 	op('notes.attachment.begin', WINDOWS, {

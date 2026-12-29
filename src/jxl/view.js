@@ -3,6 +3,7 @@
 	const convertedWords = count => count + (count === 1 ? ' file' : ' files') + ' converted';
 	const C = globalThis.RapierJxlConvert;
 	const LANES = Math.max(2, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
+	const LARGE = Math.max(1, Math.min(LANES, Math.floor((Number(globalThis.navigator?.deviceMemory) || 0) / 6)));
 	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
 	const START_MODE = 'high';
 	const JXL_VERSION = (() => { try { return JSON.parse('RAPIER_JXL_VERSION'); } catch (_) { return null; } })();
@@ -87,7 +88,7 @@
 			part.limit.set(bytes); changed();
 		};
 		limitField.addEventListener('change', typed);
-		limitField.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); typed(); limitField.blur(); } });
+		limitField.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); typed(); limitField.blur(); } });
 		part.side = joined('Longer side', ADVANCED.sides, changed);
 		part.location = onoff('Remove location', changed);
 		part.read = () => ({limit: part.limit.value, side: part.side.value, location: !part.location.on});
@@ -129,7 +130,7 @@
 		});
 		return sessionDb;
 	}
-	const blobBytesOf = async blob => blob && typeof blob.arrayBuffer === 'function' ? new Uint8Array(await blob.arrayBuffer()) : null;
+	const blobBytesOf = async blob => blob && typeof blob.bytes === 'function' ? blob.bytes() : null;
 	function saveSession(self) {
 		if (!self || self !== view) return;
 		const bags = sessionBags();
@@ -260,7 +261,7 @@
 		const body = make('div', 'rapier-jxl-view__body');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input'), pickText = C.pickLabel(make('span'));
 		pick.append(pickText, input);
-		input.type = 'file'; input.accept = 'image/*,video/*,.jxl,.exr,.hdr,.dng,.heic,.heif'; input.multiple = true;
+		input.type = 'file'; input.accept = 'image/*,video/*,.jxl,.exr,.hdr,.dng,.heic,.heif,.hif'; input.multiple = true;
 		const group = make('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff');
 		group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Quality');
 		const modes = Object.keys(C.QUALITY).map(mode => {
@@ -542,14 +543,11 @@
 		if (self.running) { self.pumpLanes?.(); return; }
 		self.running = true; self.controller = new AbortController();
 		const signal = self.controller.signal;
-		let out = false, activeLanes = 0, wakeDone = null, heavyGate = Promise.resolve();
-		const takeHeavy = row => {
-			if (!((row.file?.size || 0) > 524288) || ((self.quality === 100 || row.file?._rapierCarryJpeg) && !self.limit && !(row.side ?? self.side) && !row.crop && /\.(?:jpe?g|jpe|jfif)$/i.test(row.name || ''))) return null;
-			let release;
-			const prev = heavyGate;
-			heavyGate = new Promise(done => { release = done; });
-			return prev.then(() => release);
-		};
+		let out = false, activeLanes = 0, wakeDone = null, large = 0;
+		const line = [];
+		const isLarge = row => row.file?.size > 524288 && !((self.quality === 100 || row.file._rapierCarryJpeg) && !self.limit && !(row.side ?? self.side) && !row.crop && /\.(?:jpe?g|jpe|jfif)$/i.test(row.name || ''));
+		const takeLarge = () => large < LARGE ? void large++ : new Promise(go => line.push(go));
+		const leaveLarge = () => { const next = line.shift(); if (next) next(); else large--; };
 		const lane = async () => {
 			while (!out && !signal.aborted) {
 				while (self.nextWaiting < self.rows.length && self.rows[self.nextWaiting].state !== 'waiting') self.nextWaiting++;
@@ -560,13 +558,13 @@
 				const current = () => self === view && row.attempt === attempt && row.state === 'working' && !row.removed && !signal.aborted && !row.stop?.signal.aborted;
 				paint(row); overall(self, true);
 				if (!self.following) followPicture(self, row);
-				let releaseHeavy = null;
+				const heavy = isLarge(row);
+				if (heavy) await takeLarge();
 				try {
-					const waitHeavy = takeHeavy(row);
-					if (waitHeavy) releaseHeavy = await waitHeavy;
 					signal.throwIfAborted(); row.stop.signal.throwIfAborted();
 					const key = rowKey(self, row), {to, quality, look, effort, limit, trace} = self, side = row.side ?? self.side, location = row.location ?? self.location, crop = row.crop || null;
 					const made = await C.convert(row.file, {to, trace, quality, look, effort, maxBytes: limit, side, location, crop, complete: completeFor(self, row), signal: AbortSignal.any([signal, row.stop.signal]),
+						...heavy && LARGE > 1 ? {codec: RapierEmbeddedImages.codec.besides} : {},
 						say: text => { row.say = text; paint(row); follow1(self, row); },
 						progress: value => {
 							if (current() && value > 0 && (!row.progress || !self.following)) followPicture(self, row);
@@ -591,7 +589,7 @@
 						out = true; row.state = 'stopped'; row.say = 'Not converted: this device ran out of memory';
 						self.help.textContent = 'This device ran out of memory. The files that finished are kept. Choose the rest again, a few at a time.';
 					} else { row.state = 'failed'; row.say = C.refusal(error, row.file); }
-				} finally { releaseHeavy?.(); }
+				} finally { if (heavy) leaveLarge(); }
 				row.stop = null; row.attempt = null;
 				if (row.removed) row.results.clear();
 				paint(row); overall(self, true); follow1(self, row);
@@ -743,7 +741,7 @@
 		if (view !== self || row.removed || !row.file) return;
 		const overlay = make('dialog', 'link-dialog__overlay'), titleId = 'rapier-jxl-row-details-title';
 		overlay.style.setProperty('z-index', '2150');
-		overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', titleId);
+		overlay.setAttribute('aria-labelledby', titleId);
 		const dialog = make('div', 'link-dialog');
 		const title = make('div', 'link-dialog__title', 'Image details');
 		title.id = titleId;
@@ -798,7 +796,7 @@
 		let closed = false;
 		const closeDetails = () => {
 			if (closed) return;
-			closed = true; if (overlay.open) overlay.close?.(); overlay.remove();
+			closed = true; if (overlay.open) overlay.close(); overlay.remove();
 			try { priorFocus?.focus?.({preventScroll: true}); } catch (_) {}
 		};
 		const applyDetails = () => {
@@ -825,12 +823,12 @@
 		cancelBtn.addEventListener('click', closeDetails);
 		saveBtn.addEventListener('click', applyDetails);
 		overlay.addEventListener('pointerdown', event => { if (event.target === overlay) closeDetails(); });
-		overlay.addEventListener('cancel', event => { event.preventDefault(); closeDetails(); });
+		overlay.addEventListener('close', closeDetails);
 		overlay.addEventListener('keydown', event => {
 			if (event.key === 'Enter' && event.target === nameInput && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); applyDetails(); }
 		});
 		document.body.append(overlay);
-		overlay.showModal?.();
+		overlay.showModal();
 		if (still) for (const g of dialog.querySelectorAll('.theme-switcher')) _rapierSwitchSlide(g);
 		nameInput.focus({preventScroll: true});
 	}
@@ -874,13 +872,13 @@
 	function thumbsNear(self) {
 		if (self.thumbsNear !== undefined) return self.thumbsNear;
 		self.thumbRows = new WeakMap();
-		self.thumbsNear = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+		self.thumbsNear = new IntersectionObserver(entries => {
 			for (const entry of entries) {
 				const row = self.thumbRows.get(entry.target);
 				if (!row) continue;
 				if (entry.isIntersecting) thumbShow(self, row); else thumbHide(self, row);
 			}
-		}, {root: self.list.closest('.rapier-jxl-view__body'), rootMargin: '50% 0px'}) : null;
+		}, {root: self.list.closest('.rapier-jxl-view__body'), rootMargin: '50% 0px'});
 		return self.thumbsNear;
 	}
 
@@ -1120,7 +1118,7 @@
 			block.near.disconnect();
 			RapierParts.check(spec.part).catch(() => {}).then(() => RapierParts.need(spec.part)).then(() => {
 				if (view !== self || block.shown) return;
-				const E = globalThis[spec.global], bytes = Uint8Array.from(atob(E.JXL), c => c.charCodeAt(0));
+				const E = globalThis[spec.global], bytes = Uint8Array.fromBase64(E.JXL);
 				block.shown = C.showMade(new Blob([bytes], {type: 'image/jxl'}), 'rapier-jxl-view__media', spec.alt);
 				block.slot.replaceChildren(block.shown.node);
 				block.note.textContent = spec.caption ?? 'GIF ' + C.sizeWords(E.GIF_BYTES) + ' → JPEG XL ' + C.sizeWords(bytes.length) + ' · ' + percent({size: bytes.length, before: E.GIF_BYTES});
@@ -1143,7 +1141,7 @@
 			void globalThis.RapierEmbeddedImages.whenJxlDisplayKnown?.().then(native => { if (native !== true) return RapierParts.need('jxlcomplete'); }).catch(() => {});
 			RapierParts.check(spec.part).catch(() => {}).then(() => RapierParts.need(spec.part)).then(() => {
 				if (view !== self) return;
-				const E = globalThis[spec.global], bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+				const E = globalThis[spec.global], bytes = text => Uint8Array.fromBase64(text);
 				const passes = [[E.AT[0], bytes(E.EIGHTH), '1:8'], [E.AT[1], bytes(E.QUARTER), '1:4'], [E.AT[2], bytes(E.JXL), spec.width + ' × ' + spec.height]];
 				const total = E.AT[2], start = performance.now();
 				let shown = -1;
@@ -1183,7 +1181,7 @@
 		if (!first) return;
 		big.zoomed = true;
 		placeBig(image, region, true);
-		if (!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+		if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
 			const [hold, length] = C.BIG.zoom;
 			image.animate([{transform: 'translate(0px, 0px) scale(' + region.whole + ')'}, {transform: 'translate(' + region.left + 'px, ' + region.top + 'px) scale(1)'}],
 				{delay: hold, duration: length, easing: 'ease-in-out', fill: 'backwards'});

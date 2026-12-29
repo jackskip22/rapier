@@ -24,7 +24,10 @@ async function _rapierPictureChecks() {
 	return globalThis.RapierDamagedPicture;
 }
 function _rapierClipboardReady() {
-	if (_rapierPastePart?.readRange) return true;
+	const placed = globalThis.RapierPicturePlace || !_rapierPartAvailable('partshared') ||
+		rapier.view.mode !== 'source' && rapier.document.source.length <= 1048576 && !document.querySelector('#editor-blocks img');
+	if (!placed) RapierParts.need('partshared').catch(() => {});
+	if (_rapierPastePart?.readRange) return !!placed;
 	if (_rapierPartAvailable('paste')) RapierParts.need('paste').catch(() => {});
 	return false;
 }
@@ -48,7 +51,7 @@ for (const name of ['copy', 'cut']) window.addEventListener(name, event => {
 }, true);
 setTimeout(() => { if (_rapierPartAvailable('paste') && !document.documentElement.classList.contains('rapier-draw-start')) { if (globalThis._rapierEditorRestReady) void globalThis._rapierEditorRestReady.then(() => setTimeout(_rapierClipboardReady, 1500), () => {}); else _rapierClipboardReady(); } }, 0);
 document.addEventListener('selectionchange', () => {
-	if (_rapierPartAvailable('paste') && !_rapierPastePart?.readRange && _rapierClipboardHeld(window.getSelection())) _rapierClipboardReady();
+	if (_rapierPartAvailable('paste') && !(_rapierPastePart?.readRange && globalThis.RapierPicturePlace) && (rapier.view.mode === 'source' || _rapierClipboardHeld(window.getSelection()))) _rapierClipboardReady();
 });
 function _rapierDrawOffered() { return !!_rapierDrawPart || _rapierPartAvailable('drawing'); }
 function _rapierPartWait(id, said = '') {
@@ -644,7 +647,7 @@ function _rapierTemplatePage() { return globalThis.RapierMarkdownSpec.isTemplate
 function _rapierWordPage() { const layout = RapierPreferences.read('layout'); return layout === 'docx' || layout === 'rapier' && _rapierTemplatePage(); }
 function _rapierKeepPageBorder() {
 	if (!_rapierTemplatePage() || rapier.view.mode === 'source' || rapier.document.docKind !== 'markdown') return;
-	const host = _editorHostEl(), selection = window.getSelection?.();
+	const host = _editorHostEl(), selection = window.getSelection();
 	if (!host || !selection?.rangeCount) return;
 	const blocks = rapier.document.blocks, block = blocks.find(row => _rapierPageBorderBlock(row)), border = block && _rapierBlockWrapperById(block.id, host);
 	if (!border) return;

@@ -4,8 +4,10 @@ export const LARGE_PIXELS = 5_000_000;
 export const RECOMMENDED_SIDE = 2048;
 export const PIXELS = 268_435_456;
 
-export const exhausted = error => error?.code === 'JXL_MEMORY' ||
-	/out of memory|allocation failed|Array buffer allocation|Invalid (?:typed )?array length/i.test(String(error?.message || ''));
+import * as RapierHeic from '../images/heic.mjs';
+import {checkCanvas, refuseEmpty} from '../images/damaged.mjs';
+import {exhausted, isPng, readPng} from './png.mjs';
+export {exhausted};
 
 export const isLargePhoto = (width, height) => Number(width) * Number(height) > LARGE_PIXELS;
 
@@ -17,15 +19,104 @@ export function recommendedSize(width, height, side = RECOMMENDED_SIDE) {
 		: {width: Math.max(1, Math.round(width * side / height)), height: side};
 }
 
-import * as RapierHeic from '../images/heic.mjs';
-import {checkCanvas, refuseEmpty} from '../images/damaged.mjs';
-
 export async function pixelsOf(file, options = {}) {
 	const read = await decodedPixels(file, options);
 	for (let at = 3; at < read.data.length; at += 4) if (read.data[at]) return read;
 	options.signal?.throwIfAborted();
 	await refuseEmpty(file);
 	return read;
+}
+
+const FRAME_FORMATS = ['RGBA', 'RGBX', 'BGRA', 'BGRX'];
+const tag4 = (b, at) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
+const u32le = (b, at) => (b[at] | b[at + 1] << 8 | b[at + 2] << 16 | b[at + 3] << 24) >>> 0;
+
+function downscale16To8(data) {
+	const out = new Uint8Array(data.length);
+	for (let i = 0; i < data.length; i++) out[i] = (data[i] + 128) >> 8;
+	return out;
+}
+
+async function pngHasAlpha(file, head) {
+	if (head.length < 26) return false;
+	if (head[25] === 4 || head[25] === 6) return true;
+	for (let at = 8, n = 0; at + 8 <= file.size && n < 64; n++) {
+		const ch = at + 8 <= head.length ? head.subarray(at, at + 8) : await file.slice(at, at + 8).bytes();
+		if (ch.length < 8) return false;
+		const len = (ch[0] << 24 | ch[1] << 16 | ch[2] << 8 | ch[3]) >>> 0;
+		const tag = tag4(ch, 4);
+		if (tag === 'tRNS') return true;
+		if (tag === 'IDAT' || tag === 'IEND' || len > 0x7fffffff) return false;
+		at += 12 + len;
+	}
+	return false;
+}
+
+async function withoutProfile(file, head) {
+	if (head.length >= 30 && tag4(head, 0) === 'RIFF' && tag4(head, 8) === 'WEBP' && tag4(head, 12) === 'VP8X' && (head[20] & 0x20)) {
+		const limit = u32le(head, 4) + 8;
+		if (u32le(head, 16) !== 10 || limit > file.size) return null;
+		for (let at = 30, n = 0; at + 8 <= limit && n < 4096; n++) {
+			const chunk = await file.slice(at, at + 8).bytes();
+			if (chunk.length < 8) return null;
+			const size = u32le(chunk, 4), end = at + 8 + size + (size & 1);
+			if (end > limit) return null;
+			if (tag4(chunk, 0) === 'ICCP') {
+				const top = head.slice(0, 30);
+				new DataView(top.buffer, top.byteOffset).setUint32(4, u32le(top, 4) - (end - at), true);
+				top[20] &= ~0x20;
+				return new Blob([top, file.slice(30, at), file.slice(end)], {type: file.type || 'image/webp'});
+			}
+			at = end;
+		}
+		return null;
+	}
+	if (head.length < 4 || head[0] !== 0xFF || head[1] !== 0xD8) return null;
+	const cuts = [];
+	for (let at = 2, n = 0; at + 4 <= file.size && n < 4096; n++) {
+		const marker = at + 18 <= head.length ? head.subarray(at, at + 18) : await file.slice(at, at + 18).bytes();
+		if (marker.length < 4 || marker[0] !== 0xFF) return null;
+		if (marker[1] === 0xFF) { at++; continue; }
+		if (marker[1] === 0xDA || marker[1] === 0xD9) break;
+		if (marker[1] === 0x01 || marker[1] >= 0xD0 && marker[1] <= 0xD7) { at += 2; continue; }
+		const size = marker[2] << 8 | marker[3];
+		if (size < 2 || at + 2 + size > file.size) return null;
+		if (marker[1] === 0xE2 && size >= 16 && marker.length >= 16 && String.fromCharCode(...marker.subarray(4, 16)) === 'ICC_PROFILE\0') {
+			cuts.push([at, at + 2 + size]);
+		}
+		at += 2 + size;
+	}
+	if (!cuts.length) return null;
+	const kept = [];
+	let from = 0;
+	for (const [start, end] of cuts) { kept.push(file.slice(from, start)); from = end; }
+	kept.push(file.slice(from));
+	return new Blob(kept, {type: file.type || 'image/jpeg'});
+}
+
+function unpackFrame(raw, format, width, height, layout) {
+	const plane = Array.isArray(layout) ? layout[0] : null;
+	const offset = plane?.offset ?? 0, stride = plane?.stride ?? width * 4;
+	if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(stride) || stride < width * 4 ||
+		offset + (height - 1) * stride + width * 4 > raw.length) return null;
+	const bgr = format[0] === 'B', opaque = format[3] === 'X';
+	if (offset === 0 && stride === width * 4 && raw.length === width * height * 4) {
+		if (bgr) for (let q = 0; q < raw.length; q += 4) { const b = raw[q]; raw[q] = raw[q + 2]; raw[q + 2] = b; }
+		if (opaque) for (let q = 3; q < raw.length; q += 4) raw[q] = 255;
+		return raw;
+	}
+	const out = new Uint8Array(width * height * 4);
+	for (let y = 0; y < height; y++) {
+		let s = offset + y * stride, d = y * width * 4;
+		if (!bgr && !opaque) out.set(raw.subarray(s, s + width * 4), d);
+		else for (let x = 0; x < width; x++, s += 4, d += 4) {
+			out[d] = raw[bgr ? s + 2 : s];
+			out[d + 1] = raw[s + 1];
+			out[d + 2] = raw[bgr ? s : s + 2];
+			out[d + 3] = opaque ? 255 : raw[s + 3];
+		}
+	}
+	return out;
 }
 
 async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
@@ -45,23 +136,34 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 			return {width, height, data: new Uint8Array(context.getImageData(0, 0, width, height).data.buffer)};
 		} finally { canvas.width = canvas.height = 0; img.removeAttribute('src'); }
 	}
-	const decode = () => createImageBitmap(file, {premultiplyAlpha: 'none', ...raw && {colorSpaceConversion: 'none'}});
+	let source = file;
+	if (file && typeof file.bytes === 'function' && typeof file.slice === 'function') {
+		const head = await file.slice(0, 64).bytes();
+		if (isPng(head) && (raw || wide && head[24] === 16 || await pngHasAlpha(file, head))) {
+			signal?.throwIfAborted();
+			const own = await readPng(await file.bytes(), PIXELS);
+			signal?.throwIfAborted();
+			if (own?.data && (raw || !Object.keys(own.options || {}).length && own.data.some(Boolean))) {
+				const data = own.bitDepth === 16 && !wide ? downscale16To8(own.data) : own.data;
+				return {width: own.width, height: own.height, data, ...(wide && own.bitDepth === 16 && {bitDepth: 16})};
+			}
+		} else if (RapierHeic.isHeic(head)) {
+			const bytes = await file.bytes();
+			const meta = RapierHeic.parseHeicMeta(bytes);
+			if (meta?.width > 0 && meta.height > 0 && (raw || meta.hasAlpha || wide && meta.bitDepth > 8)) {
+				const decoded = await RapierHeic.decodeHeic(bytes, {wide: Boolean(wide && meta.bitDepth > 8), signal, maxPixels: PIXELS});
+				return {width: decoded.width, height: decoded.height, data: decoded.data, ...(decoded.bitDepth === 16 && {bitDepth: 16})};
+			}
+		} else if (raw) {
+			source = await withoutProfile(file, head) || file;
+		}
+	}
 	let bitmap;
 	try {
-		if (wide && file && typeof file.arrayBuffer === 'function') {
-			const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
-			if (RapierHeic.isHeic(head)) {
-				const bytes = new Uint8Array(await file.arrayBuffer());
-				if (RapierHeic.heicBitDepth(bytes) > 8) {
-					const decoded = await RapierHeic.decodeHeic(bytes, {wide: true, signal, maxPixels: PIXELS});
-					return {width: decoded.width, height: decoded.height, data: decoded.data, ...(decoded.bitDepth === 16 && {bitDepth: 16})};
-				}
-			}
-		}
-		bitmap = await decode();
+		bitmap = await createImageBitmap(source, {premultiplyAlpha: 'none', ...raw && {colorSpaceConversion: 'none'}});
 	} catch (hostErr) {
-		if (file && typeof file.arrayBuffer === 'function') {
-			const bytes = new Uint8Array(await file.arrayBuffer());
+		if (file && typeof file.bytes === 'function') {
+			const bytes = await file.bytes();
 			if (RapierHeic.isHeic(bytes)) {
 				const decoded = await RapierHeic.decodeHeic(bytes, {wide: Boolean(raw && wide), signal, maxPixels: PIXELS});
 				return {width: decoded.width, height: decoded.height, data: decoded.data, ...(decoded.bitDepth === 16 && {bitDepth: 16})};
@@ -72,34 +174,22 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 	try {
 		checkCanvas();
 		const width = bitmap.width, height = bitmap.height;
-		let given = false;
 		if (width * height > PIXELS) throw Object.assign(new Error('Over ' + PIXELS / 1e6 + ' megapixels.'), {shown: true});
 		try {
-			const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl', {premultipliedAlpha: false, alpha: true, antialias: false});
-			if (!gl || width > gl.getParameter(gl.MAX_TEXTURE_SIZE) || height > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error('canvas');
-			const texture = gl.createTexture(), buffer = gl.createFramebuffer();
+			const frame = new VideoFrame(bitmap, {timestamp: 0});
 			try {
-				gl.bindTexture(gl.TEXTURE_2D, texture);
-				gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-			gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-			given = true;
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
-				gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
-				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-				if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('canvas');
-				const out = new Uint8Array(width * height * 4);
-				gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-				if (out.some(Boolean)) return {width, height, data: out};
-			} finally {
-				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-				gl.bindTexture(gl.TEXTURE_2D, null);
-				if (texture) gl.deleteTexture?.(texture);
-				if (buffer) gl.deleteFramebuffer?.(buffer);
-				gl.getExtension('WEBGL_lose_context')?.loseContext();
-				canvas.width = canvas.height = 0;
-			}
+				const format = frame.format;
+				if (FRAME_FORMATS.includes(format)) {
+					const byteLength = frame.allocationSize();
+					if (Number.isSafeInteger(byteLength) && byteLength >= width * height * 4) {
+						const rawBytes = new Uint8Array(byteLength);
+						const layout = await frame.copyTo(rawBytes);
+						const data = unpackFrame(rawBytes, format, width, height, layout);
+						if (data) return {width, height, data};
+					}
+				}
+			} finally { frame.close(); }
 		} catch (error) { if (error.shown || exhausted(error)) throw error; }
-		if (given) { bitmap.close(); bitmap = await decode(); }
 		const canvas = document.createElement('canvas');
 		canvas.width = width; canvas.height = height;
 		try {
@@ -282,25 +372,6 @@ export function cropPixels(picture, crop) {
 	}
 	return {...picture, width: outW, height: outH, data: out};
 }
-
-function resizeRgba(src, srcW, srcH, outW, outH) {
-	if (srcW === outW && srcH === outH) return src;
-	const out = new Uint8Array(outW * outH * 4);
-	for (let dy = 0; dy < outH; dy++) {
-		const sv = Math.max(0, Math.min(srcH - 1, (dy + 0.5) * srcH / outH - 0.5));
-		const y0 = Math.floor(sv), y1 = Math.min(srcH - 1, y0 + 1), fy = sv - y0;
-		for (let dx = 0; dx < outW; dx++) {
-			const su = Math.max(0, Math.min(srcW - 1, (dx + 0.5) * srcW / outW - 0.5));
-			const x0 = Math.floor(su), x1 = Math.min(srcW - 1, x0 + 1), fx = su - x0;
-			const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
-			const i00 = (y0 * srcW + x0) * 4, i10 = (y0 * srcW + x1) * 4, i01 = (y1 * srcW + x0) * 4, i11 = (y1 * srcW + x1) * 4;
-			const dst = (dy * outW + dx) * 4;
-			for (let ch = 0; ch < 4; ch++) out[dst + ch] = Math.round(w00 * src[i00 + ch] + w10 * src[i10 + ch] + w01 * src[i01 + ch] + w11 * src[i11 + ch]);
-		}
-	}
-	return out;
-}
-
 
 export function lossyPng(own) {
 	const keys = Object.keys(own.options || {});

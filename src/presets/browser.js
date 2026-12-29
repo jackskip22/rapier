@@ -146,8 +146,8 @@ _rapierPresetPart = (() => {
   const gallery = {tab: 'borders', group: {}, scroll: {}};
   function open(capture, {place = null} = {}) {
     const overlay = document.createElement('dialog'), box = document.createElement('div');
-    overlay.id = 'rapier-starters'; overlay.className = 'link-dialog__overlay';
-    box.className = 'link-dialog rapier-gallery'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Starters'); overlay.append(box);
+    overlay.id = 'rapier-starters'; overlay.className = 'link-dialog__overlay'; overlay.setAttribute('aria-label', 'Starters');
+    box.className = 'link-dialog rapier-gallery'; overlay.append(box);
     let active = true, busy = false;
     const ending = new AbortController(), end = () => { remember(); active = false; ending.abort(); _rapierOrnamentRelease(box); };
     const state = _rapierBeginEngineDialog(overlay, () => end()); state.capture = capture; state.blocking = () => busy;

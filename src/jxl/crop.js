@@ -27,19 +27,21 @@
 		try {
 			const img = new Image();
 			img.decoding = 'async';
-			await new Promise((ok, fail) => { img.onload = ok; img.onerror = () => fail(new Error('unreadable')); img.src = url; });
+			img.src = url;
+			await img.decode();
 			return {img, width: img.naturalWidth, height: img.naturalHeight, release: () => URL.revokeObjectURL(url)};
 		} catch (err) {
 			URL.revokeObjectURL(url);
 			const heic = globalThis.RapierHeic;
-			if (heic && file && typeof file.arrayBuffer === 'function') {
-				const bytes = new Uint8Array(await file.arrayBuffer());
+			if (heic && file && typeof file.bytes === 'function') {
+				const bytes = await file.bytes();
 				if (heic.isHeic(bytes)) {
 					const made = await heic.heicToBlobUrl(bytes);
 					try {
 						const img = new Image();
 						img.decoding = 'async';
-						await new Promise((ok, fail) => { img.onload = ok; img.onerror = () => fail(new Error('unreadable')); img.src = made.url; });
+						img.src = made.url;
+						await img.decode();
 						return {img, width: img.naturalWidth, height: img.naturalHeight, release: made.revoke};
 					} catch (e2) { made.revoke(); throw e2; }
 				}
@@ -48,24 +50,24 @@
 		}
 	}
 
-	function renderPreviewBlob(img, box, imgW, imgH) {
-		return new Promise(resolve => {
-			const maxPreview = 960;
-			const rawW = Math.max(1, Math.round(box.hw * 2)), rawH = Math.max(1, Math.round(box.hh * 2));
-			const scale = Math.min(1, maxPreview / Math.max(rawW, rawH));
-			const outW = Math.max(1, Math.round(rawW * scale)), outH = Math.max(1, Math.round(rawH * scale));
-			const canvas = make('canvas');
-			canvas.width = outW; canvas.height = outH;
+	async function renderPreviewBlob(img, box, imgW, imgH) {
+		const maxPreview = 960;
+		const rawW = Math.max(1, Math.round(box.hw * 2)), rawH = Math.max(1, Math.round(box.hh * 2));
+		const scale = Math.min(1, maxPreview / Math.max(rawW, rawH));
+		const outW = Math.max(1, Math.round(rawW * scale)), outH = Math.max(1, Math.round(rawH * scale));
+		const canvas = new OffscreenCanvas(outW, outH);
+		try {
 			const ctx = canvas.getContext('2d');
-			if (!ctx) { resolve(null); return; }
+			if (!ctx) return null;
 			ctx.save();
 			ctx.scale(outW / (box.hw * 2), outH / (box.hh * 2));
 			ctx.translate(box.hw - box.cx, box.hh - box.cy);
 			ctx.rotate(box.angle * Math.PI / 180);
 			ctx.drawImage(img, -imgW / 2, -imgH / 2, imgW, imgH);
 			ctx.restore();
-			canvas.toBlob(blob => { canvas.width = canvas.height = 0; resolve(blob); }, 'image/png');
-		});
+			return await canvas.convertToBlob({type: 'image/png'});
+		} catch (_) { return null; }
+		finally { canvas.width = canvas.height = 0; }
 	}
 
 	async function open(file, initialCrop = null, hostRoot = null) {
@@ -79,8 +81,8 @@
 		let dragging = false;
 
 		return new Promise(resolve => {
-			const root = make('div', 'rapier-jxl-view rapier-jxl-crop');
-			root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Crop and straighten');
+			const root = make('dialog', 'rapier-jxl-view rapier-jxl-crop');
+			root.setAttribute('aria-label', 'Crop and straighten');
 
 			const stage = make('div', 'rapier-jxl-crop__stage');
 			const canvas = make('canvas', 'rapier-jxl-crop__canvas');
@@ -253,21 +255,13 @@
 			for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ruler.addEventListener(ev, endRulerDrag);
 
 			const priorFocus = document.activeElement;
-			const wasInert = hostRoot ? !!hostRoot.inert : false;
-			if (hostRoot) hostRoot.inert = true;
-			const fenced = [];
-			for (const child of document.body?.children || []) {
-				if (child === root || child.id === 'toast-root' || child.id === 'confirm-overlay' || child.id === 'sr-live' || child.inert) continue;
-				child.inert = true;
-				fenced.push(child);
-			}
-			const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => paint()) : null;
+			const observer = new ResizeObserver(() => paint());
 
 			let closed = false;
 			const finish = async applied => {
 				if (closed) return;
 				closed = true;
-				observer?.disconnect();
+				observer.disconnect();
 				let payload = undefined;
 				if (applied) {
 					const crop = L.normalizeCrop(box, imgW, imgH);
@@ -276,30 +270,24 @@
 				}
 				canvas.width = canvas.height = 0;
 				release();
+				if (root.open) root.close();
 				root.remove();
-				for (const child of fenced) child.inert = false;
-				if (hostRoot) hostRoot.inert = wasInert;
 				try { priorFocus?.focus?.({preventScroll: true}); } catch (_) {}
 				resolve(payload);
 			};
 
 			cancelBtn.addEventListener('click', () => void finish(false));
 			applyBtn.addEventListener('click', () => { if (isChanged()) void finish(true); });
+			root.addEventListener('close', () => void finish(false));
 			root.addEventListener('keydown', event => {
-				if (event.key === 'Tab') {
-					const stops = [ruler, cancelBtn, applyBtn].filter(el => !el.disabled);
-					const idx = stops.indexOf(document.activeElement);
-					if (event.shiftKey && idx <= 0) { event.preventDefault(); stops[stops.length - 1].focus({preventScroll: true}); return; }
-					if (!event.shiftKey && (idx === -1 || idx === stops.length - 1)) { event.preventDefault(); stops[0].focus({preventScroll: true}); return; }
-				}
-				if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); void finish(false); }
-				else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); event.stopPropagation(); setAngle(box.angle - 1); }
+				if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); event.stopPropagation(); setAngle(box.angle - 1); }
 				else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') { event.preventDefault(); event.stopPropagation(); setAngle(box.angle + 1); }
 				else if (event.key === 'Enter' && document.activeElement === ruler && isChanged()) { event.preventDefault(); void finish(true); }
 			});
 
 			document.body.append(root);
-			observer?.observe(stage);
+			root.showModal();
+			observer.observe(stage);
 			paint();
 			ruler.focus({preventScroll: true});
 		});

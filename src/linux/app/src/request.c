@@ -32,7 +32,7 @@ static void state(Window *w, const char *id, const Json *args) {
     g_autofree char *recents = recents_list();
     g_autofree char *answer = json_make(
         "{'platformId':'linux','capabilities':{'documentPicker':true,'saveAs':true,'saveInPlace':true,'artifactExport':true,'openedFileBinding':true,"
-        "'currentDocumentRead':true,'fileDetach':true,'externalOpen':true,'windowDocumentState':true,'resources':true,'originalFolder':true,"
+        "'currentDocumentRead':true,'fileDetach':true,'externalOpen':true,'windowDocumentState':true,'originalFolder':true,"
         "'exclusiveNewDestination':true,'newWindow':true,'chooseSave':true,'recents':true,'notesAttachmentOpen':true,'notesAttachmentBytes':true,'syncTransport':%b%j},"
         "'recents':%j,'pendingIntake':%b,'currentFileBound':%b,'installation':{'state':'standalone','installed':true},'recoveryAutoResume':true,"
         "'currentFileAuthority':%s,'currentFileGeneration':%s}",
@@ -164,21 +164,6 @@ static void clear(Window *w, const char *id, const Json *args) {
     open_next(w);
 }
 
-static void resources(Window *w, const char *id, const Json *args) {
-    const char *name = json_text(args, "id");
-    g_autofree char *path = g_strconcat("/app/plugins/", name, NULL);
-    gboolean held = !strcmp(name, "rapier-pdf") || g_resources_get_info(path, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL);
-    window_answer(w, id, held ? "{\"status\":\"ready\"}" : "{\"status\":\"error\"}");
-}
-
-static void resources_ensure(Window *w, const char *id, const Json *args) {
-    g_autofree char *path = g_strconcat("/app/plugins/", json_text(args, "id"), NULL);
-    if (!strcmp(json_text(args, "id"), "rapier-pdf") || g_resources_get_info(path, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL))
-        return window_answer(w, id, "{\"status\":\"ready\"}");
-    g_autofree char *why = g_strconcat("this plug-in is not in the installed package: ", json_text(args, "id"), NULL);
-    window_refuse(w, id, why, NULL);
-}
-
 static void external(Window *w, const char *id, const Json *args) {
     if (outside_open(json_text(args, "url"))) window_answer(w, id, "{}");
     else window_refuse(w, id, "external URL is not allowed", NULL);
@@ -258,8 +243,8 @@ static const struct {
     {"save.choose", save_choose}, {"transfer.begin", save_begin}, {"transfer.end", save_end}, {"transfer.cancel", save_cancel},
     {"folder.choose", folder_choose}, {"folder.call", folder_request}, {"folder.close", folder_close},
     {"notes.attachment.begin", outside_begin}, {"notes.attachment.open", outside_end}, {"notes.attachment.cancel", outside_cancel},
-    {"notes.pinShortcut", pin}, {"notes.opened", opened}, {"notes.gone", gone}, {"resources.status", resources},
-    {"resources.ensure", resources_ensure}, {"external.open", external}, {"recent.note", recent_note}, {"recent.open", recent_open},
+    {"notes.pinShortcut", pin}, {"notes.opened", opened}, {"notes.gone", gone},
+    {"external.open", external}, {"recent.note", recent_note}, {"recent.open", recent_open},
     {"sync.http.begin", sync_begin}, {"sync.http.write", sync_write}, {"sync.http.send", sync_send}, {"sync.http.read", sync_read},
     {"sync.http.cancel", sync_close}, {"sync.http.close", sync_close}, {"sync.authorize", sync_authorize}, {"sync.key", secret_key}, {"window.view", view}, {"window.closing", closing}, {"window.checkpointCompleted", checkpoint}, {"window.new", new_window},
     {"window.theme", done}, {"app.quit", quit},

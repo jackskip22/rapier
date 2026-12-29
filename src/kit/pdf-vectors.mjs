@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {needFrameYield, pause} from './render-work.mjs';
+import {deflate, needFrameYield, pause} from './render-work.mjs';
 const SVG = 'http://www.w3.org/2000/svg';
 const number = value => Number(Number(value).toFixed(6));
 const nums = values => values.map(number).join(' ');
@@ -108,7 +108,7 @@ export async function collectPdfVectors(main, {width, height, count, capture, si
       const out = await globalThis._rapierExportWorkerCall('deflate', {buffers: [copy]}, [copy.buffer], work);
       result = out.buffers[0];
     } else {
-      result = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+      result = await deflate(bytes);
     }
     check(); rasterBytes += result.length;
     if (rasterBytes > maxBytes) throw Object.assign(new Error('The exported file exceeds the file limit.'), {code: 'export_too_large'});

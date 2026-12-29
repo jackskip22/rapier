@@ -52,6 +52,7 @@ function readerApplyView() {
 	root.classList.remove('rapier-boot-light');
 	document.body.classList.toggle('light', light);
 	root.style.colorScheme = light ? 'light' : 'dark';
+	document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', light ? 'light' : 'dark');
 	document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#ffffff' : '#000000');
 	const accent = reader.hostAccent ? PREFERENCE_ACCENTS.find(row => row.name === reader.hostAccent) : null;
 	const preset = accent || PREFERENCE_ACCENTS.find(row => row.accent === readerPreference('accent')) || PREFERENCE_ACCENTS[0];
@@ -1262,7 +1263,7 @@ function readerFindOpen(open) {
 
 function readerFindClear() {
 	reader.find = {ranges: [], current: 0, overflow: false};
-	if (CSS.highlights) { CSS.highlights.delete('rapier-find-all'); CSS.highlights.delete('rapier-find-current'); }
+	CSS.highlights.delete('rapier-find-all'); CSS.highlights.delete('rapier-find-current');
 	readerPictureFind.clear();
 }
 
@@ -1582,16 +1583,14 @@ function readerFindFold(text, lang) {
 function readerFindPaint(reveal) {
 	const {ranges, current} = reader.find;
 	readerSetFindCount(ranges.length ? current + 1 : 0, ranges.length + (reader.find.overflow ? '+' : ''));
-	if (CSS.highlights) {
-		if (reader.find.painted !== ranges) {
-			const text = ranges.filter(range => range instanceof Range && !range.picture);
-			if (text.length) CSS.highlights.set('rapier-find-all', new Highlight(...text));
-			else CSS.highlights.delete('rapier-find-all');
-			reader.find.painted = ranges;
-		}
-		if (ranges[current] instanceof Range && !ranges[current].picture) CSS.highlights.set('rapier-find-current', new Highlight(ranges[current]));
-		else CSS.highlights.delete('rapier-find-current');
+	if (reader.find.painted !== ranges) {
+		const text = ranges.filter(range => range instanceof Range && !range.picture);
+		if (text.length) CSS.highlights.set('rapier-find-all', new Highlight(...text));
+		else CSS.highlights.delete('rapier-find-all');
+		reader.find.painted = ranges;
 	}
+	if (ranges[current] instanceof Range && !ranges[current].picture) CSS.highlights.set('rapier-find-current', new Highlight(ranges[current]));
+	else CSS.highlights.delete('rapier-find-current');
 	readerPictureFind.paint();
 	if (reveal && ranges.length) readerFindReveal(ranges[current]);
 }
@@ -1616,7 +1615,7 @@ function readerFindStep(direction) {
 
 
 const readerDialogs = [];
-function openDialog(overlay, options) { readerOpenDialog(overlay, options?.panel); }
+function openDialog(overlay, options) { readerOpenDialog(overlay, options?.panel, options?.onEscape); }
 function closeDialog(overlay) { readerCloseDialog(overlay); }
 const readerInert = new Map();
 function readerIsolate() {
@@ -1644,7 +1643,7 @@ function readerEnsurePop(key) {
 	return _rapierPopPrompt(key);
 }
 
-function readerOpenDialog(overlay, panelSelector) {
+function readerOpenDialog(overlay, panelSelector, onEscape = null) {
 	if (!overlay || readerDialogs.some(row => row.overlay === overlay)) return;
 	for (const box of overlay.querySelectorAll('.rapier-pop [data-pop="cancel"][data-action$="dismiss"]')) box.dataset.pop = 'affirm';
 	_rapierPopArrangeAll(overlay);
@@ -1652,9 +1651,20 @@ function readerOpenDialog(overlay, panelSelector) {
 	const opener = active instanceof HTMLElement && active !== document.body && !overlay.contains(active) ? active : null;
 	_rapierUiRaise(overlay, true);
 	const panel = overlay.querySelector(panelSelector || '.settings-panel') || overlay;
-	const onCancel = event => { event.preventDefault(); if (readerDialogs.at(-1)?.overlay === overlay) readerCloseTop(); };
+	const dismiss = () => { if (readerDialogs.at(-1)?.overlay !== overlay) return; if (onEscape) onEscape(); else readerCloseTop(); };
+	const onCancel = event => { event.preventDefault(); dismiss(); };
+	const openedAt = Date.now();
+	let fromBackdrop = false;
+	const onBackdropDown = event => { fromBackdrop = event.target === overlay; };
+	const onBackdropClick = event => {
+		if (event.target !== overlay || !fromBackdrop || Date.now() - openedAt < 350) return;
+		fromBackdrop = false;
+		dismiss();
+	};
 	overlay.addEventListener('cancel', onCancel);
-	readerDialogs.push({overlay, panel, opener, onCancel});
+	overlay.addEventListener('pointerdown', onBackdropDown);
+	overlay.addEventListener('click', onBackdropClick);
+	readerDialogs.push({overlay, panel, opener, onCancel, onBackdropDown, onBackdropClick, onEscape});
 	readerIsolate();
 	setTimeout(() => {
 		if (readerDialogs.at(-1)?.overlay !== overlay) return;
@@ -1670,6 +1680,8 @@ function readerCloseDialog(overlay, restoreFocus = true) {
 	if (at < 0) return;
 	const [row] = readerDialogs.splice(at, 1);
 	overlay.removeEventListener('cancel', row.onCancel);
+	overlay.removeEventListener('pointerdown', row.onBackdropDown);
+	overlay.removeEventListener('click', row.onBackdropClick);
 	_rapierUiLower(overlay);
 	readerIsolate();
 	if (!restoreFocus) return;
@@ -1708,6 +1720,8 @@ function readerPageKeys(event) {
 }
 
 function readerEscape() {
+	const topRow = readerDialogs.at(-1);
+	if (topRow?.onEscape) { topRow.onEscape(); return true; }
 	const open = id => readerDialogs.some(row => row.overlay.id === id);
 	if (READER_ANSWER_ONLY.has(readerDialogs.at(-1)?.overlay.id)) return readerCloseTop();
 	if (readerDialogs.length > 1 && ['export-overlay', 'share-overlay'].includes(readerDialogs.at(-1).overlay.id)) return readerCloseTop();
@@ -1954,7 +1968,9 @@ function readerPdfAsk(bytes) {
 	$('pdf-plugin-install').disabled = false;
 	$('pdf-plugin-install').textContent = 'install now';
 	readerOpenDialog($('pdf-plugin-overlay'));
-	return new Promise(resolve => { readerPdf.decision = resolve; });
+	const {promise, resolve} = Promise.withResolvers();
+	readerPdf.decision = resolve;
+	return promise;
 }
 function readerPdfDecide(accepted) {
 	const resolve = readerPdf.decision;
@@ -1989,17 +2005,15 @@ async function readerEnsurePdf(signal, progress) {
 
 async function readerWithImport(work, what, signal) {
 	if (readerPdf.run) { readerToast('Still reading a PDF.', 'info'); return false; }
-	const run = readerPdf.run = {controller: new AbortController(), done: null};
-	return run.done = readerImportRun(work, run, signal);
+	const controller = new AbortController();
+	const run = readerPdf.run = {controller, signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal, done: null};
+	return run.done = readerImportRun(work, run);
 }
-async function readerImportRun(work, run, signal) {
-	const cancel = () => run.controller.abort(signal.reason);
-	if (signal?.aborted) cancel(); else signal?.addEventListener('abort', cancel, {once: true});
+async function readerImportRun(work, run) {
 	readerRenderPdfRow();
 	try { return await work(run); }
 	catch (error) { if (error?.name !== 'AbortError') (console.error(error), readerToast('Couldn’t open it. Try again.', 'error')); return false; }
 	finally {
-		signal?.removeEventListener('abort', cancel);
 		run.controller.abort();
 		readerPdf.banner?.remove();
 		readerPdf.banner = null;
@@ -2010,7 +2024,7 @@ async function readerImportRun(work, run, signal) {
 
 function readerInstallPdf() {
 	return readerWithImport(async run => {
-		if (!await readerEnsurePdf(run.controller.signal, readerPdfProgress)) return false;
+		if (!await readerEnsurePdf(run.signal, readerPdfProgress)) return false;
 		readerToast('PDF reader installed', 'success');
 		return true;
 	}, 'PDF reader');
@@ -2023,7 +2037,7 @@ function readerOpenWord(file, opening) {
 		readerPdfProgress(part.status === 'ready' ? 'Reading Word document…' : 'Downloading the Word reader…');
 		if (part.status !== 'ready') await (part.status === 'error' ? part.reinstall() : part.install());
 		readerPdfProgress('Reading Word document…');
-		const result = await globalThis.RapierDocxReader.read(file, {signal: run.controller.signal});
+		const result = await globalThis.RapierDocxReader.read(file, {signal: run.signal});
 		const name = file.name.replace(/\.docx$/i, '').replace(/[\u0000-\u001f\u007f/\\]/g, '_').slice(0, 180) || 'document';
 		if (!await readerCommitOpen(readerDocumentText(result.markdown), name + '.md', opening)) return false;
 		readerToast('Word document opened' + (result.warnings[0] ? ' · ' + (typeof result.warnings[0] === 'string' ? result.warnings[0] : result.warnings[0].message) : ''), 'info');
@@ -2033,8 +2047,8 @@ function readerOpenWord(file, opening) {
 
 function readerOpenPdf(file, opening, mode = 'text') {
 	return readerWithImport(async run => {
-		if (!await readerEnsurePdf(run.controller.signal, readerPdfProgress)) return false;
-		const options = {signal: run.controller.signal, onProgress: progress => readerPdfProgress(typeof progress === 'string' ? progress : 'Reading page ' + progress.page + (progress.pages ? ' of ' + progress.pages : '') + '…')};
+		if (!await readerEnsurePdf(run.signal, readerPdfProgress)) return false;
+		const options = {signal: run.signal, onProgress: progress => readerPdfProgress(typeof progress === 'string' ? progress : 'Reading page ' + progress.page + (progress.pages ? ' of ' + progress.pages : '') + '…')};
 		readerPdfProgress('Reading PDF…');
 		let result;
 		try { result = await globalThis.RapierPdfReader.read(file, {...options, mode}); }
@@ -2060,7 +2074,7 @@ function readerPdfNotes(file, mode, notes) {
 	readerOpenDialog(overlay, '.info-action-sheet');
 }
 $('info-overlay').addEventListener('click', event => {
-	if (event.target === $('info-overlay') || event.target.closest('[data-info-close]')) readerCloseDialog($('info-overlay'));
+	if (event.target.closest('[data-info-close]')) readerCloseDialog($('info-overlay'));
 });
 
 
@@ -2249,13 +2263,14 @@ function readerReadAloud() {
 
 function readerSeekReading(event) {
 	if (!readerSpeech.active || event.target.closest('a,button,summary,.fence-copy')) return;
-	const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;
-	let block = caret?.startContainer;
+	const range = document.caretPositionFromPoint ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
+	const caret = range ? {offsetNode: range.startContainer, offset: range.startOffset} : document.caretPositionFromPoint?.(event.clientX, event.clientY);
+	let block = caret?.offsetNode;
 	while (block && block.parentElement !== $('editor-blocks')) block = block.parentElement;
 	if (block && !readerSpeech.blocks.includes(block) && readerSpeech.blocks.some(row => !row.isConnected)) readerSpeech.blocks = readerSpeechBlocks();
 	const position = block ? readerSpeech.blocks.indexOf(block) : -1;
 	if (position < 0) return;
-	const offset = _readOffsetForNode(block, caret.startContainer, caret.startOffset);
+	const offset = _readOffsetForNode(block, caret.offsetNode, caret.offset);
 	if (offset == null) return;
 	let start = 0;
 	for (const word of _readSegmentWords(_readTextProjection(block).text)) { if (word.start <= offset) start = word.start; else break; }
@@ -2587,7 +2602,6 @@ function readerBind() {
 		if (allow) { _rapierRemoteContent.allowed = true; void readerRenderDocument(); return; }
 		const control = target.closest('[data-action]');
 		if (control && READER_ACTIONS[control.dataset.action]) { READER_ACTIONS[control.dataset.action](control, event); return; }
-		if (target.classList.contains('settings-overlay') && readerDialogs.at(-1)?.overlay === target) { readerCloseTop(); return; }
 		const link = target.closest('#editor-blocks a[href]');
 		if (!link) return;
 		const href = link.getAttribute('href') || '';
@@ -2652,7 +2666,7 @@ function readerBind() {
 		event.preventDefault();
 		void readerOpenFile(file, {generation: reader.generation, base: ''});
 	});
-	matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => readerApplyView());
+	matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => readerApplyView());
 	for (const key of ['math', 'mermaid']) addEventListener('rapier:' + key + 'plugin', event => (key === 'math' ? _rapierUiMath : _rapierUiDiagram).apply(event.detail || {}));
 	for (const [key, view] of [['math', _rapierUiMath], ['mermaid', _rapierUiDiagram]]) if (_rapierProviders[key]) { view.status = _rapierProviders[key].status || 'checking'; view.error = _rapierProviders[key].error || null; }
 }
@@ -2663,8 +2677,10 @@ async function readerOpenFromHash() {
 	const match = /^#src=(.+)$/.exec(location.hash) || (asked ? [null, encodeURIComponent(asked)] : null);
 	if (!match) return;
 	const say = words => readerToast(words, 'error');
-	let url;
-	try { url = new URL(decodeURIComponent(match[1]), location.href); } catch (_) { say('the document address in the link is not valid'); return; }
+	let raw = '';
+	try { raw = decodeURIComponent(match[1]); } catch (_) {}
+	const url = raw ? URL.parse(raw, location.href) : null;
+	if (!url) { say('the document address in the link is not valid'); return; }
 	if (location.origin === 'null' || url.origin !== location.origin) { say('only a document on this page’s own address opens from a link'); return; }
 	try {
 		const response = await fetch(url.href, {credentials: 'omit', referrerPolicy: 'no-referrer'});

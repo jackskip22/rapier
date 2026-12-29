@@ -14,17 +14,17 @@ export function dosDateTime(ms) {
 const flagsOf = f => (f.descriptor ? 0x0008 : 0) | (f.utf8Flag === false ? 0 : 0x0800);
 export function localHeader(f) {
 	const buf = new Uint8Array(30), v = new DataView(buf.buffer);
-	v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, flagsOf(f), true); v.setUint16(8, 0, true);
+	v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, flagsOf(f), true); v.setUint16(8, f.packed == null ? 0 : 8, true);
 	v.setUint16(10, f.time, true); v.setUint16(12, f.date, true); v.setUint32(14, f.descriptor ? 0 : f.crc, true);
-	v.setUint32(18, f.descriptor ? 0 : f.size, true); v.setUint32(22, f.descriptor ? 0 : f.size, true);
+	v.setUint32(18, f.descriptor ? 0 : f.packed ?? f.size, true); v.setUint32(22, f.descriptor ? 0 : f.size, true);
 	v.setUint16(26, f.nameBytes.length, true); v.setUint16(28, 0, true);
 	return buf;
 }
 export function centralHeader(f, at) {
 	const buf = new Uint8Array(46), v = new DataView(buf.buffer);
-	v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); v.setUint16(6, 20, true); v.setUint16(8, flagsOf(f), true); v.setUint16(10, 0, true);
+	v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); v.setUint16(6, 20, true); v.setUint16(8, flagsOf(f), true); v.setUint16(10, f.packed == null ? 0 : 8, true);
 	v.setUint16(12, f.time, true); v.setUint16(14, f.date, true); v.setUint32(16, f.crc, true);
-	v.setUint32(20, f.size, true); v.setUint32(24, f.size, true);
+	v.setUint32(20, f.packed ?? f.size, true); v.setUint32(24, f.size, true);
 	v.setUint16(28, f.nameBytes.length, true); v.setUint16(30, 0, true); v.setUint16(32, 0, true); v.setUint16(34, 0, true); v.setUint16(36, 0, true);
 	v.setUint32(38, 0, true); v.setUint32(42, at, true);
 	return buf;
@@ -130,6 +130,10 @@ export function zipStoredSize(entries) {
 	for (const e of entries) size += 76 + 2 * enc.encode(normalisedName(e.name)).length + bytesOf(e.bytes, enc).length;
 	return size;
 }
+export async function deflated(entry) {
+	const packed = new Uint8Array(await new Response(new Blob([entry.bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+	return packed.length < entry.bytes.length ? {...entry, packed} : entry;
+}
 export function zipStored(entries, options = {}) { return finish(zipStoredSteps(entries, options)); }
 export async function zipStoredAsync(entries, options = {}) { return finishAsync(zipStoredSteps(entries, options), options.work); }
 function* zipStoredSteps(entries, options = {}) {
@@ -143,7 +147,7 @@ function* zipStoredSteps(entries, options = {}) {
 		if (data.length > 0xFFFFFFFF) throw new Error(`zipStored: "${e.name}" is over 4 GiB, which would need Zip64`);
 		let crc = typeof e.crc === 'number' ? e.crc >>> 0 : 0;
 		if (typeof e.crc !== 'number') for (let at = 0; at < data.length; at += 65536) { crc = crc32(data.subarray(at, at + 65536), crc); yield; }
-		files.push({nameBytes, data, size: data.length, crc, utf8Flag: options.utf8Flag, ...dosDateTime(e.modified ?? Date.now())});
+		files.push({nameBytes, data: e.packed || data, size: data.length, ...(e.packed ? {packed: e.packed.length} : {}), crc, utf8Flag: options.utf8Flag, ...dosDateTime(e.modified ?? Date.now())});
 	}
 	const parts = [], central = [];
 	let offset = 0;

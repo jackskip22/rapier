@@ -2301,10 +2301,12 @@ function _rapierDrawHouseWords(shape) {
 async function _rapierDrawLoadFonts(recipe, session) {
 	const state = _rapierDrawState, fonts = globalThis.RapierDrawFonts;
 	if (!state.open || state.session !== session) return;
+	let missed = null;
 	const house = globalThis.RapierDrawHouse, wanted = [...(recipe?.shapes || []), state.textDefaults || {}]
 		.filter(row => house?.houseFont(row.textFont) && !house.houseLoaded(row.textFont, row.textBold, row.label));
-	if (wanted.length) await Promise.all(wanted.map(row => house.loadHouse(row.textFont, row.textBold, _rapierHouseBytes, row.label).catch(() => null))).then(() => {
+	if (wanted.length) await Promise.all(wanted.map(row => house.loadHouse(row.textFont, row.textBold, _rapierHouseBytes, row.label).catch(error => { missed = error; }))).then(() => {
 		if (!state.open || state.session !== session) return;
+		if (missed) showToast('', 'error', null, missed);
 		state.shapeMarkupCache = null;
 		_rapierDrawRenderAll();
 	});
@@ -7713,8 +7715,13 @@ async function _rapierDrawBackupWrite(closing = false, sealed = false) {
 		state.backupDirty = carried;
 		const recipe = _rapierDrawKeptRecipe(_rapierDrawHistoryCopy({ ...state.recipe, fonts: undefined }));
 		recipe.tool = state.tool;
+		const sheet = typeof _rapierPaintLayer === 'function' ? _rapierPaintLayer() : null;
 		let live = !carried && typeof _rapierPaintLayerSnapshot === 'function' ? _rapierPaintLayerSnapshot(!urgent) : null;
-		if (live?.then) live = await live;
+		if (live?.then) try { live = await live; }
+		catch (error) {
+			if (state.open && state.session === session && state.backupRecovery === owner && _rapierPaintLayer() !== sheet) { state.backupDirty = true; return _rapierDrawBackupWrite(closing, sealed); }
+			throw error;
+		}
 		if (!state.open || state.session !== session || state.backupRecovery !== owner) return;
 		if ((owner.published || 0) !== publication) {
 			if (state.backupDirty) return _rapierDrawBackupWrite(closing, true);
@@ -8220,9 +8227,9 @@ async function _rapierPainterPNG(width, height, data, signal) {
 	return globalThis.RapierDrawAgentPaint.encodeOwnedPaintPNG({width, height, data}, {signal});
 }
 async function _rapierPainterSVG(recipe, signal, renderOptions) {
-	if (!renderOptions?.standalone && !renderOptions?.ledger && _rapierDrawState.open && _rapierDrawState.ledger?.format === 'rapier-ledger/2') {
+	if (renderOptions?.kept && _rapierDrawState.open && _rapierDrawState.ledger?.format === 'rapier-ledger/2') {
 		const synced = typeof RapierLedger !== 'undefined' && RapierLedger.syncDrawingLedgerRecipe ? RapierLedger.syncDrawingLedgerRecipe(_rapierDrawState.ledger, recipe, {foldIntoHead: true}) : _rapierDrawState.ledger;
-		renderOptions = {...renderOptions, ledger: synced, rasters: typeof RapierLedger !== 'undefined' && RapierLedger.drawingLedgerRasters ? RapierLedger.drawingLedgerRasters(synced) : undefined};
+		renderOptions = {...renderOptions, kept: undefined, ledger: synced, rasters: typeof RapierLedger !== 'undefined' && RapierLedger.drawingLedgerRasters ? RapierLedger.drawingLedgerRasters(synced) : undefined};
 	}
 	signal?.throwIfAborted();
 	if (!recipe.frame) return _rapierDrawBuildSVG(recipe, _rapierDrawMeasuredView, true, renderOptions);
@@ -8785,7 +8792,7 @@ function _rapierWatercolorUnsaved() {
 	const saved = state.watercolorSaved?.session === state.session ? state.watercolorSaved.snapshot : state.openSnapshot;
 	return !_rapierDrawSameRecipe(saved) || !!state.paintLayer?.surface?.bounds?.() && !_rapierDrawHasContent(state.recipe);
 }
-function _rapierWatercolorSave() {
+function _rapierWatercolorSave(as = false) {
 	const state = _rapierDrawState;
 	if (state.watercolorSaving) return state.watercolorSaving;
 	const session = state.session, live = () => state.open && state.session === session;
@@ -8810,7 +8817,7 @@ function _rapierWatercolorSave() {
 		}
 		recipe = await _rapierDrawEffectStills(recipe);
 		if (!live()) return false;
-		const text = await _rapierPainterSVG(recipe, undefined, {paperImage});
+		const text = await _rapierPainterSVG(recipe, undefined, {paperImage, kept: true});
 		if (!text || !live()) return false;
 		const out = await _rapierPainterLayers(recipe, text, undefined, false);
 		if (!live()) return false;
@@ -8820,22 +8827,24 @@ function _rapierWatercolorSave() {
 		const current = String(globalThis.RapierDocumentPort.filename() || ''), wasJxl = /\.jxl$/i.test(current);
 		const stem = current && !/^untitled\.md$/i.test(current) ? current.replace(/\.[a-z0-9]+$/i, '') : '';
 		const name = wasJxl ? current : (stem || 'Painting') + '.jxl';
-		if (!wasJxl) { try { await window.RapierPlatform?.files?.detach?.(globalThis.RapierDocumentPort.authority?.()); } catch (_) {} }
-		const nextKind = typeof _classifyDocKind === 'function' ? _classifyDocKind(name) : 'ora';
-		const metadata = name !== current || globalThis.RapierDocumentPort.docKind() !== nextKind
-			? (typeof RapierLedger !== 'undefined' && typeof RapierLedger._rapierMetadataDelta === 'function'
-				? RapierLedger._rapierMetadataDelta(globalThis.RapierDocumentPort.metadata(), {filename: name, docKind: nextKind})
-				: {filename: {after: name}, docKind: {after: nextKind}}) : null;
 		const before = globalThis.RapierDocumentPort.sourceText();
-		if ((before !== text || metadata) && !globalThis.RapierDocumentPort.commitSplices([{pos: 0, removed: before, inserted: text}], {metadata, operation: 'watercolor.save', changeSet: {label: 'Save painting'}}))
+		if (before !== text && !globalThis.RapierDocumentPort.commitSplices([{pos: 0, removed: before, inserted: text}], {operation: 'watercolor.save', changeSet: {label: 'Save painting'}}))
 			throw new Error('Couldn’t save the painting.');
-		const receipt = await globalThis.RapierDocumentPort.save({returnReceipt: true, blob, suggestedName: name, forceSaveAs: !wasJxl});
+		state.watercolorAsked = {session, snapshot: drawn};
+		const receipt = await globalThis.RapierDocumentPort.save({returnReceipt: true, blob, suggestedName: name, forceSaveAs: as || !wasJxl});
 		const saved = receipt === true || receipt?.saved === true;
 		if (saved && live()) { state.watercolorSaved = {session, snapshot: drawn}; if (globalThis.RapierDocumentPort?.backHold) globalThis.RapierDocumentPort.backHold(); void _rapierDrawBackupClear(); }
 		return saved && live();
 	})().catch(error => { if (live()) showToast('Couldn’t save the painting.', 'error', null, error); return false; })
 		.finally(() => { if (state.watercolorSaving === run) state.watercolorSaving = null; });
 	return state.watercolorSaving = run;
+}
+function _rapierWatercolorSavedLate() {
+	const state = _rapierDrawState;
+	if (!state.open || state.watercolorAsked?.session !== state.session) return;
+	state.watercolorSaved = state.watercolorAsked;
+	if (!_rapierWatercolorUnsaved()) void _rapierDrawBackupClear();
+	globalThis.RapierControls?.notify?.();
 }
 function _rapierWatercolorKeepsUnsaved() {
 	if (!_rapierWatercolorUnsaved()) return false;
@@ -8902,9 +8911,7 @@ async function _rapierWatercolorShare(format = 'png') {
 async function _rapierWatercolorSaveAs() {
 	const state = _rapierDrawState, session = state.session, live = () => state.open && state.session === session;
 	if (!live() || state.finishing || state.watercolorSaving || !_rapierDrawFinishText()) return false;
-	const authority = globalThis.RapierDocumentPort?.authority?.();
-	try { await (window.RapierPlatform?.files?.detach?.(authority) ?? window.RapierPlatform?.files?.detachCurrentFile?.(authority)); } catch (_) {}
-	return await _rapierWatercolorSave();
+	return await _rapierWatercolorSave(true);
 }
 async function _rapierDrawPortablePaintRecipe(recipe) {
 	if (!recipe?.shapes?.some(s => s.recognized === 'paint' && typeof s.raster === 'string' && s.raster.startsWith('data:image/jxl;'))) return recipe;
@@ -8970,8 +8977,8 @@ async function _rapierWatercolorExport(format = 'png') {
 		state.watercolorSaved = {session, snapshot: drawn};
 		if (globalThis.RapierDocumentPort?.backHold) globalThis.RapierDocumentPort.backHold();
 		try { void window.RapierPlatform?.host?.publishDirty?.(false); } catch (_) {}
-		if (typeof _rapierDrawBackupClear === 'function') void _rapierDrawBackupClear();
-	}
+		if (!window.RapierPlatform?.files?.hasWritable?.(globalThis.RapierDocumentPort?.authority?.())) void _rapierDrawBackupClear();
+	} else if (saved === null && live()) showToast('Couldn’t save the file.', 'error');
 	return saved === true;
 }
 function _rapierWatercolorHoldOpen() {
@@ -9099,7 +9106,7 @@ async function _rapierWatercolorOpenPicture(blob, name, options = {}) {
 		showToast('Picture is too large to open.', 'error');
 		return false;
 	}
-	const recipe = _rapierDrawRestoreRecipe({
+	const recipe = _rapierDrawRestoreRecipe({recipe: {
 		version: RAPIER_DRAW_VERSION,
 		canvas: {w, h},
 		tool: 'water',
@@ -9112,7 +9119,7 @@ async function _rapierWatercolorOpenPicture(blob, name, options = {}) {
 			raster,
 			paint: {px: [w, h], scale: 1},
 		}],
-	});
+	}});
 	const rawName = String(name || 'Painting.ora');
 	const stem = rawName.replace(/\.[a-z0-9]+$/i, '') || 'Painting';
 	const targetName = options.keepOraName && /\.ora$/i.test(rawName) ? rawName : stem + '.ora';
@@ -9120,10 +9127,7 @@ async function _rapierWatercolorOpenPicture(blob, name, options = {}) {
 	if (port) {
 		if (!options.keepBinding) { try { await window.RapierPlatform?.files?.detach?.(port.authority?.()); } catch (_) {} }
 		const svgText = (await _rapierPainterSVG(recipe)) || _rapierDrawBuildSVG(recipe);
-		const nextKind = typeof _classifyDocKind === 'function' ? _classifyDocKind(targetName) : 'ora';
-		const metadata = typeof RapierLedger !== 'undefined' && typeof RapierLedger._rapierMetadataDelta === 'function'
-			? RapierLedger._rapierMetadataDelta(port.metadata(), {filename: targetName, docKind: nextKind})
-			: {filename: {after: targetName}, docKind: {after: nextKind}};
+		const metadata = {filename: {after: targetName}, docKind: {after: 'ora'}};
 		const before = port.sourceText();
 		port.commitSplices([{pos: 0, removed: before, inserted: svgText}], {metadata, operation: 'watercolor.openPicture', changeSet: {label: 'Open picture'}});
 	}
@@ -9136,7 +9140,7 @@ async function _rapierWatercolorOpenPicture(blob, name, options = {}) {
 globalThis._rapierWatercolorOpenPicture = _rapierWatercolorOpenPicture;
 async function _rapierWatercolorShowDocument() {
 	const state = _rapierDrawState;
-	if (!_rapierWatercolorApp() || !/\.(?:ora|svg)$/i.test(String(globalThis.RapierDocumentPort.filename() || ''))) return false;
+	if (!_rapierWatercolorApp() || !/\.(?:ora|svg|jxl)$/i.test(String(globalThis.RapierDocumentPort.filename() || ''))) return false;
 	state.watercolorReleaseOpen?.();
 	if (state.finishing) return false;
 	const source = globalThis.RapierDocumentPort.sourceText();
@@ -9317,25 +9321,24 @@ function _rapierDrawPersonalApplied() {
 	_rapierDrawSyncTextPanels(); _rapierDrawUpdateMenu(); _rapierPaintUpdateStrip();
 }
 
-function _rapierDrawFitTracedShapes(parsed, targetGeom, nextId, groupId = null, targetStrokes = null) {
-	const srcW = Math.max(1, parsed.width || 1), srcH = Math.max(1, parsed.height || 1);
+function _rapierDrawFitTracedShapes(traced, targetGeom, nextId, groupId = null, targetStrokes = null) {
+	const srcW = Math.max(1, traced.width || 1), srcH = Math.max(1, traced.height || 1);
 	const sx = targetGeom.w / srcW, sy = targetGeom.h / srcH, swScale = Math.sqrt(Math.max(1e-4, sx * sy));
 	const ox = targetGeom.cx - targetGeom.w / 2, oy = targetGeom.cy - targetGeom.h / 2;
 	const out = [];
-	for (const item of parsed.shapes || []) {
+	for (const item of traced.shapes) {
 		const id = nextId(out.length);
 		const base = {id, ink: item.ink || '#121212', ...(item.opacity != null ? {opacity: item.opacity} : {}), ...(groupId ? {group: groupId} : {})};
 		if (item.recognized === 'ink' && targetStrokes) {
-			const srcPts = parsed.strokes?.[item.stroke]?.pts || item.pts;
-			if (Array.isArray(srcPts) && srcPts.length >= 2) {
+			if (item.pts.length >= 2) {
 				const strokeIdx = targetStrokes.length;
-				targetStrokes.push({pts: srcPts.map(pt => [ox + pt[0] * sx, oy + pt[1] * sy, 0])});
+				targetStrokes.push({pts: item.pts.map(pt => [ox + pt[0] * sx, oy + pt[1] * sy, 0])});
 				out.push({...base, recognized: 'ink', stroke: strokeIdx, cut: true, cutWidth: Math.max(0.5, Math.min(64, (item.cutWidth || 1.5) * swScale))});
 			}
 		} else if (item.recognized === 'rect') {
-			out.push({...base, recognized: 'rect', style: 'solid', geom: {
+			out.push({...base, recognized: 'rect', style: 'solid', ...(item.corner && {corner: item.corner}), geom: {
 				cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy,
-				w: Math.max(1, item.geom.w * sx), h: Math.max(1, item.geom.h * sy), rot: 0,
+				w: Math.max(1, item.geom.w * sx), h: Math.max(1, item.geom.h * sy), rot: item.geom.rot,
 			}});
 		} else if (item.recognized === 'circle') {
 			if (Math.abs(sx - sy) < 1e-3) {
@@ -9351,7 +9354,7 @@ function _rapierDrawFitTracedShapes(parsed, targetGeom, nextId, groupId = null, 
 		} else if (item.recognized === 'ellipse') {
 			out.push({...base, recognized: 'ellipse', style: 'solid', geom: {
 				cx: ox + item.geom.cx * sx, cy: oy + item.geom.cy * sy,
-				rx: Math.max(1, item.geom.rx * sx), ry: Math.max(1, item.geom.ry * sy), rot: 0,
+				rx: Math.max(1, item.geom.rx * sx), ry: Math.max(1, item.geom.ry * sy), rot: item.geom.rot,
 			}});
 		} else if (item.recognized === 'ornament' && item.ornament?.d) {
 			out.push({...base, recognized: 'ornament', geom: {
@@ -9394,8 +9397,7 @@ async function _rapierDrawTraceSelection(place = 'replace') {
 			showToast('Picture changed. Try again.', 'info');
 			return false;
 		}
-		const parsed = globalThis.RapierSvgTracePart.svgToDrawShapes(traced.svg);
-		if (!parsed?.shapes?.length) throw new Error('No shapes found to trace.');
+		if (!traced.shapes?.length) throw new Error('No shapes found to trace.');
 		const gap = Math.max(16, Math.round(geom.w * 0.06));
 		const targetGeom = place === 'beside'
 			? {cx: geom.cx + geom.w + gap, cy: geom.cy, w: geom.w, h: geom.h}
@@ -9407,11 +9409,11 @@ async function _rapierDrawTraceSelection(place = 'replace') {
 			const used = new Set(state.recipe.shapes.flatMap(row => [row.id, row.group, row.paint?.group]).filter(Boolean));
 			const allocId = () => { let id; do { id = _rapierDrawNextId(); } while (used.has(id)); used.add(id); return id; };
 			let groupId = null;
-			if (parsed.shapes.length > 1) {
+			if (traced.shapes.length > 1) {
 				do { groupId = 'g' + _rapierDrawNextId(); } while (used.has(groupId));
 				used.add(groupId);
 			}
-			const added = _rapierDrawFitTracedShapes(parsed, targetGeom, () => allocId(), groupId, state.recipe.strokes);
+			const added = _rapierDrawFitTracedShapes(traced, targetGeom, () => allocId(), groupId, state.recipe.strokes);
 			if (!added.length) throw new Error('No shapes found to trace.');
 			createdIds = added.map(row => row.id);
 			if (place === 'beside') state.recipe.shapes.splice(at + 1, 0, ...added);
@@ -9442,7 +9444,7 @@ _rapierDrawPart = Object.freeze({
 	state: _rapierDrawState, open: rapierOpenDraw, surface: _rapierDrawOpenSurface, edit: globalThis.RapierDrawDocument?.edit, onPicture: globalThis.RapierDrawDocument?.onPicture,
 	renderAll: _rapierDrawRenderAll, back: _rapierDrawHandleBack, backConsumes: _rapierDrawBackConsumes, leaveForClose: _rapierDrawLeaveForClose, overEditor: _rapierDrawOverEditor, history: _rapierDrawHistoryProject,
 	undo: _rapierDrawUndo, darkPaper: _rapierDrawDarkPaper, follow: globalThis.RapierDrawDocument?.follow, editingAsset: _rapierDrawEditingAsset,
-	changedSinceOpen: _rapierDrawChangedSinceOpen, holdWatercolorOpen: _rapierWatercolorHoldOpen, selection: _rapierDrawSelection,
+	changedSinceOpen: _rapierDrawChangedSinceOpen, holdWatercolorOpen: _rapierWatercolorHoldOpen, watercolorSavedLate: _rapierWatercolorSavedLate, selection: _rapierDrawSelection,
 	observe: options => _rapierPaintObserveDrawing(options),
 	finishPaint: _rapierPaintFinishKept, finishLiquid: _rapierDrawLiquidFinish,
 	keys: _rapierDrawPersonalKeys, applied: _rapierDrawPersonalApplied, fits: value => _rapierPaintAdoptFits(value),
@@ -9451,7 +9453,5 @@ _rapierDrawPart = Object.freeze({
 
 async function _rapierHouseBytes(path) {
 	if (path.startsWith('page:')) return globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS.find(font => font.family === path.slice(5) && font.weight === 400).read();
-	const response = await fetch(new URL(_rapierFontBase + path, document.baseURI));
-	if (!response.ok) throw new Error('font_unavailable');
-	return new Uint8Array(await response.arrayBuffer());
+	return RapierFontFile.readFontFile(path);
 }

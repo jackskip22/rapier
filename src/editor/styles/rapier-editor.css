@@ -195,7 +195,7 @@ body {
 .find-count__sep { color: color-mix(in srgb, var(--color-bg) 60%, transparent); }
 .find-count__tot { color: color-mix(in srgb, var(--color-bg) 60%, transparent); }
 .find-bar .icon-btn {
-	width: 32px; height: var(--find-bar-h);
+	width: 44px; height: var(--find-bar-h);
 	border: none; background: none;
 	color: var(--color-bg);
 	opacity: .45;
@@ -244,7 +244,6 @@ html[data-focus] {
 .rapier-find-current-mark {
 	position: fixed;
 	pointer-events: none;
-	background: color-mix(in srgb, var(--color-accent) 46%, transparent);
 	box-shadow: inset 0 -2px 0 var(--color-accent);
 }
 .rapier-find-picture-mark {
@@ -435,6 +434,7 @@ html[data-headings="off"] :is(.section-fold-btn, .section-link-btn) { display: n
 & > span { display: block; text-box: trim-both cap alphabetic; }
 & > span::before { content: '\a7'; }
 &[data-below] { inset-inline-end: calc(0px - var(--editor-h-pad)); margin-block-start: 40px; }
+&[data-below] > span { width: 18px; text-align: center; }
 &[data-away] { visibility: hidden; }
 &[data-copied] { opacity: 1; color: var(--color-accent-text); }
 &:focus-visible { font-weight: 700; }
@@ -549,7 +549,7 @@ html[data-section-dragging], html[data-section-dragging] * { cursor: grabbing !i
 	margin: -1px;
 	padding: 0;
 	overflow: hidden;
-	clip: rect(0, 0, 0, 0);
+	clip-path: inset(50%);
 	white-space: nowrap;
 	border: 0;
 }
@@ -943,7 +943,7 @@ body:not(.rapier-notes-mode) .block-wrapper--editing .block-edit { background: l
 .ink-seek {
 &:active .ink-seek__head { fill: var(--color-text); }& input[type="range"] { appearance: none; width: 100%; height: 48px; margin: 0; background: transparent; cursor: pointer; touch-action: none;
 &::-webkit-slider-runnable-track { height: 48px; background: transparent; }
-&::-webkit-slider-thumb { -webkit-appearance: none; width: 44px; height: 48px; margin: 0; border: 0; border-radius: 0; background: transparent; }
+&::-webkit-slider-thumb { appearance: none; width: 44px; height: 48px; margin: 0; border: 0; border-radius: 0; background: transparent; }
 &::-moz-range-track { height: 48px; background: transparent; border: 0; }
 &::-moz-range-thumb { width: 44px; height: 48px; border: 0; border-radius: 0; background: transparent; }
 &:focus-visible { outline: 0; }
@@ -1442,11 +1442,13 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 	& .block-wrapper--dormant{height:auto!important}
 	& #editor-blocks>.block-sleep-group{height:auto!important;content-visibility:visible!important}
 	& #editor-blocks::after{height:0!important}
+	& .md-render :is(h1,h2,h3,h4,h5,h6){break-after:avoid}
+	& .md-render :is(.callout,tr,img){break-inside:avoid}
 	& .fence-copy, & .section-fold-btn, & .section-link-btn{display:none!important}
 	& #editor-blocks :is(.diagram-block,.rapier-hscroll--diagram,.diagram-cache){display:contents!important}
 	& .diagram-block[data-diagram-state="ready"] .diagram-source{display:none!important}
 	& #editor-blocks .block-wrapper:has(:is(svg.rapier-native-flowchart,svg.rapier-diagram)){display:block!important}
-	& :is(svg.rapier-native-flowchart,svg.rapier-diagram){break-inside:avoid-page;page-break-inside:avoid;max-width:100%!important}
+	& :is(svg.rapier-native-flowchart,svg.rapier-diagram){break-inside:avoid-page;max-width:100%!important}
 }
 }
 .rapier-image-tools {
@@ -1511,7 +1513,7 @@ span[data-rapier-markdown-image][data-rapier-remote-src]:not(.rapier-remote-imag
 
 #editor-blocks .block-wrapper--item-handles > .block-edit {
 & ul > li[data-rapier-item-handle]::before { visibility: hidden; }
-& ol > li[data-rapier-item-handle]::before { border-color: transparent; background: transparent; }
+& ol > li[data-rapier-item-handle]::before { font-family: var(--md-font-sans); }
 & li[data-rapier-item-handle] > input[type="checkbox"], & li[data-rapier-item-handle] > p > input[type="checkbox"] { visibility: hidden; }
 }
 .rapier-list-item-handle {

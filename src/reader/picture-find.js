@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const readerPictureFind = (() => {
-	let entries = new Map(), assetSource = null, assetIndex = null, shown = -1, dirty = true, working = false, timer = 0, idle = 0, overlay = null, frame = 0;
+	let entries = new Map(), assetSource = null, assetIndex = null, shown = -1, dirty = true, working = false, timer = 0, idle = false, overlay = null, frame = 0;
 	const host = () => document.getElementById('editor-blocks');
 	const local = url => /^(?:data:image\/|blob:)/i.test(url);
 	const active = () => shown === reader.generation && reader.docKind === 'markdown';
@@ -34,8 +34,10 @@ const readerPictureFind = (() => {
 		if (!_rapierOcrLive() && (document.getElementById('find-bar').hidden || !document.getElementById('find-input').value)) return;
 		timer = setTimeout(() => {
 			timer = 0;
-			if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(() => { idle = 0; void step(); });
-			else void step();
+			const run = () => { idle = false; void step(); };
+			idle = true;
+			if (typeof globalThis.scheduler?.postTask === 'function') globalThis.scheduler.postTask(run, {priority: 'background'});
+			else setTimeout(run, 0);
 		}, wait);
 	}
 	function refresh() {
@@ -127,6 +129,7 @@ const readerPictureFind = (() => {
 		}, true);
 		window.addEventListener('rapier:ocrplugin', () => {
 			if (!_rapierOcrLive()) entries.clear();
+			for (const entry of entries.values()) if (entry.reading?.unfinished) entry.done = false;
 			dirty = true; refresh(); schedule();
 		});
 		document.addEventListener('scroll', paint, {capture: true, passive: true});

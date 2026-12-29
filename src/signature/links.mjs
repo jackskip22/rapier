@@ -9,7 +9,7 @@ import {
 } from './box.mjs';
 import {detectMarkdownSignatures, applyDetectedMarkdownBoxes} from './detect.mjs';
 import {cleanSignerLanguage} from './signed-by.mjs';
-import {withoutRecords} from '../spec/source-for-others.mjs';
+import {sourceForOthers} from '../spec/source-for-others.mjs';
 import {
 	isSignatureKind,
 	classifySignatureFormat,
@@ -165,12 +165,12 @@ function formatCompactSignatureFence(entry, override = null) {
 }
 
 export function markdownBytesForLink(bytes) {
-	const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes), clean = withoutRecords(text);
+	const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes), clean = sourceForOthers(text);
 	return clean === text ? bytes : encoder.encode(clean);
 }
 
 export async function compactMarkdownForLink(rawMarkdown, boxOverrides = null) {
-	let text = withoutRecords(String(rawMarkdown || '').replace(/\r\n?/g, '\n')).trim();
+	let text = sourceForOthers(String(rawMarkdown || '').replace(/\r\n?/g, '\n')).trim();
 	if (!text) {
 		throw Object.assign(new Error('Write or paste a document first.'), {code: 'empty_document'});
 	}

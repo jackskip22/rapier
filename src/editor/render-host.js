@@ -8,7 +8,11 @@ function _rapierBindRenderOwner(kind) {
       materializeDocumentFonts: async (source, options) => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.materializeDocumentFonts(source, options); },
       validateFont: async (bytes, options) => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.validateFont(bytes, options); },
       houseFontCss: async (source, options) => { if (!/gothic web|851 gothic cut|m plus u/i.test(source)) return ''; if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.houseFontCss(source, {...options, subset: (bytes, characters) => globalThis.RapierFontSubsetPlugin.subset(bytes, characters)}); },
-      cutFontCss: async root => { if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share'); return globalThis.RapierExportFonts.cutFontCss(root.textContent, globalThis.RapierDocxFonts?.DOCX_FONTS || [], {subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)}); },
+      cutFontCss: async root => {
+        if (!globalThis.RapierExportFonts && typeof RapierParts !== 'undefined' && RapierParts.has('share')) await RapierParts.need('share');
+        return globalThis.RapierExportFonts.cutFontCss(root.textContent, globalThis.RapierDocxFonts?.DOCX_FONTS || [],
+          {leans: globalThis.RapierExportFonts.leaning(root), subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)});
+      },
       dataImageDestinationsAsync: (source, work) => _rapierExportWorkerCall('destinations', {}, [], work, source),
       RapierLedgerCarried: typeof RapierLedgerCarried === 'undefined' ? undefined : RapierLedgerCarried,
       RapierPageReturnAddress: typeof RapierPageReturnAddress === 'undefined' ? undefined : RapierPageReturnAddress,
@@ -27,7 +31,7 @@ function _rapierBindRenderOwner(kind) {
         if (!globalThis.RapierDocxFonts && typeof RapierParts !== 'undefined') await RapierParts.need('word').catch(() => {});
         return globalThis.RapierExportFonts.exportFontCss(root, {
         ...options,
-        fontCss: _rapierStyleText('rapier-font-style') + (options.portableFactory ? '' : await globalThis.RapierExportFonts.cutFontCss(root.textContent, globalThis.RapierDocxFonts?.DOCX_FONTS || [], {subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)})) + (root.querySelector('svg[aria-roledescription="zenuml"]')
+        fontCss: _rapierStyleText('rapier-font-style') + (options.portableFactory ? '' : await globalThis.RapierExportFonts.cutFontCss(root.textContent, globalThis.RapierDocxFonts?.DOCX_FONTS || [], {leans: globalThis.RapierExportFonts.leaning(root), subset: (...args) => globalThis.RapierFontSubsetPlugin.subset(...args)})) + (root.querySelector('svg[aria-roledescription="zenuml"]')
           ? (_rapierProviders?.mermaid?.exportFontCss?.() || '') : ''),
         subset: (bytes, characters) => globalThis.RapierFontSubsetPlugin.subset(bytes, characters),
         validateFont: (bytes, metadata) => globalThis.RapierExportFonts.validateFont(bytes, metadata),

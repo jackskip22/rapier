@@ -3,10 +3,10 @@ import {canBeClear, pictureBroken} from './whole-picture.mjs';
 
 const damaged = () => Object.assign(new Error('This picture is damaged and can\u2019t be converted.'), {code: 'IMAGE_DAMAGED'});
 export async function refuseBroken(file) {
-	if (pictureBroken(new Uint8Array(await file.arrayBuffer()))) throw damaged();
+	if (pictureBroken(await file.bytes())) throw damaged();
 }
 export async function refuseEmpty(file) {
-	if (!canBeClear(new Uint8Array(await file.arrayBuffer()))) throw damaged();
+	if (!canBeClear(await file.bytes())) throw damaged();
 }
 
 let known = false;

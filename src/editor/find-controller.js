@@ -16,7 +16,7 @@ function rapierSetFindOpen(open) {
 		}
 		catch (_) { input._rapierFindWarm = null; }
 	};
-	setTimeout(() => { if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 1000 }); else warm(); }, 400);
+	setTimeout(() => _yieldToIdle(warm), 400);
 }
 
 function _setFindCount(cur, total) {
@@ -49,7 +49,6 @@ function _findCurrentRange() {
 }
 
 function _rapierSyncFindHighlights() {
-	if (!CSS.highlights) return;
 	const host = document.getElementById('editor-blocks');
 	const live = range => range instanceof Range && !range.collapsed &&
 		host?.contains(range.startContainer) && host.contains(range.endContainer);
@@ -60,7 +59,6 @@ function _rapierSyncFindHighlights() {
 }
 
 function _rapierFindSyncCurrentHighlight() {
-	if (!CSS.highlights) return;
 	const current = rapier.find.ranges[rapier.find.current];
 	if (current?.surface !== 'picture' && current?.range instanceof Range && !current.range.collapsed && current.range.startContainer.isConnected)
 		CSS.highlights.set('rapier-find-current', new Highlight(current.range));
@@ -100,7 +98,7 @@ function _rapierRetireFindBlockProjection(wrapper) {
 		_rapierFindSetRange(record, null);
 		current ||= record === selected;
 	}
-	if (current && CSS.highlights) CSS.highlights.delete('rapier-find-current');
+	if (current) CSS.highlights.delete('rapier-find-current');
 }
 
 function _rapierRefreshFindBlockProjection(wrapper, paint = true) {
@@ -566,7 +564,7 @@ function rapierFindStep(dir) {
 function _findHighlightCurrent(stabilize) {
 	const match = rapier.find.ranges[rapier.find.current];
 	if (match?.surface === 'picture') {
-		if (CSS.highlights) CSS.highlights.delete('rapier-find-current');
+		CSS.highlights.delete('rapier-find-current');
 		_findBindOverlayGeometry();
 		if (stabilize) _findStartStableReveal();
 		else { _findCancelStableReveal(); _findRevealCurrent(_rapierFindRuntime.revealEpoch); }
@@ -575,7 +573,7 @@ function _findHighlightCurrent(stabilize) {
 	}
 	const range = _findCurrentRange();
 	if (!range) return;
-	if (CSS.highlights) CSS.highlights.set('rapier-find-current', new Highlight(range));
+	CSS.highlights.set('rapier-find-current', new Highlight(range));
 	_findBindOverlayGeometry();
 	if (stabilize) _findStartStableReveal();
 	else {
@@ -600,10 +598,8 @@ function rapierFindClear(keepProjection = null) {
 	rapier.find.query = '';
 	_rapierFindRuntime.highlight = null;
 	_rapierFindRuntime.blockRecords = _rapierFindRuntime.blockRecordsOf = null;
-	if (CSS.highlights) {
-		CSS.highlights.delete('rapier-find-all');
-		CSS.highlights.delete('rapier-find-current');
-	}
+	CSS.highlights.delete('rapier-find-all');
+	CSS.highlights.delete('rapier-find-current');
 	_findClearVisualOverlay(false);
 	_rapierScheduleRestoreCursor(320);
 }
@@ -654,7 +650,7 @@ async function _rapierReplaceCanonicalText(beforeText, splices, guard) {
 	const first = rows[0], last = rows.at(-1);
 	const shift = rows.reduce((sum, row) => sum + row.inserted.length - row.removed.length, 0);
 	const end = last.pos + last.inserted.length + shift - (last.inserted.length - last.removed.length);
-	return !!await _rapierApplyCanonicalSplices(rows.slice().reverse(), {
+	return !!await _rapierApplyCanonicalSplices(rows.toReversed(), {
 		operation: 'document.replace-source-range',
 		keepSourceMode: rapier.view.mode === 'source',
 		selectionBefore: { start: first.pos, end: last.pos + last.removed.length },
@@ -815,10 +811,9 @@ function _rapierMountFindBars() {
 			svg.append(svgEl('line', {x1: '12', y1: '19', x2: '12', y2: '5'}), svgEl('polyline', {points: '5 12 12 5 19 12'}));
 			return svg;
 		};
-		findBar = document.createElement('div');
+		findBar = document.createElement('search');
 		findBar.className = 'find-bar';
 		findBar.id = 'find-bar';
-		findBar.setAttribute('role', 'search');
 		findBar.setAttribute('aria-label', 'find in page');
 		findBar.hidden = true;
 

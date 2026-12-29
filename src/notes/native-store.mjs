@@ -1,6 +1,6 @@
 import {exactBytes, sha256, blobByteChunks, digestByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {isRecordingPartial, recordingStorageError, recordingStem} from './recording-files.mjs';
-import {FOLDERS, parts} from './opfs-paths.mjs';
+import {FOLDERS, isNestedRootNote, parts} from './opfs-paths.mjs';
 import {isNoteFile} from './model.mjs';
 import {DELETE_FRAME_BYTES, DELETE_HEADER_BYTES, DELETE_RESERVE_FILE, deleteFrameName, isDeletePrivateName, isDeleteOwnedName} from './delete-intent.mjs';
 
@@ -100,11 +100,12 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 		parts(name); if (!writable) throw fail('read-only', reason || 'These notes are read-only here.');
 		await beforeStep('remove', name); await request('remove', {name}); await afterStep('remove', name);
 	};
+	const misplaced = (name, prefix) => typeof name !== 'string' || prefix !== 'files' && name.includes('/') && (prefix || !isNestedRootNote(name));
 	const list = async (prefix = '') => {
 		if (!FOLDERS.has(prefix)) throw fail('name', 'This folder is not part of Notes.');
 		const result = await request('list', {prefix});
 		if (!Array.isArray(result.names)) throw fail('protocol', 'The native folder did not return a file listing.');
-		for (const name of result.names) { if (typeof name !== 'string' || prefix !== 'files' && name.includes('/')) throw fail('protocol', 'The native folder returned a non-sibling name.'); parts(prefix && prefix !== 'files' ? prefix + '/' + name : name); }
+		for (const name of result.names) { if (misplaced(name, prefix)) throw fail('protocol', 'The native folder returned a non-sibling name.'); parts(prefix && prefix !== 'files' ? prefix + '/' + name : name); }
 		return result.names;
 	};
 	const stat = async name => {
@@ -119,7 +120,7 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 		if (!Array.isArray(names) || !Array.isArray(sizes) || !Array.isArray(modified) || sizes.length !== names.length || modified.length !== names.length) throw fail('protocol', 'The native folder did not return a file listing.');
 		const out = new Map();
 		names.forEach((leaf, at) => {
-			if (typeof leaf !== 'string' || prefix !== 'files' && leaf.includes('/')) throw fail('protocol', 'The native folder returned a non-sibling name.');
+			if (misplaced(leaf, prefix)) throw fail('protocol', 'The native folder returned a non-sibling name.');
 			parts(prefix && prefix !== 'files' ? prefix + '/' + leaf : leaf);
 			if (!Number.isSafeInteger(sizes[at]) || sizes[at] < 0) throw fail('protocol', 'The native folder returned an invalid file size.');
 			out.set(leaf, {size: sizes[at], modified: Number.isSafeInteger(modified[at]) ? modified[at] : null});
@@ -129,9 +130,9 @@ export function createNativeByteStore({call, privateStore = false, token = () =>
 	const statMany = async names => {
 		if (!Array.isArray(names)) throw new TypeError('A size read needs explicit file names.');
 		const wanted = [...new Set(names)]; wanted.forEach(parts);
-		const out = new Map(), top = wanted.filter(name => !name.includes('/'));
+		const out = new Map(), listed = name => !name.includes('/') || isNestedRootNote(name), top = wanted.filter(listed);
 		if (top.length) { const all = await statAll(''); for (const name of top) if (all.has(name)) out.set(name, all.get(name)); }
-		for (const name of wanted) if (name.includes('/')) { const info = await stat(name); if (info) out.set(name, info); }
+		for (const name of wanted) if (!listed(name)) { const info = await stat(name); if (info) out.set(name, info); }
 		return out;
 	};
 	const recording = {

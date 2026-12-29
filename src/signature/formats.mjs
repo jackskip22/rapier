@@ -21,6 +21,7 @@ import {detectMarkdownSignatures, applyDetectedMarkdownBoxes, saysWhoSigned} fro
 import {writeSignedPdf} from './pdf-writer.mjs';
 import {decodeEntities, pictureName, withoutLook, writtenWords} from './pictures.mjs';
 import {parseLayout} from '../spec/md-layout.mjs';
+import {plainWord, symbolFont, symbolOf} from '../spec/word-signs.mjs';
 import {codeFence, definedAddress, isFileLine, pictureLine, signatureFence, signatureMark} from './lines.mjs';
 import {drawnMarkdown, numberNotes} from './drawn.mjs';
 import {lookLines} from './looks.mjs';
@@ -728,11 +729,16 @@ function safeStageImageUrl(url) {
 		: '';
 }
 
+const FOR_PARTY_RE = /^(?:signed\s+)?(?:for\s+(?:and\s+)?on\s+behalf\s+of|on\s+behalf\s+of|for\s+the)\s[^.!?_\r\n]{1,80}$/i;
 function askInTable(grid, signHere) {
 	grid.forEach((cells, row) => cells.forEach((cell, at) => {
 		if (cell.sigIds.length) return;
 		const line = cell.paragraphs.find(({text}) => cueLabelFromLine(text)), label = line && cueLabelFromLine(line.text);
-		if (!label) return;
+		if (!label) {
+			const over = grid[row - 1]?.find(({col}) => col === cell.col)?.paragraphs.findLast(({text}) => text), party = over && FOR_PARTY_RE.exec(over.text.trim())?.[0].replace(/\s*:$/, '');
+			if (party && cell.empty && /_{5,}/.test(cell.paragraphs.map(({text}) => text).join(''))) signHere(cell, party);
+			return;
+		}
 		const beside = cells[at + 1], below = row === 0 ? grid.slice(1).map(cellsOf => cellsOf.find(({col}) => col === cell.col)) : [];
 		if (/_{3,}/.test(line.text)) signHere(cell, label, line.element);
 		else if (beside?.empty) signHere(beside, label);
@@ -1274,19 +1280,10 @@ function mediaMimeFromPath(path) {
 	return '';
 }
 
-const WORD_WITHIN = /^(?:sdt|sdtcontent|customxml|smarttag|ins|moveto|hyperlink|fldsimple|dir|bdo|omathpara)$/, WORD_GONE = /^(?:del|movefrom)$/;
+const WORD_WITHIN = /^(?:sdt|sdtcontent|customxml|smarttag|ins|moveto|hyperlink|fldsimple|dir|bdo|omathpara)$/, WORD_GONE = /^(?:del|movefrom)$/, WORD_CHANGED = /<(?:\w+:)?(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)[\s>\/]/;
 const elements = node => (node?.children || []).filter(child => child.type === 'element'), childOf = (node, name) => elements(node).find(child => child.local === name), valueOf = (node, name) => { const found = childOf(node, name); return found ? getAttrCI(found, 'val') ?? '' : null; };
 const isOn = said => said !== null && !['0', 'false', 'none', 'off'].includes(said.toLowerCase());
 const wordTexts = (node, out = []) => { if (node.type === 'element' && node.local === 't') out.push(node); else if (!WORD_GONE.test(node.local)) for (const child of elements(node)) wordTexts(child, out); return out; };
-const SYMBOL_FONT = ' !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼' + ' '.repeat(33) + '€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪ 〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭';
-const DINGS = {
-	wingdings: {0x20: ' ', 0x22: '✂', 0x28: '☎', 0x2a: '✉', 0x36: '⌛', 0x3f: '✍', 0x41: '✌', 0x45: '☜', 0x46: '☞', 0x47: '☝', 0x48: '☟', 0x4a: '☺', 0x4c: '☹', 0x4e: '☠', 0x51: '✈', 0x52: '☼', 0x54: '❄', 0x6c: '●', 0x6e: '■', 0x6f: '☐', 0x71: '☐', 0x72: '☐', 0x73: '⬧', 0x75: '◆', 0x76: '❖', 0x78: '☒', 0x80: '⓪', 0x81: '①', 0x82: '②', 0x83: '③', 0x84: '④', 0x85: '⑤', 0x86: '⑥', 0x87: '⑦', 0x88: '⑧', 0x89: '⑨', 0x8a: '⑩',
-		0x8c: '❶', 0x8d: '❷', 0x8e: '❸', 0x8f: '❹', 0x90: '❺', 0x91: '❻', 0x92: '❼', 0x93: '❽', 0x94: '❾', 0x95: '❿', 0x9e: '·', 0x9f: '•', 0xa7: '▪', 0xa8: '☐', 0xab: '★', 0xd8: '➢', 0xdf: '←', 0xe0: '→', 0xe1: '↑', 0xe2: '↓', 0xe7: '←', 0xe8: '→', 0xe9: '↑', 0xea: '↓', 0xef: '⇦', 0xf0: '⇨', 0xf1: '⇧', 0xf2: '⇩', 0xfb: '✗', 0xfc: '✓', 0xfd: '☒', 0xfe: '☑'},
-	'wingdings 2': {0x20: ' ', 0x4f: '✗', 0x50: '✓', 0x51: '☒', 0x52: '☑', 0x53: '☒', 0x54: '☒', 0x97: '●', 0xa2: '■', 0xa3: '☐', 0xa4: '☐', 0xa5: '☐'}, 'wingdings 3': {0x20: ' ', 0x66: '←', 0x67: '→', 0x68: '↑', 0x69: '↓', 0x7d: '▶'}, webdings: {0x20: ' ', 0x31: '☐', 0x61: '✓', 0x63: '☐', 0x67: '■', 0x6e: '●', 0x72: '✗'},
-};
-const symbolFont = font => { const name = String(font || '').trim().toLowerCase(); return name === 'symbol' || Object.hasOwn(DINGS, name) ? name : ''; };
-const symbolOf = (code, font) => { const name = symbolFont(font) || 'symbol', at = code & 0xff; return (name === 'symbol' ? at > 31 && (at < 127 || at > 159) && SYMBOL_FONT[at - 32]?.trim() || (at === 32 ? ' ' : '') : DINGS[name][at]) || `[${font || 'Symbol'} ${at.toString(16).toUpperCase()}]`; };
-const plainWord = (text, font = '', high = font) => [...text].map(letter => { const code = letter.codePointAt(0), own = code < 0x80 ? font : high; return code >= 0xf000 && code <= 0xf0ff ? symbolOf(code, high || font) : code < 0x100 && symbolFont(own) ? symbolOf(code, own) : letter; }).join('');
 const raisedWords = text => /^\s*\d+\s*$/.test(text) ? text.replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]) : '^' + text;
 
 function numberSaid(number, order) {
@@ -1448,6 +1445,7 @@ async function extractWordStage(bytes) {
 		const places = new Map();
 		const cued = [];
 		let waiting = null, autoSeq = 1, pendingList = null, tracked = false;
+		const held = {comments: false, charts: false};
 		const cueBox = (label, widthPct) => {
 			const box = {id: '', label, viewW: DEFAULT_SIGNATURE_WIDTH, viewH: DEFAULT_SIGNATURE_HEIGHT, widthPct, offsetPct: 0, strokes: [], existingPaths: [], signedAt: null};
 			boxes.push(box);
@@ -1583,8 +1581,9 @@ async function extractWordStage(bytes) {
 				}
 				for (const held of findElements(element, el => el.local === 'textbox' && !findElements(el, inner => inner.local === 'txbxcontent').length)) { say(' ' + textOfNode(held).trim() + ' '); drawn = true; }
 				for (const path of findElements(element, el => el.local === 'textpath')) { say(' ' + (getAttrCI(path, 'string') || '') + ' '); drawn = true; }
-				for (const held of findElements(element, el => el.local === 'chart' || el.local === 'relids')) {
-					const part = rels.get(getAttrCI(held, held.local === 'chart' ? 'id' : 'dm'))?.path, tree = await treeOf(part);
+				for (const chart of findElements(element, el => el.local === 'chart' || el.local === 'relids')) {
+					held.charts = true;
+					const part = rels.get(getAttrCI(chart, chart.local === 'chart' ? 'id' : 'dm'))?.path, tree = await treeOf(part);
 					if (tree) say(' ' + findElements(tree, el => el.local === 'v' || el.local === 't' || el.local === 'pt' && !elements(el).length).map(textOfNode).filter(text => text.trim()).join(' ') + ' ');
 					drawn = true;
 				}
@@ -1690,7 +1689,7 @@ async function extractWordStage(bytes) {
 			const path = (await relsOf(partPath)).get(getAttrCI(chunk, 'id'))?.path, data = path && archive.has(path) ? await archive.read(path) : null, shown = found => found.blocks.filter(block => block.type !== 'signature-slot').map(block => block.rows ? {...block, rows: block.rows.map(row => row.map(cell => ({...cell, sigIds: []})))} : block);
 			if (data && /\.x?html?$/i.test(path)) return shown(extractHtmlStage(looseDecoder.decode(data)));
 			if (data && /\.txt$/i.test(path)) return [{type: 'pre', text: looseDecoder.decode(data)}];
-			if (data && /\.(?:docx|dotx|docm)$/i.test(path)) return shown(await extractWordStage(data));
+			if (data && /\.(?:docx|dotx|docm)$/i.test(path)) { const laid = await extractWordStage(data); tracked ||= laid.tracked; held.comments ||= laid.comments; held.charts ||= laid.charts; return shown(laid); }
 			return [{type: 'p', runs: [{text: (path || 'afchunk').split('/').pop()}]}];
 		};
 		const leftOver = async (root, partPath) => {
@@ -1786,9 +1785,9 @@ async function extractWordStage(bytes) {
 		blocks.push(...edges.footer);
 		nameAsked(boxes, cued, places);
 		await archive.verify();
-		const comments = findElements(await treeOf(partOf('comments')) || {children: []}, el => el.local === 'comment').length > 0;
-		tracked ||= findElements(bodyEl, el => /^(?:ins|del|movefrom|moveto)$/.test(el.local)).length > 0;
-		return {blocks, boxes, places, tracked, comments};
+		const comments = held.comments || findElements(await treeOf(partOf('comments')) || {children: []}, el => el.local === 'comment').length > 0;
+		for (const {name} of archive.entries) if (!tracked && /\.xml$/i.test(name) && name.startsWith(mainPath.slice(0, mainPath.lastIndexOf('/') + 1))) tracked = WORD_CHANGED.test(looseDecoder.decode(await archive.read(name)));
+		return {blocks, boxes, places, tracked, comments, charts: held.charts};
 	} finally {
 		archive.close();
 	}
@@ -1946,7 +1945,7 @@ export async function inspectSignatureDocument({kind, filename, bytes}) {
 	}
 	if (resolved === 'docx' || resolved === 'dotx') {
 		const parsed = await extractWordStage(u8);
-		return {stage: 'document', kind: resolved, filename, bytes: u8, blocks: parsed.blocks, boxes: parsed.boxes, tracked: parsed.tracked, comments: parsed.comments};
+		return {stage: 'document', kind: resolved, filename, bytes: u8, blocks: parsed.blocks, boxes: parsed.boxes, tracked: parsed.tracked, comments: parsed.comments, charts: parsed.charts};
 	}
 	if (resolved === 'textpack') {
 		const parsed = await extractTextPackStage(u8);
@@ -2095,6 +2094,10 @@ function readOf(blocks) {
 }
 
 export async function stageMarkdown({blocks, boxes = []}) {
+	blocks = blocks.map(function ticks(value) {
+		return Array.isArray(value) ? value.map(ticks) : value?.runs || value?.rows || value?.items ? {...value, ...value.runs && {runs: ticks(value.runs)}, ...value.rows && {rows: ticks(value.rows)}, ...value.items && {items: ticks(value.items)}}
+			: typeof value?.text === 'string' ? {...value, text: value.text.replace(/[\u2610\u{1f78e}\u2b1c]/gu, '[ ]').replace(/[\u2611\u2612\u{1f5f7}\u{1f5f9}]/gu, '[x]')} : value;
+	});
 	const plain = text => text.replace(/_{3,}|[!-/;-@[-`{-~]/g, mark => mark[2] ? mark : '\\' + mark), coded = text => text.replace(/[!-/;-@[-`{-~]/g, mark => '&#' + mark.charCodeAt(0) + ';');
 	const around = (text, open, close = open) => text.replace(/\S(?:[^\n]*\S)?/g, part => open + part + close), tags = [text => around(text, '<b><i>', '</i></b>'), text => around(text, '<b>', '</b>'), text => around(text, '<i>', '</i>'), text => around(text, '<s>', '</s>')], bare = [text => text, text => text, text => text, text => around(text, '~~')];
 	const say = (runs, write, [both, bold, italic, struck] = tags) => {
@@ -2113,7 +2116,7 @@ export async function stageMarkdown({blocks, boxes = []}) {
 	};
 	const write = block => {
 		if (block.type === 'signature-slot') return slot(block.boxId);
-		if (block.type === 'image') return `![${plain((block.alt || '').replace(/\|(?=\d+(?:x\d+)?\s*$)/, ' '))}${block.width ? '|' + block.width : ''}][paper-picture-${pictures.push(block.dataUrl)}]`;
+		if (block.type === 'image') return `![${plain((block.alt || '').replace(/\s+/g, ' ').replace(/\|(?=\d+(?:x\d+)?\s*$)/, ' '))}${block.width ? '|' + block.width : ''}][paper-picture-${pictures.push(block.dataUrl)}]`;
 		if (block.type === 'hr') return '---';
 		if (block.type === 'heading') return !lines(block.runs).trim() ? '' : '#'.repeat(block.level) + ' ' + lines(block.runs).replace(/\n/g, ' ');
 		if (block.type === 'pre') {

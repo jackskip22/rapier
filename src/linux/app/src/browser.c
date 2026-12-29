@@ -70,6 +70,11 @@ char *browser_flatpak(void) {
     return path && strstr(path, "/flatpak/exports/bin/") ? g_path_get_basename(path) : NULL;
 }
 
+gboolean browser_snap(void) {
+    g_autofree char *path = find();
+    return path && strstr(path, "/snap/bin/");
+}
+
 char *browser_missing(void) {
     g_autofree char *path = find();
     if (path) return NULL;
@@ -195,10 +200,11 @@ gboolean browser_start(gboolean online, const char *folder, BrowserEvent on_even
         "--class=rapier", "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble", "--password-store=basic",
         "--disable-sync", "--disable-component-update", "--ignore-gpu-blocklist", "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
+        "--allow-pre-commit-input",
         "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication", "--google-base-url=http://127.0.0.1:9/",
     };
     static const char *const offline[] = {
-        "--proxy-server=http://127.0.0.1:9", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-background-networking",
+        "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=rapier.website", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-background-networking",
     };
     for (guint i = 0; i < G_N_ELEMENTS(always); i++) g_ptr_array_add(browser.arguments, g_strdup(always[i]));
     for (guint i = 0; !online && i < G_N_ELEMENTS(offline); i++) g_ptr_array_add(browser.arguments, g_strdup(offline[i]));

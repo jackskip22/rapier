@@ -301,7 +301,7 @@
       }
       if (value.atLocal !== serial || _rapierSourceText() !== value.before) { send({type: 'projected', id: value.id, ok: false}); return; }
     }
-    const rows = value.splices.slice().reverse().map(row => ({pos: row.at,
+    const rows = value.splices.toReversed().map(row => ({pos: row.at,
       removed: value.before.slice(row.at, row.at + row.remove), inserted: row.insert}));
     const entry = value.acts?.at(-1), author = entry?.author || {kind: 'system', id: 'live'};
     let later = false;
@@ -506,7 +506,7 @@
       ...(options.private ? {private: {...options.private}} : {}), ...(options.stopKey ? {stopKey: options.stopKey} : {}), ...(options.handsBack ? {handsBack: true} : {}), ...(options.linked ? {linked: options.linked} : {}), ...(options.carried ? {carried: options.carried} : {}), ...(options.view ? {view: true} : {}),
       ...(!options.private && typeof options.custodyKey === 'string' && options.custodyKey ? {custodyKey: options.custodyKey} : {})};
     loading = true; serial = 0; peers = []; state = {state: 'connecting', ready: false, pending: 0, gen: 0};
-    joining = new Promise((resolve, reject) => { resolveJoin = resolve; rejectJoin = reject; });
+    ({promise: joining, resolve: resolveJoin, reject: rejectJoin} = Promise.withResolvers());
     let slot;
     const scope = globalThis.RapierStorage?.scope || location.pathname;
     const slotKey = 'rapier:live:' + JSON.stringify([scope, url.href, binding.requestedId || null, binding.private?.id || null]);
@@ -634,7 +634,7 @@
     if (after === null) return rows;
     let narrow;
     try {
-      narrow = globalThis.RapierLiveMerge.parallelSplices(before, rows).slice().reverse().map(row => Object.freeze({
+      narrow = globalThis.RapierLiveMerge.parallelSplices(before, rows).toReversed().map(row => Object.freeze({
         pos: row.at, removed: before.slice(row.at, row.at + row.remove), inserted: row.insert}));
     } catch (error) {
       if (error && error.message === 'source_diff_limit') return rows;
@@ -798,6 +798,7 @@
     }
     if (count > 2) list.append(make('span', 'rapier-live-more', '+' + (count - 2)));
     list.setAttribute('aria-label', label + '. ' + count + (count === 1 ? ' collaborator' : ' collaborators'));
+    globalThis.RapierChanges?.locate();
     const source = rapier.view.mode === 'source' || rapier.document.docKind !== 'markdown';
     const host = document.getElementById(source ? 'source-textarea' : 'editor-blocks');
     if (!host || document.body.classList.contains('rapier-draw-open')) return;
@@ -915,7 +916,8 @@
     shareFlight = (async () => {
       await agentReady();
       if (!_rapierSettlePendingDocumentChange()) throw new Error('Finish composing, then share the document.');
-      const before = _rapierSourceText(), after = _rapierFileSource(before, rapier.document);
+      const before = _rapierSourceText(), after = await _rapierSourceWithoutPlace(_rapierFileSource(before, rapier.document), rapier.document);
+      if (_rapierSourceText() !== before) throw new Error('Document changed. Share again.');
       if (after !== before) {
         const applied = await _rapierApplyCanonicalSplices([_rapierPrefixSuffixDiff(before, after)], {keepSourceMode: rapier.view.mode === 'source', navigation: false, derive: false});
         if (!applied || _rapierSourceText() !== after) throw new Error('Document changed. Share again.');

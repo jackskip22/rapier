@@ -202,6 +202,6 @@ export function checkReaderPackage({script, markup, css, html}) {
 		['the code-structure reader', /\blib-acorn\b/],
 	];
 	for (const [part, pattern] of rules) for (const text of [script, markup, html]) { const match = pattern.exec(text); if (match) { found.push(part + ' (' + JSON.stringify(text.slice(Math.max(0, match.index - 30), match.index + 50)) + ')'); break; } }
-	if (/@font-face|font\/woff2/.test(css)) found.push('faces');
+	if (/@font-face|font\/woff2/.test(css.replace(/@font-face\s*\{font-family:\s*["']?Rapier Sans Circled[^}]*\}/g, ''))) found.push('faces');
 	if (found.length) throw new Error('Reader profile: the reader must not carry ' + found.join(', '));
 }

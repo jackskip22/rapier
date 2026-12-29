@@ -1,9 +1,10 @@
 
 import {readFile} from 'node:fs/promises';
 import {resolve, dirname, relative} from 'node:path';
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
+import {cachedCodeIdentity, cachedStep, keepStep, readGateText, runtimeIdentity, stepKey} from './build-cache.mjs';
 
-const parseModule = source => acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
+const parseModule = source => parseTree(source, 'module');
 
 export const BANNED_MEMBER_PAIRS = [['Date', 'now'], ['performance', 'now'], ['Math', 'random'], ['crypto', 'randomUUID']];
 const MEMBER_PAIR_OBJECTS = new Set(BANNED_MEMBER_PAIRS.map(([object]) => object));
@@ -273,17 +274,43 @@ export function purityFindingsInTree(tree) {
 }
 
 export async function checkPurity(entryPath, {baseDir = dirname(entryPath)} = {}) {
-  const seen = new Set(), findings = [];
-  async function walk(path) {
+  const [tool, runtime] = await Promise.all([cachedCodeIdentity([import.meta.url]), runtimeIdentity()]);
+  const entryLabel = relative(baseDir, entryPath).replaceAll('\\', '/');
+  const {text: entrySource, hash: entryHash} = await readGateText(entryPath);
+  const closureKey = stepKey('purity-closure', {tool, runtime, entry: entryLabel, entryHash});
+  const cached = await cachedStep(closureKey, value => value && Array.isArray(value.files) && Array.isArray(value.findings));
+  if (cached) {
+    let valid = true;
+    for (const [rel, expectedHash] of cached.files) {
+      if (rel === entryLabel) { if (entryHash !== expectedHash) { valid = false; break; } continue; }
+      try {
+        if ((await readGateText(resolve(baseDir, rel))).hash !== expectedHash) { valid = false; break; }
+      } catch (_) { valid = false; break; }
+    }
+    if (valid) return cached.findings;
+  }
+
+  const seen = new Set(), findings = [], closureFiles = [];
+  async function walk(path, preloaded = null) {
     if (seen.has(path)) return;
     seen.add(path);
     const label = relative(baseDir, path).replaceAll('\\', '/');
-    const tree = parseModule(await readFile(path, 'utf8'));
-    for (const text of purityFindingsInTree(tree)) findings.push(`${label}: ${text}`);
-    for (const node of tree.body) {
-      if (node.type === 'ImportDeclaration') await walk(resolve(dirname(path), node.source.value));
+    const row = preloaded ? {text: preloaded, hash: entryHash} : await readGateText(path);
+    const source = row.text, hash = row.hash;
+    closureFiles.push([label, hash]);
+    const fileKey = stepKey('purity-file', {tool, runtime, source: hash});
+    let info = await cachedStep(fileKey, value => value && Array.isArray(value.findings) && Array.isArray(value.imports));
+    if (!info) {
+      const tree = parseModule(source);
+      const imports = [];
+      for (const node of tree.body) if (node.type === 'ImportDeclaration') imports.push(node.source.value);
+      info = {findings: purityFindingsInTree(tree), imports};
+      await keepStep(fileKey, info);
     }
+    for (const text of info.findings) findings.push(`${label}: ${text}`);
+    for (const specifier of info.imports) await walk(resolve(dirname(path), specifier));
   }
-  await walk(entryPath);
+  await walk(entryPath, entrySource);
+  await keepStep(closureKey, {files: closureFiles, findings});
   return findings;
 }

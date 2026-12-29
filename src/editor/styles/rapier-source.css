@@ -799,7 +799,7 @@ dialog.settings-overlay.open {
 	font-family: var(--font-mono);
 }
 
-.navigator-outline-filter::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+.navigator-outline-filter::-webkit-search-cancel-button{appearance:none;display:none}
 .navigator-actions > .navigator-outline-action[hidden] { display: none; }
 
 .navigator-outline__item {
@@ -1165,7 +1165,6 @@ dialog.settings-overlay.open {
 	text-align: center;
 }
 
-#switch-language{margin-top:var(--space-2)}
 #switch-language .onoff-btn{font:500 16px/1 'Rapier Names','Rapier Sans',sans-serif;letter-spacing:0;text-transform:none;white-space:nowrap}
 #switch-language .onoff-btn:lang(ko){font-size:18px}
 #switch-language .onoff-btn:lang(ja){font-size:19px}
@@ -1295,6 +1294,8 @@ html:not(.rapier-watercolor-app) #settings-panel {
 	& #switch-read-only + #switch-theme { margin-block: 80px 0; }
 	& .settings-section__title:has(+ .settings-mode-row) { padding-top: 20px; }
 	& .settings-mode-row { margin-top: 0; }
+	& :is(.settings-panel__body > :not(#switch-theme):has(+ :is(.settings-section__title, .settings-disclosure-shell)), #settings-notes-section, .settings-action-row:has(+ #settings-notes-beside-row)) { margin-bottom: var(--space-4); }
+	& #settings-notes-beside-row { margin-top: calc(-1 * var(--space-2)); }
 	& #view-mode-toggle { width: 50%;
 		& .theme-switcher__btn { flex: 1; width: auto; }
 	}
@@ -1527,6 +1528,7 @@ html[data-rapier-sealed] #notes-beside-btn, html[data-rapier-sealed] #settings-n
 .licenses-given { margin:var(--space-3) 0 0; font:var(--fw-semibold) clamp(1.5rem, 7vw, 2rem)/1.1 var(--font-sans); letter-spacing:-0.02em; color:var(--color-text); }
 .licenses-given-list { margin:0; padding-inline-start:1.25em; list-style:disc; display:grid; gap:var(--space-1); line-height:1.4; }
 .licenses-app p { margin:0; line-height:1.5; }
+.privacy-words a { text-decoration:underline; text-underline-offset:3px; }
 .licenses-link { width:max-content; color:var(--color-accent-text); text-decoration:underline; text-underline-offset:3px; }
 .licenses-link {
 	min-width:48px;
@@ -1759,7 +1761,7 @@ html[data-readonly="on"] .editor-area--read .block-read { cursor: default; }
 	appearance:none;
 	color:inherit;background:transparent;font:var(--fw-semibold) 15px/1.2 var(--font-sans)
 }
-.command-palette__input::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+.command-palette__input::-webkit-search-cancel-button{appearance:none;display:none}
 
 
 .command-palette__input::placeholder{color:var(--color-text-muted)}

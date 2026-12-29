@@ -72,7 +72,7 @@ export function documentSpacingCss(settings, scope = '.md-render', defaults = fa
 		css += selector + '{margin-block:' + length(row.before) + ' ' + length(row.after) + ';line-height:' + row.line + '}';
 		if (settings?.word && /^h[1-6]$/.test(type)) css += selector + '{font-size:' + length(documentHeadingSize(settings, Number(type[1]))) + '}';
 	}
-	css += scope + '>:first-child,' + scope + ' :is(blockquote,li,td,th,dd,.callout,details)>:first-child:not(input){margin-top:0}' +
+	css += scope + '>:first-child,' + scope + ' :is(blockquote,li,td,th,dd,.callout,details)>:first-child:not(input,li>:is(ul,ol)){margin-top:0}' +
 		scope + ' :is(li,td,th,blockquote,details,dd)>:last-child:not(input){margin-bottom:0}' +
 		scope + ' :is(p,h1,h2,h3,h4,h5,h6)[data-md-before]{margin-top:var(--md-before)}' +
 		scope + ' :is(p,h1,h2,h3,h4,h5,h6)[data-md-after]{margin-bottom:var(--md-after)}' +
@@ -82,7 +82,11 @@ export function documentSpacingCss(settings, scope = '.md-render', defaults = fa
 		scope + ' pre code{line-height:inherit}' + scope + ' .footnotes{padding-top:0}' +
 		scope + ' .footnotes-list{margin-block:0}' + scope + ' blockquote:not(.callout){padding-block:0}';
 	const item = documentSpacing(settings, 'item');
-	css += scope + ' li{--md-item-gap:' + length(Math.max(item.before, item.after)) + '}';
+	css += scope + ' li{--md-item-gap:' + length(Math.max(item.before, item.after)) + ';--md-item-line-height:calc(' + item.line + ' * 1em)}';
+	if (!settings?.word && !settings?.spacing?.item) {
+		const gap = length(9 * SPACING_PRESETS[settings?.spacing?.preset || 'standard'] * (settings?.fontsize?.unit || 1.1) / 1.1);
+		css += scope + ' ol>li{margin-bottom:' + gap + ';--md-item-gap:' + gap + '}' + scope + ' li>ol{margin-top:' + gap + '}';
+	}
 	const list = documentSpacing(settings, 'list'), heading = documentSpacing(settings, 'h2');
 	css += scope + '{--md-list-heading-before:' + length(Math.max(list.after, heading.before)) + ';--md-list-heading-after:' + length(Math.max(heading.after, list.before)) + '}';
 	css += scope + ' ul.rapier-jump-list>li{--md-jump-pad:0px;margin-block:' + length(item.before) + ' ' + length(item.after) + '}' +
@@ -363,10 +367,10 @@ export function titleSplices(source, title) {
 		: [{pos: rows[0].line.start, removed: source.slice(rows[0].line.start, rows[0].line.next), inserted: ''}];
 }
 
-export function pageFrontMatter(source) {
+export function pageFrontMatter(source, also = []) {
 	const {frame, fields} = fieldsOf(source);
 	if (!frame.closing) return '';
-	const own = ['title', 'subtitle', 'lang', 'fontsize', 'linestretch', 'papersize', 'geometry', 'spacing', 'pagestyle', 'template', ...FONT_KEYS, ...FONT_KEYS.map(key => 'rapier-' + key)];
+	const own = ['title', 'subtitle', 'lang', 'fontsize', 'linestretch', 'papersize', 'geometry', 'spacing', 'pagestyle', 'template', ...FONT_KEYS, ...FONT_KEYS.map(key => 'rapier-' + key), ...also];
 	const kept = fields.filter(item => own.includes(item.key) && fields.filter(other => other.key === item.key).length === 1 && !item.children.length && !item.opaque && !item.invalid && !item.multiline && !item.block);
 	return kept.length || /^\s*---/.test(source.slice(frame.closing.next)) ? '---\n' + kept.map(item => item.key + ': ' + source.slice(item.start, item.end).trim() + '\n').join('') + '---\n' : '';
 }

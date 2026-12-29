@@ -376,14 +376,22 @@ static void test_folder_sync(void) {
     holds(note, "two");
     struct stat st;
     g_assert_cmpint(stat(note, &st) || (st.st_mode & 0777) != 0600, ==, 0);
+    for (guint i = 0; i < 40; i++) {
+        g_autofree char *from = on_folder(f, "lookup", g_strdup("{\"path\":\"Cards/note.md\"}"));
+        g_autoptr(Json) file = json_parse(from, strlen(from));
+        g_autofree char *read = on_folder(f, "readStart", json_make("{'id':%s}", json_text(file, "id")));
+        g_autofree char *leaf = g_strdup_printf("%u.md", i), *digest = g_strnfill(64, '0');
+        g_autofree char *write = on_folder(f, "putStart", json_make("{'id':%s,'name':%s,'size':1,'digest':%s}", id, leaf, digest));
+        g_assert_false(g_str_has_prefix(read, "refused") || g_str_has_prefix(write, "refused"));
+    }
     put_in(f, json_text(told, "root.id"), "Cards", "three", "refused: not_file");
     put_in(f, id, "../note.md", "three", "refused: invalid_name");
     g_autofree char *gone = on_folder(f, "remove", json_make("{'id':%s,'name':'note.md'}", id)), *not = on_folder(f, "remove", json_make("{'id':%s,'name':'note.md'}", id));
     g_assert_cmpstr(gone, ==, "true");
     g_assert_cmpstr(not, ==, "false");
+    folder_free(f);
     g_autoptr(GDir) left = g_dir_open(cards, 0, NULL);
     g_assert_null(g_dir_read_name(left));
-    folder_free(f);
 }
 
 static void test_browser_choice(void) {
@@ -425,6 +433,11 @@ static void test_browser_choice(void) {
     g_assert_cmpstr(kept, ==, flatpak);
     g_rmdir(sandboxed);
     g_setenv("PATH", path, TRUE);
+    g_setenv("RAPIER_BROWSER", "/snap/bin/chromium", TRUE);
+    gboolean of_snap = browser_snap();
+    g_unsetenv("RAPIER_BROWSER");
+    g_assert_true(of_snap);
+    g_assert_false(browser_snap());
     g_autofree char *snap = profile_for("/snap/bin/chromium", "/data/rapier"), *apart = profile_for("/snap/bin/chromium", "/data/rapier/display-_1");
     g_autofree char *plain = profile_for("/usr/bin/chromium", "/data/rapier"), *place = g_build_filename(g_get_home_dir(), "snap/chromium/common/rapier-browser", NULL);
     g_autofree char *place_apart = g_strconcat(place, "-display-_1", NULL);

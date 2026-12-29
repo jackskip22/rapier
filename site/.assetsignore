@@ -43,6 +43,7 @@
 /shell/*
 !/shell/fonts/
 /shell/fonts/*
+!/shell/fonts/*-*.woff2
 !/shell/fonts/carlito/
 !/shell/fonts/carlito/**
 !/rapier-editor-*.txt

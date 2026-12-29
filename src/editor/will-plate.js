@@ -26,14 +26,7 @@ function _rapierWillPlateRetainProvenance(blocks) {
 	}
 }
 function _rapierWillPlateRandomProof() {
-	const words = new Uint32Array(4);
-	try { crypto.getRandomValues(words); }
-	catch (_) {
-		for (let index = 0; index < words.length; index++) {
-			words[index] = Math.floor(Math.random() * 0x100000000);
-		}
-	}
-	return 'rwp-' + Array.from(words, word => word.toString(16).padStart(8, '0')).join('');
+	return 'rwp-' + crypto.getRandomValues(new Uint8Array(16)).toHex();
 }
 function _rapierWillPlateMintProof(source) {
 	const raw = String(source == null ? '' : source);
@@ -67,11 +60,11 @@ function _rapierWillPlateText(value) {
 		.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 function _rapierWillPlateEncode(value) {
-	try { return btoa(unescape(encodeURIComponent(String(value == null ? '' : value)))); }
+	try { return new TextEncoder().encode(String(value == null ? '' : value)).toBase64(); }
 	catch (_) { return ''; }
 }
 function _rapierWillPlateDecode(value) {
-	try { return decodeURIComponent(escape(atob(String(value == null ? '' : value)))); }
+	try { return new TextDecoder('utf-8', {fatal: true}).decode(Uint8Array.fromBase64(String(value == null ? '' : value))); }
 	catch (_) { return ''; }
 }
 function _rapierWillPlateContent(law, intent) {

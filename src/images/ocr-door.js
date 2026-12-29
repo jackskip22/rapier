@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+const RAPIER_EDITABLE_WORD = 'Make editable';
 const _rapierOcr = {
 	provider: {status: 'absent'}, reader: null, cache: null, bound: false, dismissed: false,
 	input: 0, pointers: new Set(), composing: false, turn: 0, readings: new Map(), readingsStore: null, clearing: Promise.resolve(),
@@ -19,7 +20,7 @@ function _rapierOcrImageUrl(image, index) {
 }
 async function _rapierOcrStored() {
 	const resources = globalThis.RapierPlatform?.resources;
-	const status = typeof resources?.status === 'function' ? await resources.status('rapier-ocr-runtime').catch(() => null) : null;
+	const status = typeof resources?.status === 'function' ? await resources.status('rapier-ocr-wasm').catch(() => null) : null;
 	if (status && (status.status === 'ready' || status.status === 'downloading' || status.status === 'installing')) return true;
 	if (typeof RapierBundleIO !== 'object') return false;
 	return (await RapierBundleIO.store('ocr').keys().catch(() => [])).length > 0;

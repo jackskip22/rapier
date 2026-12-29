@@ -18,7 +18,7 @@ const leafFilename = f => typeof f === 'string' && f.includes('/') ? f.slice(f.l
 import {inspectTextConflicts, mapTextConflictVariants, mergeText, canonicalJSON} from './merge.mjs';
 import {appendImportReceipt, finishImportReceipt, importUndoReadiness, planImportUndo, recordImportUndo, importUndoSections, prepareImportWrites, prepareImportHistory, recordImportSections} from './import-receipt.mjs';
 import {recordingName, audioMime} from './audio.mjs';
-import {INPUT_OPERATION, manifestName, parseManifest, parseCanonical, materialize, recordVersion, serializeManifest, readCanonical, freshCanonical, appendCanonical, carryCanonical, ledgerSettledBy, adoptCanonical, canonicalSources, createHistoryPreparation, controlsAct, thin, bindMedia, checkVersionMedia, checkInverseMedia} from './history.mjs';
+import {INPUT_OPERATION, manifestName, parseManifest, parseCanonical, materialize, recordVersion, serializeManifest, readCanonical, freshCanonical, appendCanonical, carryCanonical, ledgerSettledBy, savedSince, adoptCanonical, canonicalSources, createHistoryPreparation, controlsAct, thin, bindMedia, checkVersionMedia, checkInverseMedia} from './history.mjs';
 import {applyReminderActions, changeReminders} from './model.mjs';
 import {restoreSnapshot as planSnapshot, restoreSnapshotStream as planSnapshotStream} from './restore.mjs';
 import {backupNames} from './backup-folder.mjs';
@@ -1048,6 +1048,7 @@ export function createFolder({store, scope = 'notes', locks, channel, shared = t
 				if (stale && !joined) {
 					if (options.settleByAncestry === true && !undo && ledger && proved && ledgerSettledBy(proved, ledger, text, admitted)) throw fail('notes_settled', 'The note\u2019s history already holds this window\u2019s saved acts.');
 					if (undo || options.canonical || !ledger && expectedLedgers.length) throw fail('notes_changed', 'The note changed since its exact source and history were read.');
+					if (proved && ledger && options.left && savedSince(proved.ledger, ledger, options.left)) { result = {ledger: proved.ledger, manifest, unchanged: true}; return {index, historyPreparation: history}; }
 					if (proved && (text === proved.text || ledger && sameButSpacing(text, proved.text))) {
 						if (text !== proved.text) joined = {digest: await sha256(text)};
 						result = {ledger: proved.ledger, manifest, unchanged: true}; return {index, historyPreparation: history};

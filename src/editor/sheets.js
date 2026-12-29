@@ -28,8 +28,7 @@ function _sheetsEnsureProOverlay() {
 	let dlg = document.getElementById('pro-sheet-overlay');
 	if (dlg || typeof document.createElement !== 'function') return dlg;
 	dlg = _sheetsDom('dialog', 'settings-overlay pro-sheet-overlay');
-	dlg.id = 'pro-sheet-overlay'; dlg.inert = true; dlg.setAttribute('aria-hidden', 'true');
-	dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-labelledby', 'pro-sheet-title');
+	dlg.id = 'pro-sheet-overlay'; dlg.setAttribute('aria-labelledby', 'pro-sheet-title');
 	const sheet = _sheetsDom('div', 'pro-sheet'), body = _sheetsDom('div', 'pro-sheet__body');
 	const title = _sheetsDom('p', 'pro-sheet__feature', 'Rapier Pro'); title.id = 'pro-sheet-title';
 	const copy = _sheetsDom('p', 'pro-sheet__copy', ''); copy.id = 'pro-sheet-copy';
@@ -44,7 +43,7 @@ function _sheetsEnsureProOverlay() {
 	receipt.setAttribute('maxlength', '40'); receipt.setAttribute('autocomplete', 'off'); receipt.setAttribute('autocapitalize', 'characters');
 	receipt.setAttribute('spellcheck', 'false'); receipt.setAttribute('aria-label', 'receipt number'); receipt.setAttribute('placeholder', 'receipt number');
 	for (const field of [input, receipt]) field.addEventListener('keydown', event => {
-		if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void _rapierUiPro.restore(); }
+		if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void _rapierUiPro.restore(); }
 	});
 	restoreRow.append(input, receipt);
 	const restore = _sheetsDom('button', 'pro-sheet__secondary', 'restore purchase'); restore.type = 'button'; restore.id = 'pro-sheet-restore'; restore.setAttribute('data-action', 'pro-restore');
@@ -54,7 +53,6 @@ function _sheetsEnsureProOverlay() {
 	const status = _sheetsDom('p', 'pro-sheet__status', ''); status.id = 'pro-sheet-status'; status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
 	body.append(title, copy, list, terms, buy, apps, restoreRow, restore, redeem, close, status);
 	sheet.append(body); dlg.append(sheet);
-	dlg.addEventListener('click', event => { if (event.target === dlg) _rapierUiCloseProSheet(); });
 	document.body.append(dlg);
 	const refs = _rapierUi?.refs;
 	if (refs) {
@@ -68,8 +66,7 @@ function _sheetsEnsureCommercialOverlay() {
 	let dlg = document.getElementById('commercial-overlay');
 	if (dlg) return dlg;
 	dlg = _sheetsDom('dialog', 'settings-overlay restore-modal-overlay');
-	dlg.id = 'commercial-overlay'; dlg.inert = true; dlg.setAttribute('aria-hidden', 'true');
-	dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-labelledby', 'commercial-title');
+	dlg.id = 'commercial-overlay'; dlg.setAttribute('aria-labelledby', 'commercial-title');
 	const panel = _sheetsDom('div', 'settings-panel licenses-panel commercial-panel'), body = _sheetsDom('div', 'settings-panel__body');
 	const head = _sheetsDom('div', 'navigator-title-row'), h2 = _sheetsDom('h2', 'sr-only', 'commercial licenses'); h2.id = 'commercial-title';
 	const close = _sheetsDom('button', 'navigator-close'); close.type = 'button'; close.setAttribute('data-action', 'commercial-close'); close.setAttribute('aria-label', 'close commercial');
@@ -111,7 +108,7 @@ function _sheetsEnsureActionSheet(overlayId, overlayLabel, titleId, titleText, c
 	let dlg = document.getElementById(overlayId);
 	if (dlg || typeof document.createElement !== 'function') return dlg;
 	dlg = _sheetsDom('dialog', 'settings-overlay info-action-overlay');
-	dlg.id = overlayId; dlg.inert = true; dlg.setAttribute('aria-hidden', 'true'); dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-label', overlayLabel);
+	dlg.id = overlayId; dlg.setAttribute('aria-label', overlayLabel);
 	const sheet = _sheetsDom('div', 'info-action-sheet');
 	sheet.setAttribute('tabindex', '-1');
 	const header = _sheetsDom('header', 'track-action-head'), copy = _sheetsDom('div', 'track-action-copy');
@@ -164,8 +161,8 @@ function _sheetsEnsureIconColourOverlay() {
 	if (_rapierUi?.refs) { _rapierUi.refs.iconOverlay = dlg; _rapierUi.refs.iconSwatches = swatches; }
 	return dlg;
 }
-function _sheetsEnsurePopPrompt(key, onBackdrop) {
-	return _rapierPopPrompt(key, onBackdrop);
+function _sheetsEnsurePopPrompt(key) {
+	return _rapierPopPrompt(key);
 }
 function _sheetsEnsureLettersOverlay() {
 	return _rapierPopPrompt('letters');
@@ -203,7 +200,7 @@ function _sheetsOpenProSheet(detail = {}) {
 	closeDialog(refs.shareOverlay);
 	if (_rapierUiPro.returnSurface === 'sync') closeDialog(syncOverlay);
 	renderProSheet();
-	openDialog(refs.proOverlay, { panel: '.pro-sheet', noreturn: true });
+	openDialog(refs.proOverlay, { panel: '.pro-sheet', noreturn: true, onEscape: () => _rapierUiCloseProSheet() });
 	return true;
 }
 
@@ -308,7 +305,6 @@ function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link
 	const overlay = document.createElement('dialog');
 	overlay.id = 'rapier-link-dialog';
 	overlay.className = 'link-dialog__overlay';
-	overlay.setAttribute?.('role', 'dialog');
 	overlay.setAttribute?.('aria-labelledby', titleId);
 	overlay.innerHTML =
 		'<div class="link-dialog">' +
@@ -411,7 +407,6 @@ function _openLinkDialog({ url, canClear, onOk, onClear, onCancel, title = 'link
 		if (document.activeElement === input) { event.preventDefault(); submit(); }
 	});
 	overlay.addEventListener('click', event => {
-		if (event.target === overlay) { state.cancel(true); return; }
 		const act = event.target.closest?.('[data-act]')?.dataset.act;
 		if (!act) return;
 		if (act === 'ok') submit();

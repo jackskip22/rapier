@@ -1,7 +1,28 @@
+const _rapierPlaceless = new Map();
+async function _rapierSourceWithoutPlace(source, metadata, signal) {
+  if (metadata?.docKind !== 'markdown') return source;
+  return RapierWordRecord.picturesWritten(source, async url => {
+    const comma = url.indexOf(',') + 1;
+    let bytes;
+    try { bytes = globalThis.RapierImageAssets.decodeDataImage(url); } catch (_) { return url; }
+    const key = RapierBundleIO.toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    if (!_rapierPlaceless.has(key)) {
+      if (typeof _rapierPictureWithoutPlace !== 'function' && !await _rapierPartReady('imagetools')) throw new Error('The picture tools did not load.');
+      const clean = await _rapierPictureWithoutPlace(bytes, signal);
+      if (_rapierPlaceless.size > 63) _rapierPlaceless.delete(_rapierPlaceless.keys().next().value);
+      _rapierPlaceless.set(key, clean === bytes ? '' : RapierBundleIO.toBase64(clean));
+    }
+    const clean = _rapierPlaceless.get(key);
+    return clean ? url.slice(0, comma) + clean : url;
+  });
+}
 async function _rapierInterchangeFonts(snapshot, comparison) {
   const base = comparison && snapshot.comparisonBase && RapierLedgerCarried.readBase(snapshot.comparisonBase);
-  return {...snapshot, canonical: snapshot.prepared === true ? snapshot.canonical : await _rapierDocumentFonts.materialize(snapshot.canonical),
-    ...(base ? {comparisonBase: await _rapierDocumentFonts.materialize(base, {comparison: true})} : {})};
+  const away = async text => snapshot.prepared === true || typeof _rapierSourceWithoutPlace !== 'function' ? text
+    : _rapierSourceWithoutPlace(text, snapshot.metadata, snapshot.work?.signal);
+  const before = base && await away(base.text);
+  return {...snapshot, canonical: snapshot.prepared === true ? snapshot.canonical : await _rapierDocumentFonts.materialize(await away(snapshot.canonical)),
+    ...(base ? {comparisonBase: await _rapierDocumentFonts.materialize(before === base.text ? base : {...base, text: before, sha256: RapierLedger.sha256(before)}, {comparison: true})} : {})};
 }
 
 async function _rapierMathOfferAnswered(canonical, {loadMath = false, signal = null} = {}) {
@@ -132,7 +153,7 @@ function _rapierReuseDocumentAssets(markdown, source) {
   let pasted, current;
   try { pasted = owner.parseAssets(text); current = owner.documentAssets(String(source ?? '')); } catch (_) { return text; }
   if (!pasted?.blocks?.length || !current?.assets?.size) return text;
-  const byBytes = new Map([...current.assets.values()].map(row => [row.url + '\n' + row.title, row]));
+  const byBytes = new Map(current.assets.values().map(row => [row.url + '\n' + row.title, row]));
   const used = new Set([...Object.keys(current.references), ...Object.keys(pasted.references)]);
   const renames = new Map(), edits = [];
   for (const row of pasted.blocks) {
@@ -166,7 +187,7 @@ function _rapierReuseDocumentAssets(markdown, source) {
 
 async function _rapierAppendImportedImageAssets(source, pending, work) {
   const owner = globalThis.RapierImageAssets, existing = owner.documentAssets(source);
-  const identities = new Set([...existing.assets.values()].map(row => row.url + '\n' + row.title));
+  const identities = new Set(existing.assets.values().map(row => row.url + '\n' + row.title));
   const additions = new Map(), blocks = [];
   for (const asset of pending) {
     await work.checkpoint();

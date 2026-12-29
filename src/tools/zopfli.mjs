@@ -102,7 +102,11 @@ export async function brotliPack(bytes) {
   const key = cache && !FAST_PACK ? sha256(JSON.stringify({brotli: BROTLI, pass: 'window-no-dict', source: await brotliIdentity(), runtime: await runtimeIdentity(), input: sha256(input)})) : null;
   const decodes = packed => brotliDecompressSync(packed, {maxOutputLength: Math.max(1, input.length)}).equals(input);
   if (key) { const hit = await cached(key, decodes); if (hit) return hit; }
-  const packed = Buffer.from(encodeBrotliNoDict(input, {quality: BROTLI.quality, mode: brotliOptions.BROTLI_MODE_TEXT, lgwin: BROTLI.lgwin}));
+  const bw = FAST_PACK ? null : await import('./build-worker.mjs').catch(() => null);
+  const brotliOpts = {quality: BROTLI.quality, mode: brotliOptions.BROTLI_MODE_TEXT, lgwin: BROTLI.lgwin};
+  const packed = bw
+    ? Buffer.from(await bw.runWorkerTask('brotli-pack', {input, options: brotliOpts}))
+    : Buffer.from(encodeBrotliNoDict(input, brotliOpts));
   if (key) await keep(key, packed);
   return packed;
 }

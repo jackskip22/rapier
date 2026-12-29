@@ -46,8 +46,7 @@ function _rapierShareEnsureDialog(kind) {
 	const refs = typeof _rapierUi === 'object' && _rapierUi ? _rapierUi.refs : null;
 	const shell = (dialogId, titleId, titleText, closeAction, closeLabel, info) => {
 		const dlg = _rapierShareEl('dialog', 'settings-overlay restore-modal-overlay');
-		dlg.id = dialogId; dlg.inert = true; dlg.setAttribute('aria-hidden', 'true');
-		dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-labelledby', titleId);
+		dlg.id = dialogId; dlg.setAttribute('aria-labelledby', titleId);
 		const panel = _rapierShareEl('div', 'settings-panel export-choice-panel'), body = _rapierShareEl('div', 'settings-panel__body');
 		const head = _rapierShareEl('div', 'navigator-title-row'), h2 = _rapierShareEl('h2', 'settings-section__title', titleText);
 		h2.id = titleId;
@@ -332,7 +331,7 @@ function _rapierReturnConfirm() {
 			if (data?.type === 'rapier-return-state' && _rapierPageReturn.line === line) _rapierReturnIs('waiting', data.why === 'waiting' ? '' : data.why);
 			if (data?.type === 'rapier-return-result') finish(data.status === 200 && data.answer?.accepted === true ? 'taken' : {410: 'expired', 413: 'large', 400: 'refused'}[data.status] || 'ready');
 		};
-		popup.postMessage({type: 'rapier-return-document', name: captured.metadata.filename, source: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata)}, origin, [channel.port2]);
+		popup.postMessage({type: 'rapier-return-document', name: captured.metadata.filename, source: (captured.metadata.bom ? '\uFEFF' : '') + await _rapierFileText(captured.canonical, captured.metadata)}, origin, [channel.port2]);
 	};
 	const line = {close: () => { setTimeout(() => popup.close(), 300); finish('ready'); }, stop: () => port?.postMessage({type: 'rapier-return-stop'})}, watch = setInterval(() => { if (popup.closed) finish('ready'); }, 500);
 	_rapierPageReturn.line = line;
@@ -403,7 +402,7 @@ async function _rapierReturnHandOver(line, say) {
 		answer = await fetch(_rapierReturnAt(mark), {
 			method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
 			headers: {'Content-Type': 'text/markdown;charset=utf-8', 'X-Rapier-Name': encodeURIComponent(captured.metadata.filename)},
-			body: (captured.metadata.bom ? '\uFEFF' : '') + _rapierFileSource(captured.canonical, captured.metadata),
+			body: (captured.metadata.bom ? '\uFEFF' : '') + await _rapierFileText(captured.canonical, captured.metadata),
 		}).catch(() => null);
 		if (answer?.ok) return say('reading');
 		if (answer && ![429, 503].includes(answer.status)) {
@@ -441,10 +440,11 @@ async function rapierShare(kind) {
 			const sourceMime = carriedCode ? _rapierMediaTypeForFilename(carriedCode)
 				: sourceName === captured.metadata.saveName ? captured.metadata.mime
 				: captured.metadata.docKind === 'markdown' ? 'text/markdown' : 'text/plain';
+			const canonical = await _rapierSourceWithoutPlace(captured.canonical, captured.metadata, task.signal);
 			task.check(); task.end();
 			return await _rapierShareFile({
-			blob: new Blob([RapierLedgerCarried.writeDocument((captured.metadata.bom ? '\uFEFF' : '') + (captured.ledger && captured.carried !== 'none' ? captured.canonical : _rapierFileSource(captured.canonical, captured.metadata)),
-				_rapierLedgerParts(captured.canonical, captured.ledger, captured.carried))], {type: sourceMime}),
+			blob: new Blob([RapierLedgerCarried.writeDocument((captured.metadata.bom ? '\uFEFF' : '') + (captured.ledger && captured.carried !== 'none' ? canonical : await _rapierFileText(canonical, captured.metadata)),
+				_rapierLedgerParts(canonical, captured.ledger, captured.carried))], {type: sourceMime}),
 			filename: sourceName, mime: sourceMime,
 			});
 		}
@@ -464,7 +464,7 @@ async function _rapierShareForAgent() {
 	const part = _rapierQuoteCurrent()?.markdown || '';
 	const captured = await _rapierCaptureSettledExternalDocument({});
 	if (!captured) return false;
-	const text = _rapierAgentMessage(_rapierFileSource(captured.canonical, captured.metadata), part);
+	const text = _rapierAgentMessage(await _rapierFileText(await _rapierSourceWithoutPlace(captured.canonical, captured.metadata), captured.metadata), part);
 	const platform = window.RapierPlatform;
 	if (platform?.environment.allowsWebShareFallback === true && navigator.share && navigator.canShare?.({text})) {
 		try { await navigator.share({text}); return true; }
@@ -696,7 +696,7 @@ async function rapierCopy(kind, suppliedCapture = null) {
 	if (!captured) return false;
 	task.check();
 	const requested = kind === 'formatted' || kind === 'plain' || kind === 'semantic' ? kind : 'markdown';
-	const metadata = captured.metadata, canonical = _rapierFileSource(captured.canonical, metadata);
+	const metadata = captured.metadata, canonical = await _rapierFileText(await _rapierSourceWithoutPlace(captured.canonical, metadata, task.signal), metadata);
 
 	if (requested === 'markdown' || requested === 'semantic') {
 

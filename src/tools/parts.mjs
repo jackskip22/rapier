@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {clientRegistered, OTHER_SYNC} from '../notes/sync-config.mjs';
 import {createRequire} from 'node:module';
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
+import {cachedCodeIdentity, cachedCodeIdentitySync, cachedStep, cachedStepSync, keepStep, keepStepSync, runtimeIdentity, runtimeIdentitySync, sha256, stepKey} from './build-cache.mjs';
+import {runWorkerPool} from './build-worker.mjs';
 const {minify} = createRequire(import.meta.url)('./vendor/terser/bundle.min.js');
 
 export const PARTS = Object.freeze([
@@ -15,10 +17,10 @@ export const PARTS = Object.freeze([
     globals: {RapierClipboardPictures: 'interchange/clipboard-pictures.mjs'}},
   {id: 'tables', keep: true, label: 'Tables', scripts: ['editor/tables.js'], styles: ['rapier-tables-style'], globals: {}},
   {id: 'paste', keep: true, label: 'Paste', needs: ['tables'], scripts: ['editor/paste.js'], styles: [], globals: {}},
-  {id: 'imagetools', keep: true, label: 'Image tools', scripts: ['interchange/raster.js', 'editor/imagetools.js'], styles: [], globals: {}},
+  {id: 'imagetools', keep: true, label: 'Image tools', needs: ['partshared'], scripts: ['interchange/raster.js', 'editor/imagetools.js'], styles: [], globals: {}},
   {id: 'zoom', keep: true, label: 'Zoom', scripts: ['editor/pinch-zoom.js'], styles: [], globals: {}},
   {id: 'partshared', label: 'Shared', scripts: ['editor/shared-glyphs.js', 'editor/house-names.js', 'editor/field-dialog.js'], styles: [], roots: ['jxl/choices.mjs', 'editor/document-fonts.mjs', 'agent/visual-limits.mjs', 'kit/pdf-source-digest.mjs', 'spec/source-for-others.mjs', 'notes/plain-icloud.mjs'],
-    globals: {RapierDrawEdit: 'draw/edit.mjs', RapierWatercolorControls: 'agent/controls.mjs', RapierNotesIntegrity: 'notes/integrity.mjs', RapierLedger: 'kit/rapier-ledger.mjs', RapierSignatureBox: 'signature/box.mjs'}},
+    globals: {RapierPicturePlace: 'jxl/meta.mjs', RapierDrawEdit: 'draw/edit.mjs', RapierWatercolorControls: 'agent/controls.mjs', RapierNotesIntegrity: 'notes/integrity.mjs', RapierLedger: 'kit/rapier-ledger.mjs', RapierSignatureBox: 'signature/box.mjs'}},
   {id: 'presets', label: 'Gallery', needs: ['partshared'], scripts: ['presets/browser.js', 'editor/composer.js'], styles: ['rapier-composer-style'],
     globals: {RapierPresets: 'presets/presets.mjs', RapierOrnaments: 'presets/ornaments.mjs', RapierPins: 'presets/pins.mjs', RapierGalleryPreviews: 'presets/gallery-previews.mjs', RapierDrawOrnaments: 'draw/ornaments.mjs'}},
   {id: 'pen', label: 'Pen', needs: ['tables'], scripts: ['editor/ink-pen.js'], styles: [], globals: {}},
@@ -31,7 +33,7 @@ export const PARTS = Object.freeze([
       RapierDrawPaintRows: 'draw/paint-parallel.mjs', RapierDrawPaintRemote: 'draw/paint-remote.mjs', RapierDrawLiquid: 'draw/liquid-gpu.mjs',
       RapierDrawLiquidWorker: 'draw/liquid-worker.mjs', RapierDrawCopier: 'draw/copier-gpu.mjs', RapierDrawWater: 'draw/water.mjs', RapierWatercolorOrder: 'draw/watercolor-order.mjs',
       RapierDrawWaterWorker: 'draw/water-worker.mjs', RapierDrawWaterPaths: 'draw/water-paths.mjs'}},
-  {id: 'archive', keep: true, label: 'Archive', scripts: [], styles: [],
+  {id: 'archive', keep: true, label: 'Archive', scripts: [], styles: [], roots: ['spec/word-signs.mjs'],
     globals: {RapierDamagedPicture: 'images/damaged.mjs', RapierSameColor: 'images/same-color.mjs', RapierImageArchive: 'images/archive.mjs', RapierZipRecords: 'notes/zip-records.mjs', RapierZipReader: 'notes/zip-reader.mjs'}},
   {id: 'largephoto', label: 'Large photo', needs: ['archive'], scripts: ['jxl/large-photo.js'], styles: [], globals: {RapierLargePhoto: 'jxl/large-photo.mjs', RapierHeic: 'images/heic.mjs'}},
   {id: 'jxl', label: 'JPEG XL converter', needs: ['archive', 'partshared', 'largephoto'], scripts: ['jxl/crop.js', 'jxl/maker.js', 'jxl/view.js'], styles: ['rapier-jxl-style', 'rapier-jxl-maker-style'],
@@ -42,8 +44,10 @@ export const PARTS = Object.freeze([
   {id: 'review', label: 'Review', needs: ['diff'], scripts: ['agent/comments-ui.js', 'editor/changes-draw.js', 'editor/changes.js', 'editor/seen-margin.js'], styles: ['rapier-changes-style'],
     globals: {RapierComments: 'agent/comments.mjs', RapierCommentDrafts: 'agent/comment-drafts.mjs'}},
   {id: 'print', label: 'Print', needs: ['partshared'], scripts: ['editor/print-part.js'], styles: [], globals: {RapierRenderPrint: 'kit/render-print.mjs'}},
-  {id: 'word', label: 'Word', needs: ['archive', 'diff', 'tables', 'review', 'print'], scripts: ['editor/word-part.js'], styles: [], roots: ['kit/render-docx.mjs'], globals: {RapierDocxImport: 'interchange/docx.mjs', RapierDocxFonts: 'shell/fonts/docx-fonts.mjs'}},
-  {id: 'pdf', label: 'PDF import', needs: ['tables', 'partshared'], scripts: ['interchange/pdf-plugin.js', 'interchange/pdf-part.js'], styles: [], globals: {RapierPdf: 'interchange/pdf.mjs'}},
+  {id: 'word', label: 'Word', needs: ['archive', 'diff', 'tables', 'review', 'print', 'partshared'], scripts: ['editor/word-part.js'], styles: [], roots: ['kit/render-docx.mjs'], globals: {RapierDocxImport: 'interchange/docx.mjs', RapierDocxFonts: 'shell/fonts/docx-fonts.mjs'}},
+  {id: 'pagelayout', label: 'Page layout', scripts: [], styles: [], globals: {RapierPageLayout: 'interchange/page-layout.mjs'}},
+  {id: 'words', label: 'Make editable', needs: ['pagelayout'], scripts: ['images/words.js'], styles: [], globals: {RapierDiagram: 'images/diagram.mjs'}},
+  {id: 'pdf', label: 'PDF import', needs: ['tables', 'partshared', 'pagelayout'], scripts: ['interchange/pdf-plugin.js', 'interchange/pdf-part.js'], styles: [], globals: {RapierPdf: 'interchange/pdf.mjs'}},
   {id: 'ocr', label: 'Text in pictures', scripts: ['images/ocr.js'], styles: [], globals: {RapierOcr: 'images/ocr.mjs'}},
   {id: 'trace', label: 'SVG trace', needs: ['archive'], scripts: ['images/svg-trace.js'], styles: [], globals: {RapierSvgTrace: 'images/svg-trace.mjs'}},
   {id: 'diagrams', keep: true, label: 'Diagrams', scripts: ['diagrams/view.js'], styles: ['rapier-diagrams-style'], globals: {}},
@@ -68,7 +72,7 @@ export const PARTS = Object.freeze([
     globals: {RapierFontSheet: 'fonts/sheet.mjs', RapierFontCatalog: 'fonts/catalog.mjs', RapierFontInstall: 'fonts/install.mjs', RapierFontWoff2: 'draw/font-woff2.mjs'}},
   {id: 'listen', keep: true, label: 'Voice typing', scripts: ['editor/listen.js'], styles: [], globals: {}},
   {id: 'notes', label: 'Notes', needs: ['archive', 'partshared', 'listen'],
-    scripts: ['editor/live.js', 'notes/notes.js', 'notes/todo.js', 'notes/library.js', 'notes/ocr.js', 'notes/recorder.js', 'notes/sync-ui.js', 'notes/attachments.js'],
+    scripts: ['editor/live.js', 'notes/notes.js', 'notes/todo.js', 'notes/library.js', 'notes/ocr.js', 'notes/pdf.js', 'notes/recorder.js', 'notes/sync-ui.js', 'notes/attachments.js'],
     styles: ['rapier-notes-style', 'rapier-todo-style', 'rapier-live-style'],
     globals: Object.fromEntries(Object.entries({Model: 'model', LibraryWindow: 'library-window', LibraryReads: 'library-reads', Takeout: 'takeout',
       ImportNotion: 'import-notion', ImportSimplenote: 'import-simplenote', ImportStandardNotes: 'import-standardnotes', ImportJoplin: 'import-joplin',
@@ -133,7 +137,11 @@ export const PART_MARK = '__RAPIER_PART__';
 export const partMark = id => '\n' + PART_MARK + '(' + JSON.stringify(id) + ');\n';
 
 export function splitProgram(code, ids) {
-  const tree = acorn.parse(code, {ecmaVersion: 'latest'});
+  const tool = cachedCodeIdentitySync([import.meta.url]), runtime = runtimeIdentitySync();
+  const key = stepKey('split-program', {tool, runtime, ids, code: sha256(code)});
+  const hit = cachedStepSync(key, value => value && typeof value.core === 'string' && Array.isArray(value.parts));
+  if (hit) return {core: hit.core, parts: new Map(hit.parts)};
+  const tree = parseTree(code, {sourceType: 'script', cache: false});
   const isMark = node => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === PART_MARK &&
     node.arguments.length === 1 && node.arguments[0].type === 'Literal';
   const cuts = [];
@@ -166,9 +174,14 @@ export function splitProgram(code, ids) {
     return [id, text.startsWith(strict) ? text : strict + text];
   }));
   for (const [id, text] of [['core', core], ...parts]) {
-    try { acorn.parse(text, {ecmaVersion: 'latest'}); }
-    catch (error) { throw new Error('The ' + id + ' slice is not a script of its own: ' + error.message); }
+    const okKey = stepKey('slice-syntax', {tool, runtime, text: sha256(text)});
+    if (cachedStepSync(okKey, v => v === true) !== true) {
+      try { parseTree(text, {sourceType: 'script', cache: false}); }
+      catch (error) { throw new Error('The ' + id + ' slice is not a script of its own: ' + error.message); }
+      keepStepSync(okKey, true);
+    }
   }
+  keepStepSync(key, {core, parts: [...parts.entries()]});
   return {core, parts};
 }
 
@@ -176,26 +189,77 @@ export const WINDOW_SHORT_NAMES = Object.freeze(['Attr', 'Blob', 'CSS', 'Date', 
   'URL', 'atob', 'blur', 'btoa', 'eval', 'find', 'name', 'open', 'self', 'stop', 'top', 'when', 'dump', 'GPU', 'XRay', 'ai', 'Infinity', 'undefined',
   'window', 'document', 'location', 'gc', 'status', 'parent', 'event', 'external', 'print']);
 export async function realmNames(sources) {
-  const read = new Set(WINDOW_SHORT_NAMES), declared = new Set();
-  for (const item of sources) {
+  const [tool, runtime] = await Promise.all([cachedCodeIdentity([import.meta.url]), runtimeIdentity()]);
+  const items = sources.map(item => {
     const module = typeof item === 'object', source = module ? item.source : item;
-    const {ast} = await minify(source, {module, compress: false, mangle: false, format: {ast: true, code: false}});
-    ast.figure_out_scope({module});
-    for (const name of ast.globals.keys()) read.add(name);
-    if (!module) for (const name of ast.variables.keys()) declared.add(name);
+    return {module, source, hash: sha256(source)};
+  });
+  const wholeKey = stepKey('realm-names', {tool, runtime, items: items.map(row => [row.module, row.hash])});
+  const wholeHit = await cachedStep(wholeKey, value => value && Array.isArray(value.read) && Array.isArray(value.declared));
+  if (wholeHit) return {read: new Set(wholeHit.read), declared: new Set(wholeHit.declared)};
+
+  const read = new Set(WINDOW_SHORT_NAMES), declared = new Set();
+  const unique = new Map();
+  for (const row of items) {
+    const memoKey = (row.module ? 'm:' : 's:') + row.hash;
+    if (!unique.has(memoKey)) unique.set(memoKey, row);
   }
+  const uniqueList = [...unique.entries()];
+  const lookups = await Promise.all(uniqueList.map(async ([memoKey, {module, source, hash}]) => {
+    const itemKey = stepKey('realm-item', {tool, runtime, module, source: hash});
+    const entry = await cachedStep(itemKey, value => value && Array.isArray(value.read) && Array.isArray(value.declared));
+    return {memoKey, itemKey, module, source, entry};
+  }));
+  const misses = lookups.filter(row => !row.entry);
+  if (misses.length >= 2) {
+    const results = await runWorkerPool('realm-item', misses.map(row => ({module: row.module, source: row.source})));
+    await Promise.all(misses.map(async (row, i) => {
+      row.entry = results[i];
+      await keepStep(row.itemKey, row.entry);
+    }));
+  } else {
+    for (const row of misses) {
+      const {ast} = await minify(row.source, {module: row.module, compress: false, mangle: false, format: {ast: true, code: false}});
+      ast.figure_out_scope({module: row.module});
+      row.entry = {
+        read: [...ast.globals.keys()],
+        declared: row.module ? [] : [...ast.variables.keys()],
+      };
+      await keepStep(row.itemKey, row.entry);
+    }
+  }
+  for (const {entry} of lookups) {
+    for (const name of entry.read) read.add(name);
+    for (const name of entry.declared) declared.add(name);
+  }
+  await keepStep(wholeKey, {read: [...read], declared: [...declared]});
   return {read, declared};
 }
 
 export function topLevelNames(sources) {
+  const tool = cachedCodeIdentitySync([import.meta.url]), runtime = runtimeIdentitySync();
+  const hashes = sources.map(sha256);
+  const key = stepKey('top-level-names', {tool, runtime, sources: hashes});
+  const hit = cachedStepSync(key, Array.isArray);
+  if (hit) return hit;
   const names = [], ids = pattern => pattern.type === 'Identifier' ? [pattern.name]
     : pattern.type === 'ObjectPattern' ? pattern.properties.flatMap(row => ids(row.value || row.argument))
     : pattern.type === 'ArrayPattern' ? pattern.elements.filter(Boolean).flatMap(ids)
     : pattern.type === 'AssignmentPattern' ? ids(pattern.left) : pattern.type === 'RestElement' ? ids(pattern.argument) : [];
-  for (const source of sources) for (const node of acorn.parse(source, {ecmaVersion: 'latest'}).body) {
-    if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') names.push(node.id.name);
-    else if (node.type === 'VariableDeclaration') for (const row of node.declarations) names.push(...ids(row.id));
+  for (let i = 0; i < sources.length; i++) {
+    const itemKey = stepKey('top-level-one', {tool, runtime, source: hashes[i]});
+    let item = cachedStepSync(itemKey, Array.isArray);
+    if (!item) {
+      item = [];
+      for (const node of parseTree(sources[i], {sourceType: 'script', cache: false}).body) {
+        if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') item.push(node.id.name);
+        else if (node.type === 'VariableDeclaration') for (const row of node.declarations) item.push(...ids(row.id));
+      }
+      keepStepSync(itemKey, item);
+    }
+    names.push(...item);
   }
+  keepStepSync(key, names);
   return names;
 }
 

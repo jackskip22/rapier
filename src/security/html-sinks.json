@@ -175,11 +175,6 @@
 				"kind": "sanitized-document",
 				"reason": "Only caller is _rapierFinishSanitizedBlock, which passes already-sanitized HTML to the string branch; a retained tree is never reparsed."
 			},
-			"_rapierClearRichSurface": {
-				"count": 1,
-				"kind": "empty",
-				"reason": "blocksHost.innerHTML = '' clears the editor host for a flat load or a new document."
-			},
 			"_createBlockReadSurface": {
 				"count": 1,
 				"kind": "sanitized-document",
@@ -266,9 +261,9 @@
 				"reason": "mergedRoot/suffix innerHTML are the .innerHTML values returned by _rapierMergeableSurface (already-sanitized block content), assembled in detached nodes before being parsed back to markdown."
 			},
 			"_refreshCodeHighlight": {
-				"count": 3,
+				"count": 2,
 				"kind": "static-template",
-				"reason": "out.innerHTML is either cleared ('') or built from _rapierHighlightedSlabInner/_rapierPlainSlab, which escape source-textarea text via _rapierEscapeHtml or the tokenizer's own escaping (_rapierCodeHtml) before wrapping it in span markup."
+				"reason": "out.innerHTML is built from _rapierHighlightedSlabInner/_rapierPlainSlab, which escape source-textarea text via _rapierEscapeHtml or the tokenizer's own escaping (_rapierCodeHtml) before wrapping it in span markup."
 			},
 			"buildTail": {
 				"count": 1,
@@ -297,6 +292,11 @@
 			}
 		},
 		"interchange/docx.mjs": {
+			"chunkHtml": {
+				"count": 1,
+				"kind": "sanitized-document",
+				"reason": "DOMParser.parseFromString receives only _rapierPreparePasteHtml's output, sanitized via sanitizeRapierHtml(html,'paste'), into a detached document. Rapier's own data attributes are then removed and every picture is replaced by a pending one whose bytes were inspected; the result joins the import's HTML and takes the same route as the rest of the Word file."
+			},
 			"carriedDocxListLayouts": {
 				"count": 1,
 				"kind": "static-template",
@@ -306,6 +306,13 @@
 				"count": 1,
 				"kind": "untrusted-parse",
 				"reason": "The shared Markdown parser's output is parsed into detached template.content to derive Word comment/revision ranges and style projections. The inert fragment is never attached or executed; the DOCX writer reads supported nodes and admits links and embedded image bytes through its existing owners."
+			}
+		},
+		"images/words.js": {
+			"markdown": {
+				"count": 1,
+				"kind": "untrusted-parse",
+				"reason": "inert.innerHTML = html parses the layout markup of a read picture or PDF page into a detached template, never attached; every word in it was escaped by interchange/page-layout.mjs and only the Markdown turndown makes of it is kept."
 			}
 		},
 		"interchange/convert-import.js": {
@@ -475,6 +482,13 @@
 				"count": 1,
 				"kind": "sanitized-document",
 				"reason": "Complete HTML/namespace units pass the existing sanitizer with the caller's source or export context. DOMPurify hosts directly adopt the same-policy sanitized fragment; the explicitly supported inert string host assigns only sanitizeRapierHtml output to part.innerHTML. Both initial admission and final post-transformation cleaning use this boundary."
+			}
+		},
+		"editor/html-blocks.js": {
+			"_rapierHtmlTableCells": {
+				"count": 1,
+				"kind": "probe",
+				"reason": "DOMParser reads a block's own HTML table, with a comment at each cell's two ends, into a detached document that runs no script and loads nothing. Only whether the browser finds each cell between its two comments leaves it; no parsed node is inserted."
 			}
 		},
 		"editor/changes.js": {

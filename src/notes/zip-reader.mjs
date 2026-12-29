@@ -58,7 +58,6 @@ function checkExtra(bytes, start, length, name, limits) {
 		const id = view.getUint16(at, true), size = view.getUint16(at + 2, true);
 		if (at + 4 + size > end) zipError(limits, 'archive_zip_extra_invalid', `readZip: "${name}" has a truncated extra field`);
 		if (id === 1) {
-			if (!limits.zip64) zipError(limits, 'archive_zip64_unsupported', `readZip: "${name}" uses ZIP64`);
 			if (zip64) throw new Error(`readZip: "${name}" has a duplicate ZIP64 extra field`);
 			zip64 = bytes.subarray(at + 4, at + 4 + size);
 		}
@@ -130,7 +129,7 @@ function* scanZip(length, options = {}) {
 		const rawCompSize = cv.getUint32(20, true), rawSize = cv.getUint32(24, true);
 		const nameLen = cv.getUint16(28, true), extraLen = cv.getUint16(30, true), commentLen = cv.getUint16(32, true);
 		const next = at + 46 + nameLen + extraLen + commentLen;
-		if (limits.versionMax < Infinity && cv.getUint16(6, true) > limits.versionMax) zipError(limits, 'archive_zip_features_unsupported', `readZip: entry ${i} uses an unsupported ZIP version`);
+		if (limits.versionMax < Infinity && cv.getUint8(6) > limits.versionMax) zipError(limits, 'archive_zip_features_unsupported', `readZip: entry ${i} uses an unsupported ZIP version`);
 		if (!zip64 && cv.getUint16(34, true)) zipError(limits, 'archive_zip_features_unsupported', `readZip: entry ${i} belongs to a split archive`);
 		if (next > eocd) zipError(limits, 'archive_zip_directory_invalid', `readZip: central directory entry at index ${i} is truncated`);
 		if (nameLen > limits.maxNameBytes) zipError(limits, 'archive_path_limit', `readZip: entry ${i} has a name past the name cap`);
@@ -175,11 +174,10 @@ function* scanZip(length, options = {}) {
 		const dataStart = localOffset + 30 + localNameLen + localExtraLen, dataEnd = dataStart + compSize;
 		if (dataEnd > cdOffset || limits.errors === 'archive' && localNameLen !== nameLen) zipError(limits, 'archive_zip_local_invalid', `readZip: "${name}" is truncated before the central directory`);
 		const localExtra = yield [localOffset + 30, localNameLen + localExtraLen];
-		const headerDisagrees = flags !== lv.getUint16(6, true) || method !== lv.getUint16(8, true) || limits.matchTime && (cv.getUint16(6, true) !== lv.getUint16(4, true) || cv.getUint32(12, true) !== lv.getUint32(10, true)) || !equalBytes(nameBytes, localExtra.subarray(0, localNameLen));
-		if (limits.versionMax < Infinity && lv.getUint16(4, true) > limits.versionMax || headerDisagrees) zipError(limits, 'archive_zip_local_mismatch', `readZip: "${name}" has a local header that disagrees with its central directory`);
+		const headerDisagrees = ((flags ^ lv.getUint16(6, true)) & ~0x0800) !== 0 || method !== lv.getUint16(8, true) || limits.matchTime && (cv.getUint16(6, true) !== lv.getUint16(4, true) || cv.getUint32(12, true) !== lv.getUint32(10, true)) || !equalBytes(nameBytes, localExtra.subarray(0, localNameLen));
+		if (limits.versionMax < Infinity && lv.getUint8(4) > limits.versionMax || headerDisagrees) zipError(limits, 'archive_zip_local_mismatch', `readZip: "${name}" has a local header that disagrees with its central directory`);
 		const local64 = checkExtra(localExtra, localNameLen, localExtraLen, name, limits);
-		if (!zip64 && local64) zipError(limits, 'archive_zip64_unsupported', `readZip: "${name}" uses ZIP64`);
-		if ((central64 || local64) && cv.getUint16(6, true) < 45) throw new Error(`readZip: "${name}" uses ZIP64 without version 4.5 headers`);
+		if (zip64 && (central64 || local64) && cv.getUint16(6, true) < 45) throw new Error(`readZip: "${name}" uses ZIP64 without version 4.5 headers`);
 		const localSizes = zip64 ? zip64Fields({compSize: lv.getUint32(18, true), size: lv.getUint32(22, true)}, local64, name, true) : {compSize: lv.getUint32(18, true), size: lv.getUint32(22, true)};
 		if (!zip64 && (localSizes.compSize === 0xFFFFFFFF || localSizes.size === 0xFFFFFFFF)) zipError(limits, 'archive_zip64_unsupported', `readZip: "${name}" uses ZIP64`);
 		const localFields = [lv.getUint32(14, true), localSizes.compSize, localSizes.size], expected = [crc, compSize, size];

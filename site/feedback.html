@@ -3,27 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="referrer" content="no-referrer">
 <title>Feedback — Rapier</title>
+<link rel="stylesheet" href="/fonts.css">
 <style>
-:root{color-scheme:light dark;font-family:Arial,sans-serif}
+:root{color-scheme:light dark;font-family:'Rapier Sans',sans-serif}
 *{box-sizing:border-box}
 body{background:#f9f9f9;color:#111;margin:0;padding:clamp(18px,5vw,40px);font-size:16px}
-main{max-width:540px;margin:0 auto}
-header{font-family:monospace;letter-spacing:-.04em;font-size:24px;margin-bottom:64px}
+header,main{max-width:540px;margin:0 auto}
+header{font-family:'Gothic Web Mono',monospace;letter-spacing:-.04em;font-size:24px;margin-bottom:64px}
 h1{font-size:clamp(42px,11vw,66px);font-weight:400;letter-spacing:-.06em;line-height:1;margin:0 0 25px}
 p{line-height:1.5}
 fieldset{border:0;padding:0;margin:0 0 22px;display:grid;grid-template-columns:repeat(3,1fr)}
-legend{position:absolute;clip:rect(0 0 0 0);width:1px;height:1px;overflow:hidden}
+legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 label.kind{position:relative;text-align:center}
 .kind input{position:absolute;opacity:0}
-.kind span{display:block;padding:16px 4px;background:#e9e9e9;font:600 16px monospace;text-transform:uppercase;cursor:pointer}
+.kind span{display:block;padding:16px 4px;background:#e9e9e9;font:600 16px 'Gothic Web Mono',monospace;text-transform:uppercase;cursor:pointer}
 .kind input:checked+span{background:#111;color:#fff}
 .kind input:focus-visible+span{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:.2em}
 label[for=message]{display:block;margin-bottom:10px}
 textarea{display:block;width:100%;height:160px;padding:14px;border:0;border-radius:0;background:#e9e9e9;color:#111;font:inherit;resize:vertical}
-button{display:block;width:100%;padding:18px 12px;background:#111;color:#fff;border:0;border-radius:0;margin-top:20px;font:600 16px monospace;text-transform:uppercase;cursor:pointer}
+button{display:block;width:100%;padding:18px 12px;background:#111;color:#fff;border:0;border-radius:0;margin-top:20px;font:600 16px 'Gothic Web Mono',monospace;text-transform:uppercase;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 small{display:block;line-height:1.5;color:#555;margin-top:13px}
 #status{min-height:24px}
@@ -32,8 +34,8 @@ a{color:inherit}
 </style>
 </head>
 <body>
-<main>
 <header>rapier</header>
+<main>
 <h1>feedback</h1>
 <form id="form">
 <fieldset>
@@ -43,7 +45,7 @@ a{color:inherit}
 <label class="kind"><input type="radio" name="kind" value="other"><span>other</span></label>
 </fieldset>
 <label for="message">Report a bug or request a feature</label>
-<textarea id="message" maxlength="1600" required></textarea>
+<textarea id="message" name="message" maxlength="1600" required></textarea>
 <small>No account needed. Your report is recorded to help improve Rapier. Please avoid sensitive information.</small>
 <p id="status" role="status" aria-live="polite"></p>
 <button type="submit" id="send">Send report</button>

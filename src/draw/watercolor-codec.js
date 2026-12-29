@@ -156,5 +156,14 @@
 			image.src = url;
 		});
 	}
+	globalThis.RapierImageInspection?.configurePaintRasterDecoder(async (bytes, {signal} = {}) => {
+		try { return await codec('decode', bytes.slice(), {format: 'uint8', colorSpace: 'srgb', unpremultiplyAlpha: true, partial: false, maxPixels: 12000000}, {signal}); }
+		catch (cause) {
+			signal?.throwIfAborted();
+			if (cause?.name === 'AbortError') throw cause;
+			throw Object.assign(new Error('This browser cannot verify this painting JPEG XL.', {cause}),
+				{code: ['JXL_DECODE', 'JXL_INPUT'].includes(cause?.code) ? 'paint_raster_damaged' : 'paint_raster_decoder_unavailable'});
+		}
+	});
 	globalThis.RapierEmbeddedImages = Object.freeze({codec, provideModuleFiles, jxlDisplayable, whenJxlDisplayKnown, nativeImage, retheme() {}});
 })();

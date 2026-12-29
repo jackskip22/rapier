@@ -71,6 +71,6 @@ html.rapier-host-accent #accent-swatches,html.rapier-host-accent .settings-secti
 	html[data-rapier-printing="on"] .diagram-block{display:contents!important}
 	html[data-rapier-printing="on"] #editor-blocks :is(.rapier-hscroll--diagram,.diagram-cache){display:contents!important}
 	html[data-rapier-printing="on"] .diagram-block[data-diagram-state="ready"] .diagram-source{display:none!important}
-	html[data-rapier-printing="on"] :is(svg.rapier-native-flowchart,svg.rapier-diagram){break-inside:avoid-page;page-break-inside:avoid;max-width:100%!important}
-	html[data-rapier-printing="on"] #editor-blocks :is(pre,pre code){white-space:pre-wrap!important;overflow-wrap:anywhere!important;word-break:break-word!important;overflow:visible!important;max-height:none!important}
+	html[data-rapier-printing="on"] :is(svg.rapier-native-flowchart,svg.rapier-diagram){break-inside:avoid-page;max-width:100%!important}
+	html[data-rapier-printing="on"] #editor-blocks :is(pre,pre code){white-space:pre-wrap!important;overflow-wrap:anywhere!important;overflow:visible!important;max-height:none!important}
 }

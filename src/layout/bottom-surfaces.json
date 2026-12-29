@@ -914,6 +914,27 @@
       "reason": "The native-dialog recording surface is pinned at the bottom and owns recording controls."
     },
     {
+      "id": "pdf-sheet",
+      "file": "editor/styles/rapier-notes.css",
+      "selector": ".rapier-pdf-sheet",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "inset",
+            "value": "0",
+            "important": false
+          }
+        ]
+      },
+      "role": "sheet",
+      "interactive": true,
+      "edge": "bottom",
+      "reason": "An open PDF fills the whole screen above its note and owns its own controls."
+    },
+    {
       "id": "embed-status",
       "file": "editor/styles/rapier-source.css",
       "selector": ".embed-status",
@@ -1454,7 +1475,7 @@
           },
           {
             "property": "top",
-            "value": "calc(var(--edge-top) + 58px)",
+            "value": "calc(var(--edge-top) + 56px)",
             "important": false
           }
         ]
@@ -1586,7 +1607,7 @@
     },
     {
       "id": "diff-view",
-      "file": "editor/styles/rapier-diff.css",
+      "file": "editor/styles/rapier-tool-view.css",
       "selector": ".rapier-diff-view",
       "rule": {
         "origin": "stylesheet",
@@ -2001,12 +2022,12 @@
           },
           {
             "property": "inset-inline-start",
-            "value": "calc(-1.75 * var(--md-unit) - var(--md-ol-circle) / 2 + var(--md-ol-shift))",
+            "value": "calc(-1.625 * var(--md-unit) - .8em + var(--md-ol-shift))",
             "important": false
           },
           {
             "property": "top",
-            "value": "var(--md-ol-top)",
+            "value": "0",
             "important": false
           }
         ]
@@ -2017,25 +2038,25 @@
     {
       "id": "ordered-connector",
       "file": "spec/markdown-style.css",
-      "selector": ".md-render ol>li:not(:last-child)::after",
+      "selector": ".md-render ol>li::after",
       "rule": {
         "origin": "stylesheet",
         "at": [],
         "occurrence": 1,
         "declarations": [
           {
-            "property": "position",
-            "value": "absolute",
-            "important": false
-          },
-          {
             "property": "inset-inline-start",
-            "value": "calc(calc(-1.75 * var(--md-unit)) - 1.5px + var(--md-ol-shift))",
+            "value": "calc(-1.875 * var(--md-unit) + min(var(--md-marker, 0px), 1.375 * var(--md-unit) - round(min(1.6em, var(--md-item-line-height, var(--md-line))), 1px) / 2))",
             "important": false
           },
           {
             "property": "top",
-            "value": "calc(var(--md-ol-top) + 1.0875 * var(--md-ol-circle))",
+            "value": "calc((var(--md-item-line-height, var(--md-line)) + round(min(1.6em, var(--md-item-line-height, var(--md-line))), 1px)) / 2 - .0625 * var(--md-unit))",
+            "important": false
+          },
+          {
+            "property": "bottom",
+            "value": "calc(-1 * var(--md-item-gap, .75 * var(--md-unit)) - (var(--md-item-line-height, var(--md-line)) - round(min(1.6em, var(--md-item-line-height, var(--md-line))), 1px)) / 2 - .0625 * var(--md-unit))",
             "important": false
           }
         ]
@@ -2044,7 +2065,7 @@
       "reason": "The connector is a decorative pseudo-element between list items, not a bottom surface."
     },
     {
-      "id": "ordered-continued-connector-1",
+      "id": "ordered-continued-connector",
       "file": "spec/markdown-style.css",
       "selector": ".md-render ol[data-rapier-list-continues]>li:last-child::after",
       "rule": {
@@ -2053,37 +2074,8 @@
         "occurrence": 1,
         "declarations": [
           {
-            "property": "position",
-            "value": "absolute",
-            "important": false
-          },
-          {
-            "property": "inset-inline-start",
-            "value": "calc(calc(-1.75 * var(--md-unit)) - 1.5px + var(--md-ol-shift))",
-            "important": false
-          },
-          {
-            "property": "top",
-            "value": "calc(var(--md-ol-top) + 1.0875 * var(--md-ol-circle))",
-            "important": false
-          }
-        ]
-      },
-      "owner": ".md-render li",
-      "reason": "A numbered list that a heading interrupts carries its dotted connector on past its last item, decoration inside the list block."
-    },
-    {
-      "id": "ordered-continued-connector-2",
-      "file": "spec/markdown-style.css",
-      "selector": ".md-render ol[data-rapier-list-continues]>li:last-child::after",
-      "rule": {
-        "origin": "stylesheet",
-        "at": [],
-        "occurrence": 2,
-        "declarations": [
-          {
             "property": "bottom",
-            "value": "calc(-1 * var(--md-list-heading-before,var(--md-gap-heading-before)))",
+            "value": "calc(-1 * var(--md-list-heading-before,var(--md-gap-heading-before)) - 7 / 48 * var(--md-unit))",
             "important": false
           }
         ]
@@ -2101,23 +2093,37 @@
         "occurrence": 1,
         "declarations": [
           {
-            "property": "position",
-            "value": "absolute",
-            "important": false
-          },
-          {
             "property": "inset-inline-start",
-            "value": "calc(calc(1 * var(--md-unit)) - 1.5px)",
+            "value": "calc(.625 * var(--md-unit))",
             "important": false
           },
           {
             "property": "top",
-            "value": "0",
+            "value": "calc(7 / 48 * var(--md-unit))",
             "important": false
           },
           {
             "property": "bottom",
-            "value": "calc(-1 * var(--md-list-heading-after,var(--md-gap-heading-after)))",
+            "value": "calc(-1 * var(--md-list-heading-after,var(--md-gap-heading-after)) - .0625 * var(--md-unit))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".md-render h2",
+      "reason": "The dotted connector of a numbered list runs down the heading that interrupts it, decoration inside the heading block."
+    },
+    {
+      "id": "ordered-continued-headings",
+      "file": "spec/markdown-style.css",
+      "selector": ".md-render :is(h1,h2,h3,h4,h5,h6)[data-rapier-list-through]:has(+:is(h1,h2,h3,h4,h5,h6))::before",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "bottom",
+            "value": "calc(-1 * var(--md-list-heading-after) - 7 / 48 * var(--md-unit))",
             "important": false
           }
         ]
@@ -3784,6 +3790,30 @@
       },
       "reason": "The opening quote mark hangs in the margin beside its own quote.",
       "owner": ".md-render blockquote"
+    },
+    {
+      "id": "task-box-in-its-line",
+      "file": "spec/markdown-style.css",
+      "selector": ".md-render .task-list-item input[type=\"checkbox\"]",
+      "rule": {
+        "origin": "stylesheet",
+        "at": [],
+        "occurrence": 1,
+        "declarations": [
+          {
+            "property": "position",
+            "value": "relative",
+            "important": false
+          },
+          {
+            "property": "inset-inline-start",
+            "value": "calc(var(--md-task-box) * 5 / 9 - 8px - var(--md-space-5))",
+            "important": false
+          }
+        ]
+      },
+      "owner": ".md-render .task-list-item",
+      "reason": "The box keeps its place in its own line, on the side where the words begin."
     }
   ]
 }

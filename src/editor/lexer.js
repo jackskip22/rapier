@@ -6,7 +6,7 @@ const CACHE_UNITS = 8 * 1024 * 1024;
 
 function softwareAdapter(adapter) {
 	const info = adapter.info || {};
-	return info.isFallbackAdapter === true || adapter.isFallbackAdapter === true ||
+	return info.isFallbackAdapter === true ||
 		/swiftshader|llvmpipe|softpipe|basic render/i.test([info.vendor, info.architecture, info.device, info.description].join(' '));
 }
 

@@ -13,8 +13,6 @@
 #include <unistd.h>
 
 #define PART (64 << 10)
-#define WRITES 4
-#define READS 8
 
 typedef struct {
     char *path;
@@ -280,7 +278,6 @@ static gboolean written_elsewhere(int fd) {
 static char *do_read_start(Folder *f, const Json *args, GError **error) {
     const Entry *entry = entry_of(f, args, error);
     if (!entry) return NULL;
-    if (g_hash_table_size(f->reads) >= READS) return refuse(error, "read_limit");
     struct stat st;
     auto_fd fd = open_entry(f, entry, O_RDONLY | O_NONBLOCK, &st, error);
     if (fd < 0) return NULL;
@@ -381,7 +378,7 @@ static char *stage(Folder *f, int parent, const Entry *entry, const char *name, 
     auto_fd folder = parent;
     gint64 size = json_int(args, "size", -1);
     if (folder < 0) return NULL;
-    if (size < 0 || size > FILES_LIMIT || g_hash_table_size(f->writes) >= WRITES) return refuse(error, "write_limit");
+    if (size < 0 || size > FILES_LIMIT) return refuse(error, "write_limit");
     if (strlen(json_text(args, "digest")) != 64) return refuse(error, "invalid_snapshot");
     g_autofree char *random = files_random(), *stage = g_strdup_printf(".rapier-save-%s.tmp", random);
     int fd = openat(folder, stage, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);

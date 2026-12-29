@@ -58,7 +58,7 @@ globalThis.RapierPdfPlugin = (() => {
 
   const state = () => ({version, downloadBytes, installed: !!files || provider.installed, loaded: !!api,
     persistent: provider.persistent, deletable: provider.deletable, downloading: provider.status === 'downloading' || provider.status === 'installing',
-    error: lastError || provider.error || ''});
+    reading: [...sessions].some(session => !session.background), error: lastError || provider.error || ''});
 
   async function syncFiles() {
     if (files) return true;
@@ -97,7 +97,8 @@ globalThis.RapierPdfPlugin = (() => {
       if (!await checkInstalled()) throw new Error('Download the PDF import plugin before opening a PDF.');
       learn();
       const url = URL.createObjectURL(new Blob([files.get('build/pdf.mjs')], {type: 'text/javascript'}));
-      const readerUrl = URL.createObjectURL(new Blob([files.get(readerFile)], {type: 'text/javascript'}));
+      const layoutUrl = URL.createObjectURL(new Blob(['export const {' + Object.keys(globalThis.RapierPageLayout) + '} = globalThis.RapierPageLayout;'], {type: 'text/javascript'}));
+      const readerUrl = URL.createObjectURL(new Blob([decoder.decode(files.get(readerFile)).replace("'./page-layout.mjs'", JSON.stringify(layoutUrl))], {type: 'text/javascript'}));
       try {
         const loaded = await import(/* webpackIgnore: true */ url);
         if (loaded.version !== version || typeof loaded.getDocument !== 'function')
@@ -109,14 +110,15 @@ globalThis.RapierPdfPlugin = (() => {
       } catch (error) {
         lastError = String(error.message || error);
         throw new Error('This app host could not load the PDF reader: ' + lastError);
-      } finally { URL.revokeObjectURL(url); URL.revokeObjectURL(readerUrl); }
+      } finally { for (const held of [url, readerUrl, layoutUrl]) URL.revokeObjectURL(held); }
     })();
     try { return await loading; } finally { loading = null; }
   }
 
-  async function createSession() {
+  async function createSession({background = false} = {}) {
     const loaded = await ensureLoaded();
     if (removing) throw new Error('The PDF import plugin is being removed.');
+    if (!background) for (const session of sessions) if (session.background) session.close();
     if (sessions.size) throw new Error('Another PDF is still being read.');
     const urls = [];
     const moduleUrl = bytes => {
@@ -127,9 +129,9 @@ globalThis.RapierPdfPlugin = (() => {
     let rejectWorker;
     const failure = new Promise((_, reject) => { rejectWorker = reject; });
     failure.catch(() => {});
-    const session = {api: loaded, worker: null, failure, options: null, close() {
+    const session = {api: loaded, background, worker: null, failure, options: null, close() {
       if (closed) return;
-      closed = true; sessions.delete(session);
+      closed = true; sessions.delete(session); rejectWorker(new Error('The PDF was closed.'));
       try { worker?.destroy(); } catch (_) {}
       nativeWorker?.terminate();
       for (const url of urls) URL.revokeObjectURL(url);

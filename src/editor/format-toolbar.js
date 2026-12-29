@@ -1,8 +1,8 @@
-const _rapierFormatToolbarMedia = typeof matchMedia === 'function' ? {
+const _rapierFormatToolbarMedia = {
 	wide: matchMedia('(min-width: 900px)'),
 	anyHover: matchMedia('(any-hover: hover)'),
 	anyFine: matchMedia('(any-pointer: fine)'),
-} : null;
+};
 const _rapierFormatToolbarFadeSurface = FT.surface();
 const _RAPIER_FORMAT_TOOLBAR_PAN_SLOP = 4;
 const _rapierFormatToolbarPan = Object.seal({ pointerId: -1, startX: 0, startY: 0, startLeft: 0, startTop: 0, moved: false, lastX: 0, lastT: 0, velocity: 0, fling: 0, panel: false, scroller: null });
@@ -153,7 +153,7 @@ function _rapierPreferredFormatToolbarRect(range, selection) {
 	if (!range) return null;
 	try {
 		const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 || rect.height > 0);
-		if (rects.length) return _rapierSelectionIsBackward(selection) ? rects[0] : rects[rects.length - 1];
+		if (rects.length) return selection?.direction === 'backward' ? rects[0] : rects[rects.length - 1];
 		const bounds = range.getBoundingClientRect();
 		return bounds && (bounds.width > 0 || bounds.height > 0) ? bounds : null;
 	} catch (_) { return null; }
@@ -289,16 +289,25 @@ function _rapierShowFormatToolbar(toolbar, excerptCandidate, excerptOnly) {
 	if (!wasVisible && surface) surface.scrollLeft = 0;
 	rapierRepositionFormatToolbar();
 }
-function updateFormatToolbarActiveStates(selection, boundary) {
+function updateFormatToolbarActiveStates(selection, boundary, list = null) {
 	const stack = FT.stack();
 	if (!stack) return;
-	stack.querySelectorAll('.fmt-btn[data-active]:not(.fmt-btn--font)').forEach(button => button.removeAttribute('data-active'));
-	stack.querySelectorAll('.fmt-btn[aria-pressed]:not([aria-pressed="false"], #fmt-btn-speak)').forEach(button => button.setAttribute('aria-pressed', 'false'));
-	stack.querySelectorAll('.fmt-btn[role="menuitemradio"]:not([aria-checked="false"], .fmt-btn--font)').forEach(button => button.setAttribute('aria-checked', 'false'));
+	const on = new Set(), button = cmd => stack.querySelector(`.fmt-btn[data-cmd="${cmd}"], .fmt-btn[data-command="${cmd}"]`);
+	const _setActive = cmd => { const found = button(cmd); if (found) on.add(found); };
+	let letter = null;
+	const write = () => {
+		for (const row of stack.querySelectorAll('.fmt-btn')) {
+			const active = on.has(row), state = row.getAttribute('role') === 'menuitemradio' ? 'aria-checked' : 'aria-pressed';
+			if (!active && row.classList.contains('fmt-btn--font')) continue;
+			if (row.hasAttribute('data-active') !== active) row.toggleAttribute('data-active', active);
+			if (row.id !== 'fmt-btn-speak' && (active || row.hasAttribute(state)) && row.getAttribute(state) !== String(active)) row.setAttribute(state, String(active));
+		}
+		_rapierPaintColorLetter(letter);
+	};
 
-	_rapierPaintColorLetter(null);
 	_rapierUpdateAlignmentButton(selection);
-	if (!selection || !selection.rangeCount) return;
+	if (list) _setActive(list);
+	if (!selection || !selection.rangeCount) return write();
 	let node = selection.anchorNode, heading = false;
 	if (node && node.nodeType === Node.TEXT_NODE) node = node.parentElement;
 
@@ -321,13 +330,10 @@ function updateFormatToolbarActiveStates(selection, boundary) {
 			if (/^#[0-9a-f]{6}$/.test(hex)) {
 				_setActive('color-picker');
 				const swatch = document.getElementById('color-picker')?.querySelector('[data-value="' + hex + '"]');
-				if (swatch) {
-					swatch.setAttribute('data-active', '');
-					if (swatch.getAttribute('role') === 'menuitemradio') swatch.setAttribute('aria-checked', 'true');
-				}
+				if (swatch) on.add(swatch);
 				const custom = document.getElementById('color-picker-custom-input');
 				if (custom) custom.value = hex;
-				_rapierPaintColorLetter(hex);
+				letter = hex;
 			}
 		}
 		if (/^h[1-6]$/.test(tag)) {
@@ -342,16 +348,16 @@ function updateFormatToolbarActiveStates(selection, boundary) {
 	if (pending && selection.isCollapsed && selection.rangeCount &&
 			pending.root.contains(selection.getRangeAt(0).startContainer) &&
 			_rapierStableLiveOffset(pending.root, selection.getRangeAt(0).startContainer, selection.getRangeAt(0).startOffset) === pending.caret) {
-		for (const [mark, on] of Object.entries(pending.marks)) {
+		for (const [mark, pressed] of Object.entries(pending.marks)) {
 			if (mark === 'highlight' || mark === 'color') {
-				if (on !== 'none') { _setActive(mark + '-picker'); if (mark === 'highlight') _setActive('highlight-' + on); }
+				if (pressed !== 'none') { _setActive(mark + '-picker'); if (mark === 'highlight') _setActive('highlight-' + pressed); }
 				continue;
 			}
-			const button = stack.querySelector(`.fmt-btn[data-cmd="${mark}"]`);
-			if (on) _setActive(mark);
-			else if (button) { button.removeAttribute('data-active'); button.setAttribute('aria-pressed', 'false'); }
+			if (pressed) _setActive(mark);
+			else on.delete(button(mark));
 		}
 	}
+	write();
 }
 function _rapierPaintColorLetter(hex) {
 	const bar = document.querySelector('#fmt-btn-color .fmt-color-bar');
@@ -362,16 +368,13 @@ function _rapierFormatToolbarModalityChanged() {
 	_rapierScheduleFormatToolbarPosition();
 	_rapierScheduleKeyboardAccommodation();
 }
-if (_rapierFormatToolbarMedia) {
-	const capabilityChanged = () => {
-		if (!_rapierFormatToolbarMedia.anyHover.matches && !_rapierFormatToolbarMedia.anyFine.matches &&
-				_rapierInteractionRuntime.recentPointerModality === 'fine') {
-			_rapierInteractionRuntime.recentPointerModality = '';
-		}
-		_rapierFormatToolbarModalityChanged();
-	};
-	Object.values(_rapierFormatToolbarMedia).forEach(query => query.addEventListener('change', capabilityChanged));
-}
+Object.values(_rapierFormatToolbarMedia).forEach(query => query.addEventListener('change', () => {
+	if (!_rapierFormatToolbarMedia.anyHover.matches && !_rapierFormatToolbarMedia.anyFine.matches &&
+			_rapierInteractionRuntime.recentPointerModality === 'fine') {
+		_rapierInteractionRuntime.recentPointerModality = '';
+	}
+	_rapierFormatToolbarModalityChanged();
+}));
 function _rapierRememberToolbarSelection(selection, editDiv) {
 	if (!selection || !selection.rangeCount) return;
 	try {
@@ -379,7 +382,7 @@ function _rapierRememberToolbarSelection(selection, editDiv) {
 		if (!_rangeIntersectsEditor(range)) return;
 		_rapierToolbarRuntime.range = range.cloneRange();
 		_rapierToolbarRuntime.editDiv = editDiv && editDiv.isConnected ? editDiv : null;
-		_rapierToolbarRuntime.selectionBackward = _rapierSelectionIsBackward(selection);
+		_rapierToolbarRuntime.selectionBackward = selection?.direction === 'backward';
 
 		_rapierToolbarRuntime.editLength = _rapierToolbarRuntime.editDiv ? (_rapierToolbarRuntime.editDiv.textContent || '').length : null;
 	} catch (_) {}
@@ -390,6 +393,6 @@ function _rapierVoiceAsk() {
 	if (!(app && app !== 'web' || 'processLocally' in (globalThis.SpeechRecognition?.prototype || {}))) return;
 	if (typeof RapierParts !== 'undefined' && RapierParts.has('listen')) void RapierParts.need('listen').catch(() => {});
 }
-(globalThis.requestIdleCallback || setTimeout)(_rapierVoiceAsk);
+_yieldToIdle(_rapierVoiceAsk);
 addEventListener('online', _rapierVoiceAsk);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) _rapierVoiceAsk(); });

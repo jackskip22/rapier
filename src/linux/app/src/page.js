@@ -1,9 +1,7 @@
-((slot, colors, korean, parts) => {
+((slot, colors, parts) => {
 	const send = globalThis.__rapierLinux;
 	delete globalThis.__rapierLinux;
 	if (location.origin !== 'https://rapier.local' || location.pathname !== '/rapier.html' || window.top !== window || typeof send !== 'function') return;
-	if (korean && Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Seoul') fetch('/korean.js').then(answer => answer.text())
-		.then(text => document.documentElement.append(Object.assign(document.createElement('script'), {textContent: text})));
 	const define = (name, value) => Object.defineProperty(window, name, {value, configurable: false});
 	const post = (channel, payload) => send(JSON.stringify({channel, payload}));
 	const ask = (operation, args = {}) => post('host', JSON.stringify({id: operation, operation, arguments: args}));

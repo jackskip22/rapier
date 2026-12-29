@@ -286,7 +286,7 @@ function _rapierNotesLibraryTouch(file, gone) {
 	lib.results = null; lib.job = null; if (lib.snips) lib.snips.delete(file);
 	if (typeof _rapierOcrTouched === 'function') _rapierOcrTouched(file, gone);
 }
-function _rapierNotesLibraryPictures(file, words) {
+function _rapierNotesLibraryPictures(file, words, paint = true) {
 	const lib = _rapierNotesLib, S = _rapierNotesSearchModule(), state = _rapierNotes;
 	if (!lib.build || !S || typeof S.updateSearchPictures !== 'function' || lib.from !== state.texts) return;
 	if (!lib.build.index.pictures && typeof _rapierOcrWords === 'function' && _rapierOcrWords()) lib.build.index.pictures = _rapierOcrWords();
@@ -294,7 +294,7 @@ function _rapierNotesLibraryPictures(file, words) {
 	lib.build = S.updateSearchPictures(lib.build, file, words, {own: true});
 	lib.sidx = lib.build.index;
 	lib.results = null; lib.job = null; if (lib.snips) lib.snips.delete(file);
-	if (state.open && state.query) { lib.trustedPaint = true; try { _rapierNotesRender(); } finally { lib.trustedPaint = false; } }
+	if (paint && state.open && state.query) { lib.trustedPaint = true; try { _rapierNotesRender(); } finally { lib.trustedPaint = false; } }
 }
 
 function _rapierNotesLibraryRun() {
@@ -312,11 +312,10 @@ function _rapierNotesLibraryRun() {
 	if (!query) { lib.results = null; lib.partial = null; lib.run = null; return null; }
 	const sidx = _rapierNotesLibrarySearchIndex();
 	if (!sidx) { lib.results = null; return null; }
-	const asked = state.searchPictures ? query : 'pictures:off ' + query;
 	const total = lib.total;
 	if (total > 200 && globalThis.RapierWorkerExecution?.createWorkerExecution && typeof S.createSearchQueryRunner === 'function')
-		return _rapierNotesLibraryQueryWorker(sidx, asked, query, total);
-	const answers = [S.search(sidx, asked, {limit: total, candidateOrder: true, includeArchivedTrash: true})];
+		return _rapierNotesLibraryQueryWorker(sidx, query, total);
+	const answers = [S.search(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true})];
 	return _rapierNotesLibraryAnswer(answers, query, total, sidx);
 }
 function _rapierNotesLibraryAnswer(answers, query, total, sidx, found = _rapierNotesLibraryCompose(answers), confirm = new Set(answers.flatMap(a => a.confirm))) {
@@ -333,7 +332,7 @@ function _rapierNotesLibraryAnswer(answers, query, total, sidx, found = _rapierN
 	lib.results = found;
 	return found;
 }
-function _rapierNotesLibraryQueryWorker(sidx, asked, query, total) {
+function _rapierNotesLibraryQueryWorker(sidx, query, total) {
 	const lib = _rapierNotesLib, state = _rapierNotes, S = _rapierNotesSearchModule();
 	if (!lib.queryWorker) lib.queryWorker = S.createSearchQueryRunner({createWorker: _rapierNotesLibraryWorker});
 	const job = lib.job = {query, id: lib.run, gen: state.loadGen, sidecar: state.index, found: new Map(),
@@ -344,10 +343,10 @@ function _rapierNotesLibraryQueryWorker(sidx, asked, query, total) {
 	lib.partial = sidx.partial ? {...sidx.progress} : {done: 0, total};
 	void (async () => {
 		let answer;
-		try {answer = await lib.queryWorker.query(sidx, asked, {limit: total, candidateOrder: true, includeArchivedTrash: true, compact: true});}
+		try {answer = await lib.queryWorker.query(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true, compact: true});}
 		catch (_) {
 			await pause(); if (!live()) return;
-			answer = S.search(sidx, asked, {limit: total, candidateOrder: true, includeArchivedTrash: true});
+			answer = S.search(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true});
 		}
 		if (!answer || !live()) return;
 		const found = answer.found || new Map(), confirm = new Set();
@@ -442,7 +441,7 @@ function _rapierNotesLibrarySnippet(file) {
 	if (!snip) return null;
 	if (snip.text.trim() === _rapierNotesLibraryTitle(file).trim()) return null;
 	const p = _rapierNotesEl('p', 'rapier-notes-snippet' + (snip.picture ? ' rapier-notes-snippet--picture' : ''));
-	if (snip.picture) { const glyph = _rapierNotesGlyph('image'); glyph.setAttribute('aria-hidden', 'true'); p.appendChild(glyph); p.setAttribute('aria-label', 'in a picture: ' + snip.text); }
+	if (snip.picture) { const pdf = _rapierNotesPdfHit(file, _rapierNotesLib.query), glyph = _rapierNotesGlyph(pdf ? 'page' : 'image'); glyph.setAttribute('aria-hidden', 'true'); p.appendChild(glyph); p.setAttribute('aria-label', (pdf ? '' : 'in a picture: ') + snip.text); }
 	const to = Math.max(snip.from, Math.min(snip.to, snip.text.length));
 	p.append(_rapierNotesLibraryPlain(snip.text.slice(0, snip.from), true, false));
 	if (to > snip.from) p.appendChild(_rapierNotesEl('mark', '', snip.text.slice(snip.from, to)));
@@ -563,6 +562,7 @@ function _rapierNotesLibraryPicturesRow() {
 function _rapierNotesLibraryPicturesSet(on) {
 	const state = _rapierNotes, lib = _rapierNotesLib;
 	state.searchPictures = !!on; state.picturesWanted = false;
+	_rapierOcrPicturesAsked();
 	lib.results = null; lib.job = null; lib.snips = null;
 	_rapierNotesLibraryChips();
 	if (state.query) _rapierNotesRender();
@@ -570,7 +570,7 @@ function _rapierNotesLibraryPicturesSet(on) {
 function _rapierNotesLibraryPicturesToggle() {
 	const state = _rapierNotes;
 	if (state.searchPictures) { _rapierNotesLibraryPicturesSet(false); return; }
-	if (typeof _rapierOcrWords === 'function' && _rapierOcrWords()) { _rapierNotesLibraryPicturesSet(true); return; }
+	if (_rapierOcrLive()) { _rapierNotesLibraryPicturesSet(true); return; }
 	state.picturesWanted = true;
 	if (typeof _rapierOcrRequest === 'function') _rapierOcrRequest(true);
 }
@@ -1506,21 +1506,18 @@ async function _rapierOriginalFolderShow(path, trail) {
 	catch (_) { status.textContent = 'This folder could not be read.'; return; }
 	const more = _rapierAttachmentsButton('Show more', () => page()); more.hidden = true; d.appendChild(more);
 	d.addEventListener('close', () => { void pages.return?.(); }, {once: true});
-	let shown = 0;
-	const page = async () => {
-		const next = await pages.next();
-		if (!d.open) return;
-		const entries = next.done ? [] : next.value.entries.filter(e => e.kind === 'directory' || /\.(?:md|markdown)$/i.test(e.name));
-		entries.sort((a, b) => (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
-		for (const entry of entries) d.insertBefore(entry.kind === 'directory'
+	const entries = [];
+	for await (const {entries: some} of pages) { if (!d.open) return; entries.push(...some.filter(e => e.kind === 'directory' || /\.(?:md|markdown)$/i.test(e.name))); }
+	entries.sort((a, b) => (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name, undefined, {numeric: true}));
+	const page = () => {
+		for (const entry of entries.splice(0, 64)) d.insertBefore(entry.kind === 'directory'
 			? _rapierOriginalFolderRow(entry.name, 'Folder', () => { d.close(); return _rapierOriginalFolderShow(entry.displayPath, [...trail, path]); })
 			: _rapierOriginalFolderRow(entry.name, 'Markdown', async () => { d.close(); if (!await globalThis.RapierOriginalFolder.open(entry.displayPath)) showToast('Couldn’t open that file.', 'error'); }), more);
-		shown += entries.length;
-		more.hidden = next.done || next.value.complete;
-		status.textContent = shown ? '' : more.hidden ? 'No Markdown files here.' : 'Reading the folder';
-		status.hidden = !status.textContent;
+		more.hidden = !entries.length;
 	};
-	await page();
+	status.textContent = entries.length ? '' : 'No Markdown files here.';
+	status.hidden = !status.textContent;
+	page();
 }
 window.addEventListener('rapier:original-file-result', event => {
 	const detail = event.detail || {};

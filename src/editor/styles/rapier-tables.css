@@ -87,20 +87,21 @@
 .table-grip::before {
 	content: '';
 	position: absolute;
-	left: 17px;
+	left: 9px;
 	top: 14px;
 	width: 10px;
 	height: 16px;
 	background: radial-gradient(circle, var(--color-text) 1.6px, transparent 1.9px) 0 0 / 5px 5.33px;
 }
-.table-grip--col::before { left: 14px; top: 17px; width: 16px; height: 10px; background-size: 5.33px 5px; }
+.table-grip[dir="rtl"]::before { left: 25px; }
+.table-grip--col::before { left: 14px; top: 32px; width: 16px; height: 10px; background-size: 5.33px 5px; }
 .table-align-glyph { display: none; }
 .table-toolbar-btn:not([data-table-align-shown]) .table-align-glyph[data-align-glyph="left"],
 .table-toolbar-btn[data-table-align-shown="left"] .table-align-glyph[data-align-glyph="left"],
 .table-toolbar-btn[data-table-align-shown="center"] .table-align-glyph[data-align-glyph="center"],
 .table-toolbar-btn[data-table-align-shown="right"] .table-align-glyph[data-align-glyph="right"] { display: inline; }
 .table-grip--edge { cursor: col-resize; }
-.table-grip--edge::before { left: 20.5px; top: 14px; width: 3px; height: 16px; border-radius: 0; background: var(--color-text-subtle); }
+.table-grip--edge::before { left: 20.5px; top: 28px; width: 3px; height: 16px; border-radius: 0; background: var(--color-text-subtle); }
 .table-drop { position: absolute; z-index: 4; background: var(--color-text); pointer-events: none; }
 .block-edit .rapier-cell--picked { background-image: linear-gradient(color-mix(in srgb, var(--color-text) 14%, transparent), color-mix(in srgb, var(--color-text) 14%, transparent)); }
 .block-edit .rapier-cell--picked::selection, .block-edit .rapier-cell--picked ::selection { background: transparent; }

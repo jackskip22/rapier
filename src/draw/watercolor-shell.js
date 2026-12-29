@@ -15,6 +15,7 @@ function showToast(message, type = 'success', action = null, cause = undefined) 
 		root.id = 'toast-root';
 		root.className = 'toast-container';
 		document.body.append(root);
+		if (typeof _rapierDrawToastHome === 'function' && _rapierDrawState.open) _rapierDrawToastHome(true);
 	}
 	for (const old of [...root.querySelectorAll('.toast')]) old.remove();
 	const toast = document.createElement('div');

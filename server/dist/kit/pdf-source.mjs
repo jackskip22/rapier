@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {PDF_SOURCE_DIGEST, pdfSourceDigest} from './pdf-source-digest.mjs';
+import {deflate} from './render-work.mjs';
 function pdfStructure(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const fail = () => { throw Object.assign(new Error('The PDF source could not be attached.'), {code: 'pdf_source_invalid'}); };
@@ -91,7 +92,7 @@ export async function attachPdfSource(input, {source, filename, maxBytes = Infin
   }
   const original = remove ? text.slice(root.start, remove.start) + text.slice(remove.end, root.end - 2) : text.slice(root.start, root.end - 2);
   const payload = encode.encode(source); check();
-  const compressed = new Uint8Array(await new Response(new Blob([payload]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()); check();
+  const compressed = await deflate(payload); check();
   const fileId = size, streamId = size + 1, infoId = size + 2, totalSize = size + 3;
   let infoBody = '<< /Producer (Rapier) /Creator (Rapier) >>';
   const existingInfo = trailer.fields.get('Info');

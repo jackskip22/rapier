@@ -1,9 +1,10 @@
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import acorn from '../agent/vendor/acorn.mjs';
-import {censusSource, lexicalBindings} from './engine-census.mjs';
+import {locationAt, parseTree} from './parse-cache.mjs';
+import {censusSource, ENGINE_MODULE_SLOTS, lexicalBindings} from './engine-census.mjs';
 import {scanSinksAST} from './check-sinks-ast.mjs';
+import {atomicWriteFileSync, cachedCodeIdentitySync, cachedStepSync, keepStepSync, readGateTextSync, runtimeIdentitySync, stepKey} from './build-cache.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LIMITS = ['mutableRoots', 'domSinks', 'storageKeys', 'remainderBytes'];
@@ -41,10 +42,11 @@ export function tightenOwnershipRecord(record, measurement) {
 }
 
 export function checkSatelliteSource(source, {file = 'editor/example.mjs', publication = null, root = ROOT} = {}) {
-	const ast = acorn.parse(source, {ecmaVersion: 'latest', sourceType: file.endsWith('.mjs') ? 'module' : 'script', locations: true});
+	const ast = parseTree(source, file.endsWith('.mjs') ? 'module' : 'script');
 	const lexical = lexicalBindings(ast), problems = [], seenProblems = new Set();
 	const complain = (node, text) => {
-		const message = `${file}:${node.loc.start.line}:${node.loc.start.column}: ${text}`;
+		const loc = locationAt(source, node.start);
+		const message = `${file}:${loc.line}:${loc.column}: ${text}`;
 		if (!seenProblems.has(message)) { seenProblems.add(message); problems.push(message); }
 	};
 	const constant = (node, seen = new Set()) => {
@@ -150,20 +152,52 @@ export function checkSatelliteSource(source, {file = 'editor/example.mjs', publi
 
 export function checkEngineOwnership({root = ROOT, update = true} = {}) {
 	const recordPath = resolve(root, 'tools/engine-ownership.json');
-	const original = readFileSync(recordPath, 'utf8'), record = JSON.parse(original);
-	const measurement = measureEngineOwnership(readFileSync(resolve(root, 'editor/engine.js'), 'utf8'), {root});
-	const evaluated = tightenOwnershipRecord(record, measurement);
+	const {text: original, hash: originalHash} = readGateTextSync(recordPath), record = JSON.parse(original);
+	const {text: engineSource, hash: engineHash} = readGateTextSync(resolve(root, 'editor/engine.js'));
+	const slotFiles = [...new Set(Object.values(ENGINE_MODULE_SLOTS))].sort().map(rel => [rel, existsSync(resolve(root, rel))]);
 	const satellites = ['editor/source-store.js', ...['editor/lexer.js'].filter(file => existsSync(resolve(root, file))), ...readdirSync(resolve(root, 'editor'))
 		.filter(name => name.endsWith('.mjs')).map(name => `editor/${name}`), ...['render', 'render-markdown', 'render-styles', 'render-sanitize', 'render-print']
 		.map(name => `kit/${name}.mjs`).filter(file => existsSync(resolve(root, file)))].sort();
+	const satRows = satellites.map(file => {
+		const {text: source, hash} = readGateTextSync(resolve(root, file));
+		const publication = file === 'editor/source-store.js' ? 'RapierSourceStore' : file === 'editor/lexer.js' ? 'RapierLexer' : null;
+		return {file, publication, source, hash};
+	});
+	const tool = cachedCodeIdentitySync([import.meta.url]), runtime = runtimeIdentitySync();
+	const wholeKey = stepKey('engine-ownership', {
+		tool, runtime,
+		record: originalHash,
+		engine: engineHash,
+		slots: slotFiles,
+		satellites: satRows.map(row => [row.file, row.publication, row.hash]),
+	});
+	const wholeHit = cachedStepSync(wholeKey, value => value && value.before && value.after && Array.isArray(value.satellites));
+	if (wholeHit) return {...wholeHit, updated: false};
+
+	const measureKey = stepKey('engine-measure', {tool, runtime, engine: engineHash, slots: slotFiles});
+	let measurement = cachedStepSync(measureKey, value => value && value.numbers && Array.isArray(value.roots));
+	if (!measurement) {
+		measurement = measureEngineOwnership(engineSource, {root});
+		keepStepSync(measureKey, measurement);
+	}
+	const evaluated = tightenOwnershipRecord(record, measurement);
 	const problems = [...evaluated.problems];
-	for (const file of satellites) problems.push(...checkSatelliteSource(readFileSync(resolve(root, file), 'utf8'),
-		{file, root, publication: file === 'editor/source-store.js' ? 'RapierSourceStore' : file === 'editor/lexer.js' ? 'RapierLexer' : null}).problems);
+	for (const {file, publication, source, hash} of satRows) {
+		const satKey = stepKey('engine-satellite', {tool, runtime, file, publication, source: hash});
+		let satResult = cachedStepSync(satKey, value => value && Array.isArray(value.problems));
+		if (!satResult) {
+			satResult = checkSatelliteSource(source, {file, root, publication});
+			keepStepSync(satKey, satResult);
+		}
+		problems.push(...satResult.problems);
+	}
 	if (problems.length) throw new Error(problems.join('\n'));
 	const next = JSON.stringify(evaluated.record, null, 2) + '\n';
 	const updated = update && evaluated.changed;
-	if (updated) writeFileSync(recordPath, next);
-	return {before: record.limits, after: measurement.numbers, roots: measurement.roots.length, satellites, updated};
+	if (updated) atomicWriteFileSync(recordPath, next);
+	const result = {before: record.limits, after: measurement.numbers, roots: measurement.roots.length, satellites, updated};
+	if (!evaluated.changed) keepStepSync(wholeKey, {before: result.before, after: result.after, roots: result.roots, satellites: result.satellites});
+	return result;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

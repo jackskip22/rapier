@@ -2,7 +2,7 @@
 import {formatColorRun} from '../spec/md-marks.mjs';
 import vm from 'node:vm';
 import {VERSION} from '../version.mjs';
-import acorn from '../agent/vendor/acorn.mjs';
+import {parseTree} from './parse-cache.mjs';
 import markdownit from '../agent/vendor/markdownit.mjs';
 import {markdownPlugins} from '../agent/markdown-plugins.mjs';
 import {RAPIER_MARKDOWN_SPEC, applyMarkdownSpec} from '../agent/markdown-spec.mjs';
@@ -10,6 +10,7 @@ import {installMarkdownLayout} from '../layout/markdown.mjs';
 import {installMarkdownImages} from '../spec/md-assets.mjs';
 import {DOORS, GUIDES, SITE_PAGES} from '../door-worker.js';
 import {HOME_H1, PLAY_URL, CURRENT_DOOR} from './discovery.mjs';
+import {cachedCodeIdentitySync, cachedStepSync, keepStepSync, runtimeIdentitySync, sha256, stepKey} from './build-cache.mjs';
 
 export const PAGE_IDENTITY = 'rapier-page-id';
 export const PAGE_IDENTITY_HEADING = 'rapier-page-title';
@@ -79,7 +80,7 @@ function declarations(node, name, found = []) {
 }
 
 export function welcomeMarkdown(engineSource) {
-	const found = declarations(acorn.parse(engineSource, {ecmaVersion: 'latest'}), 'rapierWelcomeMarkdown');
+	const found = declarations(parseTree(engineSource, 'script'), 'rapierWelcomeMarkdown');
 	if (found.length !== 1) throw new Error('editor/engine.js must declare rapierWelcomeMarkdown exactly once');
 	const text = vm.runInNewContext(engineSource.slice(found[0].start, found[0].end) + '\nrapierWelcomeMarkdown()',
 		Object.assign(Object.create(null), {_rapierFormatColorRun: formatColorRun, btoa,
@@ -110,6 +111,9 @@ const plain = html => html
 const shiftHeadings = (html, by) => html.replace(/<(\/?)h([1-6])>/g, (_, close, level) => '<' + close + 'h' + Math.max(1, Math.min(6, Number(level) + by)) + '>');
 
 export function seoSection() {
+	const key = stepKey('seo-section', {tool: cachedCodeIdentitySync([import.meta.url]), runtime: runtimeIdentitySync()});
+	const hit = cachedStepSync(key, value => typeof value === 'string');
+	if (hit !== null) return hit;
 	const parser = applyMarkdownSpec(markdownit(RAPIER_MARKDOWN_SPEC.options), markdownPlugins);
 	const summary = plain(parser.render(SUMMARY, {docId: 'summary'}));
 	if (!summary.startsWith('<p>')) throw new Error('The home guide must open with its introduction');
@@ -117,6 +121,7 @@ export function seoSection() {
 		'" class="' + PAGE_IDENTITY + '">' + parser.utils.escapeHtml(HOME_H1) + '</h1>\n' +
 		'<p class="' + PAGE_IDENTITY + '">' + summary.slice('<p>'.length) + '</section>';
 	if (/<(?:img|svg|script|style|iframe|form|input|!--)|data:|RAPIER_/i.test(section)) throw new Error('The search words must be plain text and links');
+	keepStepSync(key, section);
 	return section;
 }
 
@@ -182,6 +187,48 @@ export function pageLinks(path, escape) {
 		.map(([address, label]) => '<a href="https://rapier.website' + address + '">' + escape(label) + '</a>').join(' · ');
 }
 
+const escapeHead = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export function standaloneHead({title, description, url, card, imageSize, imageAlt, ldJson, themeColor, robots} = {}) {
+	const lines = [
+		`<title>${escapeHead(title)}</title>`,
+		`<meta name="description" content="${escapeHead(description)}">`,
+	];
+	if (url) lines.push(`<link rel="canonical" href="${url}">`);
+	if (robots) lines.push(`<meta name="robots" content="${escapeHead(robots)}">`);
+	if (themeColor) lines.push(`<meta name="theme-color" content="${themeColor}">`);
+	lines.push('<link rel="icon" href="/icon-192.png">');
+	if (card) {
+		lines.push(
+			'<meta property="og:type" content="website">',
+			'<meta property="og:site_name" content="Rapier">',
+			`<meta property="og:title" content="${escapeHead(title)}">`,
+			`<meta property="og:description" content="${escapeHead(description)}">`,
+			`<meta property="og:url" content="${url}">`,
+			`<meta property="og:image" content="${card}">`,
+			`<meta property="og:image:width" content="${imageSize[0]}">`,
+			`<meta property="og:image:height" content="${imageSize[1]}">`,
+			`<meta property="og:image:alt" content="${escapeHead(imageAlt)}">`,
+			'<meta property="og:locale" content="en_US">',
+			'<meta name="twitter:card" content="summary_large_image">',
+			`<meta name="twitter:title" content="${escapeHead(title)}">`,
+			`<meta name="twitter:description" content="${escapeHead(description)}">`,
+			`<meta name="twitter:image" content="${card}">`,
+		);
+	}
+	if (ldJson) lines.push(`<script type="application/ld+json">${ldJson}</script>`);
+	return lines.join('\n');
+}
+
+export const STANDALONE_THEME_SCRIPT = `<script>(() => { let theme = 'system'; try { theme = JSON.parse(localStorage.getItem('rapier:preference:theme')) || theme; } catch (_) {}
+const light = theme === 'light' || theme !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches;
+document.body.classList.toggle('light', light); document.documentElement.style.colorScheme = light ? 'light' : 'dark';
+document.querySelector('meta[name="color-scheme"]').content = light ? 'light' : 'dark';
+document.querySelector('meta[name="theme-color"]').content = light ? '#ffffff' : '#000000';
+const page = document.documentElement, letters = ['Rapier Sans', 'Gothic Web Mono'].map(name => document.fonts.load('16px "' + name + '"'));
+page.style.visibility = 'hidden';
+Promise.race([Promise.allSettled(letters), new Promise(done => setTimeout(done, 500))]).then(() => { page.style.visibility = ''; }); })();</script>`;
+
 const PUBLIC = 'https://github.com/jackskip22/rapier/blob/main/';
 function guideLink(target) {
 	const [file, fragment = ''] = target.split(/(?=#)/);
@@ -198,6 +245,9 @@ function guideLink(target) {
 export function guideSection(markdown, path) {
 	const guide = GUIDES[path];
 	if (!guide) throw new Error('No site document at ' + path);
+	const key = stepKey('seo-guide', {tool: cachedCodeIdentitySync([import.meta.url]), runtime: runtimeIdentitySync(), path, markdown: sha256(markdown)});
+	const hit = cachedStepSync(key, value => typeof value === 'string');
+	if (hit !== null) return hit;
 	const parser = applyMarkdownSpec(markdownit(RAPIER_MARKDOWN_SPEC.options), markdownPlugins);
 	const escape = value => parser.utils.escapeHtml(String(value));
 	const body = markdown.replace(/^\uFEFF?# [^\n]*\n/, '').replace(/\]\(([^)\s]+)\)/g, (all, target) => /^[a-z]+:/i.test(target) ? all : '](' + guideLink(target) + ')');
@@ -205,6 +255,7 @@ export function guideSection(markdown, path) {
 	const article = plain(parser.render(body, {docId: 'guide-' + path.slice(1)})).replace(/<(\/?)h1>/g, '<$1h2>');
 	const section = '<section id="rapier-seo">\n<h1>' + escape(guide.name) + '</h1>\n<article>\n' + article + '</article>\n<nav aria-label="Rapier pages"><p>' + pageLinks(path, escape) + '</p></nav>\n</section>';
 	if (/<(?:img|svg|script|style|iframe|form|input|button)\b|<!--|\b(?:src|href)="(?:data|javascript):/i.test(section)) throw new Error('The ' + guide.file + ' page must be text and links');
+	keepStepSync(key, section);
 	return section;
 }
 
@@ -253,6 +304,14 @@ function notesImportGuide(escape) {
 }
 
 export function seoDoorSections(engineSource, uiMarkup) {
+	const key = stepKey('seo-doors', {
+		tool: cachedCodeIdentitySync([import.meta.url]),
+		runtime: runtimeIdentitySync(),
+		engine: sha256(engineSource),
+		ui: sha256(uiMarkup),
+	});
+	const hit = cachedStepSync(key, value => value && typeof value === 'object' && !Array.isArray(value));
+	if (hit) return hit;
 	const parser = applyMarkdownSpec(markdownit(RAPIER_MARKDOWN_SPEC.options), markdownPlugins);
 	installMarkdownImages(parser);
 	installMarkdownLayout(parser);
@@ -268,7 +327,7 @@ export function seoDoorSections(engineSource, uiMarkup) {
 		'/commercial': sheetGuide(uiMarkup, 'commercial-words') + '\n',
 	};
 	const escape = value => parser.utils.escapeHtml(String(value));
-	const searched = door => !door.h1 ? '' : '<p>' + escape(door.lead) + '</p>\n' +
+	const searched = door => !door.h1 ? '' : '<p class="' + PAGE_IDENTITY + '">' + escape(door.lead) + '</p>\n' +
 		(door.related?.length ? '<p>Also: ' + door.related.map(other => '<a href="https://rapier.website' + other + '">' + escape(other === '/' ? HOME_H1 : SITE_PAGES[other].h1 || SITE_PAGES[other].name) + '</a>').join(' · ') + '</p>\n' : '') +
 		(door.features?.length ? '<h2>Features</h2>\n<ul>\n' + door.features.map(item => '<li>' + escape(item) + '</li>\n').join('') + '</ul>\n' : '') +
 		(!door.howTo ? [] : typeof door.howTo[0] === 'string' ? [door.howTo] : door.howTo).map(([heading, steps]) =>
@@ -277,16 +336,18 @@ export function seoDoorSections(engineSource, uiMarkup) {
 		(door.sections || []).map(([heading, text, links]) => '<h2>' + escape(heading) + '</h2>\n<p>' + escape(text) + '</p>\n' +
 			(links?.length ? '<p>' + links.map(([label, href]) => '<a href="' + escape(href) + '">' + escape(label) + '</a>').join(' · ') + '</p>\n' : '')).join('');
 	bodies['/notes'] += notesImportGuide(escape);
-	return Object.fromEntries(Object.entries(DOORS).map(([path, door]) => {
+	const sections = Object.fromEntries(Object.entries(DOORS).map(([path, door]) => {
 		if (!bodies[path] && !door.h1) throw new Error('The site door has no guide: ' + path);
 		if (door.picture && !door.pictureCaption) throw new Error('A door picture needs its caption: ' + path);
 		if (door.h1 && (!door.lead || !door.faq?.length || !door.view || door.related?.some(other => other !== '/' && !SITE_PAGES[other]))) throw new Error('A searched door needs its paragraph, questions, view and known pages: ' + path);
 		const links = pageLinks(path, escape);
 		const picture = door.picture ? '<figure><img src="https://rapier.website/' + escape(door.picture) + '" alt="' + escape(door.imageAlt) +
 			'" width="1200" height="630" loading="lazy" style="display:block;max-width:100%;height:auto;background:#fff"><figcaption>' + escape(door.pictureCaption) + '</figcaption></figure>\n' : '';
-		const section = '<section id="rapier-seo">\n<h1>' + escape(door.h1 || door.name) + '</h1>\n' + picture + searched(door) + (bodies[path] || '') + '<nav aria-label="Rapier pages"><p>' + links + '</p></nav>\n</section>';
+		const section = '<section id="rapier-seo">\n<h1 class="' + PAGE_IDENTITY + '">' + escape(door.h1 || door.name) + '</h1>\n' + picture + searched(door) + (bodies[path] || '') + '<nav aria-label="Rapier pages"><p>' + links + '</p></nav>\n</section>';
 		if (/<(?:svg|script|style|iframe|form|input|button|!--)|data:|RAPIER_/i.test(section) ||
 			[...section.matchAll(/<img\b[^>]*>/g)].some(image => !picture.includes(image[0]))) throw new Error('The door guide must contain only its authored picture, text and links');
 		return [path, section];
 	}));
+	keepStepSync(key, sections);
+	return sections;
 }

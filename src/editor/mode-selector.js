@@ -17,7 +17,7 @@
 	}
 	function visibleButtons(row) {
 		return [...(row?.querySelectorAll('.mode-switch__btn[data-mode]') || [])]
-			.filter(btn => !btn.hidden && !btn.disabled && getComputedStyle(btn).display !== 'none');
+			.filter(btn => !btn.hidden && !btn.disabled && btn.checkVisibility());
 	}
 	let touched = false;
 	for (const type of ['pointerdown', 'keydown']) addEventListener(type, event => { if (event.isTrusted) touched = true; }, {capture: true, passive: true});

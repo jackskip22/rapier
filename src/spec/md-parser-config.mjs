@@ -242,10 +242,11 @@ function _rapierApplyMarkdownSpec(instance, root, spec = RAPIER_MARKDOWN_SPEC) {
 	const render = instance.renderer.render;
 	instance.renderer.rapierTransformHtml = html => html.indexOf('[!') < 0 ? html : html.replace(
 			/<blockquote>\s*(<p(?:\s[^>]*)?>)\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|DANGER|INFO)\]\s*(?:<br\s*\/?>)?\s*/gi,
-			(_match, paragraph, value) => {
+			(_match, paragraph, value, at, whole) => {
 				const type = value.toLowerCase(), icons = spec.callouts;
 				const icon = icons[type === 'info' ? 'note' : type === 'danger' ? 'caution' : type];
-				return '<blockquote class="callout callout-' + type + '">' + paragraph + '<span class="callout__label">' +
+				const own = /^(?!<span class="[^"]*--softbreak)(?:(?!<\/p>)[^])*?--softbreak/.test(whole.slice(at + _match.length));
+				return '<blockquote class="callout callout-' + type + '">' + paragraph + '<span class="callout__label' + (own ? ' callout__label--words' : '') + '">' +
 					'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
 					icon + '</svg>' + type[0].toUpperCase() + type.slice(1) + '</span>';
 			}

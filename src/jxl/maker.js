@@ -67,7 +67,7 @@
 		if (typeof _rapierConverterAlone === 'function' && _rapierConverterAlone()) note.hidden = true; else note.append(document.createTextNode(C.LOCAL_NOTE[0]));
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input');
 		pick.append(C.pickLabel(make('span')), input);
-		input.type = 'file'; input.accept = 'image/*,video/*,.mkv,.mov,.heic,.heif'; input.multiple = true;
+		input.type = 'file'; input.accept = 'image/*,video/*,.mkv,.mov,.heic,.heif,.hif'; input.multiple = true;
 
 		const strip = make('div', 'rapier-jxl-maker__strip');
 		strip.setAttribute('role', 'listbox'); strip.setAttribute('aria-multiselectable', 'true'); strip.setAttribute('aria-label', 'Frames'); strip.tabIndex = 0;
@@ -169,11 +169,11 @@
 		} finally { self.batchNotes = null; self.reading = false; if (!self.making) working(self, false); if (notes.length) say(self, notes.join(' · ')); }
 	}
 	async function addOne(self, file) {
-		const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+		const head = await file.slice(0, 64).bytes();
 		const kind = M.mediaKind(head, file.type);
 		if (C.kindOf(head) === 'other' && kind === 'video') return clipOf(self, file);
 		if (C.kindOf(head) === 'jxl') throw shownError('Already JPEG XL.');
-		const bytes = new Uint8Array(await file.arrayBuffer()), animated = M.mediaKind(bytes, file.type);
+		const bytes = await file.bytes(), animated = M.mediaKind(bytes, file.type);
 		if (C.pictureBroken(bytes)) throw new Error('This picture is damaged.');
 		working(self, true, 'Reading ' + file.name);
 		const signal = (self.controller = new AbortController()).signal;
@@ -464,7 +464,7 @@
 			self.result = {blob, url: URL.createObjectURL(blob), key: making.key, size: made.length, before, exact: lossless && M.exactOf(frames, settings)};
 			await showResult(self, made);
 			say(self, '');
-			document.getElementById?.('sr-live')?.replaceChildren?.(document.createTextNode('Converted ' + (self.afterNote.textContent || 'animated JPEG XL')));
+			document.getElementById?.('sr-live')?.replaceChildren(document.createTextNode('Converted ' + (self.afterNote.textContent || 'animated JPEG XL')));
 		} catch (error) {
 			if (making.again) say(self, '');
 			else say(self, error?.name === 'AbortError' ? 'Canceled' : C.exhausted(error) ? 'This device ran out of memory. Try fewer frames or a smaller scale.' : C.refusal(error), error?.name !== 'AbortError');

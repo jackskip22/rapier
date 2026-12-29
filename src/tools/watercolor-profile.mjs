@@ -82,7 +82,7 @@ export function strictMarkup(markup, options = STRICT_MARKUP) {
 		const feedbackBtn = takeElement(markup, 'id="feedback-report-open"');
 		const aboutSection = takeElement(markup, 'id="settings-about-section"')
 			.replace(/<div class="settings-action-row"[^>]*>\s*<button[^>]*data-action="welcome"[\s\S]*?<\/button>\s*<\/div>/g, '');
-		const settings = '<dialog class="settings-overlay" id="settings-overlay" inert aria-hidden="true" role="dialog" aria-labelledby="settings-panel-title">\n' +
+		const settings = '<dialog class="settings-overlay" id="settings-overlay" inert aria-hidden="true" aria-labelledby="settings-panel-title">\n' +
 			'<div class="settings-panel" id="settings-panel" aria-labelledby="settings-panel-title" tabindex="-1">\n' +
 			header + '\n<div class="settings-panel__body">\n' +
 			themeSwitch + '\n' +

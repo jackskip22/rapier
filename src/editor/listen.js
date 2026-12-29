@@ -314,4 +314,4 @@ function rapierListenButton() {
 	button?.addEventListener('click', () => void rapierListenTapped());
 	if (button) void _rapierListenOffer().then(offer => { button.hidden = offer === 'none'; });
 }
-(globalThis.requestIdleCallback || setTimeout)(rapierListenButton);
+_yieldToIdle(rapierListenButton);

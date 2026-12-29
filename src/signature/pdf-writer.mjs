@@ -8,6 +8,7 @@ import {decodeEntities, pictureName, pictureSources, readPicture, splitPictures}
 import {asWritten, inlineRuns, plainInline} from './inline.mjs';
 import {signedBy} from './signed-by.mjs';
 import {deflateBytes, lettersFor} from './pdf-letters.mjs';
+import {isRightToLeft} from './right-to-left.mjs';
 
 const encoder = new TextEncoder();
 const latin1Decoder = new TextDecoder('latin1');
@@ -1076,12 +1077,12 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 		return lines.length ? lines : [[]];
 	};
 	const lineOp = (size, x, pdfY, runs) => {
-		let out = '', part = '', at = x;
+		let out = '', part = '', at = runs.rtl ? x + runs.room - runs.reduce((sum, run) => sum + letters.width(run.text, size, run.bold, run.code), 0) : x;
 		const close = () => { if (part) out += `BT 0 0 0 rg ${part}ET\n`; part = ''; };
 		for (const run of runs) {
 			const wide = letters.width(run.text, size, run.bold, run.code), y = fmtNum(pdfY + size * 0.27);
 			if (run.strike) close();
-			part += `${run.italic ? `1 0 0.2126 1 ${fmtNum(at)} ${fmtNum(pdfY)} Tm` : part ? `1 0 0 1 ${fmtNum(at)} ${fmtNum(pdfY)} Tm` : `${fmtNum(at)} ${fmtNum(pdfY)} Td`} ${letters.show(run.text, size, run.code ? 'F3' : run.bold ? 'F2' : 'F1', {bold: run.bold, mono: run.code})}`;
+			part += `${run.italic ? `1 0 0.2126 1 ${fmtNum(at)} ${fmtNum(pdfY)} Tm` : part ? `1 0 0 1 ${fmtNum(at)} ${fmtNum(pdfY)} Tm` : `${fmtNum(at)} ${fmtNum(pdfY)} Td`} ${letters.show(run.text, size, run.code ? 'F3' : run.bold ? 'F2' : 'F1', {bold: run.bold, mono: run.code, placed: run.placed})}`;
 			if (run.strike) { out += '/RapierStruck BMC\n'; close(); out += `q ${fmtNum(size * 0.06)} w ${fmtNum(at)} ${y} m ${fmtNum(at + wide)} ${y} l S Q\nEMC\n`; }
 			at += wide;
 		}
@@ -1193,6 +1194,7 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 		cursorY = topY + totalNeed;
 	};
 
+	let within = [];
 	for (let i = 0; i < lines.length; i++) {
 		const rawLine = lines[i];
 		const trimmed = rawLine.trim();
@@ -1200,6 +1202,7 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 			cursorY += 5;
 			continue;
 		}
+		if (!/^\s/.test(rawLine)) within = [];
 		if (/^\[[^\]]+\]:\s*(?:<[^>]*>|[a-z][a-z0-9+.-]*:\S*|[#./]\S*|\S+\.\S+)(?:\s+["'(].*)?$/i.test(trimmed)) continue;
 
 		const blockMatch = /^<!--\s*rapier-block:([A-Za-z0-9_-]+)\s+rapier-signature\s*-->$/.exec(trimmed);
@@ -1252,11 +1255,12 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 			}
 			const close = html.toLowerCase().lastIndexOf('</table>') + 8, rows = open > 0 ? null : htmlTableRows(html.slice(0, close));
 			if (rows) {
-				const colW = contentW / Math.max(1, ...rows.flat().map(cell => cell.col + cell.span));
+				const columns = Math.max(1, ...rows.flat().map(cell => cell.col + cell.span)), colW = contentW / columns, right = isRightToLeft(rows.flat().map(cell => cell.text).join(' '));
+				const colX = ({col, span}) => marginX + (right ? columns - col - span : col) * colW + 4;
 				cursorY += 2;
 				for (const row of rows) {
-					drawRow(row.map((cell, _, __, open = {}) => ({x: marginX + cell.col * colW + 4, lines: cell.text.replace(PICTURE, '').split('\n').flatMap(line => letters.wrapRuns(cellRuns(line.trim().replace(/\s+/g, ' '), cell.head, open), 9.5, colW * cell.span - 8))})),
-						row.map(cell => ({text: cell.text, x: marginX + cell.col * colW + 4, room: colW * cell.span - 8})));
+					drawRow(row.map((cell, _, __, open = {}) => ({x: colX(cell), lines: cell.text.replace(PICTURE, '').split('\n').flatMap(line => letters.wrapRuns(cellRuns(line.trim().replace(/\s+/g, ' '), cell.head, open), 9.5, colW * cell.span - 8))})),
+						row.map(cell => ({text: cell.text, x: colX(cell), room: colW * cell.span - 8})));
 					drawRule(cursorY);
 				}
 				cursorY += 4;
@@ -1296,9 +1300,9 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 			const splitCells = row => row.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim());
 			const headers = splitCells(rawLine);
 			const cols = Math.max(1, headers.length);
-			const colW = contentW / cols;
-			const pictured = row => row.map((text, c) => ({text, x: marginX + c * colW + 4, room: colW - 8}));
-			drawRow(headers.map((cell, c) => ({x: marginX + c * colW + 4, lines: wrap(cell, 9.5, colW - 8, true)})), pictured(headers));
+			const colW = contentW / cols, right = isRightToLeft(headers.map(cell => stripInlineMd(cell)).join(' ')), colX = c => marginX + (right ? cols - 1 - c : c) * colW + 4;
+			const pictured = row => row.map((text, c) => ({text, x: colX(c), room: colW - 8}));
+			drawRow(headers.map((cell, c) => ({x: colX(c), lines: wrap(cell, 9.5, colW - 8, true)})), pictured(headers));
 			drawRule(cursorY - 2);
 			cursorY += 2;
 			i += 2;
@@ -1311,12 +1315,12 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 				});
 				const cellLines = cells.map((cell, c) => rowEntries[c] ? [] : wrap(cell, 9.5, colW - 8));
 				if (!rowEntries.some(Boolean)) {
-					drawRow(cellLines.map((cell, c) => ({x: marginX + c * colW + 4, lines: cell})), pictured(cells));
+					drawRow(cellLines.map((cell, c) => ({x: colX(c), lines: cell})), pictured(cells));
 					continue;
 				}
 				rowHeight += (Math.max(1, ...cellLines.map(cell => cell.length)) - 1) * 12;
 				if (rowHeight > pageH - marginTop - marginBottom - 6) {
-					drawRow(cellLines.map((cell, c) => ({x: marginX + c * colW + 4, lines: cell})));
+					drawRow(cellLines.map((cell, c) => ({x: colX(c), lines: cell})));
 					cellLines.fill([]);
 					rowHeight = 0;
 				}
@@ -1327,7 +1331,7 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 					const cellEntry = rowEntries[c];
 					if (cellEntry && !placedIds.has(cellEntry.id)) {
 						placedIds.add(cellEntry.id);
-						const boxX = Math.round(marginX + c * colW + 4);
+						const boxX = Math.round(colX(c));
 						const boxW = Math.round(colW - 8);
 						const boxH = 44;
 						const linePdfY = pageH - (rowTop + 36);
@@ -1345,7 +1349,7 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 							svgHeight: cellEntry.box.height || 110,
 						});
 					} else {
-						cellLines[c].forEach((line, row) => emit(lineOp(9.5, marginX + c * colW + 4, pageH - (rowTop + 14) - row * 12, line)));
+						cellLines[c].forEach((line, row) => emit(lineOp(9.5, colX(c), pageH - (rowTop + 14) - row * 12, line)));
 					}
 				}
 				cursorY = rowTop + rowHeight;
@@ -1358,15 +1362,19 @@ export async function renderMarkdownBasePdf(markdown, boxOverrides = null, {titl
 		if (/^(?:[-*+]|\d+\.)\s+/.test(trimmed)) {
 			const markerMatch = /^([-*+]|\d+\.)\s+(.*)$/.exec(trimmed);
 			const bullet = /^\d+\./.test(markerMatch[1]) ? markerMatch[1] : '-';
-			const wrapped = wrap(markerMatch[2], 10.5, contentW - 18);
+			const lead = /^\s*/.exec(rawLine)[0].replaceAll('\t', '    ').length;
+			within = [...within.filter(outer => outer < lead), lead];
+			const itemX = marginX + 18 * (Math.min(within.length, 6) - 1), itemW = contentW - (itemX - marginX) - 18;
+			const wrapped = wrap(markerMatch[2], 10.5, itemW);
 			for (let wIdx = 0; wIdx < wrapped.length; wIdx++) {
 				ensureSpace(15);
 				cursorY += 11;
-				if (wIdx === 0) emit(textOp('F1', 10.5, marginX + 2, pageH - cursorY, bullet));
-				emit(lineOp(10.5, marginX + 18, pageH - cursorY, wrapped[wIdx]));
+				const right = wrapped[wIdx].rtl;
+				if (wIdx === 0) emit(textOp('F1', 10.5, right ? marginX + itemW + 16 - letters.width(bullet, 10.5) : itemX + 2, pageH - cursorY, right ? bullet.replace(/^(\d+)\.$/, '.$1') : bullet));
+				emit(lineOp(10.5, right ? marginX : itemX + 18, pageH - cursorY, wrapped[wIdx]));
 				cursorY += 3.5;
 			}
-			drawPictures(markerMatch[2], marginX + 18, contentW - 18);
+			drawPictures(markerMatch[2], itemX + 18, itemW);
 			continue;
 		}
 		if (/^<!--md-layout:v1/.test(trimmed)) continue;

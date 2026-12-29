@@ -469,11 +469,11 @@ function _rapierRecorderVoiceSettled(d) {
 	});
 }
 function _rapierRecorderVoiceDrop(d) { d?.voice?.off?.(); if (d?.voice) { d.voice.off = null; _rapierRecorderVoiceTapStop(d.voice); } }
-const RAPIER_VOICE_WORDS_KEY = 'rapier:voice-words:';
+const _rapierRecorderWordsKey = id => _rapierNotesDraftStorage() === _rapierNotesAppDrafts ? 'rapier-notes-voice:' + /[a-f0-9]{32}/.exec(id)[0] : 'rapier:voice-words:' + id;
 function _rapierRecorderWordsLoad(id) {
-	try { const rows = JSON.parse(localStorage.getItem(RAPIER_VOICE_WORDS_KEY + id) || 'null'); return Array.isArray(rows) ? rows.filter(r => r && typeof r.text === 'string' && Number.isFinite(r.at)) : []; } catch (_) { return []; }
+	try { const rows = JSON.parse(_rapierNotesDraftStorage().getItem(_rapierRecorderWordsKey(id)) || 'null'); return Array.isArray(rows) ? rows.filter(r => r && typeof r.text === 'string' && Number.isFinite(r.at)) : []; } catch (_) { return []; }
 }
-function _rapierRecorderWordsDrop(id) { try { if (id) localStorage.removeItem(RAPIER_VOICE_WORDS_KEY + id); } catch (_) {} }
+function _rapierRecorderWordsDrop(id) { try { if (id) _rapierNotesDraftStorage().removeItem(_rapierRecorderWordsKey(id)); } catch (_) {} }
 function _rapierRecorderVoiceSave(d, now = false) {
 	const voice = d.voice, id = d.session?.id || d.voiceKey;
 	if (!voice || !id) return;
@@ -482,7 +482,7 @@ function _rapierRecorderVoiceSave(d, now = false) {
 		voice.saving = 0;
 		const rows = _rapierRecorderVoiceLines(d).slice(), p = voice.words.partial;
 		if (p) rows.push(p);
-		try { localStorage.setItem(RAPIER_VOICE_WORDS_KEY + id, JSON.stringify(rows)); } catch (_) {}
+		try { _rapierNotesDraftStorage().setItem(_rapierRecorderWordsKey(id), JSON.stringify(rows)); } catch (_) {}
 	};
 	if (now) { if (voice.saving) clearTimeout(voice.saving); write(); return; }
 	if (voice.saving) return;
@@ -1316,6 +1316,7 @@ async function _rapierRecorderOfferKeep(offer, row) {
 	const A = _rapierRecorderModel(), M = _rapierNotesModel(), store = _rapierNotesStore, state = _rapierNotes;
 	_rapierRecorderOfferBusy(row, true);
 	try {
+		if (_rapierNotesDraftStorage() === _rapierNotesAppDrafts) await _rapierNotesAppDrafts.back();
 		const recovered = await store.openRecording(offer);
 		const entry = await recovered.finish();
 		Object.assign(offer, entry);

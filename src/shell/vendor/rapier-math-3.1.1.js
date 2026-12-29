@@ -1399,7 +1399,8 @@ class MathTexParser {
     }
     if (name === 'idotsint') {
       const integral = () => this.literal('∫', {large: true, limits: 'never', class: 'op'});
-      return this.node('style', {class: 'op', limits: 'never', body: this.row([integral(), this.node('space', {width: -1 / 6}), this.node('glyph', MATH_SYMBOLS.cdots), this.node('space', {width: -1 / 6}), integral()])});
+      const dot = () => this.node('glyph', {...MATH_SYMBOLS.cdot, class: 'ord'}), kern = () => this.node('space', {width: 1 / 12});
+      return this.node('style', {class: 'op', limits: 'never', body: this.row([integral(), this.node('style', {class: 'inner', body: this.row([dot(), kern(), dot(), kern(), dot()])}), integral()])});
     }
     if (MATH_TEX_PHYSICS.has(name)) return {...this.physics(name, token), semanticRole: 'physics'};
     if (name === 'mmlToken') return this.mathmlToken(token);
@@ -1845,7 +1846,7 @@ class MathTexParser {
           children.push(this.subparse(this.rawArgument(), true, variant));
         } else if (token.value === '$') {
           flush();
-          children.push(this.nested(() => this.parseRow(item => item.kind === 'char' && item.value === '$')));
+          children.push(this.nested(() => Object.assign(this.parseRow(item => item.kind === 'char' && item.value === '$'), {group: true})));
           this.expect('$');
         } else if (token.value === '}') this.error('unexpected-brace', 'A closing brace has no opening brace.', token);
         else if (token.value === '#' || token.value === '&' || token.value === '_') this.error('invalid-text', 'Escape ' + token.value + ' inside text.', token);
@@ -1862,7 +1863,7 @@ class MathTexParser {
       if (name === '(' || name === '[') {
         flush();
         const end = name === '(' ? ')' : ']';
-        children.push(this.nested(() => this.parseRow(item => item.kind === 'command' && item.value === end)));
+        children.push(this.nested(() => Object.assign(this.parseRow(item => item.kind === 'command' && item.value === end), {group: true})));
         this.expect(end, 'command');
         continue;
       }
@@ -3076,7 +3077,16 @@ function mathLayout(n,c) {
     case 'style': {
       const style={...c};if(n.variant)style.variant=n.variant;if(n.absoluteSize!==undefined)style.size=n.absoluteSize;if(n.size!==undefined)style.size*=n.size;
       if(n.mathStyle) {style.level=({display:0,text:0,script:1,scriptscript:2})[n.mathStyle];style.display=n.mathStyle==='display';style.cramped=false;}
-      const b=mathLayout(n.body,style);if(n.class)b.class=n.class;if(n.limits)b.limits=n.limits;
+      let b=mathLayout(n.body,style);if(n.class)b.class=n.class;if(n.limits)b.limits=n.limits;
+      if(n.class==='op' && !b.large) {
+        let cur=n.body;
+        while(cur && (cur.type==='row' && cur.children.length===1 || cur.type==='style' && !cur.class && cur.width===undefined && !cur.border && !cur.background))
+          cur=cur.type==='row'?cur.children[0]:cur.body;
+        if(cur?.type==='glyph' && !cur.large && [...cur.value].length===1) {
+          const shift=(b.h-b.d)/2-mathConstant('AxisHeight',style,0.25);
+          b=mathCompose([[{...b},0,shift]],b.w,{class:b.class,limits:b.limits,italic:b.italic,accent:b.accent});
+        }
+      }
       if(n.smashOperator) {
         const op=mathLayout(n.body.type==='scripts'?n.body.base:n.body,style),extra=Math.max(0,(b.w-op.w)/2),left=n.smashOperator.includes('l')?extra:0;
         Object.assign(b,mathCompose([[{...b},-left,0]],b.w-left-(n.smashOperator.includes('r')?extra:0),{class:b.class}));
