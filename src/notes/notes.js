@@ -1727,11 +1727,34 @@ function _rapierNotesInfoBtn(value, label = 'what these words mean') {
 	return b;
 }
 function _rapierNotesSettingsTitle(word, info) {
-	const row = _rapierNotesEl('div', 'navigator-title-row');
 	const title = _rapierNotesEl('div', 'settings-section__title', word);
-	row.append(title);
-	if (info) row.append(_rapierNotesInfoBtn(info));
+	if (!info) return title;
+	const row = _rapierNotesEl('div', 'navigator-title-row');
+	row.append(title, _rapierNotesInfoBtn(info));
 	return row;
+}
+function _rapierNotesFoldSettingsTitle(word, info, id, open, ...content) {
+	const shell = _rapierNotesEl('div', 'settings-disclosure-shell'), title = _rapierNotesEl('div', 'settings-disclosure-title settings-disclosure-title--split');
+	const fold = el => { el.type = 'button'; el.dataset.action = 'fold'; el.setAttribute('aria-controls', id); el.setAttribute('aria-expanded', String(open)); return el; };
+	const glyph = fold(_rapierNotesEl('button', 'settings-disclosure-glyph-btn')), mark = _rapierNotesEl('span', 'settings-disclosure-title__glyph');
+	mark.setAttribute('aria-hidden', 'true'); glyph.setAttribute('aria-label', word); glyph.appendChild(mark);
+	title.append(fold(_rapierNotesEl('button', 'settings-section__title settings-disclosure-word', word)), ...(info ? [_rapierNotesInfoBtn(info)] : []), glyph);
+	const controls = _rapierNotesEl('div', 'settings-disclosure'), inner = _rapierNotesEl('div', 'settings-disclosure__inner'), group = _rapierNotesEl('div', 'code-toggle-group');
+	controls.id = id; controls.dataset.open = String(open); controls.inert = !open;
+	group.style.marginBottom = 'var(--space-4)'; group.append(...content); inner.appendChild(group); controls.appendChild(inner); shell.append(title, controls);
+	return shell;
+}
+function _rapierNotesColumnsGlyph(columns) {
+	const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), size = (72 - 6 * (columns - 1)) / columns;
+	svg.setAttribute('viewBox', '0 0 72 72'); svg.setAttribute('aria-hidden', 'true');
+	for (let at = 0; at < 2 * columns; at++) {
+		const frame = document.createElementNS(NS, 'g'), x = at % columns * (size + 6), y = 36 - size - 3 + (at < columns ? 0 : size + 6);
+		frame.setAttribute('transform', `translate(${x} ${y}) scale(${size / 18}) translate(-3 -3)`);
+		frame.append(..._rapierNotesGlyph('image').childNodes);
+		frame.firstChild.removeAttribute('rx'); frame.firstChild.removeAttribute('ry');
+		svg.appendChild(frame);
+	}
+	return svg;
 }
 function _rapierNotesSettingsFirstRow() {
 	const row = _rapierNotesEl('div', 'settings-stats-row rapier-notes-settings-first');
@@ -1870,13 +1893,15 @@ function _rapierNotesSettingsPaint() {
 	const state = _rapierNotes, body = state.settingsEl?.querySelector('.settings-panel__body');
 	if (!body) return;
 	const keep = _rapierNotesKeepFocus(body);
+	const open = Object.fromEntries(['layout', 'folder'].map(name => [name, _rapierNotesSettingsIsOpen() && document.getElementById('settings-notes-' + name + '-controls')?.dataset.open === 'true']));
 	body.replaceChildren();
-	const toggle = (label, values, act, key, small) => {
-		const box = _rapierNotesEl('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full' + (small ? ' rapier-notes-switch--four' : '') + ' rapier-notes-switch');
+	const toggle = (label, values, act, key) => {
+		const box = _rapierNotesEl('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full rapier-notes-switch');
 		box.setAttribute('role', 'group'); box.setAttribute('aria-label', label);
 		for (const [value, word] of values) {
 			const b = _rapierNotesEl('button', 'theme-switcher__btn onoff-btn', word);
 			b.type = 'button'; b.dataset.notesAct = act; b.dataset.value = value;
+			if (key === 'notesPhotoColumns') { b.appendChild(_rapierNotesColumnsGlyph(Number(value))); b.setAttribute('aria-label', {2: 'L', 3: 'M', 4: 'S'}[value]); }
 			box.appendChild(b);
 		}
 		box.dataset.switch = key;
@@ -1888,7 +1913,7 @@ function _rapierNotesSettingsPaint() {
 		for (const [k, v] of Object.entries(data)) b.dataset[k] = v;
 		return b;
 	};
-	const row = (...buttons) => { const r = _rapierNotesEl('div', 'settings-action-row'); const pair = _rapierNotesEl('div', 'settings-action-pair'); pair.append(...buttons); r.appendChild(pair); return r; };
+	const rows = (...buttons) => { const r = _rapierNotesEl('div', 'settings-action-row'); r.append(...buttons); return r; };
 	body.appendChild(_rapierNotesSettingsFirstRow());
 	if (typeof _rapierCreateModeSelector === 'function') {
 		const modeRow = _rapierCreateModeSelector({host: 'notes'});
@@ -1923,37 +1948,38 @@ function _rapierNotesSettingsPaint() {
 	}
 	body.appendChild(_rapierNotesSettingsTitle('sort by'));
 	body.appendChild(toggle('sort by', RAPIER_NOTES_SORT_ORDER, 'sort', 'notesSort'));
-	body.appendChild(_rapierNotesSettingsTitle('layout'));
-	body.appendChild(toggle('layout', [['half', 'Half'], ['full', 'Full']], 'layout', 'notesLayout'));
-	body.appendChild(_rapierNotesSettingsTitle('sections', 'notes-sections'));
-	body.appendChild(row(action('New', 'section-add-menu')));
-	body.appendChild(row(action('Sections', 'section-reorder')));
-	body.appendChild(_rapierNotesSettingsTitle('folder', 'notes-folder'));
+	const columns = toggle('size', [['2', ''], ['3', ''], ['4', '']], 'photo-columns', 'notesPhotoColumns');
+	columns.classList.add('rapier-notes-columns');
+	body.appendChild(_rapierNotesFoldSettingsTitle('layout', null, 'settings-notes-layout-controls', open.layout,
+		toggle('layout', [['half', 'Half cards'], ['full', 'Full cards']], 'layout', 'notesLayout'), columns,
+		rows(action('New section', 'section-add-menu'), action('Edit sections', 'section-reorder'))));
 	const imp = action('Import', 'menu-import'); imp.dataset.action = 'notes-import';
 	const bak = action('Backup', 'menu-backup'); bak.dataset.action = 'notes-backup';
-	if (!_rapierNotesIsLocked()) { body.appendChild(row(imp)); body.appendChild(row(bak)); }
+	const folder = rows();
+	if (!_rapierNotesIsLocked()) folder.append(imp, bak);
 	if (_rapierNotesStore.native && globalThis.RapierPlatform?.host?.notesBackup) {
 		const status = _rapierNotesEl('p', 'rapier-notes-storage', _rapierNotesAndroidBackupSentence());
-		status.id = 'notes-android-backup-status'; body.appendChild(status);
+		status.id = 'notes-android-backup-status'; folder.appendChild(status);
 	}
-	body.appendChild(row(action('Saved files', 'menu-saved-files')));
+	folder.appendChild(action('Saved files', 'menu-saved-files'));
 	if (typeof _rapierOriginalFolderAvailable === 'function' && _rapierOriginalFolderAvailable() && !_rapierNotesIsLocked()) {
 		const kept = typeof _rapierOriginalFolderRemembered === 'function' ? _rapierOriginalFolderRemembered() : null;
-		if (kept) body.appendChild(row(action('Reopen ' + kept, 'menu-original-folder-resume')));
-		body.appendChild(row(action('Open a folder', 'menu-original-folder')));
+		if (kept) folder.appendChild(action('Reopen ' + kept, 'menu-original-folder-resume'));
+		folder.appendChild(action('Open a folder', 'menu-original-folder'));
 	}
-	if (globalThis.RapierNotesHistory) body.appendChild(row(action('Tidy history', 'menu-history-tidy')));
+	if (globalThis.RapierNotesHistory) folder.appendChild(action('Tidy history', 'menu-history-tidy'));
+	body.appendChild(_rapierNotesFoldSettingsTitle('folder', 'notes-folder', 'settings-notes-folder-controls', open.folder, folder));
 	const extra = [];
 	if (Array.isArray(state.index?.imports) && state.index.imports.length) extra.push(action('Imports', 'menu-imports'));
 	if (state.backupBusy && state.backupController) extra.push(action('Cancel preparation', 'backup-cancel'));
 	if (state.unfinishedBackup) extra.push(action('Discard unfinished backup', 'backup-discard-unfinished'));
 	if (state.preparedBackup) { if (!state.preparedBackup.sequence || state.preparedBackup.sent.length < state.preparedBackup.plan.parts.length) extra.push(action(state.preparedBackup.sequence ? 'Continue backup' : 'Export backup copy', 'backup-export')); extra.push(action('Discard backup copy', 'backup-discard')); }
 	for (const [i, restored] of (state.androidRestoreSessions || []).entries()) extra.push(action('Export restored backup' + (state.androidRestoreSessions.length > 1 ? ' ' + (i + 1) : ''), 'backup-export-android', {notesRestore: restored.id}));
-	for (const b of extra) body.appendChild(row(b));
+	if (extra.length) body.appendChild(rows(...extra));
 	body.appendChild(_rapierNotesSettingsTitle('skills'));
 	body.appendChild(toggle('skills', [['false', 'Off'], ['true', 'On']], 'skills', 'notesSkills'));
-	if (globalThis.RapierPlatform?.host?.requestNotesRole) body.appendChild(row(action('Set as notes app', 'role')));
-	const bin = row(action('Recycle bin', 'bin-open'));
+	if (globalThis.RapierPlatform?.host?.requestNotesRole) body.appendChild(rows(action('Set as notes app', 'role')));
+	const bin = rows(action('Recycle bin', 'bin-open'));
 	bin.classList.add('rapier-notes-settings-foot');
 	body.appendChild(bin);
 	_rapierNotesSettingsBorrow(body);
@@ -2894,7 +2920,8 @@ function _rapierNotesCollageLoaded(img) {
 	_rapierNotesCollageShape(img);
 }
 const RAPIER_NOTES_PIC_GAP = 2;
-const _rapierNotesPics = {observer: null, scheduled: false, bound: null};
+const RAPIER_NOTES_PIC_TALL = 1.32;
+const _rapierNotesPics = {observer: null, scheduled: false, bound: null, painted: true};
 const RAPIER_NOTES_PIC_LEAD_WIDTH = 600;
 function _rapierNotesPicTile(el) {
 	if (!el?.classList?.contains('block-wrapper--image')) return null;
@@ -2907,30 +2934,61 @@ function _rapierNotesPicTile(el) {
 function _rapierNotesPicClear(host, tiles = new Set(), after = new Set()) {
 	for (const el of host.querySelectorAll('.rapier-notes-pic, .rapier-notes-pic-after, .rapier-notes-pic-lead')) {
 		if (!tiles.has(el)) {
-			for (const name of ['rapier-notes-pic', 'rapier-notes-pic-row', 'rapier-notes-pic-last']) el.classList.toggle(name, false);
-			for (const name of ['width', 'margin-left', 'margin-right']) el.style.removeProperty(name);
+			delete el._rapierNotesPicAt;
+			for (const name of ['rapier-notes-pic', 'rapier-notes-pic-row', 'rapier-notes-pic-rtl', 'rapier-notes-pic-last', 'rapier-notes-pic-lead']) el.classList.toggle(name, false);
+			for (const name of ['width', 'margin-left', 'margin-right', '--pic', '--pic-over']) el.style.removeProperty(name);
 		}
-		el.classList.toggle('rapier-notes-pic-lead', false);
 		el.classList.toggle('rapier-notes-pic-after', after.has(el));
 	}
 }
-function _rapierNotesPicLay(tiles) {
-	const rows = _rapierNotesCollageRows(tiles.length);
-	for (const [start, len] of rows) {
-		const row = tiles.slice(start, start + len);
-		const ratios = row.map(t => { const size = _rapierNotesCollageSize(t.img); return size ? size.w / size.h : 1; });
-		const sum = ratios.reduce((a, b) => a + b, 0) || row.length;
-		const gaps = RAPIER_NOTES_PIC_GAP * (len - 1), bleed = 'var(--notes-bleed, 0px)', out = 'calc(-1 * ' + bleed + ')';
-		row.forEach((tile, k) => {
-			tile.el.classList.toggle('rapier-notes-pic', true);
-			tile.el.classList.toggle('rapier-notes-pic-row', k === 0);
-			tile.el.classList.toggle('rapier-notes-pic-last', start + len >= tiles.length);
-			tile.el.style.width = 'calc((100% + 2 * ' + bleed + ' - ' + gaps + 'px) * ' + (ratios[k] / sum).toFixed(6) + ')';
-			tile.el.style.marginLeft = k === 0 ? out : '0px';
-			tile.el.style.marginRight = k === len - 1 ? out : RAPIER_NOTES_PIC_GAP + 'px';
-			const size = _rapierNotesCollageSize(tile.img);
-			tile.img.style.aspectRatio = size ? size.w + ' / ' + size.h : '';
-		});
+function _rapierNotesPicBoxes(shapes, columns) {
+	const n = shapes.length, sum = all => all.reduce((a, b) => a + b, 0), [a, b, c, d] = shapes, mean = (1 + sum(shapes)) / n, fine = 2 / columns, HIGH = 1.0175, NARROW = .305, LOW = columns === 2 ? .34375 : 0;
+	if (n > 10) { const first = Math.ceil(n / Math.ceil(n / 10)); return [..._rapierNotesPicBoxes(shapes.slice(0, first), columns), ..._rapierNotesPicBoxes(shapes.slice(first), columns)]; }
+	const row = (h, ...widths) => widths.map((w, k) => ({w, h, start: !k, end: k === widths.length - 1, gaps: widths.length - 1, over: 0}));
+	const beside = (w, ...heights) => [{w: 1 - w, h: sum(heights), start: true, end: false, gaps: 1, over: heights.length - 1}, ...heights.map(h => ({w, h, start: false, end: true, gaps: 1, over: 0}))];
+	if (columns === 2 && n < 5 && Math.max(...shapes) <= 2) {
+		const wide = a > 1.2, tall = a < .8;
+		if (n === 2) {
+			if (wide && b > 1.2 && mean > 1.376 && a - b < .2) { const h = Math.min(1 / a, 1 / b, HIGH / 2); return [...row(h, 1), ...row(h, 1)]; }
+			const w = wide && b > 1.2 || !wide && !tall && b >= .8 && b <= 1.2 ? .5 : Math.min(1 - NARROW, Math.max(.4, b / (a + b)));
+			return row(Math.min(HIGH, (1 - w) / a, w / b), 1 - w, w);
+		}
+		if (n === 3 && tall) { const h = Math.min(HIGH / 2, b / (b + c)); return beside(Math.max(NARROW, Math.min(.5, h * c, (HIGH - h) * b)), HIGH - h, h); }
+		if (n === 4 && !wide) return beside(Math.max(NARROW, HIGH / (1 / b + 1 / c + 1 / d)), HIGH / 3, HIGH / 3, HIGH / 3);
+		const top = Math.min(1 / a, HIGH * .66), under = h => Math.max(LOW, Math.min(HIGH - top, h));
+		if (n === 3) return [...row(top, 1), ...row(under(Math.min(.5 / b, .5 / c)), .5, .5)];
+		const h = 1 / (b + c + d), left = Math.max(NARROW, Math.min(.4, h * b)), right = Math.min(1 - NARROW - left, Math.max(.33, h * d));
+		return [...row(top, 1), ...row(under(h), left, 1 - left - right, right)];
+	}
+	const cut = shapes.map(s => Math.min(1.7, Math.max(2 / 3, mean > 1.1 ? Math.max(1, s) : Math.min(1, s))));
+	const wider = columns === 2 ? 0 : sum(_rapierNotesPicBoxes(shapes, columns - 1).map(box => box.start ? box.h : 0)), aim = wider * .7 || 4 / 3;
+	let best = null;
+	const look = (rows, at) => {
+		if (at < n) { for (let k = 1; rows.length < 4 && k <= (columns === 2 ? rows.length === 1 && mean < .85 ? 4 : 3 : columns + 1) && at + k <= n; k++) look([...rows, cut.slice(at, at + k)], at + k); return; }
+		if (columns === 2 && (rows.length < 2 || rows[1].length > 3 && rows.length !== 3)) return;
+		const heights = rows.map(part => 1 / sum(part));
+		const off = (Math.abs(sum(heights) - aim) + (wider && sum(heights) > wider * .86 ? 9 : wider && rows.some(part => part.length > columns) ? 1 : 0)) * (rows.some((part, k) => k && rows[k - 1].length > part.length) ? 1.2 : 1) * (Math.min(...heights) < NARROW * fine ? 1.5 : 1);
+		if (!best || off < best.off) best = {off, rows, heights};
+	};
+	look([], 0);
+	if (columns === 3 && n > 2 && best.rows.length === 1) return _rapierNotesPicBoxes(shapes, 2);
+	return best.rows.flatMap((part, k) => row(Math.max(LOW, best.heights[k]), ...part.map(s => s * best.heights[k])));
+}
+function _rapierNotesPicPlan(tiles, rtl) {
+	const boxes = _rapierNotesPicBoxes(tiles.map(tile => { const size = _rapierNotesCollageSize(tile.img); return size ? size.w / size.h : 1; }), Number(RapierPreferences.read('notesPhotoColumns')));
+	tiles.forEach((tile, k) => { tile.box = boxes[k]; tile.last = !boxes.slice(k + 1).some(box => box.start || boxes[k].end); tile.at = [...Object.values(boxes[k]), tile.last, rtl].join(); });
+	return {tiles, rtl};
+}
+function _rapierNotesPicLay({tiles, rtl}) {
+	const bleed = 'var(--notes-bleed, 0px)', out = 'calc(-1 * ' + bleed + ')';
+	for (const {el, box, last, at} of tiles) {
+		el._rapierNotesPicAt = at;
+		for (const [name, on] of [['pic', true], ['pic-row', box.start], ['pic-rtl', rtl], ['pic-last', last]]) el.classList.toggle('rapier-notes-' + name, on);
+		el.style.width = 'calc((100% + 2 * ' + bleed + ' - ' + RAPIER_NOTES_PIC_GAP * box.gaps + 'px) * ' + box.w.toFixed(6) + ')';
+		el.style[rtl ? 'marginRight' : 'marginLeft'] = box.start ? out : '0px';
+		el.style[rtl ? 'marginLeft' : 'marginRight'] = box.end ? out : RAPIER_NOTES_PIC_GAP + 'px';
+		el.style.setProperty('--pic', (box.w / box.h / RAPIER_NOTES_PIC_TALL).toFixed(6));
+		el.style.setProperty('--pic-over', RAPIER_NOTES_PIC_GAP * box.over + 'px');
 	}
 }
 function _rapierNotesPicApply() {
@@ -2948,26 +3006,33 @@ function _rapierNotesPicApply() {
 			i += tiles.length;
 		} else i += Math.max(1, tiles.length);
 	}
+	const reads = tiles => { const at = blocks.indexOf(tiles[0].el), near = blocks.slice(0, at).findLast(el => el.textContent.trim()) || blocks.slice(at).find(el => el.textContent.trim()); return !!near?.querySelector(':dir(rtl)'); };
+	const plans = runs.map(tiles => _rapierNotesPicPlan(tiles, reads(tiles)));
+	const moves = runs.some(tiles => tiles.some(tile => tile.el._rapierNotesPicAt !== tile.at)) || [...host.querySelectorAll('.rapier-notes-pic')].some(el => !tilesKept.has(el));
+	const writing = moves && _rapierNotesPics.painted && host.querySelector(':scope > .block-wrapper--editing');
+	const place = !moves ? null : writing ? _rapierCaptureEditorViewport(writing) : _rapierEditorReadingPoint(null, true);
 	_rapierNotesPicClear(host, tilesKept, after);
-	for (const tiles of runs) _rapierNotesPicLay(tiles);
+	for (const plan of plans) _rapierNotesPicLay(plan);
 	const lead = [];
 	for (const el of blocks) { const img = _rapierNotesPicTile(el); if (!img) break; lead.push({el, img}); }
 	const leads = lead.length > 1 || lead.length === 1 && (_rapierNotesCollageSize(lead[0].img)?.w || 0) >= RAPIER_NOTES_PIC_LEAD_WIDTH;
 	for (const el of blocks) el.classList.toggle('rapier-notes-pic-lead', leads && lead.some(tile => tile.el === el));
 	for (const el of after) el.classList.toggle('rapier-notes-pic-after', true);
+	if (place) _rapierRestoreEditorViewport(place);
 	if (typeof _rapierOcrMarkNote === 'function') _rapierOcrMarkNote(host);
 }
-function _rapierNotesPicSoon() {
+function _rapierNotesPicSoon(painted = true) {
+	if (!painted) _rapierNotesPics.painted = false;
 	if (_rapierNotesPics.scheduled) return;
 	_rapierNotesPics.scheduled = true;
-	requestAnimationFrame(() => { _rapierNotesPics.scheduled = false; try { _rapierNotesPicApply(); } catch (error) { console.warn('[rapier] notes', error); } });
+	requestAnimationFrame(() => { _rapierNotesPics.scheduled = false; try { _rapierNotesPicApply(); } catch (error) { console.warn('[rapier] notes', error); } _rapierNotesPics.painted = true; });
 }
 function _rapierNotesPicAttach(on) {
 	const host = document.getElementById('editor-blocks');
 	if (_rapierNotesPics.observer) { _rapierNotesPics.observer.disconnect(); _rapierNotesPics.observer = null; }
 	if (!on) { if (host) _rapierNotesPicClear(host); return; }
 	if (!host) return;
-	_rapierNotesPics.observer = new MutationObserver(() => _rapierNotesPicSoon());
+	_rapierNotesPics.observer = new MutationObserver(() => _rapierNotesPicSoon(false));
 	_rapierNotesPics.observer.observe(host, {childList: true, subtree: true});
 	if (_rapierNotesPics.bound !== host) { _rapierNotesPics.bound = host; host.addEventListener('load', event => { if (event.target?.tagName === 'IMG' && _rapierNotes.mode) _rapierNotesPicSoon(); }, true); }
 	_rapierNotesPicSoon();
@@ -8561,6 +8626,7 @@ function _rapierNotesBind(surface, search) {
 		if (act === 'bin-forever') { void _rapierNotesBinRun('delete-forever', [...(state.binPicked || [])]); return; }
 		if (act === 'bin-empty') { void _rapierNotesBinRun('delete-forever', _rapierNotesBinFiles()); return; }
 		if (act === 'layout') { RapierPreferences.write('notesLayout', _rapierSwitchValue(el)); return; }
+		if (act === 'photo-columns') { RapierPreferences.write('notesPhotoColumns', _rapierSwitchValue(el)); return; }
 		if (act === 'section-add-menu') { _rapierNotesSettingsOpen(false); void _rapierNotesSectionFromMenu(); return; }
 		if (act === 'section' && el.classList.contains('rapier-notes-section-head')) {
 			if (state.reorder) { const id = el.dataset.notesSection; if ((state.index?.sections || []).some(s => s.name === id)) { state.sheetSection = id; _rapierNotesOpenSheet(null, 'section-edit'); } return; }
@@ -8678,6 +8744,7 @@ function _rapierNotesBind(surface, search) {
 	try { RapierPreferences.subscribe('notesSkills', () => { if (state.open) _rapierNotesRender(); }); } catch (_) {}
 	try { RapierPreferences.subscribe('notesSort', () => { if (state.open) _rapierNotesRender(); }); } catch (_) {}
 	try { RapierPreferences.subscribe('notesLayout', () => { if (state.open) { _rapierNotesLayout(); _rapierNotesRender(); } }); } catch (_) {}
+	try { RapierPreferences.subscribe('notesPhotoColumns', () => { if (state.mode) _rapierNotesPicSoon(); }); } catch (_) {}
 	try { RapierPreferences.subscribe('notesColour', () => { if (state.open) _rapierNotesHeadPaint(); }); } catch (_) {}
 }
 const RAPIER_NOTES_LIFT_MS = 400;

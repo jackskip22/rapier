@@ -38,7 +38,7 @@ export function readerPluginLoader(loader, built) {
 		'\t});',
 		'',
 	].join('\n');
-	loader = replaceOnce(loader, 'var localUrl = file.file && RapierBundleIO.sameOriginUrl(file.file), urls;', 'var localUrl = null, urls;', 'the same-origin plug-in address');
+	loader = replaceOnce(loader, 'var localUrl = file.file && RapierBundleIO.sameOriginUrl(file.file);', 'var localUrl = null;', 'the same-origin plug-in address');
 	const publicExport = '\twindow.RapierPluginLoader = Object.freeze({files: m => _rapierVerifiedFiles(m), data, portable, zenumlSource});';
 	return replaceOnce(loader, publicExport, built.map(definition).join('') + publicExport, 'the loader\'s export');
 }

@@ -67,6 +67,7 @@ static void window_free(Window *w) {
     g_free(w->beside);
     g_free(w->put_in);
     g_free(w->target);
+    g_free(w->wanted);
     g_free(w->session);
     g_free(w);
 }
@@ -227,7 +228,7 @@ static Item *coming_take(const char *address) {
 }
 
 static gboolean window_free_to_use(const Window *w) {
-    return !w->bound && !w->beside && !w->dirty && !w->has_text && !w->in_view && !w->offered && !w->opening && !w->closing && !open_waits(w);
+    return !w->bound && !w->beside && !w->dirty && !w->has_text && !w->in_view && !w->offered && !w->opening && !w->closing && !w->leaving && !open_waits(w);
 }
 
 static void window_activate(const Window *w) {
@@ -237,6 +238,21 @@ static void window_activate(const Window *w) {
 
 void windows_front(void) {
     if (windows->len) window_activate(windows->pdata[windows->len - 1]);
+}
+
+static void on_still_here(const Json *result, const char *error, gpointer slot) {
+    (void)result;
+    for (guint i = 0; !error && i < windows->len; i++) {
+        Window *w = windows->pdata[i];
+        if (w->slot == GPOINTER_TO_UINT(slot)) g_clear_pointer(&w->wanted, g_free);
+    }
+}
+
+static void hand_over(Window *w, const char *path) {
+    w->closing = 0;
+    g_free(w->wanted);
+    w->wanted = g_strdup(path);
+    browser_ask(w->session, "Runtime.evaluate", "{\"expression\":\"0\"}", on_still_here, GUINT_TO_POINTER(w->slot));
 }
 
 void windows_open(Item *item) {
@@ -254,7 +270,8 @@ void windows_open(Item *item) {
             }
         }
         for (guint i = 0; i < windows->len; i++)
-            if (open_holds(windows->pdata[i], item->path)) {
+            if (!((Window *)windows->pdata[i])->leaving && open_holds(windows->pdata[i], item->path)) {
+                hand_over(windows->pdata[i], item->path);
                 window_activate(windows->pdata[i]);
                 window_tell(windows->pdata[i], "document.show", "{}");
                 item_free(item);
@@ -264,6 +281,7 @@ void windows_open(Item *item) {
     for (guint i = windows->len; i-- && item->kind != ITEM_VIEW && item->kind != ITEM_WINDOW;) {
         Window *w = windows->pdata[i];
         if (!window_free_to_use(w)) continue;
+        if (item->kind == ITEM_FILE) hand_over(w, item->path);
         g_queue_push_tail(&w->items, item);
         open_next(w);
         return;
@@ -400,6 +418,10 @@ void windows_quit_cancel(void) {
     if (!ending) quitting = FALSE;
 }
 
+gboolean windows_leaving(void) {
+    return ending || browser_leaving();
+}
+
 static void close_all(void) {
     for (guint i = 0; i < windows->len; i++) window_run(windows->pdata[i], "__rapierLinuxHost.allowClose()");
     browser_stop();
@@ -469,6 +491,7 @@ static gboolean ask_until_answered(gpointer slot) {
 }
 
 void window_close_checked(Window *w) {
+    if (w->wanted) return;
     if (w->closing) return;
     w->closing = g_get_monotonic_time() + PATIENCE;
     ask_to_keep(w, CLOSING + w->slot);
@@ -480,6 +503,8 @@ void window_kept(Window *w, gint64 checkpoint, gboolean kept) {
     if (w->closing && checkpoint == CLOSING + w->slot) {
         if (!kept && g_get_monotonic_time() < w->closing) return ask_soon(w);
         w->closing = 0;
+        if (!kept && w->ready && w->dirty) return;
+        w->leaving = TRUE;
         window_run(w, "__rapierLinuxHost.allowClose()");
         browser_call(w->session, "Page.close", NULL);
     } else if (quitting && w->asked && checkpoint == quit_number) {
@@ -494,8 +519,10 @@ static void on_detached(const char *session) {
     Window *w = window_find(session, NULL);
     if (!w) return;
     windows_quit_cancel();
+    g_autofree char *wanted = g_steal_pointer(&w->wanted);
     g_ptr_array_remove(windows, w);
-    if (!windows->len && g_queue_is_empty(&coming)) browser_stop();
+    if (wanted && !ending) window_create(item_new(ITEM_FILE, wanted));
+    else if (!windows->len && g_queue_is_empty(&coming)) browser_stop();
     else quit_when_kept();
 }
 

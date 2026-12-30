@@ -44,7 +44,8 @@ typedef struct {
     gboolean dirty, has_text, in_view;
     gboolean asked;
     gint64 closing;
-    gboolean unheard, again;
+    gboolean unheard, again, leaving;
+    char *wanted;
 } Window;
 
 extern GPtrArray *windows;
@@ -61,6 +62,7 @@ void windows_open(Item *item);
 void windows_front(void);
 void windows_quit(gboolean ending);
 void windows_quit_cancel(void);
+gboolean windows_leaving(void);
 gboolean window_alive(const Window *w);
 
 void window_event(const char *session, const char *method, const Json *params);

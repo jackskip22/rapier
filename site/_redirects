@@ -80,6 +80,7 @@
 /linked /rapier.html 200
 /sync/dropbox /sync-return.html 200
 /sync/github /sync-return.html 200
+/sync/recollector /recollector-trial.html 200
 /sync/onedrive /sync-return.html 200
 /sync/icloud /sync-return.html 200
 /sync/icloud-start /sync-return.html 200

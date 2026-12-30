@@ -9,8 +9,10 @@
 #include <glib-unix.h>
 #include <locale.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #define VERSION_LINE "Rapier " RAPIER_VERSION " (" RAPIER_BUILD ")"
+#define AGAIN 75
 
 static const char USAGE[] = "Usage: rapier-linux [--online] [--new | --notes | --draw | --paint | --jxl] [FILE... | -]";
 static const char HELP[] = VERSION_LINE " — Markdown editor, notes, drawing and painting, offline.\n\n%s\n\n"
@@ -102,8 +104,9 @@ static Item *read_argument(GApplicationCommandLine *line, const char *word, gboo
     static const char *const views[] = {"--notes", "--draw", "--paint", "--jxl", NULL};
     if (!literal && !strcmp(word, "--new")) return item_new(ITEM_NEW, NULL);
     if (!literal && !strcmp(word, "-")) return read_input(line);
-    if (!literal && (g_strv_contains(views, word) || g_str_has_prefix(word, "--note="))) {
-        g_autofree char *view = g_strconcat(word[6] == '=' ? "n/" : "v/", word + (word[6] == '=' ? 7 : 2), NULL);
+    gboolean note = g_str_has_prefix(word, "--note=");
+    if (!literal && (note || g_strv_contains(views, word))) {
+        g_autofree char *view = g_strconcat(note ? "n/" : "v/", word + (note ? 7 : 2), NULL);
         return item_new(ITEM_VIEW, view);
     }
     g_autoptr(GFile) file = g_application_command_line_create_file_for_arg(line, word);
@@ -151,6 +154,7 @@ static void start(GApplication *app, GQueue *items) {
 
 static int on_command_line(GApplication *app, GApplicationCommandLine *line) {
     static gboolean started;
+    if (started && windows_leaving()) return AGAIN;
     int count;
     gboolean literal = FALSE, asked = FALSE;
     g_auto(GStrv) words = g_application_command_line_get_arguments(line, &count);
@@ -183,6 +187,17 @@ static gboolean is_option(const char *word) {
     return g_strv_contains(options, word) || (g_str_has_prefix(word, "--note=") && shortcut_valid(word + 7));
 }
 
+static gboolean hold_input(void) {
+    static char part[1 << 16];
+    int kept = memfd_create("rapier-input", MFD_CLOEXEC);
+    gsize all = 0;
+    for (gssize got; kept >= 0 && all <= FILES_LIMIT && (got = read(STDIN_FILENO, part, sizeof part)); all += (gsize)MAX(got, 0)) {
+        if (got < 0 && errno == EINTR) continue;
+        if (got < 0 || write(kept, part, (gsize)got) != got) return FALSE;
+    }
+    return kept >= 0 && !lseek(kept, 0, SEEK_SET) && dup2(kept, STDIN_FILENO) == STDIN_FILENO;
+}
+
 int main(int count, char **words) {
     setlocale(LC_ALL, "");
     signal(SIGPIPE, SIG_IGN);
@@ -206,11 +221,26 @@ int main(int count, char **words) {
         if (missing) g_print("%s\n", missing);
         return 0;
     }
-    for (int i = 1; i < count && strcmp(words[i], "--"); i++)
+    gboolean held = FALSE;
+    for (int i = 1; i < count && strcmp(words[i], "--"); i++) {
         if (*words[i] == '-' && !is_option(words[i]))
             return g_printerr("Rapier: unknown option %s\n%s\nrapier-linux --help lists every option.\n", words[i], USAGE), 2;
-    g_autoptr(GApplication) app = g_application_new("website.rapier.linux", G_APPLICATION_HANDLES_COMMAND_LINE | G_APPLICATION_SEND_ENVIRONMENT);
-    g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
-    int result = g_application_run(app, count, words);
+        if (!held && !strcmp(words[i], "-") && !(held = hold_input())) return 2;
+    }
+    int result = AGAIN;
+    for (int tries = 0; result == AGAIN && tries < 200; tries++) {
+        if (tries) g_usleep(50000);
+        g_autoptr(GApplication) app = g_application_new("website.rapier.linux", G_APPLICATION_HANDLES_COMMAND_LINE | G_APPLICATION_SEND_ENVIRONMENT);
+        g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
+        g_clear_error(&error);
+        if (!g_application_register(app, NULL, &error)) {
+            if (error->domain == G_DBUS_ERROR) continue;
+            break;
+        }
+        gboolean remote = g_application_get_is_remote(app);
+        result = g_application_run(app, count, words);
+        if (result == 1 && remote) result = AGAIN;
+    }
+    if (error) return g_printerr("Rapier: %s\n", error->message), 1;
     return status ? status : result;
 }

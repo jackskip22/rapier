@@ -1114,9 +1114,9 @@ async function checkSiteRateLimit(request, pathname, env) {
 		binding = env?.SYNC_SETUP_CALLS;
 		scope = 'sync-cloudflare';
 		deniedBody = {error: {code: 'setup_limit', message: SYNC_LIMIT_WORDS}};
-	} else if (pathname === '/api/github/oauth' || pathname.startsWith('/api/github/oauth/')) {
+	} else if (/^\/api\/github\/(?:oauth|recollector)(?:\/|$)/.test(pathname)) {
 		binding = env?.GITHUB_OAUTH_CALLS;
-		scope = 'github-oauth';
+		scope = pathname.startsWith('/api/github/recollector') ? 'github-recollector' : 'github-oauth';
 		deniedBody = {error: 'setup_limit', message: SYNC_LIMIT_WORDS};
 		extraHeaders = {Pragma: 'no-cache'};
 	} else if (pathname === '/api/feedback') {

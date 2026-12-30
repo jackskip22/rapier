@@ -50,7 +50,7 @@ typedef struct {
     gint64 size, timeout;
     long status;
     int failed;
-    gboolean sent;
+    gboolean sent, done;
     gint stopped;
 } Transfer;
 
@@ -93,7 +93,7 @@ void sync_begin(Window *w, const char *id, const Json *args) {
     const Json *headers = json_get(args, "headers");
     gint64 size = json_int(args, "size", -1);
     if (!hosts_reach(json_text(args, "url"), json_text(args, "storage"))) return window_refuse(w, id, "sync:authority", NULL);
-    if (!*json_text(args, "method") || size < 0 || size > MOST)
+    if (!sync_can() || (headers && headers->type != JSON_OBJECT) || !*json_text(args, "method") || size < 0 || size > MOST)
         return window_refuse(w, id, "sync:fault", NULL);
     if (!transfers) transfers = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, transfer_drop);
     g_hash_table_foreach_remove(transfers, transfer_lost, NULL);
@@ -187,6 +187,7 @@ static void perform(GTask *task, gpointer source, gpointer data, GCancellable *c
 static void on_performed(GObject *source, GAsyncResult *result, gpointer data) {
     (void)source, (void)result;
     Transfer *t = data;
+    t->done = TRUE;
     if (window_alive(t->w) && !t->stopped) {
         if (t->failed) window_refuse(t->w, t->answer, "sync:unconfirmed", NULL);
         else {
@@ -223,7 +224,7 @@ void sync_read(Window *w, const char *id, const Json *args) {
     Transfer *t = transfer(w, id, args);
     if (!t) return;
     gint64 offset = json_int(args, "offset", -1), size = json_int(args, "size", -1);
-    if (offset < 0 || size < 0 || size > CHUNK || offset + size > t->in->len) return window_refuse(w, id, "sync:fault", NULL);
+    if (!t->done || offset < 0 || size < 0 || size > CHUNK || offset + size > t->in->len) return window_refuse(w, id, "sync:fault", NULL);
     g_autofree char *bytes = g_base64_encode(t->in->data + offset, (gsize)size);
     g_autofree char *answer = json_make("{'offset':%i,'bytes':%s}", offset, bytes);
     window_answer(w, id, answer);

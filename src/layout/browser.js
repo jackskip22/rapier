@@ -1567,8 +1567,10 @@ const _rapierImageFlow = (() => {
     }
     const obstacles = [], pictures = [], writes = [];
     const flush = () => { for (const apply of writes) apply(); writes.length = 0; };
-    let shift = 0, preparedCount = 0, lastBottom = 0;
+    let shift = 0, rowShift = 0, preparedCount = 0, lastBottom = 0;
     for (const row of measured) {
+      const inRow = row.wrapper.classList.contains('rapier-notes-pic');
+      if (inRow) { if (row.wrapper.classList.contains('rapier-notes-pic-row')) rowShift = shift; else shift = rowShift; }
       const top = row.top + shift;
       if (placed.has(row) && row.standalone) continue;
       const natural = row.paragraphBounds || row.flowingBounds;
@@ -1660,7 +1662,7 @@ const _rapierImageFlow = (() => {
       flush();
       const drawn = () => [...row.padTarget?.children || []].map(rect).filter(bounds => bounds.width > 0 || bounds.height > 0);
       const shown = drawn();
-      const overlap = relevant.filter(obstacle => shown.some(bounds => obstacle.x < bounds.right - area.left && obstacle.x + obstacle.width > bounds.left - area.left &&
+      const overlap = relevant.filter(obstacle => shown.some(bounds => (inRow || obstacle.x < bounds.right - area.left && obstacle.x + obstacle.width > bounds.left - area.left) &&
         obstacle.y < bounds.bottom - origin && obstacle.y + obstacle.height > bounds.top - origin));
       if (overlap.length) {
         const below = Math.max(...overlap.map(obstacle => obstacle.y + obstacle.height));
@@ -2348,7 +2350,10 @@ const _rapierImageFlow = (() => {
     let before = null, after = null;
     for (const wrapper of wrappers) {
       const bounds = rect(wrapper), middle = bounds.top - origin + bounds.height / 2;
-      if (edge < middle) { before = wrapper; break; }
+      if (wrapper.classList.contains('rapier-notes-pic')) {
+        const x = (gesture.point?.x ?? gesture.box.x) + gesture.box.width / 2 + area.left, y = edge + gesture.box.height / 2 + origin, center = bounds.left + bounds.width / 2;
+        if (y < bounds.top || y < bounds.bottom && (wrapper.classList.contains('rapier-notes-pic-rtl') ? x > center : x < center)) { before = wrapper; break; }
+      } else if (edge < middle) { before = wrapper; break; }
       after = wrapper;
     }
     const column = gesture.column, ratio = column.width > 0 ? (gesture.box.x - column.left + gesture.box.width / 2) / column.width : .5;

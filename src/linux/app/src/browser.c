@@ -28,6 +28,7 @@ static struct {
     GQueue addresses;
     BrowserEvent on_event;
     void (*on_gone)(void);
+    gboolean leaving;
     char *notes_text;
     Json *notes;
 } browser = {.out = -1, .addresses = G_QUEUE_INIT};
@@ -141,6 +142,12 @@ const Json *browser_last_place(void) {
     return json_get(browser.notes, "browser.app_window_placement.rapier.local_/rapier.html");
 }
 
+static void on_exited(GObject *process, GAsyncResult *result, gpointer data) {
+    (void)data;
+    g_subprocess_wait_finish(G_SUBPROCESS(process), result, NULL);
+    browser.on_gone();
+}
+
 static gboolean on_bytes(int fd, GIOCondition condition, gpointer data) {
     (void)condition, (void)data;
     static char chunk[1 << 18];
@@ -150,7 +157,8 @@ static gboolean on_bytes(int fd, GIOCondition condition, gpointer data) {
         close(fd);
         close(browser.out);
         browser.out = -1;
-        browser.on_gone();
+        browser.leaving = TRUE;
+        g_subprocess_wait_async(browser.process, NULL, on_exited, NULL);
         return G_SOURCE_REMOVE;
     }
     g_string_append_len(browser.in, chunk, got);
@@ -264,8 +272,13 @@ static gboolean on_too_slow(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+gboolean browser_leaving(void) {
+    return browser.leaving;
+}
+
 void browser_stop(void) {
     if (browser.out < 0) return;
+    browser.leaving = TRUE;
     browser_call(NULL, "Browser.close", NULL);
     g_timeout_add_seconds(4, on_too_slow, NULL);
 }

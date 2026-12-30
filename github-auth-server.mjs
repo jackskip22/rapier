@@ -3,7 +3,10 @@ import {createHTTP, jsonBody} from './notes/provider-http.mjs';
 import {CALLBACK_URI, checkedGitHubToken} from './notes/github-oauth.mjs';
 
 const ORIGIN = 'https://rapier.website', UPSTREAM = 'https://github.com/login/oauth/access_token';
-const OAUTH_PREFIX = '/api/github/oauth';
+const APPS = Object.freeze([
+	Object.freeze({path: '/api/github/oauth', callback: CALLBACK_URI, client: 'GITHUB_CLIENT_ID', secret: 'GITHUB_CLIENT_SECRET'}),
+	Object.freeze({path: '/api/github/recollector', callback: 'https://rapier.website/sync/recollector', client: 'RECOLLECTOR_CLIENT_ID', secret: 'RECOLLECTOR_CLIENT_SECRET'}),
+]);
 const HEADERS = Object.freeze({'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
 	'Pragma': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'});
 const inFlight = new Set(), MAX_IN_FLIGHT = 64;
@@ -36,8 +39,8 @@ async function input(request) {
 }
 export async function receiveGitHubAuth(request, env, {fetch: fetchFn = globalThis.fetch} = {}) {
 	const url = new URL(request.url);
-	if (url.pathname !== OAUTH_PREFIX && !url.pathname.startsWith(OAUTH_PREFIX + '/')) return null;
-	const token = url.pathname === '/api/github/oauth/token', refresh = url.pathname === '/api/github/oauth/refresh';
+	const app = APPS.find(({path}) => url.pathname === path || url.pathname.startsWith(path + '/')); if (!app) return null;
+	const token = url.pathname === app.path + '/token', refresh = url.pathname === app.path + '/refresh';
 	if (!token && !refresh) return answer({error: 'not_found'}, 404);
 	if (url.origin !== ORIGIN || url.search || url.hash) return answer({error: 'invalid_request'}, 400);
 	if (request.method !== 'POST') return answer({error: 'method_not_allowed'}, 405);
@@ -47,7 +50,7 @@ export async function receiveGitHubAuth(request, env, {fetch: fetchFn = globalTh
 	if (request.headers.has('cookie') || request.headers.has('authorization') || badReferer ||
 		(origin === null ? [...request.headers.keys()].some(key => key.startsWith('sec-fetch-')) :
 		origin !== ORIGIN || request.headers.has('sec-fetch-site') && request.headers.get('sec-fetch-site') !== 'same-origin')) return answer({error: 'origin_refused'}, 403);
-	const clientId = env?.GITHUB_CLIENT_ID, secret = env?.GITHUB_CLIENT_SECRET;
+	const clientId = env?.[app.client], secret = env?.[app.secret];
 	if (typeof clientId !== 'string' || !/^[A-Za-z0-9_.-]{1,200}$/.test(clientId) || typeof secret !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(secret)) return answer({error: 'unavailable'}, 503);
 	let grantDigest = null;
 	try {
@@ -55,9 +58,9 @@ export async function receiveGitHubAuth(request, env, {fetch: fetchFn = globalTh
 		if (Object.keys(body).some(key => !allowed.includes(key)) || body.clientId !== clientId) reject(400, 'invalid_request');
 		let fields, rawGrant;
 		if (token) {
-			if (body.redirectUri !== CALLBACK_URI || typeof body.code !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(body.code) ||
+			if (body.redirectUri !== app.callback || typeof body.code !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(body.code) ||
 				typeof body.verifier !== 'string' || !/^[A-Za-z0-9._~-]{43,128}$/.test(body.verifier)) reject(400, 'invalid_request');
-			fields = {code: body.code, code_verifier: body.verifier, redirect_uri: CALLBACK_URI};
+			fields = {code: body.code, code_verifier: body.verifier, redirect_uri: app.callback};
 			rawGrant = 'code:' + clientId + ':' + body.code;
 		} else {
 			if (typeof body.refreshToken !== 'string' || !/^ghr_[A-Za-z0-9_]{1,4092}$/.test(body.refreshToken)) reject(400, 'invalid_request');

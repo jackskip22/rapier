@@ -7,6 +7,8 @@
 #include "../src/hosts.h"
 #include "../src/install.h"
 #include "../src/shortcut.h"
+#include "../src/sync.h"
+#include <dlfcn.h>
 #include <glib/gstdio.h>
 #include <sys/xattr.h>
 
@@ -53,6 +55,14 @@ Bound *bound_new(const char *path, const char *authority, const char *version) {
     Bound *bound = g_new(Bound, 1);
     *bound = (Bound){g_strdup(path), g_strdup(authority), g_strdup(version)};
     return bound;
+}
+
+void windows_front(void) {
+}
+
+void *__real_dlopen(const char *name, int how);
+void *__wrap_dlopen(const char *name, int how) {
+    return g_getenv("RAPIER_NO_CURL") && name && g_str_has_prefix(name, "libcurl") ? NULL : __real_dlopen(name, how);
 }
 
 gboolean window_alive(const Window *w) {
@@ -463,6 +473,41 @@ static void test_profile_lock(void) {
     g_assert_true(g_file_test(lock, G_FILE_TEST_EXISTS));
 }
 
+static void asks_sync(Window *w, void (*call)(Window *, const char *, const Json *), char *args) {
+    g_autofree char *text = args;
+    g_autoptr(Json) parsed = json_parse(text, strlen(text));
+    g_clear_pointer(&answer, g_free);
+    g_clear_pointer(&refusal, g_free);
+    call(w, "1", parsed);
+}
+
+static char *a_request(const char *headers) {
+    return json_make("{'url':%s,'storage':'','method':'GET','size':0,'headers':%j}", "https://api.github.com/user", headers);
+}
+
+static void test_sync_requests(void) {
+    Window w = {0};
+    if (g_test_subprocess()) {
+        asks_sync(&w, sync_begin, a_request("{}"));
+        g_assert_cmpstr(refusal, ==, "sync:fault");
+        return;
+    }
+    asks_sync(&w, sync_begin, a_request("[\"x\"]"));
+    g_assert_cmpstr(refusal, ==, "sync:fault");
+
+    asks_sync(&w, sync_begin, a_request("{\"Accept\":\"*\"}"));
+    g_autoptr(Json) begun = json_parse(answer, strlen(answer));
+    const char *name = json_text(begun, "transfer");
+    asks_sync(&w, sync_read, json_make("{'transfer':%s,'offset':%i,'size':%i}", name, (gint64)0, (gint64)0));
+    g_assert_cmpstr(refusal, ==, "sync:fault");
+    asks_sync(&w, sync_close, json_make("{'transfer':%s}", name));
+
+    g_setenv("RAPIER_NO_CURL", "1", TRUE);
+    g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+    g_unsetenv("RAPIER_NO_CURL");
+    g_test_trap_assert_passed();
+}
+
 static void test_hosts(void) {
     const char *const open[] = {"https://rapier.website/sync/github", "https://mcp.rapier.website/x", "https://api.github.com/user", "https://graph.microsoft.com:443/v1.0/me",
                                 "https://contoso-my.sharepoint.com/a", "https://sn3302.up.1drv.com/up/1"};
@@ -583,6 +628,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/browser/lock", test_profile_lock);
     g_test_add_func("/attachment", test_attachment);
     g_test_add_func("/hosts", test_hosts);
+    g_test_add_func("/sync/requests", test_sync_requests);
     g_test_add_func("/json", test_json);
     int failed = g_test_run();
     g_autofree char *left = g_strdup_printf("rm -rf '%s'", root);

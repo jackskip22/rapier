@@ -111,6 +111,12 @@ async function freeNames(source) {
   ast.figure_out_scope();
   return [...ast.globals.keys()];
 }
+export async function reflectedReserved(source) {
+  const tree = parse(source), localNames = reflectedNames([tree]), reserved = new Set(localNames);
+  for (const [, fn] of reflectedFunctions(tree, localNames))
+    for (const ref of await freeNames(source.slice(fn.start, fn.end))) reserved.add(ref);
+  return [...reserved];
+}
 
 export function scriptMinifier(sources, keepsComment) {
   const toolSync = cachedCodeIdentitySync([import.meta.url]), runtimeSync = runtimeIdentitySync();

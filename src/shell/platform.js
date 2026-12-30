@@ -1354,7 +1354,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				}));
 			} catch (_) {}
 		}
-		if (payload && _rapierBootstrapRuntime.complete && (payload.purpose === 'external' || payload.purpose === 'share' || payload.purpose === 'open' && waiters.length === 0)) {
+		if (payload && _rapierBootstrapRuntime.complete && (payload.purpose === 'external' || payload.purpose === 'share' || (payload.purpose === 'open' || payload.purpose === 'recent') && waiters.length === 0)) {
 			try {
 				window.dispatchEvent(new CustomEvent('rapier:platform-open', { detail: payload }));
 			} catch (_) {}
@@ -2378,7 +2378,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				onAccepted: function () { pending.accepted = true; },
 				onEnding: function () { pending.ended = true; },
 			}), requestId, fingerprint).then(function (answer) {
-				if (answer?.picker !== true || _nativePlatformId !== 'linux' || pending.terminal || pending.detached) return;
+				if (answer?.picker !== true || (_nativePlatformId !== 'linux' && _nativePlatformId !== 'ios') || pending.terminal || pending.detached) return;
 				clearTimeout(pending.answer);
 				pending.answer = setTimeout(detachUnanswered, 3600000);
 			}).catch(function (error) {
@@ -5089,7 +5089,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				if (_nativePlatformId === 'windows' && _nativeCapability('notesStore')) return _nativeNotesFiles ||= window.RapierNativeTransport.createNativeFileLine(_nativeHostCall);
 				return _nativeCapability('notesStore') ? function (operation, args) { return _nativeHostCall(operation, args); } : null;
 			},
-			get noteDrafts() { return _nativeCapability('notesBackup') ? {put: (key, serial) => _nativeHostCall('notes.draft.put', {key, serial}),
+			get noteDrafts() { return (_nativeCapability('noteDrafts') || _nativeCapability('notesBackup')) ? {put: (key, serial) => _nativeHostCall('notes.draft.put', {key, serial}),
 				back: () => _nativeHostCall('notes.draft.back', {})} : null; },
 			get notesBackup() {
 				return _nativeCapability('notesBackup') ? function (operation, args) {

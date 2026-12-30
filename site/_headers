@@ -58,6 +58,19 @@
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Robots-Tag: noindex
 
+/recollector-trial.html
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-dSwD9SZUsaUJMS+M816wDrvf+yJahi+kDxdUcXUBvOA='; style-src 'unsafe-inline'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  ! Cache-Control
+  Cache-Control: no-store
+  X-Robots-Tag: noindex
+
+/sync/recollector
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-dSwD9SZUsaUJMS+M816wDrvf+yJahi+kDxdUcXUBvOA='; style-src 'unsafe-inline'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  ! Cache-Control
+  Cache-Control: no-store
+
 /quest/*
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

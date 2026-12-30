@@ -1,4 +1,4 @@
-import {mixPaintPigment, preparePaintPigment, mixPreparedPaintPigment, mixPaintHex, writePaintPigment, paintPigmentRGB, writePaintRGB, readPaintRGB, PAINT_PIGMENT_CHANNELS, PAINT_WET_CHANNELS, writePaintWet, paintWetRGB} from './paint-pigment.mjs';
+import {mixPaintPigment, preparePaintPigment, mixPreparedPaintPigment, blendPigmentBox, mixPaintHex, writePaintPigment, paintPigmentRGB, writePaintRGB, readPaintRGB, PAINT_PIGMENT_CHANNELS, PAINT_WET_CHANNELS, writePaintWet, paintWetRGB} from './paint-pigment.mjs';
 export {mixPaintHex};
 import { createPaintPNGCodec } from './paint-png.mjs';
 import {shadeOil, oilLayerPixel, oilInputClock, OIL_GPU, OIL_LAYER_STRIDE} from './oil-material.mjs';
@@ -3129,6 +3129,7 @@ export class PaintSurface {
 	_blendLockAlphaPaint(box, r, g, b, opacity) { this._blendPigment(box, r, g, b, 1, opacity, true); }
 	_blendPigment(box, r, g, b, alpha, opacity, locked) {
 		const body = this.body > 0 || this.oilTop > 0;
+		if (!(this.oilTop > 0) && !this.oil && !(body && !this.volume)) return blendPigmentBox(this, box, r, g, b, alpha, opacity, locked, RAPIER_BODY_UNIT);
 		const incoming = preparePaintPigment(r, g, b);
 		const blend = (p, o, D, ceiling = 1) => {
 			const a = o * opacity, da = D[p + 3], deposited = a * alpha * (locked ? da : 1), kept = (1 - a) * da, total = deposited + kept;

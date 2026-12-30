@@ -40,6 +40,7 @@ export const PREFERENCE_DEFINITIONS = Object.freeze({
 	lastMode:       Object.freeze({ key: 'rapier:preference:notes-start', fallback: 'editor', values: Object.freeze(['editor', 'notes', 'paint', 'jxl', 'signature']), agent: false }),
 	notesSort:      Object.freeze({ key: 'rapier:preference:notes-sort', fallback: 'custom', values: Object.freeze(['custom', 'created', 'modified']) }),
 	notesLayout:    Object.freeze({ key: 'rapier:preference:notes-layout', fallback: 'half', values: Object.freeze(['half', 'full']) }),
-	notesColour:    Object.freeze({ key: 'rapier:preference:notes-colour', fallback: 'bar', values: Object.freeze(['bar', 'page']) }),
+	notesPhotoColumns: Object.freeze({ key: 'rapier:preference:notes-photo-columns', fallback: '3', values: Object.freeze(['2', '3', '4']), agent: false }),
+	notesColour:    Object.freeze({ key: 'rapier:preference:notes-colour', fallback: 'page', values: Object.freeze(['bar', 'page']) }),
 	audioSpeed:     Object.freeze({ key: 'rapier:preference:audio-speed', fallback: '1', values: Object.freeze(['0.75', '1', '1.25', '1.5', '2']) }),
 });

@@ -157,7 +157,7 @@ async function _rapierPortableChoices(source, options = {}) {
   const plugins = groups.length ? await RapierBundledPlugins.portable(keys) : {groups: [], bodies: new Map()};
   const rest = keys.filter(id => !plugins.bodies.has(id));
   if (rest.length && globalThis.RapierPluginLoader) {
-    const packed = await _rapierPackPortablePlugins((await globalThis.RapierPluginLoader.portable([])).filter(group => rest.includes(group.id)));
+    const packed = await _rapierPackPortablePlugins((await globalThis.RapierPluginLoader.portable([], {fetch: localOnly ? [] : rest})).filter(group => rest.includes(group.id)));
     plugins.groups.push(...packed.groups);
     for (const [id, body] of packed.bodies) plugins.bodies.set(id, body);
   }

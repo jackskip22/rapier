@@ -11,7 +11,7 @@ export const KOREAN_FONTS = Object.freeze(['hangul.woff2']);
 export function koreanScript(fonts, groups, table = koreanWords(), language = 'ko') {
 	const words = Object.assign({}, ...groups.map(group => table[group]));
 	const css = read(LANGUAGES[language].css, language).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '')
-		.replace(/url\((headline-\d+\.woff2)\)/g, (_, name) => 'url(data:font/woff2;base64,' + readFileSync(new URL('../jxl/' + LANGUAGES[language].folder + '/' + name, import.meta.url)).toString('base64') + ')');
+		.replace(/url\((headline(?:-\d+)?\.woff2)\)/g, (_, name) => 'url(data:font/woff2;base64,' + readFileSync(new URL('../jxl/' + LANGUAGES[language].folder + '/' + name, import.meta.url)).toString('base64') + ')');
 	const js = read('korean.js').replace(/^\s*(?:\/\/.*)?\n/gm, '').replace('KOREAN_WORDS', () => JSON.stringify(words)).replace('KOREAN_CSS', () => JSON.stringify(css)).replace('KOREAN_FONTS', () => JSON.stringify(fonts)).replace('KOREAN_LANGUAGE', () => JSON.stringify(LANGUAGES[language].page));
 	return js;
 }

@@ -149,7 +149,7 @@ if (!isMainThread) {
   });
 }
 
-const workers = [], waiting = [];
+const workers = [], waiting = [], resting = [];
 let nextTaskId = 0;
 
 function acquireWorker() {
@@ -192,7 +192,10 @@ export async function runWorkerTask(type, data) {
   } finally {
     const next = waiting.shift();
     if (next) next(row);
-    else { row.busy = false; row.worker.unref(); }
+    else {
+      row.busy = false; row.worker.unref();
+      if (!workers.some(row => row.busy)) for (const rest of resting.splice(0)) rest();
+    }
   }
 }
 
@@ -216,6 +219,7 @@ export async function runWorkerPool(type, items, mapItem = null, onResult = null
 }
 
 export async function shutdownWorkers() {
+  while (workers.some(row => row.busy)) await new Promise(resolve => resting.push(resolve));
   const active = workers.splice(0, workers.length);
   await Promise.all(active.map(row => row.worker.terminate().catch(() => {})));
 }

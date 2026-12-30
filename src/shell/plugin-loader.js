@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 (function () {
 	'use strict';
-	var _portableReaders = Object.create(null);
+	var _portableReaders = Object.create(null), _portableFetchers = Object.create(null);
 	function _policy() { return window.RapierPlatform?.environment.native === true ? 'this app’s policy' : 'this browser policy'; }
 
 	function _host() {
@@ -667,6 +667,16 @@
 			exportFontCss: m.exportFontCss,
 		});
 		if (!data) _rapierProviders[m.key] = Plugin;
+		if (!data) _portableFetchers[m.key] = function () {
+			return Promise.all(m.files.map(function (file) {
+				var urls = fileUrls(file);
+				function attempt(index) {
+					return RapierBundleIO.fetchBytes(urls[index], m.fileTimeoutMs || m.timeoutMs || 180000, {length: file.bytes, cache: 'no-store'}).then(function (value) { return verified(file, value); })
+						.catch(function (error) { if (index + 1 < urls.length) return attempt(index + 1); throw error; });
+				}
+				return attempt(0).then(function (value) { return {id: id(file), name: file.name, version: m.version, bytes: file.bytes, sri: file.sri, value: value}; });
+			}));
+		};
 		if (!data) _portableReaders[m.key] = function () {
 			return bytes().then(function (values) {
 				return m.files.map(function (file) {
@@ -684,6 +694,12 @@
 			return m.admit ? true : m.files.every(function (file) {
 				return !!RapierBundleIO.bytes(record.files[file.name]);
 			});
+		}
+		function fileUrls(file) {
+			var localUrl = file.file && RapierBundleIO.sameOriginUrl(file.file);
+			if (localUrl && (location.origin === 'https://rapier.website' || location.origin === 'https://rapier.local')) localUrl = null;
+			var hosted = data && !m.further ? null : RapierBundleIO.pluginUrl(file.flat || String(file.file || '').split('/').pop());
+			return hosted ? [hosted] : localUrl ? [localUrl, file.url] : [file.url];
 		}
 		function verified(file, value) {
 			if (m.admit) {
@@ -782,12 +798,8 @@
 			function lane() {
 				if (next >= m.files.length || failure || controller.signal.aborted) return Promise.resolve();
 				var file = m.files[next++];
-				var localUrl = file.file && RapierBundleIO.sameOriginUrl(file.file), urls;
-				if (localUrl && (location.origin === 'https://rapier.website' || location.origin === 'https://rapier.local')) localUrl = null;
-				try {
-					var hosted = data && !m.further ? null : RapierBundleIO.pluginUrl(file.flat || String(file.file || '').split('/').pop());
-					urls = hosted ? [hosted] : localUrl ? [localUrl, file.url] : [file.url];
-				} catch (error) { failure = failure || error; controller.abort(); return Promise.resolve(); }
+				var urls;
+				try { urls = fileUrls(file); } catch (error) { failure = failure || error; controller.abort(); return Promise.resolve(); }
 				function attempt(index, tries) {
 					return RapierBundleIO.fetchBytes(urls[index], perFileTimeout, { length: file.bytes, cache: 'no-store', signal: controller.signal, onBytes: !m.usable && !onProgress && function (n) { tick(file, n, false); } })
 						.then(function (value) { return verified(file, value); }).catch(function (error) {
@@ -903,8 +915,8 @@
 		const {key, noun, dash, version, files, timeoutMs, onStatus, store} = m;
 		return _rapierVerifiedFiles({key, noun, dash, version, files, timeoutMs, onStatus, store: store || memory, further: !!store}, true);
 	}
-	async function portable(requiredKeys) {
-		var required = new Set(requiredKeys || []), groups = new Map();
+	async function portable(requiredKeys, {fetch = []} = {}) {
+		var required = new Set(requiredKeys || []), fetching = new Set(fetch), groups = new Map();
 		for (const entry of globalThis.RapierDrawLetters?.LETTER_SETS || []) {
 			if (_portableReaders['letters-' + entry.id] || !Object.hasOwn(_rapierProviders, 'letters-' + entry.id)) continue;
 			_rapierVerifiedFiles({key: 'letters-' + entry.id, noun: entry.name + ' letter set', dash: ' — ',
@@ -915,7 +927,8 @@
 		for (const key of [...keys].sort()) {
 			let files;
 			try { files = await _portableReaders[key]?.(); }
-			catch (error) { if (required.has(key)) throw unavailable(key, error); }
+			catch (error) { if (!fetching.has(key) && required.has(key)) throw unavailable(key, error); }
+			if (!files?.length && fetching.has(key)) try { files = await _portableFetchers[key]?.(); } catch (error) { if (required.has(key)) throw unavailable(key, error); }
 			if (!files?.length) { if (required.has(key)) throw unavailable(key); continue; }
 			const id = key.startsWith('letters-') ? 'letters' : key;
 			if (!groups.has(id)) groups.set(id, {id, kind: id === 'math' ? 'script' : 'files', files: []});

@@ -30480,6 +30480,7 @@ function _rapierWysiwygLedgerObserver() {
 				if (height > 0) _rapierWysiwygLedger.pending.set(String(id), height);
 			}
 		});
+		if (notice) _rapierScrollRuntime.place?.();
 		if (notice && !_rapierWysiwygLedger.raf) {
 			_rapierWysiwygLedger.raf = requestAnimationFrame(_rapierWysiwygLedgerFlushMeasurements);
 		}
@@ -32257,8 +32258,32 @@ function _bindScrollFab(fab, host, virtual) {
 		shown = y;
 	};
 	const calm = matchMedia('(prefers-reduced-motion: reduce)');
-	let shown = null, ease = null, lastScrollAt = 0, lastMax = -1, gestureAt = -1e9, following = false;
-	for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { gestureAt = _rapierNow(); }, { capture: true, passive: true });
+	let shown = null, ease = null, lastScrollAt = 0, gestureAt = -1e9, following = false;
+	let road = null, roadOf = null, roadAt = 0, roadMax = 0, seenAt = -1e9, mark = null, markTop = 0;
+	function lay(at, max, seen) {
+		const ahead = seen * max - at;
+		roadAt = at; roadMax = max;
+		if (Math.abs(ahead) < 1 || at <= 0 || at >= max - 1) return road = [[0, 0], [max, 1]];
+		const back = at - (ahead > 0 ? 2 : -3) * ahead, on = at + (ahead > 0 ? 3 : -2) * ahead;
+		return road = [[0, 0], ...(back > 0 ? [[back, back / max]] : []), [at, seen], ...(on < max ? [[on, on / max]] : []), [max, 1]];
+	}
+	function onRoad(at) {
+		const i = Math.max(1, road.findIndex(row => row[0] >= at)), [a, p] = road[i - 1], [b, q] = road[i];
+		return b > a ? p + (q - p) * Math.min(1, Math.max(0, (at - a) / (b - a))) : q;
+	}
+	function travel(page, max, scrolled) {
+		const at = Math.min(max, Math.max(0, page.scrollTop));
+		const now = _rapierNow(), box = mark?.isConnected ? mark.getBoundingClientRect() : null;
+		if (fab.classList.contains('visible')) seenAt = now;
+		if (roadOf !== page || now - seenAt > 400) { roadOf = page; lay(at, max, at / max); }
+		else if (max !== roadMax) lay(at, max, onRoad(roadAt + (box ? markTop - box.top : scrolled ? at - roadAt : 0)));
+		roadAt = at;
+		const edge = page.getBoundingClientRect().top + 1, kept = box && box.bottom > edge + 40 && box.top < edge + 40;
+		if (!kept) mark = document.elementFromPoint(innerWidth / 2, edge + 40)?.closest('#editor-blocks .block-wrapper') || null;
+		markTop = kept ? box.top : mark?.getBoundingClientRect().top;
+		return onRoad(at);
+	}
+	for (const type of ['wheel', 'touchmove']) document.addEventListener(type, () => { gestureAt = _rapierNow(); following = true; }, { capture: true, passive: true });
 	function easeFrom(offset) {
 		if (ease?.playState === 'running') offset += ease._rapierFrom * (1 - (ease.effect.getComputedTiming().progress || 0));
 		ease?.cancel();
@@ -32273,8 +32298,9 @@ function _bindScrollFab(fab, host, virtual) {
 		shown = y;
 		if (fab.style.top !== '0px') fab.style.top = '0px';
 		fab.style.transform = 'translate3d(0,' + y + 'px,0)';
-		for (const [name, value] of [['--fab-top', bounds.top], ['--fab-bottom', bounds.bottom]])
-			if (fab.style.getPropertyValue(name) !== value + 'px') fab.style.setProperty(name, value + 'px');
+		for (const [name, value] of [['--fab-top', bounds.top + 'px'], ['--fab-bottom', bounds.bottom + 'px'], ['--fab-road',
+			road?.length > 2 ? 'linear(' + road.map(([at, seen]) => seen.toFixed(5) + ' ' + (at / roadMax * 100).toFixed(4) + '%') + ')' : 'linear']])
+			if (fab.style.getPropertyValue(name) !== value) fab.style.setProperty(name, value);
 		if (fab.dataset.ride !== 'timeline') fab.dataset.ride = 'timeline';
 	}
 	const EDGE_KEY = 'rapier.agentEdge';
@@ -32354,21 +32380,18 @@ function _bindScrollFab(fab, host, virtual) {
 		const max = h.scrollHeight - h.clientHeight;
 
 		if (!v && max <= 40 && !fab.dataset.presence) { fab.classList.remove('visible'); return false; }
-		const progress = v
+		const progress = v && h.id !== 'editor-blocks'
 			? virtual().frac()
-			: max > 0 ? Math.min(1, Math.max(0, h.scrollTop / max)) : 0;
+			: max > 0 ? travel(h, max, cause === 'scroll') : 0;
 		const bounds = trackBounds(), { top, bottom } = bounds;
 		const y = Number.isFinite(progress) ? top + progress * (bottom - top) : top;
 		const now = _rapierNow();
 		if (cause === 'scroll') {
-			if (now - gestureAt < 150) following = true;
-			else if (now - lastScrollAt > 120) following = false;
+			if (now - Math.max(gestureAt, lastScrollAt) > 1500) following = false;
 			lastScrollAt = now;
 		}
-		const lengthChanged = lastMax >= 0 && max !== lastMax;
-		lastMax = max;
 		const moved = Math.abs(y - (shown ?? y));
-		place(y, !tracking && h.id === 'editor-blocks', lengthChanged || (cause === 'scroll' ? !following && moved > 24 : moved > 2), bounds);
+		place(y, !tracking && h.id === 'editor-blocks', cause === 'scroll' ? !following && moved > 24 : moved > 2, bounds);
 		return true;
 	}
 	function showFab(cause = 'layout') {
@@ -32409,7 +32432,7 @@ function _bindScrollFab(fab, host, virtual) {
 		_rapierScheduleRenderWindow();
 		_rapierScheduleOverflowSweep();
 	}, { passive: true });
-	document.getElementById('editor-blocks')?.addEventListener('scrollend', () => { if (!dragging) _rapierSettleEditorViewport(); }, { passive: true });
+	document.getElementById('editor-blocks')?.addEventListener('scrollend', () => { following = false; if (!dragging) _rapierSettleEditorViewport(); }, { passive: true });
 
 	window.addEventListener('scroll', () => {
 		if (dragging || document.documentElement.dataset.rapierInlineHost !== '1') return;
@@ -32548,6 +32571,8 @@ function _bindScrollFab(fab, host, virtual) {
 			_rapierOpenDocumentNavigator(_rapierNavigatorKindForFab(), journey);
 		}
 		if (typeof virtual().end === 'function') virtual().end();
+		const h = host(), max = wasDragging && h ? h.scrollHeight - h.clientHeight : 0, { top, bottom } = trackBounds();
+		if (max > 0 && shown !== null) lay(h.scrollTop, max, Math.min(1, Math.max(0, (shown - top) / ((bottom - top) || 1))));
 		if (!fab.dataset.presence) hideTimer = setTimeout(() => fab.classList.remove('visible'), _rapierFabDwell());
 	}
 
@@ -34670,7 +34695,12 @@ function _rapierCrossBlockReplace(type, text, composing = false) {
 	if (text) {
 		const target = _rapierCurrentSelectionTarget();
 		const record = target ? _rapierCaptureStableTargetRecord(target) : null;
-		if (record) _rapierRunLargePasteViaPart(record, { plain: text });
+		if (record && _rapierPastePart) _rapierPastePart.runLargePaste(record, { plain: text });
+		else if (record && [false, true].some(end => _rapierBoundBlock(_rangeBoundaryWrapper(range, end))?.type === 'table')) {
+			const job = {cancelled: false, committed: false, busyTimer: 0};
+			_rapierSetPasteBusy(job); clearTimeout(job.busyTimer);
+			void _rapierPartReady('paste', 'Paste').then(ready => { _rapierClearPasteBusy(job); if (ready && !job.cancelled) return _rapierPastePart.runLargePaste(record, { plain: text }); });
+		}
 		else {
 			const join = _crossBlockDelete(range, null, { pushHistory: true, fieldScoped: true });
 			const editDiv = join && join.blockId != null ? _enterBlockEditAtOffset(join.blockId, join.charOffset, join.tableCell) : null;
@@ -43587,7 +43617,7 @@ function renderSettings() {
 	refs.proControls.dataset.open = _rapierUi.proOpen ? 'true' : 'false';
 	refs.proControls.inert = !_rapierUi.proOpen;
 	for (const button of refs.proTitle.querySelectorAll('[data-action="fold"]')) button.setAttribute('aria-expanded', _rapierUi.proOpen ? 'true' : 'false');
-	for (const name of ['layout', 'plugins', 'android']) {
+	for (const name of ['layout', 'plugins', 'android', 'notes-layout', 'notes-folder']) {
 		const controls = document.getElementById('settings-' + name + '-controls'), open = controls?.dataset.open === 'true';
 		if (!controls) continue;
 		controls.inert = !open;

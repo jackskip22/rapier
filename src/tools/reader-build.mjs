@@ -13,6 +13,7 @@ import {csp} from '../security/csp.mjs';
 import {satelliteSlots} from './engine-slots.mjs';
 import {scriptUnits, link, sliceFactory} from './reader-slice.mjs';
 import {bundleModules, readNames} from './reader-modules.mjs';
+import {reflectedReserved} from './minify.mjs';
 import {applyNativeOnly} from './native-only.mjs';
 import {readerBlocks, spriteFor, dropElements, readerTokenCss, checkReaderPackage} from './reader-profile.mjs';
 import {readerStyles} from './reader-css.mjs';
@@ -287,7 +288,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 	const script = "'use strict';\n" + registry.text + '\n' + everything;
 	new vm.Script('(()=>{' + script + '})', {filename: 'rapier-reader.js'});
 	const scriptPackage = process.env.RAPIER_READER_NOMINIFY === '1' ? '(() => {\n' + script + '\n})();' : await squeezed('(() => {\n' + script + '\n})();', {
-		compress: {passes: 2, ecma: 2022}, mangle: true, ecma: 2022,
+		compress: {passes: 2, ecma: 2022}, mangle: {reserved: await reflectedReserved(script)}, ecma: 2022,
 		format: {comments: (_, row) => /@license|@preserve|SPDX-License-Identifier|^!/.test(row.value), ascii_only: false},
 	});
 	report.plugins = Object.fromEntries(built.map(plugin => [plugin.key, {file: plugin.file, bytes: plugin.bytes, gzip: gzipSync(files[plugin.file], {level: 9}).length}]));

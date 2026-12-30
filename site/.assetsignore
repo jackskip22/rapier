@@ -75,6 +75,7 @@
 !/.well-known/microsoft-identity-association.json
 !/drive-picker.html
 !/sync-return.html
+!/recollector-trial.html
 !/open.html
 !/feedback.html
 !/plain-storage.html

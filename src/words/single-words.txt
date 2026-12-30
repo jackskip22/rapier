@@ -1532,9 +1532,12 @@ notes/notes.js | Draw
 notes/notes.js | Drawing
 notes/notes.js | Duplicate
 notes/notes.js | Edit section
+notes/notes.js | Edit sections
 notes/notes.js | File link
 notes/notes.js | Full
+notes/notes.js | Full cards
 notes/notes.js | Half
+notes/notes.js | Half cards
 notes/notes.js | History
 notes/notes.js | Home screen
 notes/notes.js | Image
@@ -1661,6 +1664,7 @@ notes/notes.js | search notes
 notes/notes.js | section
 notes/notes.js | section name
 notes/notes.js | sections
+notes/notes.js | size
 notes/notes.js | skills
 notes/notes.js | sort by
 notes/notes.js | sync

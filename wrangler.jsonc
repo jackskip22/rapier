@@ -4,7 +4,8 @@
   "workers_dev": false,
   "main": "door-worker.js",
   "vars": {
-    "GITHUB_CLIENT_ID": "Iv23liOJVS6E01tCaN5Y"
+    "GITHUB_CLIENT_ID": "Iv23liOJVS6E01tCaN5Y",
+    "RECOLLECTOR_CLIENT_ID": "Iv23liPNDZu6JXiROEhA"
   },
   "assets": {
     "directory": "./site",
@@ -18,6 +19,8 @@
       "/api/sync/cloudflare/*",
       "/api/github/oauth/token",
       "/api/github/oauth/refresh",
+      "/api/github/recollector/token",
+      "/api/github/recollector/refresh",
       "/pro",
       "/pro/",
       "/pro/thanks",

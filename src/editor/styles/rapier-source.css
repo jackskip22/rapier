@@ -169,16 +169,16 @@ body.rapier-draw-open #navigator-overlay .navigator-title-row { justify-content:
 body { timeline-scope: --rapier-page; }
 #editor-blocks { scroll-timeline: --rapier-page block; }
 .scroll-fab[data-ride="timeline"]:not(.tracking) {
-	animation: rapier-fab-ride linear both;
+	animation: rapier-fab-ride var(--fab-road, linear) both;
 	animation-timeline: --rapier-page;
 }
 .scroll-fab[data-ride="timeline"][data-presence].visible:not(.tracking) {
-	animation: rapier-fab-ride linear both, rapier-fab-breathe 2800ms ease-in-out infinite;
+	animation: rapier-fab-ride var(--fab-road, linear) both, rapier-fab-breathe 2800ms ease-in-out infinite;
 	animation-timeline: --rapier-page, auto;
 }
 @media (prefers-reduced-motion: reduce) {
 	.scroll-fab[data-ride="timeline"][data-presence].visible:not(.tracking) {
-		animation: rapier-fab-ride linear both;
+		animation: rapier-fab-ride var(--fab-road, linear) both;
 		animation-timeline: --rapier-page;
 	}
 }
@@ -1260,14 +1260,13 @@ dialog.settings-overlay.open {
 #settings-panel .settings-disclosure-glyph-btn,
 #rapier-notes-settings-panel .settings-disclosure-glyph-btn { font-size: 3.5rem; }
 
-#settings-panel { --settings-air: 40px; }
-#settings-panel .settings-section__title { padding-top: var(--settings-air); }
-#settings-panel .settings-disclosure-title,
-#settings-panel .settings-disclosure-word,
-#settings-panel .navigator-title-row .settings-section__title { padding-top: 0; }
-#settings-panel .settings-disclosure-shell,
-#settings-panel .navigator-title-row { padding-top: var(--settings-air); }
-#settings-panel .settings-panel__foot { margin-top: var(--settings-air); }
+:is(#settings-panel, #rapier-notes-settings-panel) { --settings-air: 40px;
+	& .settings-section__title { padding-top: var(--settings-air); }
+	& :is(.settings-disclosure-title, .settings-disclosure-word, .navigator-title-row .settings-section__title) { padding-top: 0; }
+	& :is(.settings-disclosure-shell, .navigator-title-row) { padding-top: var(--settings-air); }
+	& .navigator-title-row { margin-bottom: var(--space-3); }
+	& .settings-panel__foot { margin-top: var(--settings-air); }
+}
 
 .settings-action-row {
 	display: flex;
@@ -1286,15 +1285,16 @@ dialog.settings-overlay.open {
 	margin-bottom: calc(var(--space-8) + var(--space-4));
 }
 #switch-read-only { margin-bottom: 0; }
-html:not(.rapier-watercolor-app) #settings-panel {
+html:not(.rapier-watercolor-app) #settings-panel :is(.settings-section__title, .settings-disclosure-glyph-btn) { font-size: min(3.5rem, calc(100cqi / 4.6)); }
+html:not(.rapier-watercolor-app) #settings-panel :is(.settings-panel__body > :not(#switch-theme):has(+ :is(.settings-section__title, .settings-disclosure-shell, .navigator-title-row)), #settings-notes-section, .settings-action-row:has(+ #settings-notes-beside-row)),
+html:not(.rapier-watercolor-app) #rapier-notes-settings-panel :is(.settings-panel__body > :not(#switch-theme):has(+ :is(.settings-section__title, .settings-disclosure-shell, .navigator-title-row)), #settings-notes-section, .settings-action-row:has(+ #settings-notes-beside-row)) { margin-bottom: var(--space-4); }
+html:not(.rapier-watercolor-app) :is(#settings-panel, #rapier-notes-settings-panel) {
 	& .settings-panel__body { container-type: inline-size; }
-	& :is(.settings-section__title, .settings-disclosure-glyph-btn) { font-size: min(3.5rem, calc(100cqi / 4.6)); }
-	& #settings-notes-section .settings-action-btn { font-size: min(var(--text-sm), calc((100cqi - 80px) / 15.1)); }
+	& :is(#settings-notes-section, .rapier-notes-settings-sync) .settings-action-btn { font-size: min(var(--text-sm), calc((100cqi - 80px) / 15.1)); }
 	& #switch-theme { height: 48px; padding: 0; gap: 0; }
 	& #switch-read-only + #switch-theme { margin-block: 80px 0; }
 	& .settings-section__title:has(+ .settings-mode-row) { padding-top: 20px; }
 	& .settings-mode-row { margin-top: 0; }
-	& :is(.settings-panel__body > :not(#switch-theme):has(+ :is(.settings-section__title, .settings-disclosure-shell)), #settings-notes-section, .settings-action-row:has(+ #settings-notes-beside-row)) { margin-bottom: var(--space-4); }
 	& #settings-notes-beside-row { margin-top: calc(-1 * var(--space-2)); }
 	& #view-mode-toggle { width: 50%;
 		& .theme-switcher__btn { flex: 1; width: auto; }
