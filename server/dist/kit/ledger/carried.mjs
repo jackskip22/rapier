@@ -35,7 +35,7 @@ export function readParts(text, elements) {
 }
 export function takeParts(html, text) {
   const elements = [];
-  const stripped = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (whole, attrs, content) => {
+  const stripped = html.replace(/\n?<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (whole, attrs, content) => {
     const attributes = [...attrs.matchAll(/(?:^|\s)([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)];
     const ids = attributes.filter(m => m[1].toLowerCase() === 'id').map(m => m[2] ?? m[3] ?? m[4]);
     if (!ids.some(id => id === 'rapier-ledger' || id === 'rapier-authorship')) return whole;
@@ -132,7 +132,7 @@ export function readBaseElements(elements) {
 }
 export function takeBase(html) {
   const elements = [];
-  const stripped = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (whole, attrs, content) => {
+  const stripped = html.replace(/\n?<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (whole, attrs, content) => {
     const pairs = [...attrs.matchAll(/(?:^|\s)([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)].map(m => [m[1].toLowerCase(), readAttribute(m[2] ?? m[3] ?? m[4])]);
     if (!pairs.some(([key, value]) => key === 'id' && value === 'rapier-base')) return whole;
     const seen = new Set(), values = {};

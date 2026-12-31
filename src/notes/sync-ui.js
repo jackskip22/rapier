@@ -160,8 +160,8 @@ const _rapierNotesSyncUi = (() => {
 	let progress = null, activePopup = null, activePopupFirstConnect = false, waitingWords = '', waitingRefresh = 0;
 	const reportUploadProgress = info => {
 		if (!activePopup || typeof activePopup.set !== 'function') return;
-		const words = api()?.uploadProgressWords ? api().uploadProgressWords(info, bytesWords) : 'Syncing notes';
-		activePopup.set(typeof info?.fraction === 'number' ? info.fraction : 0, activePopupFirstConnect ? words + '. This can take a minute' : words);
+		const words = api()?.uploadProgressWords ? api().uploadProgressWords(info) : 'Syncing notes', counted = info?.total > 1;
+		activePopup.set(counted ? info.fraction : null, activePopupFirstConnect && !counted ? words + '. This can take a minute' : words, counted ? [info.done, info.total] : null);
 	};
 	function refreshWaitingWords() {
 		const token = ++waitingRefresh;
@@ -703,7 +703,7 @@ const _rapierNotesSyncUi = (() => {
 		if (!current() || !own || own !== session || providerId !== id) return;
 		if (!status().authorized) await startSignIn();
 	}
-	const R2_NOTICE = 'Our guard keeps R2 inside its free tier as well as we can. We cannot promise you will never be charged. R2 is the one part of a Cloudflare account that can charge a card. Cloudflare spending limits cover Workers and Durable Objects only. R2 has budget alerts by email.';
+	const R2_NOTICE = 'Rapier has guards to keep usage inside the R2 free tier but cannot guarantee you will never be charged.';
 	const storageWords = n => n >= 1e9 ? (n / 1e9).toLocaleString('en', {maximumSignificantDigits: 3}) + ' GB' : bytesWords(n);
 	async function refreshCloudflareStorage(ticket = epoch) {
 		if (providerId !== 'cloudflare' || plainKept?.provider !== 'cloudflare' || !session || typeof session.cloudflareStorage !== 'function') return;
@@ -1485,7 +1485,7 @@ const _rapierNotesSyncUi = (() => {
 		firstFailed = false; firstOwed = false;
 		epoch++; suspended = true; automatic = false; pendingChange = 0; midSyncChange = ''; putOffSince = 0;
 		clearTimeout(timer); timer = null; clearHistoryTimer(); dueAt = 0; settingsQuiet = false;
-		noteHistoryCache.clear();
+		noteHistoryCache.clear(); olderKept = null;
 	}
 	function localOwner(kept) {
 		if (kept?.provider === 'companion') return plainThroughCompanion();
@@ -1954,11 +1954,16 @@ const _rapierNotesSyncUi = (() => {
 		}
 	}
 	const coarseDevice = () => typeof api()?.coarseDeviceLabel === 'function' ? api().coarseDeviceLabel({platformId: platformId()}) : '';
+	let olderKept = null;
+	const historyOlder = async () => { if (!olderKept && navigator.onLine !== false) await syncHistory().catch(() => {}); return olderKept; };
 	async function syncHistory() {
 		if (suspended || _rapierNotesIsLocked() || noteLocking() || !api()) return null;
 		const own = await keptOwner();
 		if (!own || syncBlocked() || typeof own.syncHistory !== 'function') return null;
-		return own.syncHistory({deviceLabel: coarseDevice()});
+		const done = await own.syncHistory({deviceLabel: coarseDevice()});
+		if (done?.supported) olderKept = done.older;
+		if (done?.tidied) await _rapierNotesSearchTidied();
+		return done;
 	}
 	function scheduleHistory(delay = 30000) {
 		clearHistoryTimer();
@@ -2158,6 +2163,6 @@ const _rapierNotesSyncUi = (() => {
 	const onedriveShareToken = options => shareToken('onedrive', options), dropboxShareToken = options => shareToken('dropbox', options);
 	const onedriveSignatureTarget = () => signatureTarget('onedrive'), dropboxSignatureTarget = () => signatureTarget('dropbox');
 	return Object.freeze({open, signIn, resume, consume, verification: () => verificationDoor || location.hash === '#sync-verify', status: facts, changed, wake, syncNow, handoffLocal, pause, lock, noteConflicts, conflictFrom, keepVersion,
-		coarseDevice, syncHistory, noteHistory, restoreHistoryMedia, removedNotes, restoreRemovedNote, cloudflareSignatureTarget, icloudSignatureTarget, onedriveSignatureTarget, onedriveShareToken, dropboxSignatureTarget, dropboxShareToken});
+		coarseDevice, syncHistory, historyOlder, noteHistory, restoreHistoryMedia, removedNotes, restoreRemovedNote, cloudflareSignatureTarget, icloudSignatureTarget, onedriveSignatureTarget, onedriveShareToken, dropboxSignatureTarget, dropboxShareToken});
 })();
 if (typeof _rapierNotesSyncBoxWear === 'function') _rapierNotesSyncBoxWear();

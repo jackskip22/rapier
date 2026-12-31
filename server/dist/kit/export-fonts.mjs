@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {documentFontUsage, CSS_GENERIC_FONT_FAMILIES} from '../spec/document-fonts.mjs';
-import {normalizeFontFamily, houseFontName, SANS_FAMILY, SANS_STACK, isSansFamily, MONO_FAMILY, isMonoFamily} from '../spec/md-marks.mjs';
+import {normalizeFontFamily, SANS_FAMILY, SANS_STACK, MONO_FAMILY} from '../spec/md-marks.mjs';
 import {finish, finishAsync, needFrameYield, pause} from './render-work.mjs';
 const FONT_FIELDS = new Set(['font', 'font-family', 'font-weight', 'font-style', 'font-stretch', 'text-transform']);
 const FAMILY = SANS_STACK;
@@ -134,14 +134,12 @@ function fontFaces(css) {
   return faces;
 }
 
-function weightDistance(face, desired) {
+export function weightRank(spec, desired) {
   const weight = value => value === 'normal' ? 400 : value === 'bold' ? 700 : Number(value);
-  const range = splitCss(face.properties['font-weight'] || '400', ' ').map(weight), value = weight(desired) || 400;
-  const low = range[0] || 400, high = range[1] || low;
-  if (value >= low && value <= high) return 0;
-  const nearest = value < low ? low : high;
-  if (value >= 400 && value <= 500) return nearest >= value && nearest <= 500 ? nearest - value : nearest < value ? 1000 + value - nearest : 2000 + nearest - value;
-  return value < 400 ? nearest < value ? value - nearest : 1000 + nearest - value : nearest > value ? nearest - value : 1000 + value - nearest;
+  const range = splitCss(String(spec ?? '400'), ' ').map(weight), w = weight(desired) || 400;
+  const low = range[0] || 400, chosen = Math.max(low, Math.min(range[1] || low, w));
+  return w >= 400 && w <= 500 ? chosen >= w && chosen <= 500 ? chosen - w : chosen < w ? 1000 + w - chosen : 2000 + chosen - w :
+    (w < 400 ? chosen <= w : chosen >= w) ? Math.abs(chosen - w) : 1000 + Math.abs(chosen - w);
 }
 
 function stretchOrder(first, second, desired) {
@@ -240,7 +238,7 @@ function* fontRunsSteps(root, {settings, css = '', fontCss = '', faces = fontFac
         if (!candidates.length) continue;
         candidates.sort((a, b) => stretchOrder(a, b, state['font-stretch']) ||
           styleDistance(a, state['font-style']) - styleDistance(b, state['font-style']) ||
-          weightDistance(a, state['font-weight']) - weightDistance(b, state['font-weight']));
+          weightRank(a.properties['font-weight'], state['font-weight']) - weightRank(b.properties['font-weight'], state['font-weight']));
         byFamily.push(candidates);
       }
       const single = !byFamily.length ? null : !byFamily[0][0].properties?.['unicode-range'] ? byFamily[0][0] : undefined;
@@ -479,14 +477,13 @@ export async function requireDocumentFonts(source, {parser, index, root, setting
   for (const family of used) {
     const assets = index.assets.filter(asset => asset.family.toLowerCase() === family);
     if (!assets.length) {
-      const factory = isSansFamily(family) || isMonoFamily(family) || !!houseFontName(family);
       const declared = Object.entries(index.references).some(([label, definition]) => {
         if (!label.startsWith('FONT:')) return false;
         if (label === 'FONT:' + family.toUpperCase() || label.startsWith('FONT:' + family.toUpperCase() + '/')) return true;
         try { return normalizeFontFamily(JSON.parse(definition.title).family)?.toLowerCase() === family; }
         catch (_) { return false; }
       });
-      if (!factory || declared)
+      if (declared)
         throw Object.assign(new Error('The selected font is not embedded: ' + family), {code: 'export_font_unavailable'});
       continue;
     }
@@ -504,17 +501,10 @@ export async function requireDocumentFonts(source, {parser, index, root, setting
   }
 }
 
-export function fontRequests(root, options = {}) {
-  return fontRuns(root, options).map(record => ({family: unquote(record.properties['font-family']),
-    style: record.properties['font-style'] || 'normal', weight: record.properties['font-weight'] || '400',
-    stretch: record.properties['font-stretch'] || '100%'}));
-}
-
-export async function fontRequestsAsync(root, options = {}, work = null) {
-  return (await fontRunsAsync(root, options, work)).map(record => ({family: unquote(record.properties['font-family']),
-    style: record.properties['font-style'] || 'normal', weight: record.properties['font-weight'] || '400',
-    stretch: record.properties['font-stretch'] || '100%'}));
-}
+const toFontRequests = runs => runs.map(({properties: p}) => ({family: unquote(p['font-family']),
+  style: p['font-style'] || 'normal', weight: p['font-weight'] || '400', stretch: p['font-stretch'] || '100%'}));
+export const fontRequests = (root, options = {}) => toFontRequests(fontRuns(root, options));
+export const fontRequestsAsync = async (root, options = {}, work = null) => toFontRequests(await fontRunsAsync(root, options, work));
 
 export function pdfFontSources(css) {
   return fontFaces(css).map(face => ({family: unquote(face.properties['font-family']),
@@ -539,10 +529,10 @@ export async function waitForFontRequests(doc, requests) {
   }
 }
 
-export async function waitForFonts(root, {settings, css = '', fontCss = '', install = true, work = null, targetDoc = null} = {}) {
+export async function waitForFonts(root, {settings, css = '', fontCss = '', install = true, work = null} = {}) {
   const required = await fontRunsAsync(root, {settings, css, fontCss}, work);
   if (!required.length) return () => {};
-  const doc = targetDoc || root.ownerDocument, Font = doc?.defaultView?.FontFace || globalThis.FontFace;
+  const doc = root.ownerDocument, Font = doc?.defaultView?.FontFace || globalThis.FontFace;
   if (typeof Font !== 'function' || !doc?.fonts)
     throw Object.assign(new Error('Embedded document fonts cannot be loaded for printing.'), {code: 'export_font_unavailable'});
   const loaded = await Promise.all(required.map(async record => {

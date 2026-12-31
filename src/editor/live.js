@@ -558,6 +558,7 @@
     if (_rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
     visit = null;
     const local = _rapierLedgerCapture();
+    began = new Set(rapier.undo.ledger.map(row => row.transaction.id));
     const {custodyKey, linked: _linked, ...started} = binding;
     send({type: 'start', ...started, ...(bridge ? {custodyKey} : {}), slot, scope, device: typeof _rapierLocalAuthor === 'function' ? _rapierLocalAuthor().id : null,
       local: {source: _rapierSourceText(), ledger: local}});
@@ -566,6 +567,7 @@
   }
   async function leave(joins = false) {
     clearResume(boundResume()); cancelResume(); if (!joins) dropLink();
+    if (own()) _rapierOthersSteps(rapier.undo.ledger, began.union(typed));
     ++epoch;
     const oldBridge = custodyBridge; custodyBridge = null;
     if (worker) { const old = worker; worker = null; old.postMessage({type: 'close'}); setTimeout(() => { old.terminate(); oldBridge?.close(); }, 1000); }
@@ -585,6 +587,7 @@
     return true;
   }
   const typed = new Set();
+  let began = new Set();
   function observe(record) {
     if (!applying && record.transaction.actor?.kind === 'human') typed.add(record.transaction.id);
     if (loading || !own() || applying || !worker || state.state === 'stopped') return;

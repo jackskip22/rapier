@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {crc32} from './crc32.mjs';
+import {profileChunk, writePng} from './png-write.mjs';
+import {heicCicp, heicMetadata, heicTurn, isHeic, parseHeicMeta} from './heic-head.mjs';
+import {withMetadata, withPngMetadata} from '../jxl/meta.mjs';
+import {turned, uprightExif, uprightXmp} from './turn.mjs';
+export {heicCicp, heicSize, isHeic, parseHeicMeta} from './heic-head.mjs';
 
 export const HEIC_VERSION = 'libheif-1.23.7';
 export const HEIC_FILES = Object.freeze([
@@ -27,519 +31,13 @@ export const HEIC_FILES = Object.freeze([
 
 export const hostedHeicFile = file => 'rapier-heic-' + file.name + '-' + file.sha256.slice(0, 16) + '.txt';
 
-const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1']);
-const AVIF_BRANDS = new Set(['avif', 'avis', 'avio']);
 const MAX_DIMENSION = 65536;
 const MAX_PIXELS = 268_435_456;
-const TYPE_BYTES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
-const ORIENTATION_TAG = 0x0112;
-const JXL_SIGNATURE = Uint8Array.of(0, 0, 0, 12, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A);
 
-const ascii = (bytes, at, len) => {
-	if (at < 0 || at + len > bytes.length) return '';
-	let out = '';
-	for (let i = 0; i < len; i++) out += String.fromCharCode(bytes[at + i]);
-	return out;
-};
-const u16 = (bytes, at) => (bytes[at] << 8) | bytes[at + 1];
-const u32 = (bytes, at) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
 const toBytes = input => input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
 
-function* bmffBoxes(bytes, start, end) {
-	let at = start;
-	while (at + 8 <= end) {
-		let size = u32(bytes, at), head = 8;
-		if (size === 1) {
-			if (at + 16 > end) return;
-			const hi = u32(bytes, at + 8), lo = u32(bytes, at + 12);
-			size = hi * 4294967296 + lo;
-			if (!Number.isSafeInteger(size)) return;
-			head = 16;
-		} else if (size === 0) {
-			size = end - at;
-		}
-		if (size < head || at + size > end) return;
-		yield [ascii(bytes, at + 4, 4), at + head, at + size, at];
-		at += size;
-	}
-}
 
-function readBrands(bytes) {
-	if (!bytes || bytes.length < 16 || ascii(bytes, 4, 4) !== 'ftyp') return null;
-	let ftypEnd = u32(bytes, 0), head = 8;
-	if (ftypEnd === 1) {
-		if (bytes.length < 24) return null;
-		ftypEnd = u32(bytes, 8) * 4294967296 + u32(bytes, 12);
-		head = 16;
-	} else if (ftypEnd === 0) {
-		ftypEnd = bytes.length;
-	}
-	if (ftypEnd < head + 8) return null;
-	const limit = Math.min(bytes.length, ftypEnd);
-	const major = ascii(bytes, head, 4);
-	const compat = [];
-	for (let at = head + 8; at + 4 <= limit; at += 4) compat.push(ascii(bytes, at, 4));
-	return {major, compat};
-}
-
-function inspectPrimaryMeta(bytes) {
-	const itemTypes = new Map();
-	const itemMimes = new Map();
-	const cdscRefs = new Map();
-	const props = [];
-	const ipmas = [];
-	let primaryId = null, idat = null, iloc = null, hasMdat = false, hasHevcItem = false, hasAv1Item = false;
-
-	for (const [type, from, to] of bmffBoxes(bytes, 0, bytes.length)) {
-		if (type === 'mdat' && to > from) hasMdat = true;
-		if (type !== 'meta' || from + 4 > to) continue;
-		for (const [inner, iFrom, iTo] of bmffBoxes(bytes, from + 4, to)) {
-			if (inner === 'pitm' && iFrom + 6 <= iTo) {
-				const ver = bytes[iFrom];
-				primaryId = ver === 0 ? u16(bytes, iFrom + 4) : iFrom + 8 <= iTo ? u32(bytes, iFrom + 4) : null;
-			} else if (inner === 'idat') {
-				idat = [iFrom, iTo];
-			} else if (inner === 'iloc') {
-				iloc = [iFrom, iTo];
-			} else if (inner === 'iinf' && iFrom + 6 <= iTo) {
-				const ver = bytes[iFrom], start = iFrom + 4 + (ver === 0 ? 2 : 4);
-				for (const [entry, eFrom, eTo] of bmffBoxes(bytes, start, iTo)) {
-					if (entry !== 'infe' || eFrom + 12 > eTo) continue;
-					const ev = bytes[eFrom];
-					if (ev < 2) continue;
-					let at = eFrom + 4;
-					const id = ev === 2 ? u16(bytes, at) : u32(bytes, at);
-					at += (ev === 2 ? 2 : 4) + 2;
-					if (at + 4 > eTo) continue;
-					const itemType = ascii(bytes, at, 4);
-					at += 4;
-					itemTypes.set(id, itemType);
-					if (itemType === 'hvc1' || itemType === 'hev1') hasHevcItem = true;
-					if (itemType === 'av01') hasAv1Item = true;
-					while (at < eTo && bytes[at] !== 0) at++;
-					at++;
-					if (itemType === 'mime' && at < eTo) {
-						let end = at;
-						while (end < eTo && bytes[end] !== 0) end++;
-						const mime = ascii(bytes, at, end - at);
-						const encStart = end + 1;
-						const unencoded = encStart >= eTo || bytes[encStart] === 0;
-						if (unencoded) itemMimes.set(id, mime);
-					}
-				}
-			} else if (inner === 'iref' && iFrom + 4 <= iTo) {
-				const ver = bytes[iFrom], idSize = ver === 0 ? 2 : 4;
-				for (const [refType, rFrom, rTo] of bmffBoxes(bytes, iFrom + 4, iTo)) {
-					if (rFrom + idSize + 2 > rTo) continue;
-					const fromId = idSize === 2 ? u16(bytes, rFrom) : u32(bytes, rFrom);
-					const count = u16(bytes, rFrom + idSize);
-					let at = rFrom + idSize + 2;
-					const targets = [];
-					for (let i = 0; i < count && at + idSize <= rTo; i++, at += idSize) {
-						targets.push(idSize === 2 ? u16(bytes, at) : u32(bytes, at));
-					}
-					if (refType === 'cdsc') cdscRefs.set(fromId, targets);
-				}
-			} else if (inner === 'iprp') {
-				for (const [leaf, lFrom, lTo] of bmffBoxes(bytes, iFrom, iTo)) {
-					if (leaf === 'ipco') {
-						for (const prop of bmffBoxes(bytes, lFrom, lTo)) props.push(prop);
-					} else if (leaf === 'ipma') {
-						ipmas.push([lFrom, lTo]);
-					}
-				}
-			}
-		}
-	}
-
-	if (primaryId === null) {
-		for (const [id, itemType] of itemTypes) {
-			if (itemType === 'hvc1' || itemType === 'hev1' || itemType === 'grid' || itemType === 'iden' || itemType === 'iovl') {
-				primaryId = id;
-				break;
-			}
-		}
-	}
-
-	const primaryProps = [];
-	if (primaryId !== null && props.length) {
-		for (const [mFrom, mTo] of ipmas) {
-			if (mFrom + 8 > mTo) continue;
-			const ver = bytes[mFrom], wide = Boolean(bytes[mFrom + 3] & 1), count = u32(bytes, mFrom + 4);
-			let at = mFrom + 8;
-			for (let i = 0; i < count && at < mTo; i++) {
-				const idLen = ver < 1 ? 2 : 4;
-				if (at + idLen + 1 > mTo) break;
-				const id = ver < 1 ? u16(bytes, at) : u32(bytes, at);
-				at += idLen;
-				const assocs = bytes[at++], step = wide ? 2 : 1;
-				if (at + assocs * step > mTo) break;
-				for (let j = 0; j < assocs; j++, at += step) {
-					if (id !== primaryId) continue;
-					const idx = wide ? u16(bytes, at) & 0x7fff : bytes[at] & 0x7f;
-					if (idx >= 1 && idx <= props.length) primaryProps.push(props[idx - 1]);
-				}
-			}
-		}
-	}
-
-	return {
-		primaryId,
-		itemTypes,
-		itemMimes,
-		cdscRefs,
-		props,
-		primaryProps: primaryProps.length ? primaryProps : props,
-		idat,
-		iloc,
-		hasMdat,
-		hasHevcItem,
-		hasAv1Item,
-	};
-}
-
-export function isHeic(input) {
-	const bytes = toBytes(input);
-	const brands = bytes ? readBrands(bytes) : null;
-	if (!brands) return false;
-	const all = [brands.major, ...brands.compat];
-	if (HEIC_BRANDS.has(brands.major)) {
-		if (brands.major === 'mif1' || brands.major === 'msf1') {
-			if (all.some(b => AVIF_BRANDS.has(b)) && !all.some(b => b !== 'mif1' && b !== 'msf1' && HEIC_BRANDS.has(b))) {
-				if (bytes.length > 64) {
-					const meta = inspectPrimaryMeta(bytes);
-					if (meta.hasAv1Item && !meta.hasHevcItem) return false;
-				} else {
-					return false;
-				}
-			}
-			if (bytes.length > 64) {
-				const meta = inspectPrimaryMeta(bytes);
-				if (meta.hasAv1Item && !meta.hasHevcItem) return false;
-			}
-		}
-		return true;
-	}
-	return all.some(b => b !== 'mif1' && b !== 'msf1' && HEIC_BRANDS.has(b));
-}
-
-function validIcc(icc) {
-	if (!icc || icc.length < 132 || u32(icc, 0) !== icc.length) return null;
-	if (ascii(icc, 36, 4) !== 'acsp') return null;
-	const space = ascii(icc, 16, 4);
-	return space === 'RGB ' || space === 'GRAY' ? icc : null;
-}
-
-export function parseHeicMeta(input) {
-	const bytes = toBytes(input);
-	if (!bytes || !isHeic(bytes)) return null;
-	const brands = readBrands(bytes);
-	const info = inspectPrimaryMeta(bytes);
-
-	let width = 0, height = 0, bitDepth = 8, hasAlpha = false;
-	let rotationDegrees = 0, mirrorAxis = null;
-	let icc = null, cicp = null;
-
-	for (const [prop, pFrom, pTo] of info.primaryProps) {
-		if (prop === 'ispe' && pFrom + 12 <= pTo) {
-			const w = u32(bytes, pFrom + 4), h = u32(bytes, pFrom + 8);
-			if (w > 0 && h > 0) { width = w; height = h; }
-		} else if (prop === 'pixi' && pFrom + 5 <= pTo) {
-			const channels = bytes[pFrom + 4];
-			if (channels >= 1 && pFrom + 5 + channels <= pTo) {
-				let maxBits = 0;
-				for (let c = 0; c < channels; c++) maxBits = Math.max(maxBits, bytes[pFrom + 5 + c]);
-				if (maxBits >= 8 && maxBits <= 16) bitDepth = maxBits;
-				if (channels >= 4) hasAlpha = true;
-			}
-		} else if (prop === 'hvcC' && pFrom + 17 <= pTo) {
-			const lumaMinus8 = bytes[pFrom + 17] & 0x07;
-			const chromaMinus8 = bytes[pFrom + 18] !== undefined ? bytes[pFrom + 18] & 0x07 : 0;
-			const hvcBits = 8 + Math.max(lumaMinus8, chromaMinus8);
-			if (hvcBits > bitDepth && hvcBits <= 16) bitDepth = hvcBits;
-		} else if (prop === 'auxC' && pFrom + 5 < pTo) {
-			let end = pFrom + 4;
-			while (end < pTo && bytes[end] !== 0) end++;
-			const urn = ascii(bytes, pFrom + 4, end - (pFrom + 4));
-			if (urn.includes('alpha')) hasAlpha = true;
-		} else if (prop === 'irot' && pFrom + 1 <= pTo) {
-			rotationDegrees = (bytes[pFrom] & 0x03) * 90;
-		} else if (prop === 'imir' && pFrom + 1 <= pTo) {
-			mirrorAxis = (bytes[pFrom] & 0x01) === 0 ? 'vertical' : 'horizontal';
-		} else if (prop === 'colr' && pFrom + 4 <= pTo) {
-			const kind = ascii(bytes, pFrom, 4);
-			if ((kind === 'prof' || kind === 'rICC') && !icc && pTo > pFrom + 4) {
-				icc = validIcc(bytes.slice(pFrom + 4, pTo));
-			} else if (kind === 'nclx' && !cicp && pFrom + 11 <= pTo) {
-				cicp = {
-					primaries: u16(bytes, pFrom + 4),
-					transfer: u16(bytes, pFrom + 6),
-					matrix: u16(bytes, pFrom + 8),
-					fullRange: Boolean(bytes[pFrom + 10] & 0x80),
-				};
-			}
-		}
-	}
-
-	const swap = rotationDegrees === 90 || rotationDegrees === 270;
-	const displayWidth = swap ? height : width;
-	const displayHeight = swap ? width : height;
-
-	return {
-		majorBrand: brands.major,
-		compatibleBrands: brands.compat,
-		primaryId: info.primaryId,
-		width,
-		height,
-		displayWidth,
-		displayHeight,
-		bitDepth,
-		hasAlpha,
-		rotationDegrees,
-		mirrorAxis,
-		icc,
-		cicp,
-		hasMdat: info.hasMdat || Boolean(info.idat),
-	};
-}
-
-export function heicBitDepth(input) {
-	return parseHeicMeta(input)?.bitDepth ?? 8;
-}
-
-export function heicIcc(input) {
-	return parseHeicMeta(input)?.icc ?? null;
-}
-
-export function heicCicp(input) {
-	const c = parseHeicMeta(input)?.cicp;
-	if (!c) return null;
-	const colorSpace =
-		c.primaries === 9 ? 'rec2020'
-		: c.primaries === 11 || c.primaries === 12 ? 'display-p3'
-		: [1, 2, 5, 6].includes(c.primaries) ? 'srgb'
-		: null;
-	const transferFunction =
-		c.transfer === 16 ? 'pq'
-		: c.transfer === 18 ? 'hlg'
-		: c.transfer === 8 ? 'linear'
-		: [1, 2, 6, 13, 14, 15].includes(c.transfer) ? 'srgb'
-		: null;
-	if (!colorSpace || !transferFunction) return null;
-	if (colorSpace === 'srgb' && transferFunction === 'srgb') return null;
-	return {colorSpace, transferFunction};
-}
-
-function parseTiff(bytes) {
-	if (!bytes || bytes.length < 8) return null;
-	const little = bytes[0] === 0x49 && bytes[1] === 0x49;
-	if (!little && !(bytes[0] === 0x4D && bytes[1] === 0x4D)) return null;
-	const r16 = at => little ? bytes[at] | (bytes[at + 1] << 8) : (bytes[at] << 8) | bytes[at + 1];
-	const r32 = at => (little
-		? bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)
-		: (bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
-	if (r16(2) !== 42) return null;
-	const first = r32(4);
-	if (!first || first + 2 > bytes.length) return null;
-	const count = r16(first), entries = [];
-	for (let n = 0; n < count && first + 2 + n * 12 + 12 <= bytes.length; n++) {
-		const entry = first + 2 + n * 12, type = r16(entry + 2), length = (TYPE_BYTES[type] || 0) * r32(entry + 4);
-		entries.push({entry, tag: r16(entry), type, length, value: length > 4 ? r32(entry + 8) : entry + 8});
-	}
-	return {little, entries};
-}
-
-function resetExifOrientation(tiffBytes) {
-	const parsed = parseTiff(tiffBytes);
-	const hit = parsed?.entries.find(e => e.tag === ORIENTATION_TAG && e.type === 3);
-	if (!hit || hit.value + 2 > tiffBytes.length) return;
-	tiffBytes[hit.value] = parsed.little ? 1 : 0;
-	tiffBytes[hit.value + 1] = parsed.little ? 0 : 1;
-}
-
-function resetXmpOrientation(xmpBytes) {
-	let source = '';
-	for (let at = 0; at < xmpBytes.length; at += 32768) {
-		source += String.fromCharCode(...xmpBytes.subarray(at, at + 32768));
-	}
-	const re = /(tiff:Orientation\s*=\s*["'][ \t]*)([2-8])([ \t]*["'])|(<tiff:Orientation\b[^>]*>[ \t\r\n]*)([2-8])([ \t\r\n]*<\/tiff:Orientation\s*>)/g;
-	for (const match of source.matchAll(re)) {
-		const pre = match[1] ?? match[4];
-		xmpBytes[match.index + pre.length] = 0x31;
-	}
-}
-
-function exifPayloadToTiff(raw) {
-	if (!raw || raw.length < 10) return null;
-	if (parseTiff(raw)) return raw.slice();
-	const prefix = u32(raw, 0);
-	const skip = 4 + prefix;
-	if (skip < raw.length) {
-		const sub = raw.subarray(skip);
-		if (sub.length >= 6 && ascii(sub, 0, 6) === 'Exif\0\0' && parseTiff(sub.subarray(6))) return sub.slice(6);
-		if (parseTiff(sub)) return sub.slice();
-	}
-	return null;
-}
-
-const concatBytes = parts => {
-	const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
-	let at = 0;
-	for (const p of parts) { out.set(p, at); at += p.length; }
-	return out;
-};
-
-export function extractHeicMetadata(input, {resetOrientation = true} = {}) {
-	const bytes = toBytes(input);
-	if (!bytes || bytes.length < 16 || ascii(bytes, 4, 4) !== 'ftyp') return {exif: null, xmp: null};
-	const info = inspectPrimaryMeta(bytes);
-	if (!info.iloc) return {exif: null, xmp: null};
-
-	const candidates = new Map();
-	for (const [id, itemType] of info.itemTypes) {
-		if (itemType === 'Exif') candidates.set(id, 'exif');
-		else if (itemType === 'mime' && info.itemMimes.get(id) === 'application/rdf+xml') candidates.set(id, 'xmp');
-	}
-	if (!candidates.size) return {exif: null, xmp: null};
-
-	const linksToPrimary = id => {
-		if (info.primaryId === null) return false;
-		const refs = info.cdscRefs.get(id);
-		return Boolean(refs && refs.includes(info.primaryId));
-	};
-
-	const [lFrom, lTo] = info.iloc;
-	if (lFrom + 8 > lTo) return {exif: null, xmp: null};
-	const ver = bytes[lFrom];
-	if (ver > 2) return {exif: null, xmp: null};
-	let at = lFrom + 4;
-	const offSize = bytes[at] >>> 4, lenSize = bytes[at] & 15; at++;
-	const baseSize = bytes[at] >>> 4, idxSize = ver === 1 || ver === 2 ? bytes[at] & 15 : 0; at++;
-	const count = ver < 2 ? u16(bytes, at) : u32(bytes, at); at += ver < 2 ? 2 : 4;
-	const readN = n => {
-		if (at + n > lTo) { at = lTo + 1; return 0; }
-		let v = 0;
-		for (let i = 0; i < n; i++) v = v * 256 + bytes[at++];
-		return v;
-	};
-
-	let primaryExif = null, fallbackExif = null, primaryXmp = null, fallbackXmp = null;
-	for (let i = 0; i < count && at < lTo; i++) {
-		const id = readN(ver < 2 ? 2 : 4);
-		let method = 0;
-		if (ver === 1 || ver === 2) method = readN(2) & 15;
-		const dataRef = readN(2), base = readN(baseSize), extents = readN(2);
-		if (at > lTo) break;
-		const want = candidates.get(id);
-		const parts = [];
-		let ok = Boolean(want) && dataRef === 0 && (method === 0 || (method === 1 && Boolean(info.idat)));
-		const origin = method === 1 && info.idat ? info.idat[0] : 0;
-		const limit = method === 1 && info.idat ? info.idat[1] : bytes.length;
-		for (let e = 0; e < extents; e++) {
-			if (idxSize) readN(idxSize);
-			const off = readN(offSize), len = readN(lenSize);
-			if (at > lTo) { ok = false; break; }
-			if (ok) {
-				const start = origin + base + off;
-				if (start < origin || start + len > limit) ok = false;
-				else parts.push(bytes.subarray(start, start + len));
-			}
-		}
-		if (!ok || !parts.length) continue;
-		const payload = parts.length === 1 ? parts[0].slice() : concatBytes(parts);
-		if (want === 'exif') {
-			const tiff = exifPayloadToTiff(payload);
-			if (tiff) {
-				if (linksToPrimary(id)) primaryExif ||= tiff;
-				else fallbackExif ||= tiff;
-			}
-		} else if (want === 'xmp') {
-			if (linksToPrimary(id)) primaryXmp ||= payload;
-			else fallbackXmp ||= payload;
-		}
-	}
-
-	const exif = primaryExif || fallbackExif;
-	const xmp = primaryXmp || fallbackXmp;
-	if (resetOrientation) {
-		if (exif) resetExifOrientation(exif);
-		if (xmp) resetXmpOrientation(xmp);
-	}
-	return {exif, xmp};
-}
-
-function makeBox(type, ...parts) {
-	const size = 8 + parts.reduce((s, p) => s + p.length, 0), out = new Uint8Array(size);
-	out[0] = size >>> 24; out[1] = (size >>> 16) & 255; out[2] = (size >>> 8) & 255; out[3] = size & 255;
-	for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-	let at = 8;
-	for (const p of parts) { out.set(p, at); at += p.length; }
-	return out;
-}
-
-const JXL_FTYP = makeBox('ftyp', Uint8Array.of(0x6A, 0x78, 0x6C, 0x20, 0, 0, 0, 0, 0x6A, 0x78, 0x6C, 0x20));
-
-function makePngChunk(type, data) {
-	const out = new Uint8Array(12 + data.length);
-	out[0] = data.length >>> 24; out[1] = (data.length >>> 16) & 255; out[2] = (data.length >>> 8) & 255; out[3] = data.length & 255;
-	for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-	out.set(data, 8);
-	const sum = crc32(out.subarray(4, 8 + data.length)) >>> 0, end = 8 + data.length;
-	out[end] = sum >>> 24; out[end + 1] = (sum >>> 16) & 255; out[end + 2] = (sum >>> 8) & 255; out[end + 3] = sum & 255;
-	return out;
-}
-
-export function carryHeicMetadata(targetBytes, metaOrSource) {
-	const out = toBytes(targetBytes);
-	if (!out || !metaOrSource) return out;
-	const meta = metaOrSource instanceof Uint8Array || ArrayBuffer.isView(metaOrSource) || metaOrSource instanceof ArrayBuffer
-		? extractHeicMetadata(metaOrSource, {resetOrientation: true})
-		: metaOrSource;
-	if (!meta || (!meta.exif && !meta.xmp)) return out;
-
-	if (out.length >= 2 && out[0] === 0xFF && out[1] === 0x0A) {
-		const added = [
-			...(meta.exif ? [makeBox('Exif', new Uint8Array(4), meta.exif)] : []),
-			...(meta.xmp ? [makeBox('xml ', meta.xmp)] : []),
-		];
-		return concatBytes([JXL_SIGNATURE, JXL_FTYP, ...added, makeBox('jxlc', out)]);
-	}
-	if (out.length >= 12 && JXL_SIGNATURE.every((v, i) => out[i] === v)) {
-		const added = [
-			...(meta.exif ? [makeBox('Exif', new Uint8Array(4), meta.exif)] : []),
-			...(meta.xmp ? [makeBox('xml ', meta.xmp)] : []),
-		];
-		const head = [JXL_SIGNATURE], tail = [];
-		let end = 12;
-		for (const [type, , to, at] of bmffBoxes(out, 12, out.length)) {
-			end = to;
-			const whole = out.subarray(at, to);
-			if (type === 'ftyp' || type === 'jxll') head.push(whole);
-			else if (type !== 'Exif' && type !== 'xml ') tail.push(whole);
-		}
-		return end === out.length ? concatBytes([...head, ...added, ...tail]) : out;
-	}
-	if (out.length >= 20 && out[0] === 0x89 && ascii(out, 1, 3) === 'PNG') {
-		const parts = [out.subarray(0, 8)], added = [];
-		if (meta.exif) added.push(makePngChunk('eXIf', meta.exif));
-		if (meta.xmp) {
-			const prefix = Uint8Array.from('XML:com.adobe.xmp\0\0\0\0\0', c => c.charCodeAt(0));
-			added.push(makePngChunk('iTXt', concatBytes([prefix, meta.xmp])));
-		}
-		let inserted = false;
-		for (let at = 8; at + 12 <= out.length;) {
-			const size = u32(out, at), name = ascii(out, at + 4, 4), end = at + 12 + size;
-			if (end > out.length) return out;
-			if (name === 'IEND') { parts.push(...added, out.subarray(at, end)); inserted = true; break; }
-			if (name !== 'eXIf' && !(name === 'iTXt' && size > 18 && ascii(out, at + 8, 18) === 'XML:com.adobe.xmp\0')) {
-				parts.push(out.subarray(at, end));
-			}
-			at = end;
-		}
-		return inserted ? concatBytes(parts) : out;
-	}
-	return out;
-}
+export const carryHeicMetadata = (made, meta) => made[0] === 0x89 ? withPngMetadata(made, meta) : withMetadata(made, meta);
 
 
 let runtimeLoaded = false;
@@ -807,11 +305,7 @@ function decodeWithLib(lib, bytes, wide, fallbackDepth, maxDim, maxPx, primaryHi
 			e.code = 'IMAGE_DIMENSIONS';
 			throw e;
 		}
-		let lumaBits = fallbackDepth || 8;
-		if (typeof lib._heif_image_handle_get_luma_bits_per_pixel === 'function' && handle.$ && typeof handle.$.ptr === 'number') {
-			const b = lib._heif_image_handle_get_luma_bits_per_pixel(handle.$$.ptr);
-			if (b > 0) lumaBits = Math.max(lumaBits, b);
-		}
+		const lumaBits = fallbackDepth || 8;
 		const csRgb = lib.heif_colorspace.heif_colorspace_RGB;
 		const chroma8 = lib.heif_chroma.heif_chroma_interleaved_RGBA;
 		const chroma16 = lib.heif_chroma.heif_chroma_interleaved_RRGGBBAA_LE !== undefined
@@ -1064,10 +558,8 @@ export async function decodeHeic(input, {wide = false, signal = null, maxDimensi
 		throw Object.assign(new Error('Not a HEIC or HEIF container.'), {code: 'IMAGE_UNREADABLE'});
 	}
 	const meta = parseHeicMeta(bytes);
-	if (!meta || !meta.hasMdat) {
-		throw Object.assign(new Error('Incomplete or header-only HEIC file.'), {code: 'IMAGE_UNREADABLE'});
-	}
-	if ((meta.width > maxDimension || meta.height > maxDimension) || (meta.width > 0 && meta.height > 0 && meta.width * meta.height > maxPixels)) {
+	const {size} = meta;
+	if (size && (size.width > maxDimension || size.height > maxDimension || size.width * size.height > maxPixels)) {
 		throw Object.assign(new Error('HEIC dimensions exceed maximum pixel limit.'), {code: 'IMAGE_DIMENSIONS'});
 	}
 
@@ -1098,18 +590,15 @@ export async function decodeHeic(input, {wide = false, signal = null, maxDimensi
 		}
 	}
 
-	const {exif, xmp} = extractHeicMetadata(bytes, {resetOrientation: true});
+	const {width, height, data} = turned(decoded, heicTurn(bytes)), {exif, xmp} = heicMetadata(bytes);
 	return {
-		width: decoded.width,
-		height: decoded.height,
-		data: decoded.data,
+		width, height, data,
 		bitDepth: decoded.bitDepth,
 		sourceBitDepth: decoded.sourceBitDepth || meta.bitDepth,
 		icc: meta.icc,
 		cicp: heicCicp(bytes),
-		rawCicp: meta.cicp,
-		exif,
-		xmp,
+		exif: exif && uprightExif(exif),
+		xmp: xmp && uprightXmp(xmp),
 	};
 }
 
@@ -1119,25 +608,7 @@ function downscale16To8(data16) {
 	return out;
 }
 
-async function encodePngBytes(width, height, rgba8, icc, meta) {
-	const stride = width * 4, ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
-	hv.setUint32(0, width); hv.setUint32(4, height); ihdr[8] = 8; ihdr[9] = 6;
-	const rawRows = new Uint8Array((stride + 1) * height);
-	for (let y = 0; y < height; y++) {
-		rawRows[y * (stride + 1)] = 0;
-		rawRows.set(rgba8.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
-	}
-	const idat = await new Response(new Blob([rawRows]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
-	const chunks = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), makePngChunk('IHDR', ihdr)];
-	if (icc?.length) {
-		const compIcc = await new Response(new Blob([icc]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
-		const namePrefix = Uint8Array.from('ICC Profile\0\0', c => c.charCodeAt(0));
-		chunks.push(makePngChunk('iCCP', concatBytes([namePrefix, compIcc])));
-	}
-	chunks.push(makePngChunk('IDAT', idat), makePngChunk('IEND', new Uint8Array(0)));
-	const png = concatBytes(chunks);
-	return carryHeicMetadata(png, meta);
-}
+const pngFrom = async (decoded, data) => withPngMetadata(await writePng({...decoded, data}, decoded.icc ? [await profileChunk(decoded.icc)] : []), decoded);
 
 export async function heicToBitmap(input, {signal = null} = {}) {
 	if (input instanceof Blob) {
@@ -1152,7 +623,7 @@ export async function heicToBlob(input, {type = 'image/png', quality = 0.92, sig
 	const decoded = await decodeHeic(input, {wide: false, signal});
 	const rgba8 = decoded.data instanceof Uint16Array ? downscale16To8(decoded.data) : decoded.data;
 	if (type === 'image/png') {
-		const png = await encodePngBytes(decoded.width, decoded.height, rgba8, decoded.icc, {exif: decoded.exif, xmp: decoded.xmp});
+		const png = await pngFrom(decoded, rgba8);
 		return new Blob([png], {type: 'image/png'});
 	}
 	if (typeof OffscreenCanvas === 'function') {
@@ -1160,7 +631,7 @@ export async function heicToBlob(input, {type = 'image/png', quality = 0.92, sig
 		cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba8.buffer, rgba8.byteOffset, rgba8.byteLength), decoded.width, decoded.height), 0, 0);
 		return cv.convertToBlob({type, quality});
 	}
-	const png = await encodePngBytes(decoded.width, decoded.height, rgba8, decoded.icc, {exif: decoded.exif, xmp: decoded.xmp});
+	const png = await pngFrom(decoded, rgba8);
 	return new Blob([png], {type: 'image/png'});
 }
 

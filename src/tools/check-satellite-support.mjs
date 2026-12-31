@@ -85,7 +85,8 @@ export function withRenderOwners(source) {
     .map(node => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
     .filter(node => node?.type === 'VariableDeclaration')
     .flatMap(node => node.declarations.map(row => [row.id.name, 'var ' + text.slice(row.start, row.end) + ';\n'])))(
-    readFileSync(new URL('../kit/render-work.mjs', import.meta.url), 'utf8'));
+    readFileSync(new URL('../kit/render-work.mjs', import.meta.url), 'utf8') + '\n' +
+    readFileSync(new URL('../spec/md-layout.mjs', import.meta.url), 'utf8'));
   for (const [name, declaration] of workConstants)
     if (new RegExp('(?<![\\w.$])' + name + '(?![\\w$])').test(source) && !source.includes(declaration)) source = declaration + source;
   if (/\bRapierSourceStore\b/.test(source) && !source.includes('globalThis.RapierSourceStore =')) {

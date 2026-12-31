@@ -1,6 +1,7 @@
 (() => {
   const blocks = globalThis.RapierRenderMarkdown;
-  blocks.mountHtmlBlocks(document, {identity: () => rapier.identity.authority, source: () => _rapierSourceText(), notice: message => showToast(message, 'info')});
+  blocks.mountHtmlBlocks(document, {identity: () => rapier.identity.authority, source: () => _rapierSourceText(), notice: message => showToast(message, 'info'),
+    ready: () => document.body.classList.contains('rapier-first-ready')});
   let selected = null;
   document.addEventListener('pointerdown', event => {
     if (!event.isTrusted) return;

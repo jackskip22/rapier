@@ -4,8 +4,6 @@
 
 軽くて速い、キャンバス付きのMarkdownエディタ兼ノートアプリです。すべて端末内で動き、オフラインで使えます。データはあなたのもので、長く残る形式で保存します。文書は1つのMarkdownファイルで、画像も絵もSVGもその中に入ります。無料でオープンソース、広告も追跡もありません。
 
-無料フォント: **[Gothic Web](https://rapier.website/gothic-web)**、**[Rapier Sans](https://rapier.website/rapier-sans)**
-
 # {color:#04917a|Rapierを入手}
 
 - **[Android版Rapier](https://play.google.com/store/apps/details?id=app.rapier)** いちばんのおすすめです。インターネット権限なし、5 MB未満。
@@ -16,6 +14,12 @@
 
 > [!TIP]
 > 右端の**丸をドラッグ**すると長い文書を一気に移動でき、**タップ**すると見出しが並びます。このような囲みは、書式バーの **+** で作れます。
+
+```html {#rapier-sans height=18}
+@
+```
+
+無料フォント: **[Gothic Web](https://rapier.website/gothic-web)**、**[Rapier Sans](https://rapier.website/rapier-sans)** <!--md-layout:v1 align=center-->
 
 **目次(タップで移動)**
 
@@ -63,7 +67,7 @@
 
 </details>
 
-**+** では、脚注、区切り線、目次、折りたたみ、改ページを追加できます。
+**+** では、脚注、区切り線、目次、折りたたみ、改ページのほか、冒頭の球のような**HTMLブロック**も追加できます。
 
 ## リスト
 
@@ -87,15 +91,13 @@ Markdown文書に埋め込めるよう、画像は将来も安心なJPEG XL形�
 
 ## 描画
 
+![描画モードで描いた、2本の細い線の§][section-sign] <!--md-layout:v1 wrap=inside x=50% y=0.2em-->
+
 図やSVGは、書式バーの筆のアイコンで文書に追加します。最初に選ばれているペンは、手早いスケッチに向いています。描画モードでは、SVGと画像を別々のまま編集できます。
 
-![暗い丘の上のオーロラ。描画モードで作った背景に、月を描き足したもの][aurora] <!--md-layout:v1 width=100%-->
+この§も描画です。タップして筆を押します。線を**選択**し、**見た目**でばねに変えられます。
 
-![描画モードで描いた、赤い房の付いたレイピア][rapier-sword] <!--md-layout:v1 width=36% wrap=around x=70.84% y=4.138em-->
-
-オーロラは**背景**です。描画モードで紙のアイコンをタップし、**背景**を選びます。
-
-このレイピアも描画です。タップしてから筆を押すと編集できます。柄は、線をパイプとロープにしたものです。**選択**で線を選び、**見た目**で、ばね、ロープ、パイプに変えられます。
+描画モードで紙のアイコンをタップすると、**背景**を選べます。
 
 ## 絵
 
@@ -231,9 +233,8 @@ RapierはAGPL-3.0-onlyのオープンソースです。MarkdownキットとJPEG 
 ![青空の雲][clouds] <!--md-layout:v1 align=center width=95.9861%-->
 
 [rapier-logo]: @
-[rapier-sword]: @ "描画モードで描いた、赤い房の付いたレイピア"
+[section-sign]: @ "描画モードで描いた、2本の細い線の§"
 [agent-diagram]: @ "Rapierがページを組む流れ。Markdownファイル、カーネル、パーサーを通り、文字を画像のまわりか普通の行に並べ、画面に見える部分だけを描く"
 [clouds]: @ "青空の雲"
-[aurora]: @
 [letter-a]: @ "A"
 [letter-p]: @ "P"

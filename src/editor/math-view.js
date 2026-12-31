@@ -170,7 +170,7 @@
 		if (view !== self) return false;
 		const popup = _rapierProgressOpen({label: 'Downloading Rapier Math'});
 		const follow = ({detail: {status, progress}}) => {
-			if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading Rapier Math' + (progress > 0 ? ' · ' + Math.floor(progress * 100) + '%' : ''));
+			if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading Rapier Math');
 			else if (status === 'installing') popup.set(null, 'Starting Rapier Math');
 		};
 		addEventListener('rapier:mathplugin', follow);
@@ -188,7 +188,7 @@
 		view.inert = _rapierPageBehind();
 		document.body.append(root);
 		const notices = document.getElementById('toast-root');
-		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
+		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); }
 		if (typeof _rapierBackHold === 'function') _rapierBackHold();
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('math', true);
 		document.documentElement.classList.remove('rapier-math-start');

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const RapierParts = (() => {
 	const PINS = /* RAPIER_PARTS */ null;
-	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.24/';
+	const CDN = 'https://cdn.jsdelivr.net/gh/jackskip22/rapier-plugins@cdn-v1.3.26/';
+	const OWN = 'https://rapier.website/';
 	const PART_DIRECTORY = 'parts/';
 	const pins = new Map((PINS || []).map((pin, order) => [pin.id, {...pin, order}]));
 	const carriedOnly = Array.isArray(window.__RAPIER_CARRIED_PARTS) ? new Set(window.__RAPIER_CARRIED_PARTS) : null;
@@ -44,8 +45,8 @@ const RapierParts = (() => {
 	async function fetched(pin, quiet = false) {
 		const hosted = RapierBundleIO.hostedUrl(pin.file) || RapierBundleIO.pluginUrl(pin.file);
 		const primary = RapierBundleIO.sameOriginUrl((/^\/embed\//.test(globalThis.location?.pathname) ? '/' : '') + PART_DIRECTORY + pin.file);
-		const urls = hosted ? [hosted] : [primary, CDN + PART_DIRECTORY + pin.file].filter(Boolean);
-		const badPin = err => /SHA-384|unexpected size/.test(String(err?.message));
+		const urls = hosted ? [hosted] : [...new Set([primary, OWN + PART_DIRECTORY + pin.file, CDN + PART_DIRECTORY + pin.file].filter(Boolean))];
+		const badPin = err => /SHA-384|unexpected size|incomplete download/.test(String(err?.message));
 		let failure = null, gone = false;
 		for (const url of urls) {
 			const onBytes = quiet ? undefined : at => say(pin.id, 'downloading', null, at / pin.bytes);

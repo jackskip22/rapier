@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 import {layoutNextRichInlineLineRange, materializeRichInlineLineRange} from '../agent/vendor/pretext/rich-inline.js';
 import {validLayout} from '../spec/md-layout.mjs';
-import {linePlan, slotSequence, columnsFilled} from './line-plan.mjs';
+import {linePlan} from './line-plan.mjs';
 import {captureFontAuthority, createPreparationScope, fontReady, invalidateRichMetrics, paragraphItems,
-  prepareRichParagraph, supportsRichStyle} from './preparation.mjs';
-export {captureFontAuthority, createPreparationScope, invalidateRichMetrics, prepareRichParagraph, supportsRichStyle};
+  supportsRichStyle} from './preparation.mjs';
+export {captureFontAuthority, createPreparationScope, invalidateRichMetrics, supportsRichStyle};
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const space = code => code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
@@ -322,7 +322,39 @@ export function besideSlices(slices, columnLeft, columnRight, pictureLeft, pictu
   });
 }
 
-export {slotSequence, columnsFilled};
+export function insideSlices(slices, columnLeft, columnRight, x, y, width, height, scale = 1, least = 0) {
+  if (!Array.isArray(slices) || !(columnRight > columnLeft) || !(width > 0) || !(height > 0)) return slices;
+  const step = 4 * scale, columns = 128, cell = width / columns, roof = new Array(columns).fill(Infinity), floor = new Array(columns).fill(-Infinity);
+  for (const slice of slices) {
+    const from = Math.max(0, Math.floor((slice.x - x) / cell)), to = Math.min(columns, Math.ceil((slice.x + slice.width - x) / cell));
+    for (let at = from; at < to; at++) { roof[at] = Math.min(roof[at], slice.y); floor[at] = Math.max(floor[at], slice.y + slice.height); }
+  }
+  const out = [];
+  let last = null;
+  for (let top = y; top < y + height; top += step) {
+    const bottom = Math.min(y + height, top + step), closed = new Uint8Array(columns);
+    for (const slice of slices) if (slice.y < bottom && slice.y + slice.height > top) {
+      const from = Math.max(0, Math.floor((slice.x - x) / cell)), to = Math.min(columns, Math.ceil((slice.x + slice.width - x) / cell));
+      closed.fill(1, from, Math.max(from, to));
+    }
+    const rooms = [];
+    for (let at = 0, start = -1; at <= columns; at++) {
+      const open = at < columns && !closed[at] && roof[at] < top && floor[at] > bottom;
+      if (open && start < 0) start = at;
+      if (!open && start >= 0) { if ((at - start) * cell >= least) rooms.push([start, at]); start = -1; }
+    }
+    rooms.sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+    const same = last && rooms.find(room => Math.min(room[1], last[1]) - Math.max(room[0], last[0]) > columns / 5 && room[1] - room[0] > (rooms[0][1] - rooms[0][0]) * .6);
+    const room = same || rooms[0];
+    last = room || last;
+    const left = room ? x + room[0] * cell : columnRight, right = room ? x + room[1] * cell : columnRight;
+    out.push({x: columnLeft, y: top, width: left - columnLeft, height: bottom - top, inside: true});
+    if (columnRight > right) out.push({x: right, y: top, width: columnRight - right, height: bottom - top, inside: true});
+  }
+  return out;
+}
+
+export {FLOAT, clearJumps, runAcross, createFlow} from './flow.mjs';
 export function slotsForBand(width, obstacles, top, height, minWidth = 40) {
   if (!finite(width) || width <= 0 || !finite(top) || !finite(height) || height <= 0 ||
       !finite(top + height) || !finite(minWidth) || minWidth <= 0 || !Array.isArray(obstacles)) return null;
@@ -345,6 +377,8 @@ export function slotsForBand(width, obstacles, top, height, minWidth = 40) {
   return slots;
 }
 
+export const roomEnd = (obstacles, holds) => holds ? 0 : obstacles.reduce((end, obstacle) => obstacle.inside ? Math.max(end, obstacle.y + obstacle.height) : end, 0);
+
 export function flowLines(flow, width, top, obstacles, lineHeight, minWidth, direction = 'ltr', balance = 0, align = 'start') {
   const items = paragraphItems(flow);
   const plan = linePlan(flow, width, top, obstacles, lineHeight, minWidth, direction, balance, slotsForBand, layoutNextRichInlineLineRange, materializeRichInlineLineRange, items);
@@ -361,48 +395,6 @@ export function flowLines(flow, width, top, obstacles, lineHeight, minWidth, dir
       obstacle.x < left + words && obstacle.x + obstacle.width > left && obstacle.y < lineTop + lineHeight && obstacle.y + obstacle.height > lineTop);
   });
   return meets ? plan : free;
-}
-
-export function wrapShape(side, obstacles, width, top) {
-	const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-	const rows = obstacles.filter(obstacle => (obstacle.x > width - (obstacle.x + obstacle.width) ? 'right' : 'left') === side);
-	if (!rows.length) return null;
-	let reach = 0, first = Infinity, last = -Infinity;
-	for (const row of rows) {
-		reach = Math.max(reach, side === 'left' ? row.x + row.width : width - row.x);
-		first = Math.min(first, row.y); last = Math.max(last, row.y + row.height);
-	}
-	const boxWidth = clamp(reach, 0, width), startY = Math.max(0, first - top);
-	const boxHeight = last - top - startY;
-	if (boxWidth < 8 || boxHeight <= 0) return null;
-	const origin = top + startY, edge = side === 'left' ? 0 : boxWidth;
-	const levels = [...new Set([0, boxHeight, ...rows.flatMap(row =>
-		[clamp(row.y - origin, 0, boxHeight), clamp(row.y + row.height - origin, 0, boxHeight)])])].sort((a, b) => a - b);
-	const points = [[edge, 0]];
-	for (let i = 0; i + 1 < levels.length; i++) {
-		const a = levels[i], b = levels[i + 1];
-		let span = 0;
-		for (const row of rows) if (row.y < origin + b && row.y + row.height > origin + a)
-			span = Math.max(span, side === 'left' ? row.x + row.width : width - row.x);
-		span = clamp(span, 0, boxWidth);
-		const x = side === 'left' ? span : boxWidth - span;
-		const previous = points.at(-1);
-		if (previous[0] !== x) points.push([x, a]);
-		else if (points.length > 1) points.pop();
-		points.push([x, b]);
-	}
-	points.push([edge, boxHeight]);
-	return {boxWidth, boxHeight, startY, points};
-}
-
-export function boxClearance(obstacles, width, top, height, floor) {
-	let left = 0, right = 0;
-	for (const row of obstacles) {
-		if (row.y >= top + height || row.y + row.height <= top || row.x >= width || row.x + row.width <= 0) continue;
-		if (row.x > width - (row.x + row.width)) right = Math.max(right, width - row.x);
-		else left = Math.max(left, row.x + row.width);
-	}
-	return left || right ? {left, right, fits: width - left - right >= floor} : null;
 }
 
 function contentStart(element) {

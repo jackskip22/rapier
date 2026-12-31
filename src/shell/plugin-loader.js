@@ -85,7 +85,9 @@
 			return;
 		}
 		if (typeof location !== 'undefined' && location.origin === 'https://rapier.website' && typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistration === 'function') {
-			navigator.serviceWorker.getRegistration().then(function (reg) { return reg && reg.update && reg.update(); }).catch(function () {}).then(function () {
+			Promise.resolve(typeof globalThis.RapierCheckpoint === 'function' ? globalThis.RapierCheckpoint(0) : null).catch(function () {}).then(function () {
+				return navigator.serviceWorker.getRegistration().then(function (reg) { return reg && reg.update && reg.update(); });
+			}).catch(function () {}).then(function () {
 				if (typeof location.reload === 'function') location.reload();
 			});
 			return;
@@ -184,7 +186,6 @@
 			var entry = manifest.plugins.find(function (p) { return p && p.name === name; });
 			if (!entry) return;
 			var needed = entry.rapier || manifest.release;
-			if (_rapierNewer(needed, current)) throw _updateRapierError(needed);
 			if (Array.isArray(entry.files)) {
 				var ok = m.files.every(function (file) {
 					return entry.files.some(function (f) {
@@ -192,7 +193,7 @@
 					});
 				});
 				if (!ok) throw _updateRapierError(needed || 'newer');
-			}
+			} else if (_rapierNewer(needed, current)) throw _updateRapierError(needed);
 		});
 	}
 
@@ -510,6 +511,7 @@
 		_mermaidStarting = Promise.resolve().then(function () {
 			var frame = document.createElement('iframe');
 			frame.setAttribute('aria-hidden', 'true'); frame.inert = true; frame.tabIndex = -1;
+			frame.setAttribute('sandbox', 'allow-scripts');
 			frame.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;opacity:0;visibility:hidden;pointer-events:none;border:0;contain:layout style paint';
 			var loaded = new Promise(function (done) { frame.addEventListener('load', done, {once: true}); setTimeout(done, 1000); });
 			document.body.appendChild(frame); _mermaidRealm = frame;
@@ -699,7 +701,10 @@
 			var localUrl = file.file && RapierBundleIO.sameOriginUrl(file.file);
 			if (localUrl && (location.origin === 'https://rapier.website' || location.origin === 'https://rapier.local')) localUrl = null;
 			var hosted = data && !m.further ? null : RapierBundleIO.pluginUrl(file.flat || String(file.file || '').split('/').pop());
-			return hosted ? [hosted] : localUrl ? [localUrl, file.url] : [file.url];
+			if (hosted) return [hosted];
+			var own = file.url && file.url.replace(/^https:\/\/cdn\.jsdelivr\.net\/gh\/jackskip22\/rapier-plugins@([0-9a-f]{40})\//, 'https://rapier.website/plugins/fonts/$1/');
+			var urls = own === file.url ? [file.url] : [own, file.url];
+			return localUrl ? [localUrl].concat(urls) : urls;
 		}
 		function verified(file, value) {
 			if (m.admit) {

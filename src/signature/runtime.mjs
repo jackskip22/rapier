@@ -36,6 +36,7 @@ export {
   extractPdfPagePrimitives,
   detectPdfPageSignatureBoxes,
   namePlaces,
+  roomToSign,
   roomForText,
   printedMarks,
   detectPdfPageTextFields,

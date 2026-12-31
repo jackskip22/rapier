@@ -191,7 +191,7 @@ const _rapierEmbeddedImages = (() => {
     signal?.throwIfAborted();
     return module.read(bytes, options);
   }
-  codec.besides = Object.assign((operation, input, options, work) => codec(operation, input, options, {...work, lane: true}), {lanes: laneLimit});
+  codec.besides = Object.assign((operation, input, options, work) => codec(operation, input, options, {lane: true, ...work}), {lanes: laneLimit});
   async function codec(operation, input, options = {}, work = {}) {
     const output = operation === 'variants' ? options.outputs?.[0] : operation === 'encode' && !Array.isArray(input?.frames) ? options : null;
     const asked = output?.fidelity?.quality;
@@ -602,8 +602,8 @@ const _rapierEmbeddedImages = (() => {
   async function placeless(row) {
     if (!row || !/^image\/(?:jpeg|png|webp)$/.test(row.type) || typeof row.url !== 'string') return row;
     if (!globalThis.RapierPicturePlace && typeof RapierParts !== 'undefined' && RapierParts.has('partshared')) await RapierParts.need('partshared');
-    const clean = globalThis.RapierPicturePlace?.withoutLocation(assets.decodeDataImage(row.url));
-    return clean?.removed ? {...row, url: 'data:' + row.type + ';base64,' + RapierBundleIO.toBase64(clean.bytes)} : row;
+    const given = assets.decodeDataImage(row.url), placed = globalThis.RapierPicturePlace?.withoutLocation(given), small = globalThis.RapierPicturePlace?.withoutPreview(placed?.bytes || given);
+    return placed?.removed || small?.removed ? {...row, url: 'data:' + row.type + ';base64,' + RapierBundleIO.toBase64(small.bytes)} : row;
   }
   async function portable(source, id, options) { return placeless(await portableRow(source, id, options)); }
   async function portableRow(source, id, {png = false} = {}) {

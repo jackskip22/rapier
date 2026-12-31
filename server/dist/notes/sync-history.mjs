@@ -32,6 +32,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const HEX12 = /^[0-9a-f]{12}$/;
 const SNAPSHOT_RE = /^(.+)--([0-9a-f]{12})--(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z--([0-9a-f]{12})\.md$/;
 const MEDIA_LEAF_RE = /^media--([0-9a-f]{64})--([^/\\\x00-\x1f\x7f]{1,160})$/;
+const TIDIED_RE = /^tidied--(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.md$/;
 const te = new TextEncoder();
 const td = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -132,6 +133,12 @@ export function parseSnapshotLeaf(leaf) {
 	const at = Date.parse(`${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7]}Z`);
 	if (!Number.isFinite(at) || !HEX12.test(m[2]) || !HEX12.test(m[8])) return null;
 	return {stem: m[1], fileHash12: m[2], at, contentHash12: m[8]};
+}
+
+export const tidiedLeafName = at => `tidied--${formatUtcStamp(at)}.md`;
+export function parseTidiedLeaf(leaf) {
+	const m = TIDIED_RE.exec(String(leaf || '')), at = m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`) : NaN;
+	return Number.isFinite(at) ? at : null;
 }
 
 export function mediaLeafName(mediaSha256, leaf) {
@@ -405,8 +412,10 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 	const priorReceipts = new Set(Array.isArray(frozenSync.syncHistory?.[connectionId]?.removed) ? frozenSync.syncHistory[connectionId].removed : []);
 	const nextReceipts = new Set(priorReceipts);
 
-	const remoteHistSnaps = [], remoteMediaByHash = new Map();
+	const remoteHistSnaps = [], remoteMediaByHash = new Map(), marks = [];
 	for (const row of remoteHistoryList) {
+		const markedAt = parseTidiedLeaf(row.name);
+		if (markedAt !== null) { marks.push({...row, at: markedAt}); continue; }
 		const m = parseMediaLeaf(row.name);
 		if (m) {
 			remoteMediaByHash.set(m.sha256, {...row, ...m});
@@ -462,9 +471,20 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		}
 	};
 
-	const snapshot = await folder.read();
+	let snapshot = await folder.read();
 	await guard();
+	const here = snapshot.index.historyTidied || 0, there = Math.min(currentNow, Math.max(0, ...marks.map(row => row.at))), tidied = Math.max(here, there);
+	if (there > here) {
+		const {list, unreadable} = await folder.historyInventory();
+		await guard();
+		if (!unreadable.length) { await folder.tidyHistory(list, {now: currentNow, until: there}); snapshot = await folder.read(); await guard(); }
+	}
+	if (tidied) {
+		if (!marks.some(row => row.at === tidied)) await safePutAbsent(historyArea, tidiedLeafName(tidied), te.encode('Tidied\n'), guard);
+		for (const row of marks) if (row.at < tidied) await safeRemoveRev(historyArea, row.name, row.rev, guard);
+	}
 
+	const liveContent = new Map();
 	const replicateLiveNote = async ([file, entry]) => {
 		if (entry.trashed || !isNoteFile(file) || plainIgnoredName(file) || !await allowedBy(privacy, file)) return;
 		await guard();
@@ -475,6 +495,7 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		const liveBody = await folder.store.read(file);
 		if (!(liveBody instanceof Uint8Array)) return;
 		const liveText = td.decode(liveBody);
+		liveContent.set(fileHash12, new Set([(await sha256(liveBody)).slice(0, 12)]));
 		const liveLinkedPaths = new Set(filePaths(liveText, file));
 
 		let manifest = null;
@@ -725,7 +746,7 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		const seenContent = new Set();
 		const recentRows = [], olderByDay = new Map(), toDrop = [];
 		for (const row of rows) {
-			if (seenContent.has(row.contentHash12) || row.at < histMinTime) {
+			if (seenContent.has(row.contentHash12) || row.at < histMinTime || row.at <= tidied && !liveContent.get(row.fileHash12)?.has(row.contentHash12)) {
 				toDrop.push(row);
 				continue;
 			}
@@ -756,6 +777,15 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		}
 	}
 
+	if (tidied > Math.max(0, ...marks.map(row => row.at)) || there > here) {
+		const named = new Set();
+		let whole = true;
+		for (const row of survivingSnaps) {
+			await guard();
+			try { for (const media of (await parseHistorySnapshot((await historyArea.get(row.name)).bytes)).media) named.add(media.sha256); } catch { whole = false; break; }
+		}
+		if (whole) for (const [hash, row] of [...remoteMediaByHash]) if (!named.has(hash) && await safeRemoveRev(historyArea, row.name, row.rev, guard)) remoteMediaByHash.delete(hash);
+	}
 	const mediaRows = [...remoteMediaByHash.values()];
 	let totalFiles = survivingSnaps.length + mediaRows.length;
 	let totalBytes = survivingSnaps.reduce((s, r) => s + (r.size || 0), 0) + mediaRows.reduce((s, r) => s + (r.size || 0), 0);
@@ -782,6 +812,8 @@ export async function syncNoteHistory({folder, store, rawStore, record, privacy,
 		uploadedRemoved,
 		prunedHistory,
 		prunedRemoved,
+		tidied: there > here,
+		older: survivingSnaps.filter(row => !liveContent.get(row.fileHash12)?.has(row.contentHash12)).reduce((sum, row) => ({count: sum.count + 1, bytes: sum.bytes + (row.size || 0)}), {count: 0, bytes: 0}),
 	});
 }
 

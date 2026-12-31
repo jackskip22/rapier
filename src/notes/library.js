@@ -87,7 +87,7 @@ function _rapierNotesLibraryBegin() {
 			lib.painted = Date.now(); lib.trustedPaint = true;
 			try { _rapierNotesRender(); } finally { lib.trustedPaint = false; }
 		}
-		if (at < plan.reuse.length) arm(); else finish(true);
+		if (at < plan.reuse.length) arm(); else { finish(true); if (typeof _rapierNotesFieldsSettle === 'function') _rapierNotesFieldsSettle(); }
 	};
 	if (large) arm(); else run(null);
 	return task.promise;
@@ -182,6 +182,7 @@ function _rapierNotesLibraryScheduleSlice() {
 			void lib.queryWorker.prepare(lib.build.index).catch(() => {});
 		}
 		const now = Date.now();
+		if (lib.build.done && typeof _rapierNotesFieldsSettle === 'function') _rapierNotesFieldsSettle();
 		if (state.open && state.query && ((lib.build.done && (!state.reading || state.reading.complete)) || now - lib.painted > 250) &&
 			!(typeof _rapierNotesBackgroundBlocked === 'function' && _rapierNotesBackgroundBlocked())) { lib.painted = now; lib.trustedPaint = true; try { _rapierNotesRender(); } finally { lib.trustedPaint = false; } }
 	};
@@ -315,7 +316,7 @@ function _rapierNotesLibraryRun() {
 	const total = lib.total;
 	if (total > 200 && globalThis.RapierWorkerExecution?.createWorkerExecution && typeof S.createSearchQueryRunner === 'function')
 		return _rapierNotesLibraryQueryWorker(sidx, query, total);
-	const answers = [S.search(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true})];
+	const answers = [S.search(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true, near: true})];
 	return _rapierNotesLibraryAnswer(answers, query, total, sidx);
 }
 function _rapierNotesLibraryAnswer(answers, query, total, sidx, found = _rapierNotesLibraryCompose(answers), confirm = new Set(answers.flatMap(a => a.confirm))) {
@@ -343,10 +344,10 @@ function _rapierNotesLibraryQueryWorker(sidx, query, total) {
 	lib.partial = sidx.partial ? {...sidx.progress} : {done: 0, total};
 	void (async () => {
 		let answer;
-		try {answer = await lib.queryWorker.query(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true, compact: true});}
+		try {answer = await lib.queryWorker.query(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true, near: true, compact: true});}
 		catch (_) {
 			await pause(); if (!live()) return;
-			answer = S.search(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true});
+			answer = S.search(sidx, query, {limit: total, candidateOrder: true, includeArchivedTrash: true, near: true});
 		}
 		if (!answer || !live()) return;
 		const found = answer.found || new Map(), confirm = new Set();
@@ -406,10 +407,14 @@ function _rapierNotesLibraryMatches(file) {
 	const found = _rapierNotesLibraryRun();
 	return !found || found.has(file);
 }
+function _rapierNotesLibraryAsked(query) {
+	const S = _rapierNotesSearchModule(), sidx = _rapierNotesLib.sidx;
+	return S.parseQuery(query, sidx && S.fieldNames(sidx));
+}
 function _rapierNotesLibraryWordy() {
 	const S = _rapierNotesSearchModule(), query = String(_rapierNotes.query || '').trim();
 	if (!S || !query) return false;
-	const q = S.parseQuery(query);
+	const q = _rapierNotesLibraryAsked(query);
 	return !!(q.words.length || q.phrases.length);
 }
 function _rapierNotesLibraryRanked(files) {
@@ -425,7 +430,7 @@ function _rapierNotesLibraryHit(file) {
 	if (typeof text !== 'string' || !note) return null;
 	if (!lib.snips) lib.snips = new Map();
 	let snip = lib.snips.get(file);
-	if (snip === undefined) { snip = S.snippetFor(note, lib.query, text); if (lib.snips.size >= 64) lib.snips.delete(lib.snips.keys().next().value); lib.snips.set(file, snip); }
+	if (snip === undefined) { snip = S.snippetFor(note, _rapierNotesLibraryAsked(lib.query), text); if (lib.snips.size >= 64) lib.snips.delete(lib.snips.keys().next().value); lib.snips.set(file, snip); }
 	return snip && snip.text ? snip : null;
 }
 function _rapierNotesLibraryPlain(s, head, tail) {
@@ -542,7 +547,7 @@ function _rapierNotesLibraryChips() {
 	for (const colour of (M && M.NOTE_COLOURS) || []) {
 		if (!colour) continue;
 		const b = chip('colour:' + colour, null, ' rapier-notes-swatch-chip rapier-notes-tint-' + colour);
-		b.setAttribute('aria-label', colour);
+		b.setAttribute('aria-label', globalThis.RapierWords?.say(colour) ?? colour);
 		colours.appendChild(b);
 	}
 	const rows = [kinds, own.childElementCount ? own : null, colours, _rapierNotesLibraryPicturesRow()].filter(Boolean);

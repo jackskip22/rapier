@@ -3,7 +3,8 @@ import {inspectGIF} from '../images/gif.mjs';
 import {createMediaPlayback} from '../images/playback.mjs';
 import {PICTURE_BYTES, PICTURE_EDGE, ASSET_PIXELS, PLAYBACK_PIXELS, PICTURE_BASE64_URL_CHARS, PICTURE_PERCENT_URL_CHARS} from '../images/limits.mjs';
 import {sha256} from '../kit/ledger/hash.mjs';
-import {formatLayout, parseLayout, validLayout, imageStyle, objectHeight} from './md-layout.mjs';
+import {HIGHLIGHT_HEX, formatLayout, parseLayout, validLayout, imageStyle, objectHeight} from './md-layout.mjs';
+export {HIGHLIGHT_HEX};
 
 export const HTML_ELEMENTS = Object.freeze('a abbr address article aside b bdi bdo blockquote br button caption circle clipPath code col colgroup dd defs del details dfn div dl dt ellipse em fieldset figcaption figure filter feBlend feColorMatrix feComponentTransfer feComposite feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feOffset footer g h1 h2 h3 h4 h5 h6 header hr i image img input kbd label legend li line linearGradient main mark mask meter nav ol optgroup option p path pattern picture polygon polyline pre progress q radialGradient rect s samp section select small source span stop strong style sub summary sup svg table tbody td text textarea th thead time title tr tspan u ul use var animate animateTransform animateMotion set mpath'.toLowerCase().split(' '));
 export function _rapierHtmlCodePaint(record) {
@@ -400,7 +401,8 @@ function htmlFrameRuntime(config, media, win) {
     if (event.source !== win.parent || event.data?.type !== 'rapier-object-command' || event.data.id !== config.id) return;
     if (event.data.action === 'pause' || event.data.action === 'play') transport(event.data.action === 'pause');
     if (event.data.action === 'suspend') {transport(true); for (const row of rasters) row.player.suspend();}
-    if (event.data.action === 'snapshot') {signature = ''; schedule();}
+    if (event.data.action === 'scheme') win.document.documentElement.style.colorScheme = event.data.scheme;
+    if (event.data.action === 'snapshot' || event.data.action === 'scheme') {signature = ''; schedule();}
   });
   win.addEventListener('pagehide', event => {if (event.persisted) {transport(true); return;}
     disposed = true; generation++; win.clearTimeout(timer); win.cancelAnimationFrame(motion); observer.disconnect(); for (const row of rasters) row.player.close();});
@@ -501,8 +503,8 @@ export function mountHtmlBlocks(doc, options = {}) {
   const imageInfo = options.imageInfo || (url => {const assets = win.RapierImageAssets; if (!assets?.decodeDataImageBytes) return null;
     const {bytes, codec} = assets.decodeDataImageBytes(url); return {...(codec === 'image/jxl' ? assets.inspectJPEGXL(bytes, false, {animatedPixels: assets.PLAYBACK_PIXELS}) : {}), ...assets.imageDimensions(bytes, codec)};});
   const heightOf = options.heightOf || objectHeight;
-  const owned = new Map(), local = new Map(), reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
-  let pending = 0, dead = false, sequence = 0, noticed = false, identity = options.identity?.(), refused = new WeakMap();
+  const owned = new Map(), local = new Map(), reduced = win.matchMedia('(prefers-reduced-motion: reduce)'), night = win.matchMedia('(prefers-color-scheme: dark)');
+  let pending = 0, starting = 0, dead = false, sequence = 0, noticed = false, identity = options.identity?.(), refused = new WeakMap();
   const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
   const random = () => [...win.crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join(''), prefix = random();
   const sheet = doc.createElement('style');
@@ -511,7 +513,8 @@ export function mountHtmlBlocks(doc, options = {}) {
   const schedule = () => {if (!dead && !pending) pending = win.requestAnimationFrame(update);};
   const lineOf = image => {for (let p = image.parentElement; p; p = p.parentElement) {const n = parseFloat(win.getComputedStyle(p).lineHeight); if (n > 0) return n;} return 24;};
   const keyOf = image => image.getAttribute('data-rapier-html') || image.getAttribute('data-rapier-animation') || '';
-  const message = (row, action) => row.frame?.contentWindow?.postMessage({type: 'rapier-object-command', id: row.id, action}, '*');
+  const message = (row, action, scheme) => row.frame?.contentWindow?.postMessage({type: 'rapier-object-command', id: row.id, action, scheme}, '*');
+  const schemeOf = image => /^(?:only )?(light|dark)$/.exec(win.getComputedStyle(image).colorScheme)?.[1] || 'light dark';
   function applyPlayback(row) {
     const stopped = row.paused || !row.visible || doc.hidden;
     if (!row.visible || doc.hidden) {message(row, 'suspend'); row.player?.suspend();}
@@ -531,7 +534,7 @@ export function mountHtmlBlocks(doc, options = {}) {
   function control(row) {
     if (row.button || !row.animated) return;
     const button = doc.createElement('button'); button.type = 'button'; button.dataset.rapierPlaybackControl = '';
-    button.style.cssText = 'position:absolute;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:0;background:transparent;color:inherit;cursor:pointer';
+    button.style.cssText = 'position:absolute;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:0;background:transparent;color:#fff;mix-blend-mode:difference;cursor:pointer';
     button.addEventListener('click', event => {event.preventDefault(); event.stopPropagation(); if (event.isTrusted) setPlayback(row, row.paused);});
     row.button = button; row.parent.append(button); applyPlayback(row); schedule(); doc.dispatchEvent(new win.Event('rapier-playback'));
   }
@@ -539,6 +542,17 @@ export function mountHtmlBlocks(doc, options = {}) {
     row.generation++; row.player?.close(); row.frame?.remove(); row.surface?.remove(); row.button?.remove();
     row.image.removeAttribute('data-rapier-live-surface');
     resize.unobserve(row.image); visibility?.unobserve(row.image); owned.delete(row.image);
+  }
+  const begin = row => {const start = row.start; row.start = null; start();};
+  function startNext() {
+    if (dead || starting || !options.ready?.() || ![...owned.values()].some(row => row.start)) return;
+    starting = (win.requestIdleCallback || win.setTimeout)(() => {
+      starting = 0;
+      const away = row => {const box = row.image.getBoundingClientRect(); return Math.max(0, -box.bottom, box.top - win.innerHeight);};
+      const next = dead ? null : [...owned.values()].filter(row => row.start).sort((a, b) => away(a) - away(b))[0];
+      if (next) begin(next);
+      startNext();
+    }, {timeout: 1000});
   }
   function update() {
     pending = 0;
@@ -554,6 +568,8 @@ export function mountHtmlBlocks(doc, options = {}) {
       row.surface.hidden = !width || !height || row.player && row.player.state.status !== 'ready';
       row.surface.style.opacity = row.frame && !row.snapshot ? '0' : css.opacity;
       if (row.frame) {
+        const scheme = schemeOf(image);
+        if (row.scheme !== scheme) {row.scheme = scheme; row.generation++; message(row, 'scheme', scheme);}
         const view = (row.attrs.viewport || '640x360').split('x').map(Number), scale = row.attrs.resize === 'scale';
         const iw = scale ? view[0] : Math.max(1, width), ih = scale ? view[1] : Math.max(1, height);
         const viewport = iw + 'x' + ih;
@@ -688,8 +704,8 @@ export function mountHtmlBlocks(doc, options = {}) {
         frame.style.cssText = 'display:block;border:0;margin:0;padding:0;pointer-events:none;background:transparent;max-width:none;transform-origin:0 0';
         const frameNonce = random(), policy = "default-src 'none'; connect-src 'none'; img-src data:; font-src data:; media-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-" + frameNonce + "'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'";
         const script = '(' + frameRuntime.toString() + ')(' + JSON.stringify({id: row.id}) + ',' + media.source + ',window);';
-        frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '"><meta name="referrer" content="no-referrer"><style>html{color-scheme:light dark;overflow:hidden}body{margin:0;display:flow-root;overflow-wrap:anywhere}*{box-sizing:border-box}img,svg{max-width:100%}</style></head><body>' + body + '<script nonce="' + frameNonce + '">' + script.replace(/<\/script/gi, '<\\/script') + '</script></body></html>';
-        surface.append(frame); parent.append(surface);
+        row.start = () => {frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '"><meta name="referrer" content="no-referrer"><style>html{color-scheme:' + (row.scheme = schemeOf(image)) + ';overflow:hidden}body{margin:0;display:flow-root;overflow-wrap:anywhere}*{box-sizing:border-box}img,svg{max-width:100%}</style></head><body>' + body + '<script nonce="' + frameNonce + '">' + script.replace(/<\/script/gi, '<\\/script') + '</script></body></html>'; surface.append(frame);};
+        parent.append(surface); if (!options.ready) begin(row);
         image.dataset.rapierContour = 'pending-box';
       } else {
         const canvas = doc.createElement('canvas'); row.surface = canvas; canvas.dataset.rapierObjectPreview = '';
@@ -722,7 +738,7 @@ export function mountHtmlBlocks(doc, options = {}) {
   const scan = () => {if (!dead) {
     if (options.identity && options.identity() !== identity) {identity = options.identity(); local.clear(); for (const row of [...owned.values()]) release(row);}
     for (const row of [...owned.values()]) if (!row.image.isConnected || keyOf(row.image) !== row.key) release(row);
-    for (const image of root.querySelectorAll('img[data-rapier-html],img[data-rapier-animation]')) install(image); schedule();}};
+    for (const image of root.querySelectorAll('img[data-rapier-html],img[data-rapier-animation]')) install(image); schedule(); startNext();}};
   async function receive(event) {
     const value = event.data;
     if (value?.type !== 'rapier-object-state' || typeof value.id !== 'string') return;
@@ -784,10 +800,10 @@ export function mountHtmlBlocks(doc, options = {}) {
   const shown = () => {scan(); for (const row of owned.values()) {const box = row.image.getBoundingClientRect();
     row.visible = box.bottom > 0 && box.top < win.innerHeight && box.right > 0 && box.left < win.innerWidth; applyPlayback(row);}};
   const changedMotion = () => {if (reduced.matches) for (const row of owned.values()) {row.paused = true; applyPlayback(row);}};
-  const observer = new win.MutationObserver(records => {if (records.some(record => record.type === 'childList' && !_rapierHtmlCodePaint(record) || record.target.matches?.('img[data-rapier-html],img[data-rapier-animation]'))) scan(); else if (records.some(record => record.type === 'attributes' && record.attributeName === 'class' && record.target.classList?.contains('block-wrapper'))) schedule();});
+  const observer = new win.MutationObserver(records => {startNext(); if (records.some(record => record.type === 'childList' && !_rapierHtmlCodePaint(record) || record.target.matches?.('img[data-rapier-html],img[data-rapier-animation]'))) scan(); else if (records.some(record => record.type === 'attributes' && record.attributeName === 'class' && (record.target === root || record.target.classList?.contains('block-wrapper')))) schedule();});
   observer.observe(root, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-rapier-html','data-rapier-animation','style','class']});
   win.addEventListener('message', receive); win.addEventListener('resize', schedule); doc.addEventListener('scroll', schedule, true);
-  doc.addEventListener('visibilitychange', changedVisibility); reduced.addEventListener('change', changedMotion);
+  doc.addEventListener('visibilitychange', changedVisibility); reduced.addEventListener('change', changedMotion); night.addEventListener('change', schedule);
   const api = {playback(image, playing) {return setPlayback(owned.get(image), playing);},
     async first(image) {const row = owned.get(image); if (row?.player) {const first = await row.player.first(); if (first) image.dataset.rapierFirstFrame = first;} return image.dataset.rapierFirstFrame || '';},
     media(image) {return owned.get(image)?.media || {};},
@@ -796,7 +812,7 @@ export function mountHtmlBlocks(doc, options = {}) {
       snapshot: image.dataset.rapierSnapshot || null, contour: image.dataset.rapierContour || null, status: image.dataset.rapierPlayback || 'ready'} : null;},
     close() {dead = true; win.cancelAnimationFrame(pending); observer.disconnect(); resize.disconnect(); visibility?.disconnect();
       win.removeEventListener('message', receive); win.removeEventListener('resize', schedule); doc.removeEventListener('scroll', schedule, true);
-      doc.removeEventListener('visibilitychange', changedVisibility); reduced.removeEventListener('change', changedMotion); density?.removeEventListener('change', redraw);
+      doc.removeEventListener('visibilitychange', changedVisibility); reduced.removeEventListener('change', changedMotion); night.removeEventListener('change', schedule); density?.removeEventListener('change', redraw);
       for (const row of [...owned.values()]) release(row); sheet.remove(); local.clear();
       win.removeEventListener('pagehide', hidden); win.removeEventListener('pageshow', shown); if (doc.rapierObjects === api) delete doc.rapierObjects;}};
   win.addEventListener('pagehide', hidden); win.addEventListener('pageshow', shown); if (!options.root) doc.rapierObjects = api; scan(); return api;

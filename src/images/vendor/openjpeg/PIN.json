@@ -1,0 +1,11 @@
+{
+ "library": "OpenJPEG",
+ "version": "2.5.4",
+ "license": "BSD-2-Clause",
+ "source": "https://github.com/uclouvain/openjpeg/archive/refs/tags/v2.5.4.tar.gz",
+ "sourceSha256": "a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a",
+ "emscripten": "7.0.5",
+ "file": "openjpeg.js",
+ "bytes": 323562,
+ "sha256": "a012feb113dcc31c2974ea3cd6ac33d6c076002f47e84e953418e0649f57e1e8"
+}

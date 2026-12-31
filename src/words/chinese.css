@@ -1,0 +1,19 @@
+:root[lang=zh]{--han:'PingFang SC','HarmonyOS Sans SC',MiSans,'Noto Sans SC','Noto Sans CJK SC','Source Han Sans SC','Microsoft YaHei UI','Microsoft YaHei';--font-sans:var(--latin),var(--han),system-ui,sans-serif;--font-mono:var(--latin),var(--han),system-ui,sans-serif;--track-caps:0;--track-caps-ui:0}
+:root[lang=zh] .md-render{--md-font-sans:var(--rapier-doc-face,var(--latin),var(--han),system-ui,sans-serif);--md-font-mono:var(--rapier-doc-mono-face,'Gothic Web Mono',monospace)}
+:root[lang=zh] body{text-autospace:normal;word-break:normal;overflow-wrap:anywhere;line-break:strict}
+:root[lang=zh] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.5rem;font-weight:500;letter-spacing:0}
+@media (max-width:359px){:root[lang=zh] :is(#settings-panel,#rapier-notes-settings-panel) .settings-section__title{font-size:2.25rem}}
+:root[lang=zh] :is(button,button *,.theme-switcher__selection *,[role=option],[role=option] *,.link-dialog__label,.settings-action-btn,.settings-action-btn *):not(.md-render *){text-transform:none}
+:root[lang=zh][lang] #document-main :is(.rapier-notes-title.block-wrapper--empty>.block-edit,.rapier-notes-slot--title)::before{content:var(--note-title,'标题')}
+:root[lang=zh][lang] #document-main :is(.rapier-notes-note.block-wrapper--empty>.block-edit,.rapier-notes-note.block-wrapper--empty:not(.block-wrapper--editing)>.block-read,.rapier-notes-slot--note)::before{content:'笔记'}
+:root[lang=zh] .block-wrapper--editing.block-wrapper--table .block-edit th:empty::before{content:'标题'}
+:root[lang=zh] .md-render .callout__label{gap:calc(var(--md-text-body)*.25);font-size:0}
+:root[lang=zh] .md-render .callout__label>svg{width:var(--md-text-body);height:var(--md-text-body)}
+:root[lang=zh] .md-render .callout__label::after{font-size:var(--md-text-body)}
+:root[lang=zh] .md-render .callout-note>p>.callout__label::after{content:'注意'}
+:root[lang=zh] .md-render .callout-info>p>.callout__label::after{content:'信息'}
+:root[lang=zh] .md-render .callout-tip>p>.callout__label::after{content:'提示'}
+:root[lang=zh] .md-render .callout-important>p>.callout__label::after{content:'重要'}
+:root[lang=zh] .md-render .callout-warning>p>.callout__label::after{content:'警告'}
+:root[lang=zh] .md-render .callout-caution>p>.callout__label::after{content:'小心'}
+:root[lang=zh] .md-render .callout-danger>p>.callout__label::after{content:'危险'}

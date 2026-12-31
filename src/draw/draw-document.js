@@ -513,8 +513,9 @@ async function _rapierDrawFinishWith(row) {
 		let alt;
 		const inserted = await globalThis.RapierEmbeddedImages.insertDrawing(svgText, {title: assetTitle}, label => {
 			if (loadToken !== globalThis.RapierDocumentPort.loadToken() || !sameSession()) throw new Error('Document changed. Try again.');
-			const previousAlt = editing?.title || '', generatedAlt = _rapierDrawTextAlternative(state.openSnapshot?.recipe);
-			alt = editing && previousAlt && _rapierEscapeImageAlt(previousAlt) !== _rapierEscapeImageAlt(generatedAlt) ? previousAlt : _rapierDrawTextAlternative(recipe, notes?.alt || 'Drawing');
+			const previousAlt = editing?.title || '', before = state.openSnapshot?.recipe;
+			const generated = [before, {shapes: before?.shapes?.map(({hidden, ...shape}) => shape)}].map(made => _rapierEscapeImageAlt(_rapierDrawTextAlternative(made)));
+			alt = editing && previousAlt && !generated.includes(_rapierEscapeImageAlt(previousAlt)) ? previousAlt : _rapierDrawTextAlternative(recipe, notes?.alt || 'Drawing');
 			const raw = '![' + _rapierEscapeImageAlt(alt) + '][' + label + ']' + (notes ? '' : _rapierDrawPlacement(recipe, editing, svgText, placementWidth));
 			const target = editing ? { replaceImage: { blockId: editing.blockId, imageIndex: editing.imageIndex } } : insertTarget || {};
 			given();
@@ -658,7 +659,7 @@ async function _rapierDrawOnPicture() {
 	const sourceUrl = _rapierDrawImageDataUrl(imageEl) || imageEl.currentSrc || imageEl.getAttribute('src');
 	let recipe;
 	const controller = new AbortController();
-	const popup = _rapierProgressOpen({label: 'Opening picture', after: 500, cancel: () => controller.abort()});
+	const popup = _rapierProgressOpen({still: true, label: 'Opening picture', after: 500, cancel: () => controller.abort()});
 	const work = {signal: controller.signal, progress: fraction => popup.set(fraction)};
 	try {
 		recipe = await _rapierDrawPictureRecipe(imageEl, work);

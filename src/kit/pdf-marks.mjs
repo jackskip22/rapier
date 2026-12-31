@@ -120,9 +120,20 @@ export function markReader({view, tables, glyph, advance, coverage}) {
     }
     return held;
   };
-  return characters => {
+  const marked = characters => {
     const text = characters.join('');
     if (!known.has(text)) try {known.set(text, read(characters));} catch (_) {known.set(text, null);}
     return known.get(text);
   };
+  const joined = text => {
+    let run = [...text].map(character => glyph(character.codePointAt(0))); if (run.includes(0)) return null;
+    try {
+      for (const step of lookups('GSUB', ['ccmp', 'calt', 'liga'], 'DFLT')) for (let place = 0; place < run.length; place++) {
+        const changed = apply(step, run, place); if (changed === null) return null;
+        if (changed) run = changed;
+      }
+    } catch (_) {return null;}
+    return run;
+  };
+  return {marked, joined};
 }

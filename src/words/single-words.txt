@@ -29,6 +29,7 @@ agent/apps.js | done
 agent/apps.js | new code
 agent/apps.js | the picture
 agent/apps.js | {n} pictures
+agent/apps.js | Compare
 agent/comments-ui.js | Comments
 agent/controls.mjs | Acrylic (Beta)
 agent/controls.mjs | Bleed
@@ -78,6 +79,7 @@ agent/controls.mjs | Watercolor
 agent/controls.mjs | Watercolor Pro
 agent/presence.js | Agent
 agent/presence.js | follow {name}
+agent/presence.js | Draw
 agent/structure-request.mjs | footnote | Reference
 diagrams/view.js | Copied
 diagrams/view.js | Copy Markdown
@@ -673,6 +675,8 @@ editor/changes.js | Undo
 editor/changes.js | place changed
 editor/changes.js | places changed
 editor/code-keys.js | code keys
+editor/code-keys.js | indent
+editor/code-keys.js | outdent
 editor/code-keys.js | type {t}
 editor/compare-block.js | Agent
 editor/compare-block.js | Comparing
@@ -957,6 +961,7 @@ editor/engine.js | footnote
 editor/engine.js | format
 editor/engine.js | frontmatter
 editor/engine.js | in {name}
+editor/engine.js | indent
 editor/engine.js | ink
 editor/engine.js | insert
 editor/engine.js | install now
@@ -1237,6 +1242,7 @@ editor/share.js | Undo
 editor/share.js | Undo change
 editor/share.js | a person
 editor/share.js | an agent
+editor/share.js | Stop
 editor/sheets-document.js | Add comment
 editor/sheets-document.js | Ask agent
 editor/sheets-document.js | Close
@@ -1418,6 +1424,12 @@ notes/door.js | a folder
 notes/door.js | notes
 notes/door.js | sync
 notes/door.js | your workspace
+notes/fields.js | Add
+notes/fields.js | Cards
+notes/fields.js | Locked note
+notes/fields.js | Name
+notes/fields.js | Table
+notes/fields.js | Value
 notes/host-words.mjs | This browser
 notes/host-words.mjs | This device
 notes/host-words.mjs | this browser
@@ -1533,6 +1545,8 @@ notes/notes.js | Drawing
 notes/notes.js | Duplicate
 notes/notes.js | Edit section
 notes/notes.js | Edit sections
+notes/notes.js | Field
+notes/notes.js | Fields
 notes/notes.js | File link
 notes/notes.js | Full
 notes/notes.js | Full cards
@@ -1558,6 +1572,7 @@ notes/notes.js | New section
 notes/notes.js | Note
 notes/notes.js | Note actions
 notes/notes.js | Note color
+notes/notes.js | Note fields
 notes/notes.js | Note connections
 notes/notes.js | Note history
 notes/notes.js | Note section
@@ -1731,6 +1746,8 @@ notes/sync-device.mjs | Mar
 notes/sync-device.mjs | May
 notes/sync-device.mjs | Nov
 notes/sync-device.mjs | Oct
+notes/sync-device.mjs | Receiving
+notes/sync-device.mjs | Sending
 notes/sync-device.mjs | Sep
 notes/sync-device.mjs | Syncing notes
 notes/sync-device.mjs | another device
@@ -1991,6 +2008,8 @@ shell/preferences.mjs | Red
 shell/preferences.mjs | Teal
 signature/apple.mjs | Waiting
 signature/links.mjs | Australia
+signature/links.mjs | EU
+signature/links.mjs | US
 signature/own-storage.mjs | Waiting
 signature/pending.mjs | Denied
 signature/pending.mjs | Unknown
@@ -2036,3 +2055,10 @@ signature/view.js | Unavailable
 signature/view.js | Waiting
 signature/view.js | about signing
 signature/view.js | {n} SIGNED
+signature/view.js | Export
+signature/view.js | Not confirmed
+signature/view.js | Sign again
+notes/pdf.js | Close
+notes/pdf.js | Share
+notes/pdf.js | PDF import
+layout/alignment.js | This browser

@@ -21,7 +21,7 @@
 		if (!mod || typeof mod.svgTraceWorkerSource !== 'function') {
 			throw new Error('SVG trace module is unavailable.');
 		}
-		let url = URL.createObjectURL(new Blob([mod.svgTraceWorkerSource()], {type: 'text/javascript'}));
+		let url = URL.createObjectURL(new Blob([globalThis.RapierTraceBodies.bodiesWorkerSource(mod.svgTraceWorkerSource())], {type: 'text/javascript'}));
 		const release = () => { if (!url) return; const held = url; url = ''; URL.revokeObjectURL(held); };
 		let worker;
 		try { worker = new Worker(url, {name: 'rapier-svg-trace'}); }

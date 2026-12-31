@@ -1,0 +1,10 @@
+LibRaw 0.22.3
+
+Copyright (C) 2008-2025 LibRaw LLC (https://www.libraw.org)
+LibRaw is free software under the GNU Lesser General Public License 2.1 or the CDDL 1.0, as you choose. It is used here under the
+LGPL 2.1 (LGPL-2.1.txt). Its other notices are in COPYRIGHT.txt.
+Source: https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
+
+libraw.js and libraw.wasm are a WebAssembly build of its unpacking, unchanged, built with Emscripten 7.0.5 by build.sh with part.cpp
+(jxl/raw/ in Rapier's source). They are files of their own, loaded only when a camera RAW file is opened. Your own build at
+plugins/libraw.js and plugins/libraw.wasm is used in their place.

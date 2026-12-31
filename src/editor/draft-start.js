@@ -17,7 +17,9 @@ async function _rapierShowDraftStart(text, record) {
 		if (kept?.mode === 'source') return;
 		folds = kept?.folds || [];
 		const resumes = document.wasDiscarded || window.RapierPlatform?.environment?.recoveryAutoResume === true;
-		if (resumes && Number(kept?.viewport?.point?.offset || 0) >= 96)
+		const read = Number(kept?.viewport?.point?.offset || 0) >= 96;
+		host._rapierEarlyResume = !resumes && !!kept && (read || !!kept.edit || folds.length > 0);
+		if (resumes && read)
 			place = {at: _rapierResolveContinuityPoint(text, kept.viewport.point), ratio: _rapierClamp(Number(kept.viewport.viewportRatio) || _RAPIER_VIEW_ANCHOR_RATIO, 0.1, 0.9)};
 	} catch (_) {}
 	const from = place ? _rapierEarlyCut(text, place.at) : 0;
@@ -75,7 +77,7 @@ async function _rapierShowDraftStart(text, record) {
 	}
 	host.setAttribute('data-rapier-early-source', _rapierEarlySourceMark(blocks));
 	const pictures = [...host.querySelectorAll('.block-wrapper[data-rapier-early] img')];
-	if (!pictures.length) return _rapierStandDraftStart(host, spot, place);
+	if (!pictures.length) return _rapierStandDraftStart(host, spot, place, null, record.ts);
 	const read = async image => {
 		const url = pictureOf(image.dataset.rapierAsset || image.dataset.rapierImageUrl);
 		image.src = /^data:image\/svg/i.test(url) ? _rapierEarlyDrawing(url) : url;
@@ -83,7 +85,7 @@ async function _rapierShowDraftStart(text, record) {
 		image.setAttribute('data-rapier-early-picture', '');
 	};
 	await Promise.all(pictures.map(image => read(image).catch(() => {})));
-	_rapierStandDraftStart(host, spot, place, references);
+	_rapierStandDraftStart(host, spot, place, references, record.ts);
 }
 
 function _rapierEarlyDrawing(url) {
@@ -91,8 +93,14 @@ function _rapierEarlyDrawing(url) {
 	return assets.svgDataURL(new TextEncoder().encode(_rapierEmbeddedImages.inkForPaper(new TextDecoder().decode(assets.decodeDataImage(url)))));
 }
 
-function _rapierStandDraftStart(host, spot, place, references = null) {
+function _rapierStandDraftStart(host, spot, place, references = null, ts = 0) {
 	if (!host.hasAttribute('data-rapier-early-source')) return;
+	const line = document.getElementById('restore-notice');
+	if (line?.hidden) {
+		document.getElementById('restore-notice-line').textContent = 'unsaved changes kept, edited ' + _fmtRelativeTs(ts || Date.now());
+		document.getElementById('restore-notice-resume').hidden = !host._rapierEarlyResume;
+		line.dataset.early = ''; line.hidden = false; _rapierNoticeRoom();
+	}
 	_rapierSyncDocumentRhythm(host);
 	if (references) {
 		const open = rapier.semantic.references;

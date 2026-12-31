@@ -47,12 +47,15 @@ function _rapierTableKeepInView(table, cell, cellIndex) {
 let _rapierTableArriving = 0;
 function _rapierTableArriveNext() { _rapierTableArriving = _rapierNow() + 1500; }
 function _rapierTableMotion(wrapper, table, position) {
-	const play = (nodes, name) => nodes.forEach(node => {
-		node.classList.remove(name);
-		void node.offsetWidth;
-		node.classList.add(name);
-		node.addEventListener('animationend', () => node.classList.remove(name), { once: true });
-	});
+	const play = (nodes, name) => {
+		if (!nodes.length) return;
+		nodes.forEach(node => node.classList.remove(name));
+		void table.offsetWidth;
+		nodes.forEach(node => {
+			node.classList.add(name);
+			node.addEventListener('animationend', () => node.classList.remove(name), { once: true });
+		});
+	};
 	if (_rapierTableArriving && wrapper.classList.contains('block-wrapper--editing')) {
 		if (_rapierNow() < _rapierTableArriving) play([table], 'rapier-table--arrive');
 		_rapierTableArriving = 0;
@@ -1657,8 +1660,9 @@ function _tableChangeCols(blockId, delta, position) {
 		const newLines = info.lines.map((line, index) => {
 			const cells = _tableSplitRow(line);
 			if (!cells) return line;
-
-			cells.splice(insertCol, 0, index === info.sepIdx ? '---' : '');
+			const fill = index === info.sepIdx ? '---' : '';
+			while (cells.length < (index === info.sepIdx ? info.cols : insertCol)) cells.push(fill);
+			cells.splice(insertCol, 0, fill);
 			return _tableBuildRow(cells);
 		});
 		_tableApply(blockId, newLines.join('\n'), {
@@ -1673,8 +1677,9 @@ function _tableChangeCols(blockId, delta, position) {
 	if (info.cols <= 1) { _rapierTableRemove(blockId); return; }
 	const newLines = info.lines.map(line => {
 		const cells = _tableSplitRow(line);
-		if (!cells || cells.length <= 1) return line;
-		cells.splice(Math.min(activeCol, cells.length - 1), 1);
+		if (!cells || activeCol >= cells.length) return line;
+		if (cells.length === 1) return _tableBuildRow(['']);
+		cells.splice(activeCol, 1);
 		return _tableBuildRow(cells);
 	});
 	_tableApply(blockId, newLines.join('\n'), {

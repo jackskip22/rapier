@@ -2,7 +2,7 @@
 (() => {
 	const C = globalThis.RapierJxlConvert, R = globalThis.RapierJxlGlitchRing;
 	const ENGINE = (() => { try { return JSON.parse('RAPIER_JXL_GLITCH_ENGINE'); } catch (_) { return null; } })();
-	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
+	const QUALITY_WORDS = C.NAMES;
 	const LONG_MAX = 1280, LONG_MIN = 512;
 	const make = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
 	const icon = paths => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
@@ -25,7 +25,7 @@
 		const root = make('div', 'rapier-jxl-maker rapier-jxl-glitch'), fold = make('div', 'rapier-jxl-view__fold');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input');
 		pick.append(C.pickLabel(make('span')), input);
-		input.type = 'file'; input.accept = 'image/*,.jxl,.heic,.heif,.tif,.tiff,.psd,.exr,.hdr';
+		input.type = 'file'; input.accept = C.acceptOf(C.opened().filter(({kind, type}) => kind !== 'raw' && type.startsWith('image/')));
 		const stage = make('div', 'rapier-jxl-glitch__stage'), frame = make('div', 'rapier-jxl-glitch__frame'), canvas = make('canvas', 'rapier-jxl-glitch__picture');
 		canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'The glitched picture');
 		frame.append(canvas); stage.append(frame); stage.hidden = true;

@@ -21,10 +21,9 @@
 		'rapier-jxl': {client: ['rapier.browser.mjs', 'index.browser.mjs'], file: ['rapier.mjs', 'index.mjs'], role: {'rapier.mjs': 'rapier-jxl/rapier worker'}},
 		'rapier-jxl/decode': {client: 'decode.browser.mjs', file: 'decode.mjs', part: 'jxlcomplete'},
 		'rapier-jxl/jpeg': {client: 'jpeg.browser.mjs', file: 'jpeg.mjs'},
-		'rapier-jxl/animation': {client: 'animation.browser.mjs', file: 'animation.mjs', part: 'jxlcomplete'},
 	});
 	const moduleFileSources = [];
-	let pageFiles = null, queue = Promise.resolve(), hdrModule = null;
+	let pageFiles = null, queue = Promise.resolve();
 	const codecs = new Map();
 
 	function provideModuleFiles(source) { if (typeof source === 'function') moduleFileSources.push(source); }
@@ -121,21 +120,8 @@
 		queue = job.catch(() => {});
 		return job;
 	}
-	async function readHdr(bytes, options, {signal} = {}) {
-		hdrModule ||= RapierParts.need('jxlcomplete').then(async () => {
-			const source = await moduleFile('hdr.mjs');
-			if (!source) throw Object.assign(new Error('This copy cannot read HDR files'), {code: 'JXL_UNAVAILABLE'});
-			return loadClient(source);
-		});
-		hdrModule.catch(() => { hdrModule = null; });
-		const module = await hdrModule;
-		signal?.throwIfAborted();
-		return module.read(bytes, options);
-	}
 	function codec(operation, input, options = {}, work = {}) {
-		if (operation === 'encode' && Array.isArray(input?.frames)) return moduleJob('rapier-jxl/animation', 'encode', input, options, work);
 		if (operation === 'encode') return moduleJob('rapier-jxl', operation, input, options, work);
-		if (operation === 'read-hdr') return readHdr(input, options, work);
 		if (operation === 'recompress' || operation === 'restore') return moduleJob('rapier-jxl/jpeg', operation, input, options, work);
 		if (operation === 'decode') return moduleJob('rapier-jxl/decode', 'decode', input, options, work);
 		return Promise.reject(Object.assign(new Error('Unknown JPEG XL operation: ' + operation), {code: 'JXL_OPTIONS'}));

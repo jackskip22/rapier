@@ -30,8 +30,8 @@ li.rapier-todo-item.rapier-todo-shift{transition:transform 120ms var(--ease-out)
 .rapier-todo-add{appearance:none;box-sizing:border-box;display:flex;align-items:center;gap:0;width:100%;min-height:44px;padding:0;border:0;border-radius:0;background:transparent;color:var(--color-text-muted);font:var(--text-base) var(--font-sans);text-align:left;cursor:pointer;touch-action:manipulation}
 .rapier-todo-add:focus-visible{outline:none;color:var(--color-text-secondary)}
 @media (hover:hover) and (pointer:fine){.rapier-todo-add:hover{color:var(--color-text-secondary)}}
-.rapier-todo-add-plus{flex:none;width:20px;margin-inline-end:14px;text-align:center;font:var(--fw-medium) 1.5rem/1 var(--font-sans)}
-.rapier-todo-add-word{font:var(--fw-medium) var(--text-xs)/1 var(--font-mono);text-transform:uppercase;letter-spacing:var(--track-caps)}
+.rapier-todo-add-plus{flex:none;width:20px;margin-inline-end:14px;text-align:center}
+.rapier-todo-add-word{text-transform:uppercase}
 
 body.rapier-notes-mode #editor-blocks>.block-wrapper:has(ul.contains-task-list)>.block-read,
 body.rapier-notes-mode #editor-blocks>.block-wrapper:has(ul.contains-task-list)>.block-edit{border-color:transparent}

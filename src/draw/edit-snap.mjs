@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {AXES, fail, selectionIds, union, unitsFor} from "./edit.mjs";
+const SNAP_CACHE = new WeakMap();
 function snapMove(recipe, ids, dx, dy, tolerance, solo = false) {
 	if (![dx, dy, tolerance].every(Number.isFinite) || tolerance < 0) fail();
-	const expanded = selectionIds(recipe, ids, false, solo), selected = new Set(expanded), moving = unitsFor(recipe, expanded, true, solo), box = union(moving.map(unit => unit.box));
+	const key = (solo ? 1 : 0) + ':' + (ids.length > 64 ? ids.length + ':' + ids[0] + ':' + ids.at(-1) : ids.join());
+	let map = SNAP_CACHE.get(recipe), hit = map?.get(key);
+	if (!hit) {
+		const expanded = selectionIds(recipe, ids, false, solo), selected = new Set(expanded), box = union(unitsFor(recipe, expanded, true, solo).map(u => u.box));
+		hit = { box, units: box ? unitsFor(recipe, recipe.shapes.filter(s => !s.hidden && !selected.has(s.id) && !Object.values(s.bind || {}).some(a => selected.has(a.to))).map(s => s.id), true, solo) : [] };
+		if (!map) SNAP_CACHE.set(recipe, map = new Map()); else if (map.size > 8) map.clear();
+		map.set(key, hit);
+	}
+	const { box, units } = hit, chosen = [];
 	if (!box) return { dx, dy, guides: [] };
-	const targets = recipe.shapes.filter(shape => !shape.hidden && !selected.has(shape.id) && !Object.values(shape.bind || {}).some(anchor => selected.has(anchor.to))).map(shape => shape.id);
-	const units = unitsFor(recipe, targets, true, solo), chosen = [];
 	for (const axis of ['x', 'y']) {
 		const [lo, hi] = AXES[axis], [clo, chi] = AXES[axis === 'x' ? 'y' : 'x'], offset = axis === 'x' ? dx : dy;
 		let best;

@@ -12,7 +12,7 @@ export const PREFERENCE_ACCENTS = Object.freeze([
 export const PREFERENCE_DEFINITIONS = Object.freeze({
 	accent:         Object.freeze({ key: 'rapier:preference:accent', fallback: '#12A594', values: Object.freeze(PREFERENCE_ACCENTS.map(preset => preset.accent)) }),
 	theme:          Object.freeze({ key: 'rapier:preference:theme', fallback: 'system', values: Object.freeze(['dark', 'light', 'system']) }),
-	language:       Object.freeze({ key: 'rapier:preference:language', fallback: '', values: Object.freeze(['', 'en', 'ko', 'ja']), agent: false }),
+	language:       Object.freeze({ key: 'rapier:preference:language', fallback: '', values: Object.freeze(['', 'en', 'ja', 'ko', 'zh', 'ru']), agent: false }),
 	fontSize:       Object.freeze({ key: 'rapier:preference:font-size', fallback: 'md', values: Object.freeze(['sm', 'md', 'lg', 'xl']) }),
 	defaultDocumentFont: Object.freeze({ key: 'rapier:preference:default-document-font', fallback: '', pattern: '^(?:|serif|mono|hand|Gothic Web|Gothic Web Edge|Gothic Web Blade|Gothic Web Shadow|Gothic Web Neon|Gothic Web Retro|Gothic Web Mono|851 Gothic Cut|M PLUS U|f[a-f0-9]{24})$' }),
 	checker:        Object.freeze({ key: 'rapier:preference:checker', fallback: true }),

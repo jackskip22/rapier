@@ -654,6 +654,17 @@ function textGrown(x, y) {
 	const item = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|\|)/.exec(start), words = item ? start.slice(item[0].length) : null;
 	return !item || (words.match(/[\p{L}\p{M}\p{N}_]+/gu) || []).length > 2 || (words.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu) || []).length > 5 ? long : null;
 }
+function textOneLine(base, ours, theirs, text) {
+	const units = textUnits(text), [b, o, t] = [base, ours, theirs].map(side => new Set(textUnits(side))), at = unit => units.indexOf(unit) === units.lastIndexOf(unit);
+	const [mine, other] = [[o, t], [t, o]].map(([own, not]) => units.filter(unit => !textSpace(unit) && own.has(unit) && !not.has(unit) && !b.has(unit) && at(unit)));
+	for (const one of mine) for (const two of other) {
+		const long = textGrown(one, two); if (long === null) continue;
+		const k = units.indexOf(long === one ? two : one); if (k < 0 || !units.includes(long)) continue;
+		if (textSpace(units[k + 1] ?? 'x')) units.splice(k, 2); else if (k + 1 === units.length && textSpace(units[k - 1] ?? 'x')) units.splice(k - 1, 2); else units.splice(k, 1);
+	}
+	const joined = units.join('');
+	return joined !== text && textConserved(base, ours, theirs, joined) ? joined : text;
+}
 function textAgreed(before, av, bv, split, held = true) {
 	const units = split(before), a = split(av), b = split(bv), edits = textEdits(a, b);
 	if (!edits) return null;
@@ -1023,7 +1034,13 @@ export function mergeText(base, ours, theirs, options = {}) {
 		targetEol = oEol && tEol && oEol !== tEol
 			? (b0 !== null && bEol ? (oEol !== bEol ? oEol : tEol !== bEol ? tEol : '\n') : '\n')
 			: (oEol || tEol || bEol || '\n');
-		const toLf = s => s.replace(/\r\n|\r/g, '\n');
+		const toLf = s => {
+			const blocks = s.includes(TEXT_CONFLICT) ? inspectTextConflicts(s) : [];
+			if (!blocks.length) return s.replace(/\r\n|\r/g, '\n');
+			let out = '', at = 0;
+			for (const b of blocks) { out += s.slice(at, b.start).replace(/\r\n|\r/g, '\n') + b.block; at = b.end; }
+			return out + s.slice(at).replace(/\r\n|\r/g, '\n');
+		};
 		b0 = b0 === null ? null : toLf(b0); o0 = toLf(o0); t0 = toLf(t0);
 	}
 	const nl = uniformSame ? oEol : '\n';
@@ -1292,6 +1309,7 @@ function mergeCore(base, ours, theirs, options = {}) {
 			}
 		}
 	}
+	if (base !== null && !conflicts.length && !text.includes(TEXT_CONFLICT)) text = textOneLine(base, ours, theirs, text);
 	return {text, clean: conflicts.length === 0 && !text.includes(TEXT_CONFLICT), conflicts};
 }
 

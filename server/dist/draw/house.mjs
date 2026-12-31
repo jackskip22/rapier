@@ -8,14 +8,23 @@ export const fontUnavailable = cause => Object.assign(new Error('Couldn’t load
 
 export const STAND_INS = Object.freeze([
 	['fonts/letters/noto-kr-everyday-0-6b11688b.woff2', 'U+1100-11FF,U+3130-318F,U+AC00-B6F3'], ['fonts/letters/noto-kr-everyday-1-2a55d3ed.woff2', 'U+B6F4-C873'], ['fonts/letters/noto-kr-everyday-2-a298e257.woff2', 'U+C874-D7AF'],
-	['fonts/house/mplus-u-regular-af3f39a1.woff2', 'U+3000-30FF,U+3400-9FFF,U+F900-FAFF,U+FF00-FFEF'], ['fonts/house/gothic-web-23247cc9.woff2', 'U+0-2FFF'],
+	['fonts/house/mplus-u-regular-af3f39a1.woff2', 'U+3000-30FF,U+3400-9FFF,U+F900-FAFF,U+FF00-FFEF'], ['fonts/house/gothic-web-91e75b37.woff2', 'U+0-2FFF'],
 ].map(Object.freeze));
+
+const slice = path => {
+	const mono = path.replace('gothic-web-', 'gothic-web-mono-').slice(0, -15);
+	return Object.freeze({path, weight: '1 1000', range: mono.endsWith('kanji-4') ? 'U+3400-9FFF,U+F900-FAFF' : FONT_CUTS.find(cut => cut.path.startsWith(mono + '-')).range});
+};
 
 export const HOUSE_FONTS = Object.freeze([
 	Object.freeze({name: 'Gothic Web', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web', faces: Object.freeze([
-		Object.freeze({path: 'fonts/house/gothic-web-23247cc9.woff2', weight: '1 1000', range: 'U+0-33FF,U+A000-ABFF,U+D7B0-F8FF,U+FB00-10FFFF', base: true}),
-		Object.freeze({path: 'fonts/house/gothic-web-kanji-d6866af1.woff2', weight: '1 1000', range: 'U+3400-9FFF,U+F900-FAFF'}),
-		Object.freeze({path: 'fonts/house/gothic-web-korean-7a1fd5af.woff2', weight: '1 1000', range: 'U+AC00-D7AF'}),
+		Object.freeze({path: 'fonts/house/gothic-web-91e75b37.woff2', weight: '1 1000', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
+		...['fonts/house/gothic-web-kana-70e68b96.woff2', 'fonts/house/gothic-web-kanji-4-ff5bed4b.woff2', 'fonts/house/gothic-web-kanji-1-320f19f3.woff2',
+			'fonts/house/gothic-web-kanji-2-20b0e417.woff2', 'fonts/house/gothic-web-kanji-3-572c8177.woff2', 'fonts/house/gothic-web-korean-13-d7b934f9.woff2',
+			'fonts/house/gothic-web-korean-12-75e8b5a9.woff2', 'fonts/house/gothic-web-korean-11-845c8d3d.woff2', 'fonts/house/gothic-web-korean-10-4e6f0f12.woff2',
+			'fonts/house/gothic-web-korean-9-76d1c2b9.woff2', 'fonts/house/gothic-web-korean-8-15b14cee.woff2', 'fonts/house/gothic-web-korean-1-db210fc5.woff2',
+			'fonts/house/gothic-web-korean-2-eda06738.woff2', 'fonts/house/gothic-web-korean-3-fbdf1622.woff2', 'fonts/house/gothic-web-korean-4-f0675290.woff2',
+			'fonts/house/gothic-web-korean-5-2367161e.woff2', 'fonts/house/gothic-web-korean-6-829329a1.woff2', 'fonts/house/gothic-web-korean-7-5ae4737e.woff2'].map(slice),
 	])}),
 	Object.freeze({name: 'Gothic Web Edge', units: 1000, ascent: .88, descent: .12, id: 'letters:gothic-web-edge', faces: Object.freeze([
 		Object.freeze({path: 'fonts/house/gothic-web-edge-fcd8ae8d.woff2', weight: '400', range: 'U+0-ABFF,U+D7B0-10FFFF', base: true}),
@@ -53,14 +62,14 @@ export const houseFont = key => HOUSE_FONTS.find(font => font.id === key || font
 
 const loading = new Map(), held = new Map(), kept = new Map();
 
-export async function readHouseFace(bytes) {
+export async function readHouseFace(bytes, em) {
 	const [sfnt] = await unpackFonts(bytes);
 	const tables = fontTables(sfnt).tables, view = name => {
 		const table = tables.get(name);
 		return new DataView(table.buffer, table.byteOffset, table.byteLength);
 	};
 	const head = view('head'), hhea = view('hhea'), maxp = view('maxp'), hmtx = view('hmtx'), loca = view('loca'), glyf = view('glyf');
-	const units = head.getUint16(18), long = head.getInt16(50) === 1, count = maxp.getUint16(4), metrics = hhea.getUint16(34);
+	const grid = head.getUint16(18), units = em || grid, long = head.getInt16(50) === 1, count = maxp.getUint16(4), metrics = hhea.getUint16(34);
 	const map = fontCharacterMap(tables.get('cmap'), count), cache = new Map();
 	const offset = glyph => long ? loca.getUint32(glyph * 4) : loca.getUint16(glyph * 2) * 2;
 	function contours(glyph, depth = 0) {
@@ -111,7 +120,7 @@ export async function readHouseFace(bytes) {
 			return contour;
 		});
 	}
-	const number = value => Math.round(value * 10) / 10;
+	const number = value => Math.round(value * units / grid * 10) / 10;
 	function path(glyph) {
 		if (!cache.has(glyph)) {
 			let out = '';
@@ -140,10 +149,10 @@ export async function readHouseFace(bytes) {
 		return cache.get(glyph);
 	}
 	return Object.freeze({
-		units, ascent: hhea.getInt16(4) / units, descent: -hhea.getInt16(6) / units,
+		units, ascent: hhea.getInt16(4) / grid, descent: -hhea.getInt16(6) / grid,
 		glyph(character) {
 			const id = map.glyph(character.codePointAt(0));
-			return id ? {advance: hmtx.getUint16(Math.min(id, metrics - 1) * 4) / units, path: () => path(id)} : null;
+			return id ? {advance: hmtx.getUint16(Math.min(id, metrics - 1) * 4) / grid, path: () => path(id)} : null;
 		},
 	});
 }
@@ -153,10 +162,18 @@ export function faceLetters(face, text) {
 	const spans = face.range.split(',').map(span => span.slice(2).split('-').map(end => parseInt(end, 16)));
 	return Array.from(String(text)).filter(c => spans.some(([first, last = first]) => c.codePointAt(0) >= first && c.codePointAt(0) <= last));
 }
-export const faceHolds = (face, text) => !face.range || faceLetters(face, text).length > 0;
+export function facesFor(font, text) {
+	if (!font.faces[0].range) return font.faces;
+	const left = new Set(text);
+	return font.faces.toReversed().filter(face => {
+		const has = faceLetters(face, [...left].join(''));
+		for (const letter of has) left.delete(letter);
+		return has.length;
+	}).reverse();
+}
 function facePaths(font, bold, text) {
 	if (!font.faces[0].range) return [font.faces[bold && font.faces[1] ? 1 : 0].path];
-	return font.faces.filter((face, index) => !index || faceHolds(face, text)).map(face => face.path);
+	return [...new Set([font.faces[0], ...facesFor(font, text)])].map(face => face.path);
 }
 export function houseLoaded(key, bold, text = '') {
 	const font = houseFont(key);
@@ -184,10 +201,10 @@ export function keepHouseGlyph(key, bold, point, advance, outline) {
 	return true;
 }
 
-function loadFace(path, read) {
+function loadFace(path, read, em) {
 	if (held.has(path)) return Promise.resolve(held.get(path));
 	if (!loading.has(path)) {
-		const pending = Promise.resolve(read(path)).then(readHouseFace).then(face => {
+		const pending = Promise.resolve(read(path)).then(bytes => readHouseFace(bytes, em)).then(face => {
 			held.set(path, face);
 			return face;
 		});
@@ -198,5 +215,5 @@ function loadFace(path, read) {
 }
 export function loadHouse(key, bold, read, text = '') {
 	const font = houseFont(key);
-	return font ? Promise.all(facePaths(font, bold, text).map(path => loadFace(path, read))) : Promise.resolve(null);
+	return font ? Promise.all(facePaths(font, bold, text).map(path => loadFace(path, read, font.units))) : Promise.resolve(null);
 }

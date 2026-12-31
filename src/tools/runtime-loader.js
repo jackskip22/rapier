@@ -88,9 +88,11 @@ const _rapierWordsReady = (() => {
   meta?.remove();
   const view = typeof globalThis.RAPIER_ASSET_BASE === 'string';
   const here = location.protocol !== 'file:' && (window.self === window.top || view) && Object.keys(pins).length > 0;
-  let language = /^(ko|ja)\b/i.exec(navigator.language || '')?.[1].toLowerCase() || 'en';
+  let language = /^(ko|ja|ru|zh(?!-(?:hant|tw|hk|mo)\b))\b/i.exec(navigator.language || '')?.[1].toLowerCase() || 'en';
   try { language = JSON.parse(localStorage.getItem('rapier:preference:language')) || language; } catch (_) {}
   if (!here || !Object.hasOwn(pins, language)) language = 'en';
+  let rules = null;
+  const many = (count, forms) => forms.split('|')[{one: 0, many: 2}[(rules ||= new Intl.PluralRules(language)).select(Number(String(count).replace(/[^\d.]/g, '')))] ?? 1];
   let shapes = null;
   const say = text => {
     const said = _rapierWords?.said, value = String(text ?? ''), known = said && value.trim();
@@ -98,18 +100,18 @@ const _rapierWordsReady = (() => {
     if (Object.hasOwn(said, known)) return value.replace(known, () => said[known]);
     shapes ||= Object.entries(said).filter(([english]) => english.includes('{')).map(([english, words]) => ({words, names: [...english.matchAll(/\{(\w+)\}/g)].map(match => match[1]),
       shape: new RegExp('^' + english.split(/\{\w+\}/).map(part => RegExp.escape(part)).join('(.+?)') + '$'), fixed: english.replace(/\{\w+\}/g, '').length})).sort((a, b) => b.fixed - a.fixed);
-    for (const {shape, words, names} of shapes) { const found = shape.exec(known); if (found) return words.replace(/\{(\w+)\}/g, (hole, name) => found[names.indexOf(name) + 1] ?? hole); }
+    for (const {shape, words, names} of shapes) { const found = shape.exec(known); if (found) return words.replace(/\{(\w+)(?::([^{}]*))?\}/g, (hole, name, forms) => { const value = found[names.indexOf(name) + 1]; return value === undefined ? hole : forms ? many(value, forms) : value; }); }
     return text;
   };
   const welcome = english => {
     const pictures = Object.fromEntries([...english.matchAll(/^\[([\w-]+)\]: (data:\S+)/gm)].map(([, name, data]) => [name, data]));
-    return _rapierWords?.welcome?.replace('{version}', () => /^## rapier(.*)$/m.exec(english)[1]).replace(/^(\[([\w-]+)\]: )@/gm, (row, head, name) => head + pictures[name]) ?? english;
+    return _rapierWords?.welcome?.replace('{version}', () => /^## rapier(.*)$/m.exec(english)[1]).replace(/^(\[([\w-]+)\]: )@/gm, (row, head, name) => head + pictures[name]).replace(/^@$/m, () => /^```html.*\n([^]*?)\n```$/m.exec(english)[1]) ?? english;
   };
   const TURN = 'rapier:language-turn';
   let turned = null;
   try { turned = JSON.parse(sessionStorage.getItem(TURN)); sessionStorage.removeItem(TURN); } catch (_) {}
   const turn = view => { try { sessionStorage.setItem(TURN, JSON.stringify(view)); } catch (_) {} location.reload(); };
-  globalThis.RapierWords = Object.freeze({get language() { return _rapierWords ? language : 'en'; }, languages: Object.freeze(here && globalThis.RAPIER_APPS_HOST !== true ? ['en', ...Object.keys(pins)] : ['en']), say, welcome, turn, turned});
+  globalThis.RapierWords = Object.freeze({get language() { return _rapierWords ? language : 'en'; }, languages: Object.freeze(here && globalThis.RAPIER_APPS_HOST !== true ? ['en', ...Object.keys(pins)] : ['en']), say, many, welcome, turn, turned});
   if (language === 'en') return null;
   _rapierEarlyLanguage = language;
   if (location.pathname === '/' && pins[language].opening) _rapierEarlyOpening = pins[language];
@@ -478,7 +480,7 @@ function _rapierHoldEarlyTap() {
     const moved = (event.clientX - down.x) ** 2 + (event.clientY - down.y) ** 2;
     _rapierEarlyTap.last = null;
     _rapierQueueHeldKeys();
-    if (moved <= 100 && event.timeStamp - down.at < 2000) {
+    if (moved <= 100 && (event.pointerType === 'mouse' || event.timeStamp - down.at < 2000)) {
       for (const node of host()?.querySelectorAll('.block-wrapper') || []) {
         const box = node.getBoundingClientRect();
         if (box.top > event.clientY) break;
@@ -1146,6 +1148,7 @@ async function _rapierStartRuntime() {
       if (_rapierWords && !_rapierWords.screen) { const markup = (await stylesPending)[2]; _rapierSayScreen(markup.name, markup.source); }
     }
     for (const {name, source} of await platformPending) _rapierExecuteVendorSource(name, source);
+    if (typeof RapierKeptScreen !== 'undefined' && RapierKeptScreen) await Promise.race([RapierKeptScreen.shown, new Promise(done => setTimeout(done, 300))]);
     let canCanvasFirst = splitCanvasFirst && typeof RapierParts !== 'undefined' && RapierParts.has('drawing') &&
       RapierParts.has('canvas') && !RapierParts.sealed() && window.RapierPlatform?.environment?.native !== true &&
       !(typeof RapierPreferences !== 'undefined' && RapierPreferences.read('readOnly'));

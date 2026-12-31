@@ -5,11 +5,11 @@ import {fileURLToPath} from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function heicResources({root = ROOT} = {}) {
-	const rows = JSON.parse(await readFile(join(root, 'images/heic-resources.json'), 'utf8'));
+async function pair(plugin, root) {
+	const rows = JSON.parse(await readFile(join(root, 'images/' + plugin + '-resources.json'), 'utf8'));
 	return rows.map(file => ({
-		id: 'rapier-heic-' + file.name,
-		plugin: 'heic',
+		id: 'rapier-' + plugin + '-' + file.name,
+		plugin,
 		hostFile: file.flat,
 		url: file.url,
 		sri: file.sri,
@@ -17,3 +17,5 @@ export async function heicResources({root = ROOT} = {}) {
 		path: join(root, file.path),
 	}));
 }
+export const heicResources = ({root = ROOT} = {}) => pair('heic', root);
+export const rawResources = ({root = ROOT} = {}) => pair('raw', root);

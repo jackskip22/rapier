@@ -164,10 +164,10 @@ async function _rapierBuildSharedPage(captured) {
 	return {blob, filename: context.baseName + '.html'};
 }
 
-function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
+function _rapierProjectArtifactLayout(root, metadata, geometry, preparation, typography) {
   if (!root || !metadata || !geometry || !preparation) return null;
   const doc = root.ownerDocument, view = doc.defaultView;
-  const styles = new Map(), originals = new Map(), spacers = [], floats = [], steps = [], profiles = new WeakMap();
+  const styles = new Map(), spacers = [], profiles = new WeakMap();
   const prepared = preparation.createPreparationScope(doc);
   const css = node => view.getComputedStyle(node);
   const box = node => node.getBoundingClientRect();
@@ -180,8 +180,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
   }
 
   function restore() {
-    for (const [paragraph, nodes] of originals) paragraph.replaceChildren(...nodes);
-    originals.clear();
+    flow.clear();
     for (const [node, value] of styles) {
       if (value === null) node.removeAttribute('style');
       else node.setAttribute('style', value);
@@ -189,144 +188,10 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
     styles.clear();
     for (const spacer of spacers) spacer.remove();
     spacers.length = 0;
-    for (const float of floats) float.remove();
-    floats.length = 0;
-    for (const item of steps) item.removeAttribute('data-rapier-wrap-step');
-    steps.length = 0;
   }
 
-  function prepare(paragraph) {
-    const refuse = () => { prepared.forget(paragraph); return null; };
-    if (!/^(P|H[1-6])$/.test(paragraph.tagName) || !paragraph.textContent.trim() || paragraph.textContent.length > 8192 ||
-        [...paragraph.querySelectorAll('[id]')].some(element => /^[\s\u00ad\u200b]*$/u.test(element.textContent)) ||
-        paragraph.querySelector('img,svg,math,br,input,button,iframe,canvas,.math-rendered')) return refuse();
-    const computed = css(paragraph);
-    const language = paragraph.closest('[lang]')?.getAttribute('lang') || '';
-    for (let parent = paragraph; parent; parent = parent.parentElement) {
-      const inherited = css(parent);
-      if (parent.style.textWrapStyle === 'pretty' || inherited.transform !== 'none' ||
-          !['1', 'normal'].includes(inherited.zoom)) return refuse();
-    }
-    if (computed.textAlign === 'justify' || computed.textWrapStyle === 'balance' ||
-        !preparation.supportsRichStyle(computed, language) || computed.whiteSpace !== 'normal' ||
-        computed.transform !== 'none' ||
-        ['::before', '::after'].some(pseudo => !['none', 'normal'].includes(view.getComputedStyle(paragraph, pseudo).content)) ||
-        ['paddingLeft', 'paddingRight', 'paddingTop', 'borderLeftWidth', 'borderRightWidth', 'borderTopWidth']
-          .some(key => parseFloat(computed[key]) > 0)) return refuse();
-    const runs = [], items = [], walker = doc.createTreeWalker(paragraph, 4);
-    for (let node; (node = walker.nextNode());) {
-      if (runs.length === 192) return refuse();
-      const parents = [];
-      for (let parent = node.parentElement; parent !== paragraph; parent = parent.parentElement) {
-        if (!parent || !/^(A|SPAN|EM|I|STRONG|B|DEL|S|MARK|CODE|KBD|SAMP|U|INS|ABBR|SUP|SUB)$/.test(parent.tagName) ||
-            parent.hidden || parent.getAttribute('aria-hidden') === 'true' ||
-            parent.style.textWrapStyle === 'pretty' ||
-            parent.hasAttribute('lang') && parent.getAttribute('lang').toLowerCase() !== (language || '').toLowerCase()) return refuse();
-        const parentStyle = css(parent);
-        if (!preparation.supportsRichStyle(parentStyle, language) || parentStyle.display !== 'inline' ||
-            parentStyle.cssFloat !== 'none' || !['static', 'relative'].includes(parentStyle.position) ||
-            parentStyle.transform !== 'none' || !['1', 'normal'].includes(parentStyle.zoom) ||
-            ['::before', '::after'].some(pseudo => !['none', 'normal'].includes(view.getComputedStyle(parent, pseudo).content))) return refuse();
-        if (!/^(CODE|KBD|SAMP)$/.test(parent.tagName) &&
-            ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'marginLeft', 'marginRight']
-              .some(key => Math.abs(parseFloat(parentStyle[key]) || 0) > .01)) return refuse();
-        parents.unshift(parent);
-      }
-      const computedRun = css(node.parentElement);
-      if (!preparation.supportsRichStyle(computedRun, language) ||
-          computedRun.whiteSpace !== computed.whiteSpace && computedRun.whiteSpace !== 'nowrap') return refuse();
-      const font = `${computedRun.fontStyle} ${computedRun.fontWeight} ${computedRun.fontSize} ${computedRun.fontFamily}`;
-      const letterSpacing = parseFloat(computedRun.letterSpacing) || 0;
-      const boxed = parents.some(parent => /^(CODE|KBD|SAMP)$/.test(parent.tagName));
-      if (boxed && (!/^(CODE|KBD|SAMP)$/.test(node.parentElement.tagName) || node.parentElement.childNodes.length !== 1)) return refuse();
-      const extraWidth = boxed ? ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'marginLeft', 'marginRight']
-        .reduce((width, key) => width + (parseFloat(computedRun[key]) || 0), 0) : 0;
-      runs.push({parents, raw: node.data, font, letterSpacing,
-        directions: parents.map(parent => parent.getAttribute('dir') === 'auto' ? css(parent).direction : null)});
-      items.push({text: node.data, font, letterSpacing,
-        break: computedRun.whiteSpace === 'nowrap' || parents.some(parent => parent.hasAttribute('data-rapier-source')) ? 'never' : 'normal', extraWidth});
-    }
-    if (!runs.length) return refuse();
-    const options = {whiteSpace: computed.whiteSpace, wordBreak: computed.wordBreak, language};
-    const flow = prepared.prepare(paragraph, items, options);
-    if (!flow) return refuse();
-    const fontSize = parseFloat(computed.fontSize) || 16;
-    return {paragraph, runs, flow, whiteSpace: computed.whiteSpace, direction: computed.direction,
-      align: computed.textAlign, fontSize, lineHeight: parseFloat(computed.lineHeight) || fontSize * 1.65,
-      balance: 0};
-  }
-
-  let inkIds = 0;
-  function fragmentNode(record, fragment, idsKept) {
-    const run = record.runs[fragment.itemIndex], mapped = geometry.mapFragment(run, fragment, {whiteSpace: record.whiteSpace});
-    if (!mapped) return null;
-    const kept = run.parents.length ? mapped.text.replace(/[ \t\n\r\f]+$/, '') : mapped.text;
-    const split = kept && kept.length < mapped.text.length;
-    let child = doc.createTextNode(split ? kept : mapped.text);
-    for (let index = run.parents.length - 1; index >= 0; index--) {
-      const shell = run.parents[index].cloneNode(false);
-      if (shell.id) { if (idsKept.has(run.parents[index])) shell.removeAttribute('id'); else idsKept.add(run.parents[index]); }
-      if (run.directions[index]) shell.setAttribute('dir', run.directions[index]);
-      shell.append(child); child = shell;
-    }
-    if (!split) return child;
-    const pair = doc.createDocumentFragment();
-    pair.append(child, doc.createTextNode(mapped.text.slice(kept.length)));
-    return pair;
-  }
-
-  function project(record, width, top, obstacles) {
-    if (!prepared.current(record.flow)) return false;
-    const plan = geometry.flowLines(record.flow, width, top, obstacles, record.lineHeight,
-      metadata.wrapColumnFloor(record.fontSize), record.direction, record.balance, record.align);
-    if (!plan) return false;
-    const output = doc.createDocumentFragment();
-    const idsKept = new Set();
-    for (const run of record.runs) for (const parent of run.parents)
-      if (parent.matches?.('span.rapier-ink-mark[data-rapier-ink]') && !parent.hasAttribute('data-rapier-ink-id')) parent.setAttribute('data-rapier-ink-id', String(++inkIds));
-    let previous = null;
-    for (const line of plan.lines) {
-      const element = doc.createElement('span');
-      element.style.cssText = `display:block;position:absolute;left:${pixels(line.x)};top:${pixels(line.y)};width:${pixels(line.width)};height:${pixels(record.lineHeight)};white-space:pre;direction:${record.direction}`;
-      element.style.textAlign = ['left', 'center', 'right', 'start', 'end'].includes(record.align)
-        ? record.align : record.direction === 'rtl' ? 'right' : 'left';
-      for (const fragment of line.fragments) {
-        const child = fragmentNode(record, fragment, idsKept);
-        if (!child) return false;
-        if (hasGap(record, previous, fragment)) {
-          const gap = doc.createElement('span');
-          const gapRun = record.runs[fragment.gapItemIndex];
-          if (!gapRun && fragment.gapBefore !== 0) return false;
-          gap.style.cssText = 'display:inline-block;width:' + pixels(fragment.gapBefore);
-          if (gapRun) { gap.style.font = gapRun.font; gap.style.letterSpacing = pixels(gapRun.letterSpacing); }
-          gap.textContent = ' '; element.append(gap);
-        }
-        element.append(child); previous = fragment;
-      }
-      output.append(element);
-    }
-    if (!prepared.current(record.flow)) return false;
-    originals.set(record.paragraph, [...record.paragraph.childNodes]);
-    record.paragraph.replaceChildren(output);
-    style(record.paragraph, {position: 'relative', height: pixels(plan.height), 'min-height': '0'});
-    return true;
-  }
-
-  function hasGap(record, previous, current) {
-    if (!previous) return false;
-    let found = false;
-    for (let index = previous.itemIndex; index <= current.itemIndex; index++) {
-      const run = record.runs[index];
-      if (!run) return false;
-      const start = index === previous.itemIndex ? previous.sourceEnd : 0;
-      const end = index === current.itemIndex ? current.sourceStart : run.raw.length;
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > run.raw.length) return false;
-      const gap = run.raw.slice(start, end);
-      if (gap && !/^[ \t\n\r\f]+$/.test(gap)) return false;
-      found ||= !!gap;
-    }
-    return found;
-  }
+  const flow = geometry.createFlow({style, page: () => ({left: 0, top: box(root).top}), prepare: (paragraph, items, options) => prepared.prepare(paragraph, items, options), model: geometry, floorOf: metadata.wrapColumnFloor,
+    fit: {set: (words, rows) => typography?.fitRows(words, rows), leave: words => typography?.leaveRows(words)}});
 
   function profile(image, layout) {
     if (layout.wrap === 'around' && image.dataset?.rapierContour?.endsWith('-box')) return null;
@@ -363,7 +228,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
     for (const image of root.querySelectorAll('img[data-rapier-image-layout]')) {
       if (exclude.has(image) || !image.complete || !image.naturalWidth || !image.naturalHeight) continue;
       const layout = metadata.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'));
-      if (!layout?.rotate || ['around', 'beside', 'box', 'behind', 'front'].includes(layout.wrap)) continue;
+      if (!layout?.rotate || !!layout.wrap) continue;
       const width = image.offsetWidth, height = image.offsetHeight;
       if (!(width > 0 && height > 0)) continue;
       const paragraph = image.closest('p');
@@ -396,97 +261,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
     return null;
   }
 
-  const FLOAT_BLOCK = /^(P|H[1-6]|UL|OL|BLOCKQUOTE|DETAILS|SUMMARY|DL)$/;
-  function floatAround(element, width, height, top, obstacles) {
-    if (!FLOAT_BLOCK.test(element.tagName) || !/^(P|H[1-6])$/.test(element.tagName) && element.querySelector('table, pre, figure, img, .math-rendered')) return false;
-    if (element.tagName === 'DETAILS') {
-      const computed = css(element), outer = box(element), floor = metadata.wrapColumnFloor(parseFloat(computed.fontSize) || 16);
-      const offset = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.borderLeftWidth) || 0);
-      const own = obstacles.map(obstacle => ({...obstacle, x: obstacle.x + offset}));
-      const marginLeft = parseFloat(computed.marginLeft) || 0, marginRight = parseFloat(computed.marginRight) || 0;
-      let extent = height, clear = null;
-      for (let pass = 0; pass < 3; pass++) {
-        const next = geometry.boxClearance(own, outer.width, top, extent, floor);
-        if (!next) break;
-        if (!next.fits) return false;
-        clear = {left: Math.max(clear?.left || 0, next.left), right: Math.max(clear?.right || 0, next.right)};
-        style(element, {'margin-left': pixels(marginLeft + clear.left), 'margin-right': pixels(marginRight + clear.right)});
-        const grown = box(element).height;
-        if (Math.abs(grown - extent) < .5) break;
-        extent = grown;
-      }
-      if (clear) return true;
-    }
-    if (element.tagName === 'DETAILS' && !element.open) {
-      const summary = element.querySelector(':scope > summary');
-      if (!summary) return false;
-      const bounds = box(summary), outer = box(element), computed = css(summary);
-      const inset = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.borderLeftWidth) || 0);
-      const parentInset = (parseFloat(css(element).paddingLeft) || 0) + (parseFloat(css(element).borderLeftWidth) || 0);
-      const contentWidth = bounds.width - inset - (parseFloat(computed.paddingRight) || 0) - (parseFloat(computed.borderRightWidth) || 0);
-      return floatAround(summary, contentWidth, bounds.height, top + bounds.top - outer.top,
-        obstacles.map(obstacle => ({...obstacle, x: obstacle.x - bounds.left - inset + outer.left + parentInset})));
-    }
-    const computed = css(element);
-    const inset = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.borderTopWidth) || 0);
-    top += inset;
-    const bottom = top + height;
-    const inside = obstacles.filter(obstacle => obstacle.y < bottom + 4096 && obstacle.y + obstacle.height > top &&
-      obstacle.x < width && obstacle.x + obstacle.width > 0);
-    if (!inside.length) return false;
-    const start = computed.direction === 'rtl' ? 'right' : 'left';
-    const startInset = start === 'left' ? (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.borderLeftWidth) || 0)
-      : -((parseFloat(computed.paddingRight) || 0) + (parseFloat(computed.borderRightWidth) || 0));
-    const shapeFor = side => {
-      const shape = geometry.wrapShape(side, side !== start ? inside : inside.map(obstacle => ({...obstacle, x: obstacle.x + startInset})), width, top);
-      if (!shape) return null;
-      return {...shape, shape: 'polygon(' + shape.points.map(point => pixels(point[0]) + ' ' + pixels(point[1])).join(',') + ') border-box'};
-    };
-    const shapes = {left: shapeFor('left'), right: shapeFor('right')};
-    const spent = (shapes.left?.boxWidth || 0) + (shapes.right?.boxWidth || 0);
-    if (!spent || spent > width - metadata.wrapColumnFloor(parseFloat(css(element).fontSize) || 16)) return false;
-    const before = geometry.edgeLines(element), placed = [];
-    for (const side of ['left', 'right']) {
-      const shape = shapes[side];
-      if (!shape) continue;
-      const float = doc.createElement('span');
-      float.className = 'rapier-flow-float';
-      float.setAttribute('aria-hidden', 'true');
-      float.style.cssText = `float:${side};width:${pixels(shape.boxWidth)};height:${pixels(shape.boxHeight)};margin-top:${pixels(shape.startY)};shape-outside:${shape.shape};pointer-events:none`;
-      element.prepend(float); floats.push(float); placed.push([float, shape]);
-    }
-    const contentBottom = () => {
-      let first = element.firstChild;
-      while (first && placed.some(([float]) => float === first)) first = first.nextSibling;
-      if (!first || !element.lastChild) return box(element).height - inset;
-      const range = doc.createRange(); range.setStartBefore(first); range.setEndAfter(element.lastChild);
-      return range.getBoundingClientRect().bottom - box(element).top - inset;
-    };
-    for (let pass = 0; pass < 4; pass++) {
-      const content = contentBottom();
-      let changed = false;
-      for (const [float, shape] of [...placed]) {
-        const bounded = Math.min(shape.boxHeight, content - shape.startY);
-        if (bounded <= 0) { float.remove(); placed.splice(placed.findIndex(([value]) => value === float), 1); changed = true; }
-        else if (Math.abs((parseFloat(float.style.height) || 0) - bounded) > 0.5) { float.style.height = pixels(bounded); changed = true; }
-      }
-      if (!changed) break;
-    }
-    const {markers, bars, steps: breaks} = geometry.edgeMarks(element, before);
-    for (const {item, shift} of markers) style(item, {'--md-marker': 'calc(' + (item.style.getPropertyValue('--md-marker') || '0px') + ' + ' + pixels(shift) + ')'});
-    for (const item of breaks) { item.setAttribute('data-rapier-wrap-step', ''); steps.push(item); }
-    for (const {quote, runs} of bars) {
-      const look = css(quote), edge = box(quote).top + (parseFloat(look.borderTopWidth) || 0), barWidth = parseFloat(look.borderInlineStartWidth), color = look.borderInlineStartColor;
-      style(quote, {'border-inline-start-color': 'transparent', ...(look.position === 'static' ? {position: 'relative'} : {})});
-      for (const run of runs) {
-        const bar = doc.createElement('span');
-        bar.setAttribute('aria-hidden', 'true');
-        bar.style.cssText = `position:absolute;inset-inline-start:${pixels(run.shift - barWidth)};top:${pixels(run.top - edge)};width:${pixels(barWidth)};height:${pixels(run.bottom - run.top)};background:${color};pointer-events:none`;
-        quote.prepend(bar); floats.push(bar);
-      }
-    }
-    return true;
-  }
+  const wraps = element => /^(P|H[1-6])$/.test(element.tagName) || /^(UL|OL|BLOCKQUOTE|DETAILS|DL)$/.test(element.tagName) && !element.querySelector('table, pre, figure, img, .math-rendered');
 
   function reflow() {
     if (stopped || busy) return;
@@ -501,7 +276,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
       const origin = box(root).top, obstacles = [], anchors = new Map(), wrapped = new Set(), placed = [], positionedImages = new Set();
       for (const element of children) {
         const layout = metadata.parseLayoutAttribute(element.getAttribute('data-md-layout'));
-        const image = ['around', 'beside', 'box', 'behind', 'front'].includes(layout?.wrap) && element.tagName === 'P'
+        const image = !!layout?.wrap && element.tagName === 'P'
           ? element.querySelector('img[data-rapier-image-layout]') : null;
         if (!image?.complete || !image.naturalWidth || !image.naturalHeight || !imageOnly(element, image)) continue;
 
@@ -515,16 +290,19 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
         style(image, {position: 'absolute', margin: '0'});
       }
       syncInlineRotatedPictures(positionedImages);
+      const lines = new Map(anchors.size ? children.filter(element => !wrapped.has(element) && /^(UL|OL|BLOCKQUOTE|DL|DETAILS)$/.test(element.tagName) && wraps(element)).map(element => [element, geometry.edgeLines(element)]) : []);
+      let group = null;
       for (const element of children) {
         if (wrapped.has(element)) continue;
-        const bounds = box(element);
+        const bounds = box(element), from = obstacles.length;
+        if (group && bounds.top - origin >= group.end) group = null;
         if (!bounds.width || !bounds.height) continue;
-        const computed = css(element), inset = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.borderLeftWidth) || 0);
-        const width = bounds.width - inset - (parseFloat(computed.paddingRight) || 0) - (parseFloat(computed.borderRightWidth) || 0);
+        const computed = css(element), side = name => (parseFloat(computed['padding' + name]) || 0) + (parseFloat(computed['border' + name + 'Width']) || 0);
+        const insets = {left: side('Left'), top: side('Top'), right: side('Right')}, inset = insets.left, width = bounds.width - inset - insets.right;
 
         for (const {element: source, image, layout, width: imageWidth} of anchors.get(element) || []) {
           const lines = layout.lines != null ? geometry.lineMetrics(element) : null;
-          const unrotated = geometry.imageBox(width, image.naturalWidth, image.naturalHeight, layout, imageWidth, lines);
+          const unrotated = geometry.imageBox(width, image.naturalWidth, image.naturalHeight, layout, layout.wrap === 'inside' ? image.naturalWidth : imageWidth, lines);
           if (!unrotated) { restore(); return; }
           if (image.hasAttribute('data-rapier-html')) {
             const attrs = JSON.parse(decodeURIComponent(image.getAttribute('data-rapier-html'))).attrs;
@@ -549,28 +327,33 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
             }
             let slices = geometry.pictureSlices(profile(image, layout), left, y, rectangle.width, rectangle.height, scale);
             if (layout.wrap === 'beside') slices = geometry.besideSlices(slices, bounds.left + inset, bounds.left + inset + width, left, rectangle.width);
+            if (layout.wrap === 'inside') slices = geometry.insideSlices(slices, bounds.left + inset, bounds.left + inset + width, left, y, rectangle.width, rectangle.height, scale, em * 5);
             obstacles.push(...geometry.linesSlices(slices, layout, lines, y, rectangle.height));
           }
           placed.push({source, image, rectangle, left, y, wrap: layout.wrap,
             visualLeft: left + visualDeltaX, visualTop: y + visualDeltaY, visualWidth: fit.fit.width, visualHeight: fit.fit.height,
             rotateDeg: layout.rotate || 0});
         }
-        const top = bounds.top - origin, active = obstacles.filter(obstacle => obstacle.y + obstacle.height > top);
-        if (active.length) {
-          const own = active.map(obstacle => ({...obstacle, x: obstacle.x - bounds.left - inset}));
-          const prepared = prepare(element);
-          if (!(prepared && width > 0 && project(prepared, width, top, own)) && !(width > 0 && floatAround(element, width, bounds.height, top, own))) {
-            const overlapping = active.filter(obstacle => obstacle.y < top + bounds.height && obstacle.x < bounds.right && obstacle.x + obstacle.width > bounds.left);
-            if (overlapping.length) clearTo(element, Math.max(...overlapping.map(obstacle => obstacle.y + obstacle.height)), origin);
+        const added = obstacles.slice(from), words = wraps(element) && width > 0 ? element : null, top = bounds.top - origin, em = parseFloat(computed.fontSize) || 16;
+        if (!group && !added.length) continue;
+        if (!group) {
+          let host = element, column = {left: bounds.left + inset, top: top + insets.top, width};
+          if (element.tagName === 'DETAILS') {
+            host = doc.createElement('div'); host.setAttribute('aria-hidden', 'true'); element.before(host); spacers.push(host);
+            column = {left: bounds.left, top: box(host).top - origin, width: bounds.width};
           }
+          group = flow.open(host, column, em);
         }
+        if (added.length) flow.add(group, added);
+        flow.lay(group, {element, box: element, words, top, left: bounds.left + inset, width, insets, em, holds: anchors.has(element), drawn: () => [box(element)], push: below => clearTo(element, below, origin)});
       }
+      for (const [element, starts] of lines) if (flow.groupOf(element)) flow.moveMarks(element, starts);
       for (const {source, image, rectangle, left, y, wrap, visualLeft, visualTop, visualWidth, visualHeight, rotateDeg} of placed) {
         const anchor = box(source);
         style(image, {position: 'absolute', left: pixels((visualLeft ?? left) - anchor.left), top: pixels((visualTop ?? y) - (anchor.top - origin)),
           width: pixels(visualWidth ?? rectangle.width), height: pixels(visualHeight ?? rectangle.height), 'max-width': 'none', margin: '0',
           transform: rotateDeg ? `rotate(${rotateDeg}deg)` : 'none', 'transform-origin': '50% 50%',
-          ...(wrap === 'behind' ? {'z-index': '-1'} : {})});
+          ...(wrap === 'behind' || wrap === 'inside' ? {'z-index': '-1'} : {})});
       }
       if (obstacles.length) {
         const end = Math.max(...obstacles.map(obstacle => obstacle.y + obstacle.height));
@@ -592,7 +375,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
 
   function beforePrint() { printing = true; restore(); }
   function afterPrint() { printing = false; schedule(); }
-  function fontChanged() { prepared.invalidateFonts(); schedule(); }
+  function fontChanged() { prepared.invalidateFonts(); flow.fonts(); schedule(); }
 
   const observer = typeof view.ResizeObserver === 'function' ? new view.ResizeObserver(() => {
     const width = root.clientWidth;
@@ -608,6 +391,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
   view.addEventListener('beforeprint', beforePrint);
   view.addEventListener('afterprint', afterPrint);
   for (const event of ['loading', 'loadingdone', 'loadingerror']) doc.fonts?.addEventListener?.(event, fontChanged);
+  const scheme = view.matchMedia?.('(prefers-color-scheme: dark)'); scheme?.addEventListener('change', schedule);
   Promise.resolve(doc.fonts?.ready).then(schedule, schedule);
   schedule();
   return Object.freeze({reflow, destroy({documentChanged = false} = {}) {
@@ -623,6 +407,7 @@ function _rapierProjectArtifactLayout(root, metadata, geometry, preparation) {
     view.removeEventListener('beforeprint', beforePrint);
     view.removeEventListener('afterprint', afterPrint);
     for (const event of ['loading', 'loadingdone', 'loadingerror']) doc.fonts?.removeEventListener?.(event, fontChanged);
+    scheme?.removeEventListener('change', schedule);
   }});
 }
 

@@ -436,11 +436,18 @@ export async function extractPdfPagePrimitives(page, opsEnum) {
 		}
 	};
 
+	const signed = [], marks = [];
 	const fnArray = operatorList?.fnArray || [];
 	const argsArray = operatorList?.argsArray || [];
 	for (let i = 0; i < fnArray.length; i++) {
 		const op = fnArray[i], args = argsArray[i] || [];
-		if (op === OPS.save || op === OPS.paintFormXObjectBegin) {
+		if (op === OPS.beginMarkedContent || op === OPS.beginMarkedContentProps) {
+			marks.push(marks.at(-1) || (/^RapierSig-/.test(args[0]?.name ?? args[0]) ? [] : null));
+			if (marks.at(-1) && marks.at(-1) !== marks.at(-2)) signed.push(marks.at(-1));
+		} else if (op === OPS.endMarkedContent) marks.pop();
+		else if (marks.at(-1) && (op === OPS.constructPath || op === OPS.rawFillPath)) {
+			if (args[2] && Number.isFinite(args[2][0])) marks.at(-1).push(transformBox(mulMatrix(viewport.transform, ctm), args[2][0], args[2][1], args[2][2], args[2][3]));
+		} else if (op === OPS.save || op === OPS.paintFormXObjectBegin) {
 			stack.push(ctm);
 			if (op === OPS.paintFormXObjectBegin && Array.isArray(args[0])) ctm = mulMatrix(ctm, Array.from(args[0]));
 		} else if (op === OPS.restore || op === OPS.paintFormXObjectEnd) {
@@ -549,6 +556,8 @@ export async function extractPdfPagePrimitives(page, opsEnum) {
 		rects,
 		sigWidgets,
 		textFields,
+		signed: signed.filter(ink => ink.length).map(ink => { const x = Math.min(...ink.map(item => item.x)), y = Math.min(...ink.map(item => item.y));
+			return {x, y, width: Math.max(...ink.map(item => item.x + item.width)) - x, height: Math.max(...ink.map(item => item.y + item.height)) - y}; }),
 	};
 }
 
@@ -581,9 +590,9 @@ export function detectPdfPageTextFields(primitives, pageIndex = 0, startIndex = 
 }
 
 const BLANK = /_{3}|\.{5}/;
+const hasLabel = (line, textLines) => textLines.some(({runs}) => runs.some(run => run.x + run.width < line.x + 8 && line.y - run.baselineY > -2 && line.y - run.baselineY < 5));
 export const printedMarks = primitives => [...(primitives?.textLines || []).flatMap(line => line.runs.map(run => ({...run, blank: BLANK.test(line.text)}))),
-	...(primitives?.lines || []).map(line => ({...line, rule: true, blank: primitives.textLines.some(({runs}) => runs.some(run =>
-		run.x + run.width < line.x + 8 && line.y - run.baselineY > -2 && line.y - run.baselineY < 5))}))];
+	...(primitives?.lines || []).map(line => ({...line, rule: true, blank: hasLabel(line, primitives.textLines)}))];
 
 export function namePlaces(box, taken, pageHeight, pageWidth = 0) {
 	const left = box.x + 2, right = left + Math.max(box.width, 180) - 4, bottom = box.y + box.height;
@@ -646,14 +655,24 @@ function clearOfOthers(box, ink) {
 	return {...box, y, width: right - box.x, height: bottom - y};
 }
 
+const printedInk = (textLines, lines) => [...textLines.flatMap(line => wordsOf(line).map(([word, from, to]) => [from, /^[^:]{1,40}:$/.test(line.text || '') ? to + 220 : to, word[0] === '_' ? line.baselineY : line.y, line.baselineY + line.fontSize * 0.22])),
+	...lines.map(line => [line.x, line.x + line.width, line.y - 1, line.y + 1])];
+
+export function roomToSign(primitives, x, y) {
+	const {textLines = [], lines = []} = primitives || {}, foot = [...textLines.flatMap(line => wordsOf(line).filter(([word]) => /^_{4,}/.test(word)).map(([, from, to]) => [from, to, line.baselineY])),
+		...lines.filter(line => hasLabel(line, textLines)).map(line => [line.x, line.x + line.width, line.y])].filter(([from, to, at]) => x > from - 4 && x < to + 4 && at > y - 4 && at < y + 24).sort((a, b) => a[2] - b[2])[0];
+	if (!foot) return null;
+	const [from, to, at] = foot, {y: top, width, height} = clearOfOthers({x: from, y: at - 40, width: to - from, height: 44}, printedInk(textLines, lines));
+	return height < 10 ? null : {x: from, y: Math.max(6, top), width, height: height - Math.max(0, 6 - top)};
+}
+
 export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startIndex = 1) {
 	const {width: pageW, height: pageH, textLines = [], rects = [], sigWidgets = []} = primitives;
 	const blankRow = line => /^[_\s]+$/.test(line.text || ''), lines = [...primitives.lines || [], ...textLines.filter(blankRow).flatMap(line =>
 		wordsOf(line).filter(([word]) => word.length > 3).map(([, x, to]) => ({x, y: line.baselineY + 1, width: to - x})))];
 	const boxes = [];
 	let seq = startIndex;
-	const ink = [...textLines.flatMap(line => wordsOf(line).map(([word, from, to]) => [from, /^[^:]{1,40}:$/.test(line.text || '') ? to + 220 : to, word[0] === '_' ? line.baselineY : line.y, line.baselineY + line.fontSize * 0.22])),
-		...lines.map(line => [line.x, line.x + line.width, line.y - 1, line.y + 1])];
+	const ink = printedInk(textLines, lines);
 	const place = ({under, ...box}) => clampBox(clearOfOthers({...box, under}, ink), 14);
 	const clampBox = (b, least = 30) => {
 		const x = Math.max(8, Math.min(pageW - 60, Math.round(b.x * 10) / 10));
@@ -822,7 +841,8 @@ export function detectPdfPageSignatureBoxes(primitives, pageIndex = 0, startInde
 		if (!overlapsAny(box)) boxes.push(box);
 	}
 
-	return boxes;
+	return boxes.filter(box => !(primitives.signed || []).some(ink => { const x = ink.x + ink.width / 2, y = ink.y + ink.height / 2;
+		return x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height; }));
 }
 
 export async function detectPdfDocumentSignatures(pdfDoc, opsEnum) {

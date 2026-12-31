@@ -7,6 +7,8 @@ import {manifestName, createHistoryPreparation, canonicalSources} from './histor
 import {filePaths} from './note-files.mjs';
 import {readSyncStateBytes} from './sync-state.mjs';
 import {lockReplicaCheckpoint, replicaMediaCopies} from './sync-checkpoint.mjs';
+import {setAsideParts, setAsidePieces} from './trash.mjs';
+import {recordingStem} from './recording-files.mjs';
 
 export function dropConflicts(index, gone) {
 	const rows = index.conflicts || [], dropped = rows.filter(row => row?.path?.[0] === 'notes' && gone(row.path[1]));
@@ -24,6 +26,10 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 		if (record.includes(JSON.stringify(id)) || record.includes(JSON.stringify(file)))
 			throw new Error('It came from an import you can still undo.');
 	}
+	for (const name of await store.list()) if (recordingStem(name) && name.endsWith('.json')) {
+		let marker = null; try { marker = JSON.parse(new TextDecoder().decode(await store.read(name))); } catch {   }
+		if (marker?.noteId === id) throw new Error('Keep or discard the recording first.');
+	}
 	const source = await store.read(file), entry = index.notes[file];
 	if (!entry || entry.id !== id || source == null || await sha256(source) !== digest)
 		throw new Error('This note changed. Open it again before locking it.');
@@ -33,7 +39,7 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 		if (isCodeFile(file)) return;
 		for (const path of filePaths(words, file, has)) media.add(path);
 	};
-	references(text(source));
+	const texts = [text(source)]; references(texts[0]);
 	const path = 'history/' + manifestName(id), raw = await store.read(path);
 	if (raw != null) {
 		const past = createHistoryPreparation(), history = past.parseManifest(raw, {noteId: id, now: Date.now()});
@@ -44,7 +50,7 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 		const held = await mapImportBatch(names, name => store.read(name));
 		if (held.some(bytes => bytes == null)) throw new Error('The note’s history is incomplete.');
 		names.forEach((name, at) => files.set(name, exactBytes(held[at])));
-		for (const version of history.versions) references((await past.materialize(history, version.id, name => files.get('history/' + name))).text);
+		for (const version of history.versions) { texts.push((await past.materialize(history, version.id, name => files.get('history/' + name))).text); references(texts.at(-1)); }
 		for (const version of canonicalSources(history)) references(version.text);
 	} else if (entry.canonicalHistory) throw new Error('The note’s history is missing.');
 	for (const name of media) {
@@ -69,8 +75,10 @@ export async function prepareLockedNote({store, index, file, id, digest, blobs =
 	const privateIndex = {...emptyIndex(), folderDeviceId: index.folderDeviceId, noteCounters: index.noteCounters,
 		notes: {[file]: cloneJSON(entry)}, sections: (index.sections || []).filter(section => section.name === entry.category),
 		...(conflicts.length ? {conflicts: cloneJSON(conflicts)} : {})};
+	const pieces = []; for (const {name, bytes} of await setAsideParts(store, id, index)) if (bytes) { pieces.push(name); files.set(name, bytes); }
+	for (const name of await setAsidePieces(store, texts)) { pieces.push(name); files.set(name, exactBytes(await store.read(name))); }
 	files.set('notes.json', exactBytes(serializeIndex(privateIndex)));
-	return {file, id, files, media, ledger: entry.canonicalHistory};
+	return {file, id, files, media, pieces, ledger: entry.canonicalHistory};
 }
 
 export function createPrivateDrafts({initial, token, native}) {

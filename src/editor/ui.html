@@ -649,9 +649,11 @@
 								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="false" role="switch" aria-checked="true">INVERT IMAGE ALPHA IN DARK: ON</button>
 							</div>
 							<div class="theme-switcher theme-switcher--joined theme-switcher--onoff theme-switcher--full" id="switch-language" data-switch="language" role="group" aria-label="language" hidden>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="en" lang="en">English</button>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ko" lang="ko">한국어</button>
-								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ja" lang="ja">日本語</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="en" lang="en" aria-label="English">ENG</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ja" lang="ja" aria-label="日本語">日本語</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ko" lang="ko" aria-label="한국어">한국어</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="zh" lang="zh" aria-label="中文">简体字</button>
+								<button type="button" class="theme-switcher__btn onoff-btn" data-action="switch" data-value="ru" lang="ru" aria-label="Русский">РУС</button>
 							</div>
 						</div>
 					</div>
@@ -2960,6 +2962,16 @@ Public License instead of this License.  But first, please read
 &lt;http://www.gnu.org/philosophy/why-not-lgpl.html&gt;.
 
 ----------------------------------------------------------------------</pre>
+				</details>
+				<details class="license-entry"><summary><span class="license-name">LibRaw 0.22.3 (optional)</span><span class="license-id">LGPL-2.1</span></summary>
+					<pre class="license-text">Copyright (C) 2008-2025 LibRaw LLC
+GNU Lesser General Public License 2.1 or CDDL 1.0. Used here under the LGPL 2.1:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+Source: https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
+
+LibRaw uses code from dcraw.c, copyright 1997-2018 by Dave Coffin.
+
+Your own build at plugins/libraw.js and plugins/libraw.wasm is used instead.</pre>
 				</details></template>
 				<details class="license-entry"><summary><span class="license-name">Pele 1.9.0 (optional)</span><span class="license-id">MIT</span></summary><pre class="license-text" data-license="pele"></pre></details>
 				<!-- RAPIER_NOTES_BEGIN -->
@@ -2983,7 +2995,7 @@ Public License instead of this License.  But first, please read
 <!-- RAPIER_EDITOR_ONLY_END -->
 
 <div class="toast-container" id="toast-root">
-	<div class="restore-notice" id="restore-notice" hidden role="region" aria-label="recovery status">
+	<div class="restore-notice" id="restore-notice" data-stays hidden role="region" aria-label="recovery status">
 		<div class="restore-notice__status" role="status" aria-live="polite" aria-atomic="true">
 			<div class="restore-notice__body">
 				<span class="restore-notice__line" id="restore-notice-line"></span>

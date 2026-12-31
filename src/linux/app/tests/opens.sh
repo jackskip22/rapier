@@ -6,7 +6,7 @@ if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then exec xvfb-run -a bash "$0" "$
 if [ -z "${RAPIER_IN_BUS:-}" ]; then RAPIER_IN_BUS=1 exec dbus-run-session -- bash "$0" "$elf"; fi
 home="$(mktemp -d)"; app=""
 trap '[ -z "$app" ] || { kill "$app" 2>/dev/null; wait "$app" 2>/dev/null; }; sleep 3; rm -rf "$home"' EXIT
-chrome="$(command -v google-chrome google-chrome-stable chromium | head -1)"
+chrome="$(command -v google-chrome google-chrome-stable chromium | sed -n 1p)"
 printf '#!/bin/sh\nexec %s %s --remote-debugging-port=9472 "$@"\n' "$chrome" "$([ "$(id -u)" = 0 ] && echo --no-sandbox)" > "$home/browser"
 chmod 755 "$home/browser"
 printf '# Opens\n' > "$home/opens-check.md"

@@ -16,8 +16,7 @@ function _rapierCompareLineCount(text) {
 function _rapierCompareAdmission(currentText, incomingText) {
 	const current = String(currentText == null ? '' : currentText);
 	const incoming = String(incomingText == null ? '' : incomingText);
-	const oldCount = _rapierCompareLineCount(current), newCount = _rapierCompareLineCount(incoming);
-	return { ok: true, same: current === incoming, oldCount, newCount, totalLines: oldCount + newCount };
+	return { same: current === incoming, oldCount: _rapierCompareLineCount(current), newCount: _rapierCompareLineCount(incoming) };
 }
 
 function _rapierCompareWorkerMain() {
@@ -398,6 +397,10 @@ function _rapierCompareCloseLoaded(options = {}) {
 	if (!c.active && !c.running) return;
 
 	const snapshot = c.snapshot;
+	clearTimeout(_rapierCompareRuntime.historyTimer);
+	_rapierCompareRuntime.historyTimer = 0;
+	_rapierCompareRuntime.references = null;
+	_rapierCompareRuntime.indices = null;
 	_rapierCompareRuntime.readId++;
 	_rapierCompareRuntime.jobId++;
 	_rapierCompareCancelWorker();
@@ -669,7 +672,7 @@ _rapierEnsureCompareModeDom();
 			const units = _rapierCompareUnits(result), sections = units.length, phrases = sections ? _rapierCompareDescribe(units) : [];
 			const parts = [_rapierCountNoun(sections, 'change'), phrases, result.additions || result.deletions ? '+' + result.additions + ' / −' + result.deletions + ' lines' : '', result.bounded ? 'section detail' : ''].filter(part => part.length);
 			counts.replaceChildren();
-			const comma = globalThis.RapierWords?.language === 'ja' ? '、' : ', ';
+			const comma = /^(ja|zh)$/.test(globalThis.RapierWords?.language) ? '、' : ', ';
 			for (const [at, part] of parts.entries()) {
 				if (at) counts.append(' · ');
 				if (typeof part === 'string') { counts.append(part); continue; }
@@ -753,7 +756,7 @@ _rapierEnsureCompareModeDom();
 			'body { margin: 0; padding: 32px 16px 64px; background: var(--bg); color: var(--text); font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }\n' +
 			'main { max-width: 860px; margin: 0 auto; }\n' +
 			'h1 { margin: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }\n' +
-			'p { margin: 8px 0 32px; color: var(--muted); font-size: 12px; letter-spacing: .03em; }\n' +
+			'p { margin: 8px 0 32px; color: var(--muted); font-size: 12px; }\n' +
 			'pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }\n' +
 			'del { color: var(--muted); }\nins { text-decoration: none; background: var(--wash); }\n' +
 			'del.move { text-decoration: none; }\nins.move { background: color-mix(in srgb, var(--wash) 45%, transparent); }\n' +
@@ -786,9 +789,9 @@ _rapierEnsureCompareModeDom();
 			'body { margin: 0; padding: 32px 16px 64px; background: light-dark(#fff, #000); color: light-dark(#000, #fff); font: 17px/1.6 system-ui, sans-serif; }\n' +
 			'main { max-width: 680px; margin: 0 auto; }\n' +
 			'h1.title { margin: 0; font: 600 13px/1.4 ' + mono + '; overflow-wrap: anywhere; }\n' +
-			'p.summary { margin: 8px 0 32px; color: var(--muted); font: 12px/1.5 ' + mono + '; letter-spacing: .03em; }\n' +
+			'p.summary { margin: 8px 0 32px; color: var(--muted); font: 12px/1.5 ' + mono + '; }\n' +
 			'.compare-hunk__label, summary { display: flex; justify-content: space-between; gap: 16px; padding: 16px 0 8px; color: var(--muted);' +
-			' font: 600 11px/1.4 ' + mono + '; letter-spacing: .06em; text-transform: uppercase; }\n' +
+			' font: 600 11px/1.4 ' + mono + '; text-transform: uppercase; }\n' +
 			'summary { display: block; list-style: none; cursor: pointer; text-transform: none; }\n' +
 			'.compare-panel { margin-bottom: 8px; padding: 16px 20px; overflow-x: auto; }\n' +
 			'.compare-panel--remove { background: var(--remove); }\n.compare-panel--add { background: var(--add); }\n.compare-panel--move { background: var(--ground); }\n' +
@@ -1264,7 +1267,7 @@ _rapierEnsureCompareModeDom();
 				diff: {edits: [], changes: []}, hunks: [], items: [] });
 			return;
 		}
-		_rapierCompareRuntime.progress = _rapierProgressOpen({ label: 'Comparing', after: 500, cancel: () => rapierCompareClose() });
+		_rapierCompareRuntime.progress = _rapierProgressOpen({ still: true, label: 'Comparing', after: 500, cancel: () => rapierCompareClose() });
 		_rapierCompareRuntime.timer = setTimeout(coarse, _RAPIER_COMPARE_TIMEOUT_MS);
 		let worker;
 		try { worker = await _rapierCompareTakeWorker(); }
@@ -1406,7 +1409,7 @@ _rapierEnsureCompareModeDom();
 		input.parentElement.style.setProperty('--seek-frac', String(history.at / count));
 		input.setAttribute('aria-valuetext', _rapierCompareHistoryName(history));
 		document.getElementById('compare-history-who').textContent = history.at ? _rapierCompareHistoryWho(history.acts[history.at - 1]) : '';
-		document.getElementById('compare-history-restore').disabled = c.running || c.result?.status !== 'ok';
+		document.getElementById('compare-history-restore').disabled = c.running || !!_rapierCompareRuntime.historyTimer || c.result?.status !== 'ok';
 	}
 
 	async function rapierCompareHistory(at = null) {
@@ -1440,7 +1443,7 @@ _rapierEnsureCompareModeDom();
 
 	async function rapierCompareHistoryRestore() {
 		const c = rapier.compare, history = c.history, result = c.result;
-		if (c.lens !== 'history' || c.running || result?.status !== 'ok') return;
+		if (c.lens !== 'history' || c.running || _rapierCompareRuntime.historyTimer || result?.status !== 'ok') return;
 		const restored = await rapier.undo.restoreChanges({...history, result: _rapierCompareReversed(result.diff)},
 			result.diff.changes.map(change => change.id));
 		if (restored.outcome !== 'applied') {
@@ -1455,9 +1458,12 @@ _rapierEnsureCompareModeDom();
 		const history = rapier.compare.history;
 		if (!history) return;
 		history.at = Number(event.target.value);
-		_rapierCompareHistoryRender();
 		clearTimeout(_rapierCompareRuntime.historyTimer);
-		_rapierCompareRuntime.historyTimer = setTimeout(() => void rapierCompareHistory(history.at), 120);
+		_rapierCompareRuntime.historyTimer = setTimeout(() => {
+			_rapierCompareRuntime.historyTimer = 0;
+			void rapierCompareHistory(history.at);
+		}, 120);
+		_rapierCompareHistoryRender();
 	});
 
 	function _rapierCompareFocusChange(index) {

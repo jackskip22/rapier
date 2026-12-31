@@ -272,12 +272,16 @@ function mdRanges(text) {
 	for (const m of masked.matchAll(/<!--[\s\S]*?-->/g)) out.push([m.index, m.index + m[0].length]);
 	return out;
 }
+const WAT_NOTICE = /;;[^\n]*\bCopyright\b[^\n]*\n(?:[ \t]*;;[^\n]*\n)*?[ \t]*;;[^\n]*SUCH DAMAGE\.[^\n]*/y;
 function watRanges(text) {
 	const out = [];
 	for (let i = 0; i < text.length; i++) {
 		const c = text[i];
 		if (c === '"') { for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === '\\') i++; }
-		else if (c === ';' && text[i + 1] === ';') { let e = text.indexOf('\n', i); if (e < 0) e = text.length; out.push([i, e]); i = e - 1; }
+		else if (c === ';' && text[i + 1] === ';') {
+			WAT_NOTICE.lastIndex = i;
+			let e = WAT_NOTICE.test(text) ? WAT_NOTICE.lastIndex : text.indexOf('\n', i); if (e < 0) e = text.length; out.push([i, e]); i = e - 1;
+		}
 		else if (c === '(' && text[i + 1] === ';') {
 			let depth = 1, j = i + 2;
 			for (; j < text.length && depth; j++) { if (text[j] === ';' && text[j + 1] === ')') { depth--; j++; } else if (text[j] === '(' && text[j + 1] === ';') { depth++; j++; } }

@@ -3,9 +3,7 @@ const _rapierPressHeld = (() => {
 	let down = false, lifted = 0;
 	window.addEventListener('pointerdown', () => { down = true; }, {capture: true, passive: true});
 	for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { down = false; lifted = performance.now(); }, {capture: true, passive: true});
-	const press = () => down || lifted && performance.now() - lifted < 100 || rapier.bindingTransition.busy || press.opening > 0;
-	press.opening = 0;
-	return press;
+	return () => down || lifted && performance.now() - lifted < 100 || rapier.bindingTransition.busy;
 })();
 function _rapierLetPressThrough(plugin) {
 	const overlay = _rapierUi.refs[plugin.key + 'Overlay'];

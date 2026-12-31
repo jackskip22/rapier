@@ -299,8 +299,9 @@ function createHistoryErasurePass(candidateIds = []) {
 			let own;
 			try { own = 'history/' + manifestName(noteId); } catch (_) { return {erased: true, removed: []}; }
 			if (Object.values(index?.notes || {}).some(entry => entry?.id === noteId)) return {erased: false, kept: 'identity', removed: []};
-			asides ||= (await listed(store, '')).filter(name => /^\.rapier-(?:history|owner|delete)\.damaged/.test(name));
-			for (const name of asides) { const bytes = await store.read(name); if (bytes != null && new TextDecoder().decode(scanBytes(bytes)).includes(JSON.stringify(noteId))) await (store.removeAside || store.remove)(name); }
+			asides ||= await setAside(store);
+			const alone = (await setAsideParts(store, noteId, index, asides)).filter(part => part.alone), sealed = alone.length ? (await readSyncStateBytes(store)).state.lockedHere?.[noteId] : null;
+			if (!sealed?.[1]) for (const {name} of alone) await (store.removeAside || store.remove)(name);
 			if (initialized && !candidatePaths.has(own)) return eraseNoteHistory({store, index, noteId});
 			candidatePaths.add(own);
 			const raw = rawByPath.has(own) ? rawByPath.get(own) : await store.read(own);
@@ -332,6 +333,47 @@ function createHistoryErasurePass(candidateIds = []) {
 			scan = null;
 		},
 	};
+}
+const setAside = async (store, kinds = /^\.rapier-(?:history|owner|delete)\.damaged/) => (await listed(store, '')).filter(name => kinds.test(name));
+export async function setAsidePieces(store, texts) {
+	const own = [];
+	for (const name of await setAside(store, /^\.rapier-stage\.damaged/)) { const words = new TextDecoder().decode(scanBytes(await store.read(name) ?? new Uint8Array())).replace(/^\uFFFD+|\uFFFD+$/g, '').trim(); if (words && texts.some(text => text.includes(words))) own.push(name); }
+	return own;
+}
+function splitJournal(text, noteId) {
+	try {
+		const journal = JSON.parse(text), rows = journal.delta.notes, its = row => [row.id, row.beforeId].includes(noteId), mine = rows.filter(its), theirs = rows.filter(row => !its(row));
+		if (journal.version !== 2 || !Array.isArray(journal.writes)) return null;
+		const every = row => row.file === 'notes.json' || row.file?.startsWith('.rapier-');
+		if (!theirs.length) return [exactBytes(journal.exactIndex || journal.writes.some(every) || journal.delta.root?.length ? JSON.stringify({...journal, exactIndex: undefined, delta: {...journal.delta, root: []}, writes: journal.writes.filter(row => !every(row))}) : text), null];
+		if (!mine.length || journal.exactIndex) return null;
+		const place = id => 'history/' + manifestName(id), names = side => new Set(side.flatMap(row => [row.file, ...[row.id, row.beforeId].filter(Boolean).map(place)])), own = names(mine), rest = names(theirs);
+		const held = side => journal.writes.filter(row => row.file.startsWith('history/manifests/') && side.has(row.file)).map(row => atob(row.data)).join('\n'), ownHashes = held(own), restHashes = held(rest);
+		const side = file => {
+			const hash = /^history\/(?:texts|blobs)\/([0-9a-f]{64})$/.exec(file)?.[1], here = own.has(file) || !!hash && ownHashes.includes(hash), there = rest.has(file) || !!hash && restHashes.includes(hash);
+			if (here === there) throw new Error('Nobody can say whose this is.'); return here;
+		};
+		const part = (keep, notes, root) => JSON.stringify({...journal, delta: {...journal.delta, notes, root}, ...Object.fromEntries(['writes', 'removes', 'canonical'].filter(key => journal[key]).map(key => [key, journal[key].filter(row => !every(row) && side(row.file) === keep)]))});
+		const [a, b] = [part(true, mine, []), part(false, theirs, journal.delta.root || [])], tells = (text, side) => [...side].some(name => text.includes(JSON.stringify(name))), ids = side => side.flatMap(row => [row.id, row.beforeId]).filter(Boolean);
+		return tells(a, new Set([...rest, ...ids(theirs)])) || tells(b, new Set([...own, noteId])) ? null : [exactBytes(a), exactBytes(b)];
+	} catch { return null; }
+}
+function journalIds(text) {
+	try { return JSON.parse(text).delta.notes.flatMap(row => [row.id, row.beforeId]).filter(Boolean); }
+	catch { return [...text.matchAll(/"(?:id|beforeId)":("(?:[^"\\]|\\.)*")/g)].map(([, id]) => JSON.parse(id)); }
+}
+export async function setAsideParts(store, noteId, index, names = null) {
+	const parts = []; names ||= await setAside(store); if (!names.length) return parts;
+	const locked = (await readSyncStateBytes(store)).state.lockedHere || {}, own = locked[noteId]?.[1], others = [...Object.values(index.notes).map(entry => entry?.id), ...Object.keys(locked).filter(id => !own || locked[id][1] !== own)].filter(id => id && id !== noteId).map(id => JSON.stringify(id));
+	for (const name of names) {
+		const bytes = await store.read(name), text = bytes == null ? '' : new TextDecoder().decode(scanBytes(bytes));
+		const left = text => others.some(id => text.includes(id)) || name.startsWith('.rapier-owner') && journalIds(text).some(id => id !== noteId && !Object.hasOwn(index.tombstones || {}, id));
+		if (!text.includes(JSON.stringify(noteId))) continue;
+		const split = splitJournal(text, noteId);
+		if (split?.[1]) parts.push({name, bytes: split[0], rest: left(new TextDecoder().decode(split[1])) ? split[1] : null, alone: !left(text)});
+		else if (!left(text)) parts.push({name, bytes: split?.[0] || (name.startsWith('.rapier-owner') && /"(?:notes\.json|\.rapier-[^"]*|exactIndex)"|"root":\[[^\]]/.test(text) ? null : exactBytes(bytes)), rest: null, alone: true});
+	}
+	return parts;
 }
 export async function eraseNoteHistory({store, index, noteId, historyPass = null} = {}) {
 	if (historyPass) return historyPass.erase({store, index, noteId});
@@ -367,7 +409,7 @@ export async function recoverTrash({store, index, commitIndex, clock = Date.now,
 			if (bytes != null) await store.remove(row.file);
 			if (await store.read(row.file) != null) throw fail('verify', 'The notes folder did not remove ' + row.file + '.');
 			if (row.history === 'erase') {
-				const erased = await eraseNoteHistory({store, index: (() => { const notes = {...next.notes}; delete notes[row.file]; return {notes}; })(), noteId: row.id, historyPass: pass});
+				const erased = await eraseNoteHistory({store, index: (() => { const notes = {...next.notes}; delete notes[row.file]; return {notes, tombstones: next.tombstones}; })(), noteId: row.id, historyPass: pass});
 				if (erased.erased) result.erased.push(row.file);
 			}
 			const completedAt = clock();

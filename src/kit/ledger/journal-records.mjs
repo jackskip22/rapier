@@ -93,7 +93,9 @@ function _rapierValidDrawingRasterRef(ref) {
 	return ref === null || (typeof ref === 'string' && ref.length > 0 && (ref.startsWith('raster:') || ref.startsWith('data:image/')));
 }
 
+const provedDrawings = new WeakSet();
 function _rapierValidDrawingPayload(drawing) {
+	if (provedDrawings.has(drawing)) return true;
 	if (!_rapierPlainLedgerData(drawing) || !drawing || typeof drawing !== 'object' || Array.isArray(drawing)) return false;
 	const keys = Object.keys(drawing);
 	if (!keys.length || keys.some(key => !_RAPIER_DRAWING_KEYS.has(key))) return false;
@@ -662,7 +664,7 @@ const _rapierPrepareHistoryRecords = (() => {
 			for (const pair of Object.values(metadata)) Object.freeze(pair);
 			Object.freeze(metadata);
 		}
-		if (drawing && !Object.isFrozen(drawing)) _rapierFreezeDeep(drawing);
+		if (drawing) provedDrawings.add(copies.get(drawing)?.immutable ? drawing : _rapierFreezeDeep(drawing));
 		return Object.freeze({record, splices, metadata, drawing});
 	};
 	const observe = (records, basis, byId, rows, effects, proof) => {

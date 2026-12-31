@@ -182,7 +182,7 @@ export async function exportSvgFromMarkdown({text, source, selectionText, filena
     return {reason: 'export_render_unavailable'};
   }
   const scaled = downscaleRgba(decoded.data, decoded.width, decoded.height, MAX_TRACE_SIDE);
-  const traced = traceRgbaToSvg(scaled.rgba, scaled.width, scaled.height, {colors: 'auto', detail: 'high'});
+  const traced = traceRgbaToSvg(scaled.rgba, scaled.width, scaled.height, {colors: 'auto', detail: 'high', shapes: false});
   let svg = traced.svg;
   if (scaled.width !== decoded.width || scaled.height !== decoded.height) {
     svg = svg.replace(

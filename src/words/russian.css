@@ -1,0 +1,20 @@
+@font-face{font-family:'Rapier Sans';font-weight:400;unicode-range:U+400-45F;src:url(russian.woff2)}
+@font-face{font-family:'Rapier Sans';font-weight:600;unicode-range:U+400-45F;src:url(russian.woff2)}
+@font-face{font-family:'Rapier Sans';font-weight:700;unicode-range:U+400-45F;src:url(russian.woff2)}
+@font-face{font-family:'Gothic Web Mono';font-weight:400;unicode-range:U+400-45F;src:url(russian-mono-400.woff2)}
+@font-face{font-family:'Gothic Web Mono';font-weight:600 700;unicode-range:U+400-45F;src:url(russian-mono-600.woff2)}
+:root[lang=ru][lang] #document-main :is(.rapier-notes-title.block-wrapper--empty>.block-edit,.rapier-notes-slot--title)::before{content:var(--note-title,'Заголовок')}
+:root[lang=ru][lang] #document-main :is(.rapier-notes-note.block-wrapper--empty>.block-edit,.rapier-notes-note.block-wrapper--empty:not(.block-wrapper--editing)>.block-read,.rapier-notes-slot--note)::before{content:'Заметка'}
+:root[lang=ru] .block-wrapper--editing.block-wrapper--table .block-edit th:empty::before{content:'Заголовок'}
+:root[lang=ru] .md-render .callout__label{gap:calc(var(--md-text-body)*.25);font-size:0}
+:root[lang=ru] .md-render .callout__label>svg{width:var(--md-text-body);height:var(--md-text-body)}
+:root[lang=ru] .md-render .callout__label::after{font-size:var(--md-text-body)}
+:root[lang=ru] .md-render .callout-note>p>.callout__label::after{content:'Примечание'}
+:root[lang=ru] .md-render .callout-info>p>.callout__label::after{content:'Инфо'}
+:root[lang=ru] .md-render .callout-tip>p>.callout__label::after{content:'Совет'}
+:root[lang=ru] .md-render .callout-important>p>.callout__label::after{content:'Важно'}
+:root[lang=ru] .md-render .callout-warning>p>.callout__label::after{content:'Внимание'}
+:root[lang=ru] .md-render .callout-caution>p>.callout__label::after{content:'Осторожно'}
+:root[lang=ru] .md-render .callout-danger>p>.callout__label::after{content:'Опасно'}
+@media(max-width:359px){:root[lang=ru] .rapier-draw-btn--done{padding-inline:8px}}
+@media(max-width:359px){:root[lang=ru] #rapier-notes-sheet .rapier-notes-search::placeholder{font-size:.72em}}

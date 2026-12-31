@@ -59,7 +59,7 @@ const editor = Rapier.mount(element, {
 - [Diagrams](https://rapier.website/diagrams): Write Mermaid and see it drawn: flowcharts, sequence, class, state, ER and Gantt diagrams. Export SVG or PNG. Free, offline, no sign-up, nothing uploaded.
 - [Signature](https://rapier.website/signature): Sign a PDF free online in your browser. Private, no account needed to sign. Draw your signature with a finger, mouse or pen and save the PDF.
 - [Gallery](https://rapier.website/gallery): Thousands of free ornaments, page borders and decorative capital letters, traced from old books. Open any piece in Rapier or download it as SVG.
-- [Image to SVG](https://rapier.website/svg): Image to SVG converter: turn PNG to SVG, JPG to SVG, WebP, GIF, AVIF or JPEG XL in your browser. Convert to SVG free, no upload. Pick a style and save.
+- [Image to SVG](https://rapier.website/svg): Image to SVG converter: turn PNG to SVG, JPG to SVG, WebP, GIF, AVIF or JPEG XL in your browser. Convert to SVG free, no upload.
 - [Gothic Web](https://rapier.website/gothic-web): Gothic Web Mono for code, and six display fonts in English and Japanese. Free and open. Install it from npm or download it.
 - [Rapier Sans](https://rapier.website/rapier-sans): Rapier Sans
 

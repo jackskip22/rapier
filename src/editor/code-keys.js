@@ -7,7 +7,7 @@
 		diagram: ['tab', 'outdent', '-->', '[', ']', '(', ')', '{', '}', '|', ':', '"'],
 		source: ['tab', 'outdent', '#', '*', '_', '`', '[', ']', '(', ')', '>', '|'],
 	};
-	const GLYPH = {tab: '⇥', outdent: '⇤'}, NAME = {tab: 'indent', outdent: 'outdent'};
+	const GLYPH = {tab: '⇥', outdent: '⇤'};
 	let strip, keys, kind = '', queued = false;
 
 	function context() {
@@ -55,7 +55,7 @@
 		keys.replaceChildren(...KEYS[next].map(name => {
 			const key = document.createElement('button');
 			key.type = 'button'; key.dataset.key = name; key.textContent = GLYPH[name] || name;
-			key.setAttribute('aria-label', NAME[name] || 'type ' + name);
+			key.setAttribute('aria-label', name === 'tab' ? 'indent' : name === 'outdent' ? 'outdent' : 'type ' + name);
 			return key;
 		}));
 	}

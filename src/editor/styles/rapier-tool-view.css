@@ -1,20 +1,20 @@
 .rapier-jxl-view,.rapier-diff-view{position:fixed;inset:0;z-index:880;display:flex;flex-direction:column;background:var(--color-bg);color:var(--color-text);overflow:hidden}
-.rapier-jxl-view__bar,.rapier-diff-view__bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:48px;padding:var(--edge-top) max(var(--space-4),var(--edge-right)) 0 max(var(--space-4),var(--edge-left));max-width:var(--tool-max-width,720px);width:100%;margin:0 auto;box-sizing:border-box}
-.rapier-jxl-view__title,.rapier-diff-view__title{font:var(--fw-semibold) var(--text-lg)/1 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
-:is(.rapier-jxl-view__bar,.rapier-diff-view__bar)>.navigator-close{width:48px;height:48px;margin-right:calc(-1 * var(--space-2))}
-.rapier-jxl-view__body,.rapier-diff-view__body{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--space-6);max-width:var(--tool-max-width,720px);width:100%;margin:0 auto;box-sizing:border-box;padding:var(--space-2) max(var(--space-4),var(--edge-right)) calc(var(--space-8) + var(--edge-bottom)) max(var(--space-4),var(--edge-left))}
+.rapier-jxl-view__bar,.rapier-diff-view__bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:48px;padding:var(--edge-top) var(--clear-right) 0 var(--clear-left);max-width:var(--tool-max-width,720px);width:100%;margin:0 auto;box-sizing:border-box}
+.rapier-jxl-view__title,.rapier-diff-view__title{font:var(--fw-semibold) var(--text-lg)/1 var(--font-mono);text-transform:uppercase}
+:is(.rapier-jxl-view__bar,.rapier-diff-view__bar)>.navigator-close{width:48px;height:48px;margin-right:calc(-1 * min(var(--space-2), var(--bleed-right)))}
+.rapier-jxl-view__body,.rapier-diff-view__body{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--space-6);max-width:var(--tool-max-width,720px);width:100%;margin:0 auto;box-sizing:border-box;padding:var(--space-2) var(--clear-right) calc(var(--space-8) + var(--edge-bottom)) var(--clear-left)}
 .rapier-jxl-view__body{container-type:inline-size;overflow-x:hidden}
 .rapier-jxl-view__note,.rapier-diff-view__note{margin:0;font:var(--fw-regular) var(--text-sm)/1.4 var(--font-sans)}
 .rapier-jxl-view__heading,.rapier-diff-view__heading{display:flex;align-items:center;min-width:0}
 .info-action-body a{color:inherit;text-decoration:underline;text-underline-offset:.2em}
-:is(.rapier-jxl-view,.rapier-diff-view)>#toast-root{z-index:2}
+:is(.rapier-jxl-view,.rapier-diff-view)>#toast-root{z-index:2;--notice-side:var(--space-4);--notice-end:var(--space-2)}
+.rapier-jxl-view:not(:has(> .rapier-jxl-view__bar:not([hidden]))) > #toast-root{top:0;left:0;right:0;padding-top:var(--edge-top);background:none}
 .rapier-jxl-view{color-scheme:dark}
 html:has(.rapier-jxl-view) body.light{color-scheme:dark}
 .rapier-jxl-view__strip{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:48px;margin-top:calc(var(--space-2) + var(--edge-top))}
 .rapier-jxl-view__strip .rapier-jxl-view__heading{gap:var(--space-1)}
 .rapier-jxl-view__strip .settings-info-btn{flex:none}
-.rapier-jxl-view__limit.navigator-outline-filter{width:100%;padding:0 var(--space-4);background:var(--color-surface);font:var(--fw-semibold) var(--text-sm)/1 var(--font-mono);letter-spacing:var(--track-caps-ui);text-transform:uppercase}
+.rapier-jxl-view__limit.navigator-outline-filter{width:100%;padding:0 var(--space-4);background:var(--color-surface);font:var(--fw-semibold) var(--text-sm)/1 var(--font-mono);text-transform:uppercase}
 .rapier-jxl-view__limit::placeholder{color:var(--color-text-muted);opacity:1}
 .rapier-jxl-view__limit[aria-invalid="true"]{color:var(--color-error)}
-@font-face{font-family:'Rapier Names';font-weight:500;unicode-range:U+0-FF;src:url('../../words/name-en.woff2') format('woff2')}
-@font-face{font-family:'Rapier Names';font-weight:500;unicode-range:U+4E00-9FFF,U+AC00-D7A3;src:url('../../words/names.woff2') format('woff2')}
+@font-face{font-family:'Rapier Names';font-weight:500;src:url('../../words/names.woff2') format('woff2')}

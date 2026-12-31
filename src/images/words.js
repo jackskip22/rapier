@@ -10,9 +10,18 @@ globalThis.RapierPictureWords = (() => {
 			_rapierOcrRequest(true);
 		});
 	}
-	const layout = page => page && globalThis.RapierPageLayout.readingPage(page.reading, globalThis.RapierPageLayout.tickBoxes(page.rgba, page.width, page.height, page.reading.lines));
+	const layout = page => {
+		const L = globalThis.RapierPageLayout, {rgba, width, height, reading: {lines}} = page;
+		return L.readingPage(page.reading, L.tickBoxes(rgba, width, height, lines), L.ruledTables(rgba, width, height, lines));
+	};
+	function known(page) {
+		const count = (lines, what) => lines.reduce((sum, line) => sum + (line.text.match(what)?.length || 0), 0), sign = /\p{Script=Han}/gu, letter = /[\p{L}\p{N}]/gu, {lines} = page.reading;
+		if (count(lines.filter(line => line.score >= globalThis.RapierOcr.OCR_READING.unsure), sign) * 2 >= count(lines, sign)) return page;
+		const kept = lines.filter(line => !count([line], sign));
+		return count(kept, letter) * 4 < count(lines, letter) * 3 ? null : {...page, reading: {...page.reading, lines: kept}};
+	}
 	async function scan(canvas) {
-		const page = await _rapierOcr.impl.page(canvas.toDataURL('image/png'));
+		const seen = await _rapierOcr.impl.page(canvas.toDataURL('image/png')), page = seen && known(seen);
 		return page?.reading.lines.length ? layout(page) : null;
 	}
 	const markdown = html => { const inert = document.createElement('template'); inert.innerHTML = html; return turndown.turndown(inert.content).trim(); };
@@ -67,7 +76,8 @@ globalThis.RapierPictureWords = (() => {
 		_rapierCloseImageTools();
 		if (!await reader()) return false;
 		return run(async ({onProgress}) => {
-			const page = await _rapierOcr.impl.page(url, {linked: /^https?:/i.test(url), onProgress: part => onProgress({page: part, pages: 1})});
+			let page = await _rapierOcr.impl.page(url, {linked: /^https?:/i.test(url), onProgress: part => onProgress({page: part, pages: 1})});
+			page &&= known(page);
 			if (!page) throw new Error('The picture could not be read');
 			const drawn = await drawing(page);
 			if (drawn && !drawn.unsure) return {...drawn, afterId: record.block.id};

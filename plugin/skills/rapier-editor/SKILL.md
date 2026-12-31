@@ -52,7 +52,7 @@ when applicable. Never create a replacement without asking. Rapier keeps no copy
 - `html` export is the whole editor with the document inside, editable offline.
 - Handing over a draft: give them a `.rapier.html` with Send back. `show {target:"return"}` gives `return_url` and
   `return_expires_at`. Where you have Node, the `rapier-html` skill's `npx` helper adds them to an exported
-  page: `npx -- rapier-html@1.3.23 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
+  page: `npx -- rapier-html@1.3.24 draft.md --return <return_url> --return-expires-at <return_expires_at>`.
   They edit it, tap Send back in Export and keep the page open until you read their copy, within a day:
   `read {return_id}`, then `cursor` alone until complete. Whoever has the file can send. With `return_several`, ask
   the person which copy is theirs.

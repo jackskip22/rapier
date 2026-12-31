@@ -32,18 +32,18 @@
             "important": false
           },
           {
-            "property": "bottom",
-            "value": "calc(var(--edge-bottom) + var(--rapier-toast-lift, 0px))",
+            "property": "top",
+            "value": "anchor(--rapier-bar bottom,var(--edge-top))",
             "important": false
           },
           {
             "property": "left",
-            "value": "0",
+            "value": "anchor(--rapier-bar left,0px)",
             "important": false
           },
           {
             "property": "right",
-            "value": "0",
+            "value": "anchor(--rapier-bar right,0px)",
             "important": false
           }
         ]
@@ -55,53 +55,6 @@
         "controlClass": "toast__action",
         "attributes": {
           "aria-hidden": "false"
-        }
-      }
-    },
-    {
-      "id": "toast-container-centered",
-      "selector": ".toast-container[data-rapier-centered]",
-      "rule": {
-        "file": "editor/styles/rapier-app.css",
-        "origin": "stylesheet",
-        "at": [],
-        "occurrence": 1,
-        "declarations": [
-          {
-            "property": "top",
-            "value": "calc(50% - var(--rapier-keyboard-occlusion, 0px) / 2)",
-            "important": false
-          },
-          {
-            "property": "bottom",
-            "value": "auto",
-            "important": false
-          },
-          {
-            "property": "left",
-            "value": "16px",
-            "important": false
-          },
-          {
-            "property": "right",
-            "value": "16px",
-            "important": false
-          },
-          {
-            "property": "transform",
-            "value": "translateY(-50%)",
-            "important": false
-          }
-        ]
-      },
-      "basis": "production CSS; synthetic component content, not an app-opening receipt",
-      "component": {
-        "kind": "existing-toast",
-        "classes": "toast-container",
-        "controlClass": "toast__action",
-        "attributes": {
-          "aria-hidden": "false",
-          "data-rapier-centered": ""
         }
       }
     },
@@ -318,12 +271,12 @@
           },
           {
             "property": "bottom",
-            "value": "var(--draw-safe-bottom)",
+            "value": "0",
             "important": false
           },
           {
             "property": "top",
-            "value": "calc(var(--draw-safe-top) + var(--draw-cell) + 2 * var(--space-1))",
+            "value": "calc(var(--edge-top) + var(--draw-cell) + 2 * var(--space-1))",
             "important": false
           }
         ]
@@ -376,12 +329,12 @@
         "declarations": [
           {
             "property": "left",
-            "value": "var(--draw-safe-left)",
+            "value": "0",
             "important": false
           },
           {
             "property": "right",
-            "value": "var(--draw-safe-right)",
+            "value": "0",
             "important": false
           },
           {
@@ -830,7 +783,7 @@
           },
           {
             "property": "inset",
-            "value": "0 0 var(--bottom) 0",
+            "value": "0",
             "important": false
           }
         ]
@@ -978,52 +931,6 @@
       }
     },
     {
-      "id": "notes-snack",
-      "selector": ".rapier-notes-snack",
-      "rule": {
-        "file": "editor/styles/rapier-notes.css",
-        "origin": "stylesheet",
-        "at": [],
-        "occurrence": 1,
-        "declarations": [
-          {
-            "property": "position",
-            "value": "absolute",
-            "important": false
-          },
-          {
-            "property": "left",
-            "value": "0",
-            "important": false
-          },
-          {
-            "property": "right",
-            "value": "0",
-            "important": false
-          },
-          {
-            "property": "bottom",
-            "value": "var(--notes-safe-bottom)",
-            "important": false
-          },
-          {
-            "property": "transform",
-            "value": "translateY(calc(100% + var(--space-3)))",
-            "important": false
-          }
-        ]
-      },
-      "basis": "production CSS; synthetic component content, not an app-opening receipt",
-      "component": {
-        "kind": "surface",
-        "classes": "rapier-notes-snack rapier-notes-snack--open",
-        "controlClass": "rapier-notes-btn",
-        "attributes": {
-          "aria-hidden": "false"
-        }
-      }
-    },
-    {
       "id": "notes-sheet",
       "selector": ".rapier-notes-sheet",
       "rule": {
@@ -1117,7 +1024,7 @@
           },
           {
             "property": "inset",
-            "value": "auto var(--notes-safe-right) 0 var(--notes-safe-left)",
+            "value": "auto 0 0",
             "important": false
           }
         ]
@@ -1236,7 +1143,7 @@
           },
           {
             "property": "right",
-            "value": "-9px",
+            "value": "calc(var(--edge-right) - 9px)",
             "important": false
           },
           {
@@ -1272,7 +1179,7 @@
           },
           {
             "property": "right",
-            "value": "calc(51px + var(--space-4))",
+            "value": "calc(51px + var(--space-4) + var(--edge-right))",
             "important": false
           },
           {
@@ -1315,7 +1222,7 @@
           },
           {
             "property": "right",
-            "value": "calc(51px + var(--space-4))",
+            "value": "calc(51px + var(--space-4) + var(--edge-right))",
             "important": false
           },
           {
@@ -1388,7 +1295,7 @@
           },
           {
             "property": "inset",
-            "value": "var(--edge-top) var(--edge-right) var(--edge-bottom) auto",
+            "value": "0 0 0 auto",
             "important": false
           },
           {
@@ -1845,8 +1752,8 @@
             "important": false
           },
           {
-            "property": "inset-inline-end",
-            "value": "14px",
+            "property": "right",
+            "value": "calc(14px + var(--edge-right))",
             "important": false
           },
           {

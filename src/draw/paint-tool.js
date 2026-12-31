@@ -68,7 +68,7 @@ async function _rapierPaintOilReady(settings, surface = null) {
 	const name = settings.brushId === 'rapier/acrylic' || settings.definition?.rapier?.rapier_engine >= 2 ? 'Acrylic' : 'Oil';
 	const remote = surface?.remote || _rapierPaintRemoteNow(settings.mode || 'paint');
 	if (!remote?.client) throw Object.assign(new Error(name + ' needs WebGPU.'), {code: 'OIL_GPU_REQUIRED'});
-	const progress = _rapierProgressOpen({label: 'Starting ' + name, after: 500});
+	const progress = _rapierProgressOpen({still: true, label: 'Starting ' + name, after: 500});
 	try { await remote.client.request('oilReady', surface ? {surfaceId: surface.id} : {}); }
 	catch (error) { if (name === 'Acrylic' && error.code?.startsWith('OIL_')) error.message = error.message.replace(/\bOil\b/g, name); throw error; }
 	finally { progress.end(); }

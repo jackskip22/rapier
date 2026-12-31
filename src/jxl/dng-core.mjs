@@ -13,16 +13,26 @@ const UNIT = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4
 
 const refused = (message, code = 'JXL_INPUT') => Object.assign(new Error(message), {code, shown: true});
 
-function tiffOf(bytes) {
-	const le = bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 42 && bytes[3] === 0;
-	if (!le && !(bytes[0] === 0x4D && bytes[1] === 0x4D && bytes[2] === 0 && bytes[3] === 42)) throw refused('This is not a TIFF or DNG file.');
-	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), seen = new Set();
-	const u16 = at => view.getUint16(at, le), u32 = at => view.getUint32(at, le);
+function directory(le, more) {
+	const node = {tags: [], subs: [], exif: null, gps: null, interop: null, chunks: null, tiled: false, jpeg: null, ...more};
 	const values = rec => {
 		const out = [], dv = new DataView(rec.bytes.buffer, rec.bytes.byteOffset, rec.bytes.byteLength);
 		for (let i = 0; i < rec.count; i++) out.push(rec.type === 3 || rec.type === 8 ? dv.getUint16(i * 2, le) : rec.type === 4 || rec.type === 9 || rec.type === 13 ? dv.getUint32(i * 4, le) : rec.bytes[i]);
 		return out;
 	};
+	node.tag = code => node.tags.find(t => t.code === code) || null;
+	node.get = (code, fallback) => { const t = node.tag(code); return t ? values(t)[0] : fallback; };
+	node.all = code => { const t = node.tag(code); return t ? values(t) : []; };
+	node.set = rec => { const old = node.tag(rec.code); if (old?.from !== undefined && old.bytes.length === rec.bytes.length && old.type === rec.type) (node.was ||= new Map()).set(rec.code, old); node.tags = node.tags.filter(t => t.code !== rec.code).concat(rec).sort((a, b) => a.code - b.code); };
+	node.drop = code => { node.tags = node.tags.filter(t => t.code !== code); };
+	return node;
+}
+
+function tiffOf(bytes) {
+	const le = bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 42 && bytes[3] === 0;
+	if (!le && !(bytes[0] === 0x4D && bytes[1] === 0x4D && bytes[2] === 0 && bytes[3] === 42)) throw refused('This is not a TIFF or DNG file.');
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), seen = new Set();
+	const u16 = at => view.getUint16(at, le), u32 = at => view.getUint32(at, le);
 	const chain = (start, nested) => {
 		const out = [];
 		for (let at = start; at;) {
@@ -30,7 +40,7 @@ function tiffOf(bytes) {
 			seen.add(at);
 			const count = u16(at), end = at + 2 + count * 12;
 			if (end + 4 > bytes.length) throw refused('This DNG is damaged: a directory is cut short.');
-			const node = {at, end: end + 4, tags: [], subs: [], exif: null, gps: null, interop: null, chunks: null, tiled: false, jpeg: null};
+			const node = directory(le, {at, end: end + 4});
 			for (let i = 0; i < count; i++) {
 				const e = at + 2 + i * 12, type = u16(e + 2), n = u32(e + 4), length = n * (UNIT[type] || 0);
 				if (!UNIT[type]) throw refused('This DNG has a tag of a kind TIFF does not define.');
@@ -38,11 +48,6 @@ function tiffOf(bytes) {
 				if (from + length > bytes.length) throw refused('This DNG is damaged: a tag points outside the file.');
 				node.tags.push({code: u16(e), type, count: n, from, entry: e, bytes: bytes.slice(from, from + length)});
 			}
-			node.tag = code => node.tags.find(t => t.code === code) || null;
-			node.get = (code, fallback) => { const t = node.tag(code); return t ? values(t)[0] : fallback; };
-			node.all = code => { const t = node.tag(code); return t ? values(t) : []; };
-			node.set = rec => { const old = node.tag(rec.code); if (old?.from !== undefined && old.bytes.length === rec.bytes.length && old.type === rec.type) (node.was ||= new Map()).set(rec.code, old); node.tags = node.tags.filter(t => t.code !== rec.code).concat(rec).sort((a, b) => a.code - b.code); };
-			node.drop = code => { node.tags = node.tags.filter(t => t.code !== code); };
 			const tiled = node.tag(TAG.TileOffsets) ? 1 : node.tag(TAG.StripOffsets) ? 0 : -1;
 			if (tiled >= 0) {
 				const offsets = node.all(tiled ? TAG.TileOffsets : TAG.StripOffsets), counts = node.all(tiled ? TAG.TileByteCounts : TAG.StripByteCounts);
@@ -294,8 +299,8 @@ function interleaved(data, width, height, planes, rows, cols, encode) {
 	return out;
 }
 
-async function jxlTile(chunk, w, h, L, codec, signal) {
-	const decoded = await codec('decode', chunk, {format: L.bits === 8 ? 'uint8' : 'uint16', colorSpace: 'original', applyOrientation: false}, {signal});
+async function jxlTile(chunk, w, h, L, codec, signal, work) {
+	const decoded = await codec('decode', chunk, {format: L.bits === 8 ? 'uint8' : 'uint16', colorSpace: 'original', applyOrientation: false}, {...work, signal});
 	if (decoded.width !== w || decoded.height !== h) throw refused('This DNG is damaged: a JPEG XL tile has the wrong size.');
 	const n = w * h, stride = decoded.data.length / n, out = new (L.bits === 8 ? Uint8Array : Uint16Array)(n * L.planes);
 	for (let i = 0; i < n; i++) for (let p = 0; p < L.planes; p++) out[i * L.planes + p] = decoded.data[i * stride + p];
@@ -412,4 +417,4 @@ function placing(tiff, raw, room) {
 const PLACED = new Set([37500, 50740]), pointers = new Set([TAG.SubIFDs, TAG.ExifIFD, TAG.GPSIFD, TAG.InteropIFD, TAG.StripOffsets, TAG.TileOffsets, TAG.JPEGInterchangeFormat, TAG.ExtraCameraProfiles]);
 const equal = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 
-export {TAG, JXL, CFA, refused, tiffOf, rawDirectory, layoutOf, readRaw, jxlTile, losslessJpeg, unpacked, inflated, interleaved, tilesDigest, md5, long, written, directories, placing, PLACED, pointers, equal};
+export {TAG, JXL, CFA, refused, directory, tiffOf, rawDirectory, layoutOf, readRaw, jxlTile, losslessJpeg, unpacked, inflated, interleaved, tilesDigest, md5, long, written, directories, placing, PLACED, pointers, equal};

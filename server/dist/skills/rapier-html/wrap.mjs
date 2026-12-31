@@ -152,7 +152,8 @@ export function wrap(pageHtml, text, name, options) {
 	if (!!address !== !!expiry) throw new Error('a return needs return_url and return_expires_at from show {target:"return"}');
 	const block = START + ' data-name="' + docName + '"' + (opts.kind ? ' data-kind="' + opts.kind + '"' : '') + (opts.view ? ' data-view="' + opts.view + '"' : '') +
 		(address ? ' data-return="' + address + '" data-return-expires-at="' + expiry + '"' : '') + '>' + encodeCarried(text) + END;
-	let carriedBlocks = '\n' + writeParts(text, opts);
+	const parts = writeParts(text, opts);
+	let carriedBlocks = parts ? '\n' + parts.slice(0, -1) : '';
 	if (opts.drawing != null) {
 		if (typeof opts.drawing !== 'string') throw new Error('the drawing must be SVG text');
 		const drawingName = safeName(opts.drawingName, 'drawing.svg');
@@ -173,7 +174,8 @@ export function wrap(pageHtml, text, name, options) {
 		}
 	}
 	if (baseline) baseline = readBase({...baseline, ...(opts.by != null ? {by: String(opts.by).trim()} : {}), ...(opts.at != null ? {at: String(opts.at)} : {})});
-	carriedBlocks += '\n' + writeBase(text, baseline);
+	const carried = writeBase(text, baseline);
+	if (carried) carriedBlocks += '\n' + carried;
 	const unseeded = offlineTemplate(previous.html.replace(SEARCH_WORDS, '').replace(PREVIEW, '').replace(APPEARANCE, '').replaceAll(PAGE_SEED + '\n', ''), address);
 	const headTag = /<meta charset[^>]*>\n?/i.exec(unseeded) || /<head[^>]*>\n?/.exec(unseeded);
 	if (!headTag) throw new Error('not a Rapier page: no <head>');

@@ -29,7 +29,7 @@ function readerParser() {
 	_rapierRenderModule('render-sanitize')._rapierInstallDocumentSanitizeHooks();
 	if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.addHook === 'function') DOMPurify.addHook('uponSanitizeElement', readerNoteRemoteMedia);
 	markdownRender.initMarkdownIt();
-	globalThis.RapierHtmlBlocks.mountHtmlBlocks(document, {identity: () => reader.generation, source: () => reader.source,
+	globalThis.RapierHtmlBlocks.mountHtmlBlocks(document, {identity: () => reader.generation, source: () => reader.source, ready: () => true,
 		imageInfo: url => {const {bytes, codec} = RapierImageAssets.decodeDataImageBytes(url); return {...(codec === 'image/jxl' ? RapierImageAssets.inspectJPEGXL(bytes) : {}), ...RapierImageAssets.imageDimensions(bytes, codec)};}});
 	md = markdownRender.parser();
 	readerFootnoteRules(md);

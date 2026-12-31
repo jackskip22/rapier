@@ -85,6 +85,11 @@ export const isSansFamily = name => /^(?:rapier sans|geist)$/i.test(name);
 export const MONO_FAMILY = 'Gothic Web Mono';
 export const isMonoFamily = name => /^(?:gothic web|geist) mono$/i.test(name);
 
+const FONT_KINDS = [['sans', /^(?:calibri(?: light)?|arial(?: narrow| unicode ms)?|helvetica(?: neue)?|segoe ui(?: light| semibold)?|tahoma|verdana|trebuchet ms|aptos(?: display| narrow)?|liberation sans|noto sans|dejavu sans|carlito|candara|corbel|century gothic|franklin gothic.*|gill sans.*|futura|optima)$/],
+	['serif', /^(?:cambria|times new roman|times|georgia|garamond|palatino(?: linotype)?|book antiqua|bookman old style|century(?: schoolbook)?|constantia|baskerville|didot|bodoni.*|liberation serif|noto serif|dejavu serif|caladea)$/],
+	['mono', /^(?:consolas|courier new|courier|lucida console|monaco|menlo|liberation mono|dejavu sans mono|cascadia (?:mono|code))$/]];
+export const fontKind = name => FONT_KINDS.find(([, names]) => names.test(String(name || '').trim().toLowerCase()))?.[0] || null;
+
 export const FONT_STACKS = Object.freeze({
 	sans: Object.freeze({stack: 'sans', css: '', word: ''}),
 	serif: Object.freeze({stack: 'serif', css: "Georgia,'Palatino Linotype',Palatino,'Times New Roman',Times,serif", word: 'Georgia'}),

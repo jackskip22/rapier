@@ -41,7 +41,7 @@ export const RARE_CHINESE_SLICES = Object.freeze([
 	[0x9a2a, 'fonts/letters/noto-sc-rare-7-4f0500b9.woff2'],
 ]);
 export const SIGN_SLICES = Object.freeze([
-	[0x2032, 'fonts/letters/rapier-signs-0-bfa945a7.woff2'],
+	[0x2032, 'fonts/letters/rapier-signs-0-650cf52d.woff2'],
 ]);
 export const ARABIC_FACES = Object.freeze(['fonts/letters/noto-arabic-regular-0-bfe7901b.woff2', 'fonts/letters/noto-arabic-bold-0-099a33a4.woff2']);
 export const HEBREW_FACES = Object.freeze(['fonts/letters/noto-hebrew-regular-0-e92e2e6d.woff2', 'fonts/letters/noto-hebrew-bold-0-2561f8a2.woff2']);

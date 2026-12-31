@@ -1935,7 +1935,7 @@
       if (!['ready', 'stored'].includes(partStatus)) throw Object.assign(new Error('Not converted: needs JPEG XL complete. Open the JPEG XL converter once to get it.'), {shown: true});
     };
     const quality = typeof input.quality === 'number' ? input.quality : C.QUALITY[input.quality] ?? C.qualityOf();
-    const advanced = {maxBytes: input.max_bytes, side: input.longer_side, location: input.remove_location !== true, trace: input.trace ?? (input.to === 'svg' ? 'auto' : undefined)};
+    const advanced = {maxBytes: input.max_bytes, side: input.longer_side, location: input.remove_location !== true, trace: input.trace ?? (input.to === 'svg' ? 'auto' : undefined), keep: {jpeg: false}};
     const lossy = 'quality ' + quality + (input.max_bytes ? ' or the highest that fits' : '');
     const kept = r => (r.svg ? 'SVG' : r.back === 'jpeg' ? 'original JPEG, byte for byte' : r.back === 'png' ? 'PNG' : r.exact ? 'JPEG carried exactly; restores byte for byte'
       : r.frames ? (r.mode === 'lossless' ? 'animation, lossless' : 'animation, quality ' + quality) : r.mode === 'lossless' || r.fallback ? 'lossless' : lossy)

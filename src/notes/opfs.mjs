@@ -1,6 +1,6 @@
 import {createNativeByteStore as nativeByteStore, createNativeNotesLocks as nativeNotesLocks} from './native-store.mjs';
 import {createWorkerExecution} from '../shell/worker-execution.mjs';
-import {exactBytes, blobByteChunks, checkByteAbort} from './integrity.mjs';
+import {exactBytes, sha256, blobByteChunks, checkByteAbort, byteCopyError} from './integrity.mjs';
 import {parts, FOLDERS, listedAs} from './opfs-paths.mjs';
 import {stampFor} from './search-store.mjs';
 import {directoryEntries, directoryStamps} from './opfs-read.mjs';
@@ -66,11 +66,13 @@ function workerPort(directory, path, createWorker) {
 export function createByteStore({directory, path = ['notes'], memory = null, token = () => crypto.randomUUID(), beforeStep = async () => {}, afterStep = async () => {}, createWorker = fileWorker} = {}) {
 	let writable = memory ? true : undefined, ascii = false, reason = '';
 	const request = memory ? null : workerPort(directory, path, createWorker);
-	const locate = async (name, create = false) => {
-		const path = parts(name); let dir = await directory();
-		for (let i = 0; i < path.length - 1; i++) dir = await dir.getDirectoryHandle(path[i], {create});
-		return {dir, name: path.at(-1)};
+	const folders = new Map();
+	const folderAt = async (path, create) => {
+		const key = path.join('/'); let dir = folders.get(key);
+		if (!dir) { dir = path.length ? await (await folderAt(path.slice(0, -1), create)).getDirectoryHandle(path.at(-1), {create}) : await directory(); folders.set(key, dir); }
+		return dir;
 	};
+	const locate = async (name, create = false) => { const path = parts(name); return {dir: await folderAt(path.slice(0, -1), create), name: path.at(-1)}; };
 	const read = async name => {
 		parts(name); await beforeStep('read', name);
 		if (memory) { const value = memory.get(name); return value == null ? null : exactBytes(value instanceof Blob ? await value.arrayBuffer() : value); }
@@ -246,8 +248,8 @@ export function createDirectoryByteStore({handle, privateStore}) {
 		const {dir, leaf} = await locateInVault(name, true);
 		const fh = await dir.getFileHandle(leaf, {create: true});
 		const w = await fh.createWritable();
-		await w.write(bytes);
-		await w.close();
+		try { await w.write(bytes); await w.close(); }
+		catch (error) { await w.abort().catch(() => {}); throw error; }
 		const back = new Uint8Array(await (await fh.getFile()).arrayBuffer());
 		if (back.length !== bytes.length || !back.every((b, i) => b === bytes[i])) throw fail('atomic', 'The folder file write did not read back identically.');
 	};
@@ -290,10 +292,6 @@ export function createDirectoryByteStore({handle, privateStore}) {
 		return null;
 	};
 	const readBlob = async name => {
-		if (typeof name === 'string' && !name.includes('/') && !isVaultPrivatePath(name)) {
-			try { return await (await handle.getFileHandle(name)).getFile(); }
-			catch (error) { if (!missing(error)) throw error; }
-		}
 		parts(name);
 		if (isVaultPrivatePath(name)) return privateStore.readBlob(name);
 		try { const {dir, leaf} = await locateInVault(name, false); return await (await dir.getFileHandle(leaf)).getFile(); }
@@ -319,12 +317,17 @@ export function createDirectoryByteStore({handle, privateStore}) {
 		if (trashedSet.has(name)) { await privateStore.write(stashKey(name), bytes); return; }
 		await writeToVault(name, bytes);
 	};
-	const writeBlob = async (name, blob, {signal} = {}) => {
+	const writeBlob = async (name, blob, {signal, onProgress} = {}) => {
 		parts(name);
 		if (!(blob instanceof Blob)) throw new TypeError('A file copy needs an original Blob.');
 		checkByteAbort(signal);
-		if (isVaultPrivatePath(name)) return privateStore.writeBlob(name, blob, {signal});
-		await writeToVault(name, new Uint8Array(await blob.arrayBuffer()));
+		if (isVaultPrivatePath(name)) return privateStore.writeBlob(name, blob, {signal, onProgress});
+		if (await stat(name) !== null) throw fail('collision', 'Another file already uses ' + name + '. It was kept; retry adding the original.');
+		try {
+			const bytes = new Uint8Array(await blob.arrayBuffer());
+			checkByteAbort(signal); await writeToVault(name, bytes);
+			return {size: bytes.length, digest: await sha256(bytes)};
+		} catch (error) { await removeFromVault(name).catch(() => {}); throw byteCopyError(error); }
 	};
 	const remove = async name => {
 		parts(name);
@@ -391,7 +394,7 @@ export function createDirectoryByteStore({handle, privateStore}) {
 			return true;
 		},
 		recording: null,
-		deletePressure: privateStore.deletePressure,
+		deletePressure: null,
 		get streamingAttachments() { return true; },
 		get writable() { return true; },
 		get ascii() { return false; },

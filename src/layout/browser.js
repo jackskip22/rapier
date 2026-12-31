@@ -5,8 +5,8 @@ const _rapierImageFlow = (() => {
   const metadata = globalThis.RapierMarkdownLayout;
   const rotateGlyph = '<path d="M3 12a9 9 0 1 1 2.64 6.36"/><path d="M3 21v-6h6"/>';
   const host = document.getElementById('editor-blocks');
-  const projections = new Map(), ownedStyles = new Map(), endpoints = new WeakMap(), floats = new Map(), floatsRight = new Map(), bars = new Map(), steps = new Set();
-  let cache = new WeakMap(), sourceCache = new WeakMap(), shapeProfiles = new WeakMap();
+  const ownedStyles = new Map();
+  let sourceCache = new WeakMap(), shapeProfiles = new WeakMap();
   let neighbourFacts = new WeakMap(), neighbourState = null;
   let preparationEpoch;
   function syncPreparationDocument() {
@@ -15,7 +15,6 @@ const _rapierImageFlow = (() => {
     preparationEpoch = epoch;
     if (document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) return;
     rich?.retire({documentChanged: true});
-    cache = new WeakMap();
     neighbourFacts = new WeakMap(); neighbourState = null;
   }
   let frame = 0, dragFrame = 0, rotateFrame = 0, observer, selected = null, moving = null, tail, settle = null, settledAt = -1e9, settledImage = null, gripsOk = true;
@@ -28,18 +27,24 @@ const _rapierImageFlow = (() => {
   let moveHandle = null, rotateGrip = null, wrapRow = null, wrapRowOpen = false, fadeRow = null, fadeRowOpen = false, fadeHold = false, armed = false;
   let fieldOpen = null;
   const MOVE_REST_MS = 150, ROTATE_REST_MS = 150, ROTATE_STEP = Math.PI / 12, ROTATE_MAGNET_RAD = 4 * Math.PI / 180, ROTATE_GRAVITY_RAD = 5 * Math.PI / 180;
-  let lastWidth = 0, lastHeight = 0, restoring = false, printing = false, lastObstacles = [], userIntent = 0, caretPlaced = null;
+  let lastWidth = 0, lastHeight = 0, restoring = false, printing = false, lastObstacles = [], userIntent = 0;
   let ownerBoxes = new Map(), lastPictures = [];
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const wrapped = layout => layout?.wrap === 'around' || layout?.wrap === 'beside' || layout?.wrap === 'box';
-  const carriedWrap = wrap => ['beside', 'box', 'behind', 'front'].includes(wrap) ? wrap : 'around';
+  const wrapped = layout => ['around', 'beside', 'box', 'inside'].includes(layout?.wrap);
+  const carriedWrap = wrap => ['beside', 'box', 'inside', 'behind', 'front'].includes(wrap) ? wrap : 'around';
   const outOfFlow = layout => layout?.wrap === 'behind' || layout?.wrap === 'front';
+  function onWords(x, y) {
+    const node = _rapierCaretRangeFromPoint(x, y)?.startContainer, range = document.createRange();
+    if (node?.nodeType !== Node.TEXT_NODE) return false;
+    range.selectNodeContents(node);
+    return [...range.getClientRects()].some(line => x >= line.left - 4 && x <= line.right + 4 && y >= line.top - 2 && y <= line.bottom + 2);
+  }
   function behindPictureAt(x, y, hold = false) {
     if (!host || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     for (const image of host.querySelectorAll('.block-read img[data-rapier-markdown-image]')) {
       const holder = image.closest('[data-md-layout]');
       const held = holder && metadata?.parseLayoutAttribute?.(holder.getAttribute('data-md-layout'));
-      if (!held || (held.lock === 'on' ? !hold : held.wrap !== 'behind')) continue;
+      if (!held || (held.lock === 'on' ? !hold : held.wrap === 'inside' ? onWords(x, y) : held.wrap !== 'behind')) continue;
       const box = image.getBoundingClientRect();
       if (box.width > 0 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return image;
     }
@@ -61,7 +66,8 @@ const _rapierImageFlow = (() => {
       if (!saved.has(name)) saved.set(name, {value: element.style.getPropertyValue(name),
         priority: element.style.getPropertyPriority(name), applied: value});
       else saved.get(name).applied = value;
-      element.style.setProperty(name, value);
+      const [, plain, important] = /^([^]*?)(\s*!important)?$/.exec(value);
+      element.style.setProperty(name, plain, important ? 'important' : '');
       saved.get(name).applied = element.style.getPropertyValue(name);
     }
   }
@@ -73,49 +79,15 @@ const _rapierImageFlow = (() => {
         'style', 'lang', 'dir', 'data-md-layout', 'data-md-align', 'data-md-caps', 'data-md-lines']});
   }
 
-  function settleComposition(paragraph, record) {
-    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const mapping = endpoints.get(node);
-      if (mapping?.record === record) spliceComposedRun(mapping, node.data ?? '');
-    }
-  }
-
   let laidHeights = new WeakMap();
-  function restore(wrapper = null) {
-    if (wrapper && !laidHeights.has(wrapper)) laidHeights.set(wrapper, {height: rect(wrapper).height, flowed: !!wrapper.querySelector('[data-rapier-flow="true"]')});
+  function restore(wrapper = null, retired = false) {
+    if (wrapper && !laidHeights.has(wrapper)) laidHeights.set(wrapper, {height: rect(wrapper).height, flowed: hasFlow(wrapper)});
     observer?.disconnect();
     restoring = true;
-    for (const [paragraph, record] of projections) {
-      if (wrapper && record.wrapper !== wrapper) continue;
-      if (paragraph.dataset.rapierFlow === 'true') {
-        settleComposition(paragraph, record);
-
-        const current = paragraph.childNodes, written = record.projected;
-        const intact = !!written && current.length === written.length &&
-          written.every((node, index) => current[index] === node);
-        if (!intact) reconcileProjection(paragraph, record);
-        paragraph.replaceChildren(...record.original);
-        delete paragraph.dataset.rapierFlow;
-      }
-      projections.delete(paragraph);
-    }
-    for (const map of [floats, floatsRight]) for (const [paragraph, box] of map) {
-      if (wrapper && !wrapper.contains(paragraph) && !wrapper.contains(box)) continue;
-      box.remove(); map.delete(paragraph);
-    }
-    for (const [paragraph, drawn] of bars) {
-      if (wrapper && !wrapper.contains(paragraph)) continue;
-      for (const bar of drawn) bar.remove();
-      bars.delete(paragraph);
-    }
-    for (const item of steps) {
-      if (wrapper && !wrapper.contains(item)) continue;
-      item.removeAttribute('data-rapier-wrap-step'); steps.delete(item);
-    }
+    const within = element => !wrapper || element === wrapper || wrapper.contains(element);
+    flow.clear(within, !wrapper || retired);
     for (const [element, saved] of ownedStyles) {
-      if (wrapper && element !== wrapper && !wrapper.contains(element)) continue;
+      if (!within(element) || wrapper && element === wrapper && !retired) continue;
       for (const [name, state] of saved) {
         if (element.style.getPropertyValue(name) !== state.applied) continue;
         if (state.value) element.style.setProperty(name, state.value, state.priority); else element.style.removeProperty(name);
@@ -130,14 +102,14 @@ const _rapierImageFlow = (() => {
 
   function prepareRetire(wrappers) {
     const unread = wrappers.filter(wrapper => wrapper && !laidHeights.has(wrapper));
-    const read = unread.map(wrapper => ({height: rect(wrapper).height, flowed: !!wrapper.querySelector('[data-rapier-flow="true"]')}));
+    const read = unread.map(wrapper => ({height: rect(wrapper).height, flowed: hasFlow(wrapper)}));
     unread.forEach((wrapper, at) => laidHeights.set(wrapper, read[at]));
   }
   function retire(wrapper) {
     if (!wrapper) return;
     const reflow = hasFlow(wrapper) || lastPictures.some(picture => picture.row.wrapper === wrapper || picture.ownerWrapper === wrapper) ||
       lastObstacles.some(row => row.wrapper === wrapper || row.owner === wrapper);
-    restore(wrapper);
+    restore(wrapper, true);
     const retired = node => !!node && (!node.isConnected || node === wrapper || wrapper.contains(node));
     if (moving && [moving.image, moving.owner, moving.anchor, moving.marker].some(retired)) cancel();
     if (retired(selected)) close();
@@ -155,51 +127,8 @@ const _rapierImageFlow = (() => {
     for (const [owner, box] of ownerBoxes) {
       if (retired(owner) || retired(box.element)) ownerBoxes.delete(owner);
     }
-    if (caretPlaced && (retired(caretPlaced.anchor) || retired(caretPlaced.focus))) caretPlaced = null;
     if (retired(replanWrapper)) replanWrapper = null;
-    if (retired(reprojectAfterInput) || retired(insertInProjection?.record?.wrapper)) {
-      reprojectAfterInput = null; reprojectHeight = null; insertInProjection = null;
-    }
-    if (retired(composeWrapper)) { composeWrapper = null; composeHeight = null; }
     if (reflow && rapier.document.docKind === 'markdown' && rapier.view.mode !== 'source') schedule();
-  }
-
-  function reconcileProjection(paragraph, record) {
-    const written = record.projected || [];
-    const oldParts = [], points = [];
-    const mapped = [];
-    for (const root of written) {
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      if (root.nodeType === Node.TEXT_NODE) mapped.push(root);
-      for (let node; (node = walker.nextNode());) mapped.push(node);
-    }
-    let last = null;
-    for (const node of mapped) {
-      const mapping = endpoints.get(node);
-      if (!mapping || mapping.record !== record) continue;
-      const own = mapping.points || mapping.offsets?.map(offset => ({node: mapping.node, offset, parents: mapping.parents}));
-      const text = mapping.text ?? '';
-      if (!own || own.length < text.length + 1) return;
-      oldParts.push(text); points.push(...own.slice(0, text.length)); last = own[text.length];
-    }
-    if (!last) return;
-    points.push(last);
-    const selection = window.getSelection();
-    let caret = null;
-    const parts = [];
-    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-    let length = 0;
-    for (let node; (node = walker.nextNode());) {
-      if (node.nodeType === Node.ELEMENT_NODE) { if (node.tagName === 'BR') { parts.push(' '); length++; } continue; }
-      if (selection?.rangeCount && selection.anchorNode === node && selection.isCollapsed) caret = length + clamp(selection.anchorOffset, 0, node.data.length);
-      parts.push(node.data); length += node.data.length;
-    }
-    const whole = {points, record, text: oldParts.join('')};
-    const spliced = spliceComposedRun(whole, parts.join(''));
-    if (spliced && caret != null && whole.points[caret]) {
-      const point = whole.points[caret];
-      try { selection.setBaseAndExtent(point.node, point.offset, point.node, point.offset); } catch (_) {}
-    }
   }
 
   function splitPlan(wrapper, range) {
@@ -244,469 +173,45 @@ const _rapierImageFlow = (() => {
     return plan.length ? plan : null;
   }
 
-  function sameSelection(selection, start, end) {
-    return !!selection?.rangeCount && selection.anchorNode === start?.node && selection.anchorOffset === start?.offset &&
-      selection.focusNode === end?.node && selection.focusOffset === end?.offset;
-  }
-
-  function mappedPoint(node, offset) {
-    if (node?.nodeType === Node.TEXT_NODE) {
-      const mapping = endpoints.get(node);
-      if (mapping) {
-        const at = clamp(Number(offset) || 0, 0, (mapping.points || mapping.offsets).length - 1);
-        return {...(mapping.points?.[at] || {node: mapping.node, offset: mapping.offsets[at], parents: mapping.parents}), mapping};
-      }
-      return {node, offset};
-    }
-    if (!node?.querySelectorAll || !node.closest?.('[data-rapier-flow="true"]')) return {node, offset};
-    const children = node.childNodes;
-    let child = children[Math.min(Number(offset) || 0, children.length - 1)];
-    const atEnd = Number(offset) >= children.length;
-    while (child?.childNodes?.length) child = atEnd ? child.lastChild : child.firstChild;
-    return child ? mappedPoint(child, atEnd ? (child.textContent || '').length : 0) : null;
-  }
-
-  function textOffset(root, node, offset) {
-    const records = [...projections].filter(([paragraph]) => root === paragraph || root.contains(paragraph));
-    if (!records.length) return undefined;
-    const length = node => node.nodeType === Node.COMMENT_NODE ? 0 : (node.textContent || '').length;
-    const prefix = (root, node, offset) => {
-      if (!node || root !== node && !root.contains(node)) return null;
-      let size = node.nodeType === Node.TEXT_NODE ? clamp(offset, 0, length(node)) :
-        [...node.childNodes].slice(0, offset).reduce((sum, child) => sum + length(child), 0);
-      for (let current = node; current !== root; current = current.parentNode)
-        for (let previous = current.previousSibling; previous; previous = previous.previousSibling) size += length(previous);
-      return size;
-    };
-    const at = prefix(root, node, offset);
-    if (at == null) return null;
-    let result = at;
-    for (const [paragraph, record] of records) {
-      const start = prefix(root, paragraph, 0), visible = length(paragraph);
-      const original = record.original.reduce((sum, child) => sum + length(child), 0);
-      if (paragraph === node || paragraph.contains(node)) {
-        let own = 0;
-        if (paragraph === node && offset === paragraph.childNodes.length) own = original;
-        else if (paragraph !== node || offset !== 0) {
-          const point = mappedPoint(node, offset);
-          if (!point?.node) return null;
-          let found = false;
-          for (const child of record.original) {
-            if (child === point.node || child.contains?.(point.node)) {
-              own += prefix(child, point.node, point.offset); found = true; break;
-            }
-            own += length(child);
-          }
-          if (!found) return null;
-        }
-        result += own - (at - start);
-      } else if (start + visible <= at) result += original - visible;
-    }
-    return result;
-  }
-
-  function sourcePoint(wrapper, block, node, offset) {
-    const point = mappedPoint(node, offset);
-    if (!point?.mapping) return undefined;
-    const record = point.mapping.record;
-    if (!node?.isConnected || !wrapper.contains(node) || record.wrapper !== wrapper || record.raw !== block.raw) return null;
-    const transformed = point.parents?.some(element =>
-      /^(A|CODE|STRONG|B|EM|I|S|DEL|U|INS|MARK|ABBR)$/.test(element.tagName) || element.hasAttribute('data-rapier-source'));
-    return {node: point.node, offset: point.offset, transformed: !!transformed};
-  }
-
-  function selectedWrappers(range) {
-    const touched = new Set();
-    for (const record of projections.values()) if (range.intersectsNode(record.wrapper)) touched.add(record.wrapper);
-    for (const picture of lastPictures) if (range.intersectsNode(picture.row.wrapper)) touched.add(picture.row.wrapper);
-    for (const row of lastObstacles) if (range.intersectsNode(row.wrapper)) touched.add(row.wrapper);
-    return touched;
-  }
-
   function restoreSelection() {
     const viewport = _rapierCaptureEditorViewport();
-    try {
-      const selection = window.getSelection();
-      if (!selection?.rangeCount) { restore(); return; }
-      const start = mappedPoint(selection.anchorNode, selection.anchorOffset);
-      const end = mappedPoint(selection.focusNode, selection.focusOffset);
-      restore();
-      if (start?.node?.isConnected && end?.node?.isConnected) {
-        try { selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset); } catch (_) {}
-      }
-    } finally { _rapierRestoreEditorViewport(viewport); }
-  }
-
-  function restoreSelected() {
-    const viewport = _rapierCaptureEditorViewport();
-    try {
-      const selection = window.getSelection();
-      if (!selection?.rangeCount) return;
-      const touched = selectedWrappers(selection.getRangeAt(0));
-      if (!touched.size) return;
-      const start = mappedPoint(selection.anchorNode, selection.anchorOffset);
-      const end = mappedPoint(selection.focusNode, selection.focusOffset);
-      for (const wrapper of touched) restore(wrapper);
-      if (start?.node?.isConnected && end?.node?.isConnected) {
-        try { selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset); } catch (_) {}
-      }
-    } finally { _rapierRestoreEditorViewport(viewport); }
-  }
-
-  function projectedPoint(paragraph, node, offset, surface = paragraph) {
-    if (!node || paragraph?.dataset.rapierFlow !== 'true') return null;
-    const record = projections.get(paragraph);
-    if (node.nodeType !== Node.TEXT_NODE) {
-      const children = node === paragraph ? record?.original : node.childNodes;
-      if (!children) return null;
-      const index = clamp(Number(offset) || 0, 0, children.length);
-      const text = (child, end) => {
-        if (child?.nodeType === Node.TEXT_NODE) return child;
-        const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
-        let found = walker.nextNode();
-        if (end) for (let next; (next = walker.nextNode());) found = next;
-        return found;
-      };
-      let found = null, end = false;
-      for (let at = index; !found && at < children.length; at++) found = text(children[at], false);
-      if (!found) {
-        end = true;
-        for (let at = index - 1; !found && at >= 0; at--) found = text(children[at], true);
-      }
-      if (!found) return null;
-      node = found; offset = end ? found.data.length : 0;
-    }
-    const positions = new Map();
-    let size = 0;
-    for (const run of record.runs) { positions.set(run.node, size); size += run.node.data.length; }
-    if (!positions.has(node)) return null;
-    const target = positions.get(node) + clamp(Number(offset) || 0, 0, node.data.length);
-    let best = null, distance = Infinity;
-    const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
-    let text;
-    while ((text = walker.nextNode())) {
-      const mapping = endpoints.get(text);
-      if (!mapping) continue;
-      for (let at = 0; at < (mapping.points || mapping.offsets || []).length; at++) {
-        const point = mapping.points?.[at] || {node: mapping.node, offset: mapping.offsets[at]};
-        if (!positions.has(point.node)) continue;
-        if (point.node === node && point.offset === offset) return {node: text, offset: at};
-        const delta = Math.abs(positions.get(point.node) + point.offset - target);
-        if (delta < distance) { best = {node: text, offset: at}; distance = delta; }
-      }
-    }
-    return best;
+    try { restore(); } finally { _rapierRestoreEditorViewport(viewport); }
   }
 
   function unproject(wrapper) {
-    if (!hasFlow(wrapper)) return false;
-    const selection = window.getSelection();
-    let start = null, end = null;
-    if (selection?.rangeCount) {
-      start = mappedPoint(selection.anchorNode, selection.anchorOffset);
-      end = mappedPoint(selection.focusNode, selection.focusOffset);
-    }
+    if (!wrapper || ![...flow.jumped].some(paragraph => wrapper.contains(paragraph))) return false;
     restore(wrapper);
-    if (start?.node?.isConnected && end?.node?.isConnected) {
-      try { selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset); } catch (_) {}
-    }
     return true;
   }
 
   function editSource(wrapper) {
-    if (!hasFlow(wrapper)) return null;
-    const surface = wrapper.querySelector(':scope > .block-edit');
+    const surface = wrapper?.querySelector(':scope > .block-edit');
     if (surface?.children.length !== 1) return null;
-    const root = surface.firstElementChild, clone = root.cloneNode(true);
+    const root = surface.firstElementChild;
+    if (!hasFlow(wrapper) && !root.querySelector('[data-rapier-jump]')) return null;
+    const clone = root.cloneNode(true);
     const nodes = [root, ...root.querySelectorAll('*')], copies = [clone, ...clone.querySelectorAll('*')];
-    const generated = new Set([...floats.values(), ...floatsRight.values()]);
-    for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index], copy = copies[index], record = projections.get(node);
-      if (generated.has(node)) { copy.remove(); continue; }
-      if (record && node.dataset.rapierFlow === 'true') {
-        if (!rapier.composition.block) settleComposition(node, record);
-        copy.replaceChildren(...record.original.map(child => child.cloneNode(true)));
-        delete copy.dataset.rapierFlow;
-      }
+    nodes.forEach((node, index) => {
+      const copy = copies[index];
+      if (node.classList.contains(geometry.FLOAT)) { copy.remove(); return; }
       for (const [name, state] of ownedStyles.get(node) || []) {
         if (node.style.getPropertyValue(name) !== state.applied) continue;
-        if (state.value) copy.style.setProperty(name, state.value, state.priority);
-        else copy.style.removeProperty(name);
+        if (state.value) copy.style.setProperty(name, state.value, state.priority); else copy.style.removeProperty(name);
       }
-    }
+    });
+    geometry.clearJumps(clone);
+    clone.normalize();
     return clone;
-  }
-
-  function livePoint(wrapper, node, offset) {
-    for (const [paragraph, record] of projections) {
-      if (wrapper && record.wrapper !== wrapper) continue;
-      const point = projectedPoint(paragraph, node, offset);
-      if (point) return point;
-    }
-    return null;
-  }
-
-  function _graphemeUnsafeBreak(str, at) {
-    if (at <= 0 || at >= str.length) return false;
-    const prev = str.charCodeAt(at - 1), curr = str.charCodeAt(at);
-    if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) return true;
-    if (prev === 0x200d || curr === 0x200d) return true;
-    const cp = curr >= 0xd800 && curr <= 0xdbff ? str.codePointAt(at) : curr;
-    return /^(?:\p{M}|\p{Emoji_Modifier})/u.test(String.fromCodePoint(cp));
-  }
-
-  function _safeGraphemePrefix(a, b, len) {
-    while (len > 0 && (_graphemeUnsafeBreak(a, len) || _graphemeUnsafeBreak(b, len))) len--;
-    return len;
-  }
-
-  function _safeGraphemeSuffix(a, b, head, tail) {
-    const cap = Math.min(a.length, b.length) - head;
-    if (tail > cap) tail = cap;
-    while (tail > 0 && (_graphemeUnsafeBreak(a, a.length - tail) || _graphemeUnsafeBreak(b, b.length - tail))) tail--;
-    return tail;
-  }
-
-  function spliceComposedRun(mapping, newText, insertion = null) {
-    const oldText = mapping.text ?? '';
-    if (oldText === newText) return null;
-    const points = mapping.points || mapping.offsets?.map(offset => ({node: mapping.node, offset, parents: mapping.parents}));
-    if (!points?.length) return null;
-    let prefix = 0;
-    const capPrefix = Math.min(oldText.length, newText.length);
-    while (prefix < capPrefix && oldText[prefix] === newText[prefix]) prefix++;
-    prefix = _safeGraphemePrefix(oldText, newText, prefix);
-    let suffix = 0;
-    const capSuffix = Math.min(oldText.length, newText.length) - prefix;
-    while (suffix < capSuffix && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) suffix++;
-    suffix = _safeGraphemeSuffix(oldText, newText, prefix, suffix);
-    if (insertion) {
-      if (oldText.slice(0, insertion.offset) + insertion.text + oldText.slice(insertion.offset) !== newText) return null;
-      prefix = insertion.offset; suffix = oldText.length - prefix;
-    }
-    const removedStart = prefix, removedEnd = oldText.length - suffix;
-    const insertedText = insertion ? insertion.text : newText.slice(prefix, newText.length - suffix);
-    const from = points[clamp(removedStart, 0, points.length - 1)];
-    const to = points[clamp(removedEnd, 0, points.length - 1)];
-    const runs = mapping.record.runs, start = runs.findIndex(run => run.node === from.node),
-      end = runs.findIndex(run => run.node === to.node);
-    if (start < 0 || end < start || runs.slice(start, end + 1).some(run =>
-      run.parents.some(parent => parent.getAttribute('contenteditable') === 'false'))) return null;
-    const changes = new Map();
-    for (let index = end; index >= start; index--) {
-      const node = runs[index].node, data = node.data;
-      const a = index === start ? clamp(from.offset, 0, data.length) : 0;
-      const b = index === end ? clamp(to.offset, a, data.length) : data.length;
-      const text = index === start ? insertedText : '';
-      node.data = data.slice(0, a) + text + data.slice(b);
-      changes.set(node, {a, b, length: text.length});
-    }
-    const relocate = point => {
-      const change = changes.get(point.node);
-      if (!change || point.offset < change.a) return point;
-      return {...point, offset: point.offset >= change.b ? point.offset + change.length - change.b + change.a : change.a + change.length};
-    };
-    const walker = document.createTreeWalker(mapping.record.paragraph, NodeFilter.SHOW_TEXT);
-    for (let node; (node = walker.nextNode());) {
-      const other = endpoints.get(node);
-      if (!other || other === mapping || other.record !== mapping.record) continue;
-      if (other.points) other.points = other.points.map(relocate);
-      if (other.offsets && changes.has(other.node))
-        other.offsets = other.offsets.map(offset => relocate({node: other.node, offset}).offset);
-    }
-    const next = points.slice(0, prefix + 1);
-    const a = changes.get(from.node).a;
-    for (let index = 1; index <= insertedText.length; index++) next.push({...from, offset: a + index});
-    next.push(...points.slice(removedEnd + 1).map(relocate));
-    mapping.points = next;
-    delete mapping.offsets;
-    mapping.text = newText;
-    return true;
-  }
-
-  function mirrorComposedText(record, text, mapping, previousHeight = null) {
-    spliceComposedRun(mapping, text.data ?? '');
-    const pending = frame, own = composeFrame;
-    composeFrame = 0;
-    const local = !window.__rapierWholeProjection && (!pending || pending === own) &&
-      !pressedLayout && !moving && !restoring && !printing && reflowProjected(record);
-    if (!local && !(Number.isFinite(previousHeight) && replan(record.wrapper, previousHeight))) { frame = pending; layoutNow(record.wrapper); return; }
-    if (pending && own === pending) cancelAnimationFrame(pending);
-    else if (pending && !frame) frame = pending;
-    if (local && frame === own) frame = 0;
   }
 
   function activation(wrapper, value) {
     laidHeights.set(wrapper, {height: rect(wrapper).height, flowed: hasFlow(wrapper)});
-    if (!hasFlow(wrapper)) return value;
-    const viewport = _rapierCaptureEditorViewport(null, false);
+    if (!hasFlow(wrapper) && !hasFlow(host?.querySelector('.block-wrapper--editing'))) return value;
     const options = {...(value || {})};
-    const range = options.liveRange || (Number.isFinite(options.clientX) && Number.isFinite(options.clientY)
-      ? _rapierCaretRangeFromPoint(options.clientX, options.clientY) : null);
-    const point = range && mappedPoint(range.startContainer, range.startOffset);
-    restore(wrapper);
-    if (point?.node?.isConnected && wrapper.contains(point.node)) {
-      const restored = document.createRange();
-      try {
-        restored.setStart(point.node, point.offset); restored.collapse(true);
-        options.liveRange = restored;
-
-        options.caretNode = point.node; options.caretOffset = point.offset;
-        delete options.clientX; delete options.clientY;
-      } catch (_) { options.liveRange = null; }
-    }
+    const range = options.liveRange || (Number.isFinite(options.clientX) && Number.isFinite(options.clientY) ? _rapierCaretRangeFromPoint(options.clientX, options.clientY) : null);
+    if (range) { options.liveRange = range; options.caretNode = range.startContainer; options.caretOffset = range.startOffset; delete options.clientX; delete options.clientY; }
     schedule();
-    _rapierRestoreEditorViewport(viewport);
     return options;
-  }
-
-  function prepareParagraph(paragraph, wrapper) {
-    syncPreparationDocument();
-    const refuse = () => { rich?.forget(paragraph); cache.delete(paragraph); return null; };
-    const styles = new Map(), readableStyles = new Map();
-    const styleOf = element => {
-      if (!styles.has(element)) styles.set(element, getComputedStyle(element));
-      return styles.get(element);
-    };
-    const computed = styleOf(paragraph);
-    const language = paragraph.closest('[lang]')?.getAttribute('lang') || '';
-    const editing = !!paragraph.closest('.block-edit'), hyphenate = !editing && paragraph.getAttribute('data-md-hyphens') === 'auto';
-    const justify = !editing && computed.textAlign === 'justify';
-    const readable = style => {
-      if (!readableStyles.has(style)) readableStyles.set(style, preparation.supportsRichStyle(paragraph.getAttribute('data-md-hyphens') === 'auto'
-        ? new Proxy(style, {get: (target, key) => key === 'hyphens' ? 'manual' : Reflect.get(target, key, target)}) : style, language));
-      return readableStyles.get(style);
-    };
-    if (!rich || computed.textWrapStyle === 'balance' || computed.whiteSpace !== 'normal' || paragraph.hasAttribute('data-md-lines') && (justify || hyphenate) ||
-        !readable(computed) ||
-        ['::before', '::after'].some(pseudo => !['none', 'normal'].includes(getComputedStyle(paragraph, pseudo).content))) return refuse();
-    for (let parent = paragraph; parent; parent = parent.parentElement) {
-      const inherited = styleOf(parent);
-      if (parent.style.textWrapStyle === 'pretty' || inherited.transform !== 'none' ||
-          !['1', 'normal'].includes(inherited.zoom)) return refuse();
-    }
-    if (!paragraph.textContent.trim() || paragraph.textContent.length > 8192 ||
-        [...paragraph.querySelectorAll('[id]')].some(element => /^[\s\u00ad\u200b]*$/u.test(element.textContent)) ||
-        paragraph.querySelector('img,svg,math,br,input,button,iframe,canvas,.math-rendered,.rapier-source-token--softbreak')) return refuse();
-    const options = {whiteSpace: 'normal',
-      wordBreak: computed.wordBreak === 'keep-all' ? 'keep-all' : 'normal', language};
-    const runs = [], items = [];
-    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      if (runs.length >= 192) return refuse();
-      const parents = [];
-      for (let parent = node.parentElement; parent && parent !== paragraph; parent = parent.parentElement) {
-        if (!/^(A|SPAN|EM|I|STRONG|B|DEL|S|MARK|CODE|U|INS|ABBR|SUP|SUB)$/.test(parent.tagName) ||
-            parent.hidden || parent.getAttribute('aria-hidden') === 'true' || parent.style.textWrapStyle === 'pretty') return refuse();
-        const parentStyle = styleOf(parent);
-        if (!readable(parentStyle) || parentStyle.display !== 'inline' ||
-            parentStyle.cssFloat !== 'none' || !['static', 'relative'].includes(parentStyle.position) ||
-            parentStyle.transform !== 'none' || !['1', 'normal'].includes(parentStyle.zoom) ||
-            ['::before', '::after'].some(pseudo => !['none', 'normal'].includes(getComputedStyle(parent, pseudo).content))) return refuse();
-        parents.unshift(parent);
-      }
-      const style = styleOf(node.parentElement);
-      if (!readable(style) ||
-          (node.parentElement.closest('[lang]')?.getAttribute('lang') || '') !== language ||
-          (style.whiteSpace === 'pre-wrap') !== (options.whiteSpace === 'pre-wrap')) return refuse();
-      const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const letterSpacing = parseFloat(style.letterSpacing) || 0;
-      const boxed = parents.some(parent => parent.tagName === 'CODE' || parent.hasAttribute('data-rapier-source'));
-      const unit = parents.some(parent => parent.hasAttribute('data-rapier-source'));
-      const extraWidth = boxed ? ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'marginLeft', 'marginRight']
-        .reduce((width, key) => width + (parseFloat(style[key]) || 0), 0) : 0;
-      const directions = parents.map(parent => parent.getAttribute('dir') === 'auto' ? styleOf(parent).direction : null);
-      runs.push({node, raw: node.data, parents, directions});
-      items.push({text: node.data, font, letterSpacing,
-        break: unit || style.whiteSpace === 'nowrap' ? 'never' : 'normal', extraWidth});
-    }
-    if (!runs.length) return refuse();
-    const flow = rich.prepare(paragraph, items, options);
-    if (!flow) return refuse();
-    const fontSize = parseFloat(computed.fontSize) || 16;
-    const record = {wrapper, paragraph, runs, items, options, flow,
-      original: [...paragraph.childNodes], raw: _rapierBoundBlock(wrapper)?.raw, fontSize,
-      lineHeight: parseFloat(computed.lineHeight) || fontSize * 1.65,
-      direction: computed.direction, align: computed.textAlign, balance: computed.textWrapStyle === 'balance' ? fontSize : 0,
-      fit: justify || hyphenate ? {justify, hyphenate} : null,
-      open: editing && computed.textAlign === 'justify'};
-    cache.set(paragraph, record);
-    return record;
-  }
-
-  function projectedText(body, mapping, current, updates) {
-    if (updates) {
-      if (current?.nodeType !== Node.TEXT_NODE || current.data !== body) return null;
-      updates.push([current, mapping]);
-      return current;
-    }
-    const text = document.createTextNode(body);
-    endpoints.set(text, mapping);
-    return text;
-  }
-
-  function projectedSpan(attributes, current, updates) {
-    if (updates) {
-      if (current?.nodeType !== Node.ELEMENT_NODE || current.tagName !== 'SPAN' || current.localName !== 'span' ||
-          current.namespaceURI !== 'http://www.w3.org/1999/xhtml' || current.prefix !== null ||
-          current.attributes.length !== attributes.length) return null;
-      for (const [name, value] of attributes) {
-        const attribute = current.getAttributeNode(name);
-        if (!attribute || attribute.namespaceURI !== null || attribute.prefix !== null ||
-            attribute.localName !== name || attribute.value !== value) return null;
-      }
-      return current;
-    }
-    const element = document.createElement('span');
-    for (const [name, value] of attributes) element.setAttribute(name, value);
-    return element;
-  }
-
-  function fragmentNode(record, fragment, current = null, updates = null, ancestors = new Set()) {
-    const run = record.runs[fragment.itemIndex];
-    if (updates && run.parents.length) return null;
-    const mapped = geometry.mapFragment(run.raw, fragment);
-    if (!mapped) return null;
-    const kept = run.parents.length ? mapped.text.replace(/[ \t\n\r\f]+$/, '') : mapped.text;
-    const split = kept && kept.length < mapped.text.length;
-    const body = split ? kept : mapped.text;
-    const text = projectedText(body,
-      {node: run.node, offsets: split ? mapped.offsets.slice(0, body.length + 1) : mapped.offsets, parents: run.parents, record, text: body},
-      current, updates);
-    if (!text) return null;
-    let child = text;
-    for (let index = run.parents.length - 1; index >= 0; index--) {
-      const shell = run.parents[index].cloneNode(false);
-      if (ancestors.has(run.parents[index])) shell.removeAttribute('id');
-      else ancestors.add(run.parents[index]);
-      if (run.directions[index]) shell.setAttribute('dir', run.directions[index]);
-      shell.append(child); child = shell;
-    }
-    if (!split) return child;
-    const restText = mapped.text.slice(body.length), pair = document.createDocumentFragment();
-    const rest = projectedText(restText,
-      {node: run.node, offsets: mapped.offsets.slice(body.length), parents: run.parents, record, text: restText});
-    pair.append(child, rest);
-    return pair;
-  }
-
-  function gapPoints(record, previous, current) {
-    if (!previous) return null;
-    let first = null, last = null, sealed = false;
-    for (let index = previous.itemIndex; index <= current.itemIndex; index++) {
-      const run = record.runs[index];
-      const start = index === previous.itemIndex ? previous.sourceEnd : 0;
-      const end = index === current.itemIndex ? current.sourceStart : run.raw.length;
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > run.raw.length) return null;
-      const raw = run.raw.slice(start, end);
-      if (!raw) continue;
-      if (!/^[ \t\n\r\f]+$/.test(raw)) return null;
-      sealed ||= run.parents.some(parent => parent.getAttribute('contenteditable') === 'false');
-      first ||= {node: run.node, offset: start, parents: run.parents};
-      last = {node: run.node, offset: end, parents: run.parents};
-    }
-    return first ? {points: [first, last], sealed} : null;
   }
 
   function narrowestColumn(fontSize) {
@@ -774,330 +279,6 @@ const _rapierImageFlow = (() => {
     const [x, y, w, h] = match[1].trim().split(/\s+/).map(Number);
     const view = {x, y, w, h};
     return {svg, view, profile: _rapierDrawShapeProfileFor({...recipe, view}, null)};
-  }
-
-  function projectedLines(record, plan, current = null) {
-    const updates = current ? [] : null;
-    if (updates && current.childNodes.length !== plan.lines.length) return null;
-    const output = updates ? null : document.createDocumentFragment();
-    const ancestors = new Set();
-    let previous = null;
-    const {lineHeight} = record;
-    const align = ['left', 'center', 'right', 'start', 'end'].includes(record.align)
-      ? record.align : record.direction === 'rtl' ? 'right' : 'left';
-    let lineIndex = 0;
-    for (const line of plan.lines) {
-      const open = record.open && line !== plan.lines.at(-1);
-      const attributes = [['class', 'rapier-flow-line'],
-        ['style', `left:${px(line.x)};top:${px(line.y)};width:${px(line.width)};height:${px(lineHeight)};direction:${record.direction};text-align:${align}${open ? ';text-align-last:justify;white-space:pre-wrap;text-wrap:nowrap' : ''}${line.wordSpacing ? `;word-spacing:${px(line.wordSpacing)}` : ''}`]];
-      const element = projectedSpan(attributes, current?.childNodes.item(lineIndex++), updates);
-      if (!element) return null;
-      let childAt = updates ? element.firstChild : null;
-      for (const fragment of line.fragments) {
-        const mapped = gapPoints(record, previous, fragment);
-        if (mapped) {
-          const item = record.items[fragment.gapItemIndex];
-          const attributes = [['style', `display:inline-block;width:${px(fragment.gapBefore)}${item ? `;font:${item.font};letter-spacing:${item.letterSpacing}px` : ''}`]];
-          if (mapped.sealed) attributes.push(['contenteditable', 'false']);
-          const gap = projectedSpan(attributes, childAt, updates);
-          if (!gap || updates && gap.childNodes.length !== 1) return null;
-          const space = projectedText(' ', {points: mapped.points, record, text: ' '}, gap.firstChild, updates);
-          if (!space) return null;
-          if (updates) childAt = gap.nextSibling;
-          else { gap.append(space); element.append(gap); }
-        }
-        const child = fragmentNode(record, fragment, childAt, updates, ancestors);
-        if (!child) return null;
-        if (updates) childAt = child.nextSibling;
-        else element.append(child);
-        previous = fragment;
-      }
-      if (updates) { if (childAt) return null; }
-      else output.append(element);
-    }
-    return updates || output;
-  }
-
-  function project(record, width, top, obstacles, writes = null) {
-    if (!rich.current(record.flow)) return null;
-    let plan;
-    if (record.fit) {
-      plan = globalThis.RapierTypography?.slotPlan?.(record.paragraph, record.items, record.options, {width, top, obstacles,
-        lineHeight: record.lineHeight, minWidth: narrowestColumn(record.fontSize), slotsForBand: geometry.slotsForBand, slotSequence: geometry.slotSequence, columnsFilled: geometry.columnsFilled, ...record.fit});
-      if (!plan) { rich.forget(record.paragraph); cache.delete(record.paragraph); return null; }
-    } else plan = geometry.flowLines(record.flow, width, top, obstacles, record.lineHeight,
-      narrowestColumn(record.fontSize), record.direction, record.balance, record.align);
-    if (!plan) return null;
-    const output = projectedLines(record, plan);
-    if (!output || !rich.current(record.flow)) return null;
-    const apply = () => {
-      record.paragraph.replaceChildren(output);
-      record.paragraph.dataset.rapierFlow = 'true';
-      style(record.paragraph, {position: 'relative', height: px(plan.height), 'min-height': '0'});
-      record.projected = [...record.paragraph.childNodes];
-      record.structure = [...record.paragraph.querySelectorAll('*')].map(node => [node, [...node.childNodes]]);
-      record.plan = plan;
-      record.geometry = {width, top, obstacles, height: plan.height};
-      projections.set(record.paragraph, record);
-    };
-    if (writes) writes.push(apply); else apply();
-    return plan.height;
-  }
-
-  function projectedInsert(event, record, selection) {
-    if (window.__rapierWholeProjection || frame || pressedLayout || moving || restoring || printing ||
-        rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source' || rapier.compare.active ||
-        event.inputType !== 'insertText' || typeof event.data !== 'string' || !event.data) return null;
-    const text = selection.anchorNode, offset = selection.anchorOffset, mapping = endpoints.get(text);
-    if (/\s/.test(event.data) && !(event.data === ' ' && offset > 0 && offset < text?.data?.length &&
-        /\S/.test(text.data[offset - 1]) && /\S/.test(text.data[offset]))) return null;
-    if (text?.data?.[offset - 1] === ' ') return null;
-    const edit = record.wrapper.querySelector(':scope > .block-edit');
-    if (record.fit || !record.geometry || text?.nodeType !== Node.TEXT_NODE || mapping?.record !== record ||
-        text.parentElement?.closest('.rapier-flow-line')?.parentElement !== record.paragraph || edit?._rapierTypingMarks ||
-        text.data !== mapping.text) return null;
-    const targets = event.getTargetRanges();
-    if (targets.length !== 1 || targets[0].startContainer !== text || targets[0].endContainer !== text ||
-        targets[0].startOffset !== offset || targets[0].endOffset !== offset) return null;
-    const points = mapping.points || mapping.offsets?.map(at => ({node: mapping.node, offset: at, parents: mapping.parents}));
-    const first = points?.[0], point = points?.[offset];
-    if (!first || !point || points.length !== text.data.length + 1 ||
-        points.some((value, index) => value.node !== first.node || value.offset !== first.offset + index) ||
-        first.node.data.slice(first.offset, points.at(-1).offset) !== text.data) return null;
-    const index = record.runs.findIndex(run => run.node === point.node);
-    if (index < 0 || record.runs[index].parents.some(parent => parent.getAttribute('contenteditable') === 'false' || parent.hasAttribute('data-rapier-source')) ||
-        point.offset === 0 && index > 0 ||
-        point.offset === point.node.data.length && index < record.runs.length - 1 ||
-        _rapierCaretBoundary(point.node.data, point.offset) !== point.offset) return null;
-    const future = record.runs.map(run => run.node === point.node
-      ? run.node.data.slice(0, point.offset) + event.data + run.node.data.slice(point.offset) : run.node.data).join('');
-    if (_rapierRenderModule('render-markdown')._rapierFirstStrongDir(future) !== record.direction) return null;
-    if (cache.get(record.paragraph) !== record || !rich.current(record.flow)) return null;
-    return {record, text, mapping, offset, index, expected: text.data.slice(0, offset) + event.data + text.data.slice(offset)};
-  }
-
-  function retainProjectedInsert(pending, event) {
-    const {record, text, mapping, offset, expected} = pending;
-    const selection = window.getSelection();
-    if (!event.isTrusted || event.inputType !== 'insertText' || !text.isConnected || text.data !== expected ||
-        projections.get(record.paragraph) !== record || !selection?.isCollapsed ||
-        selection.anchorNode !== text || selection.anchorOffset !== offset + event.data?.length) return false;
-    if (!spliceComposedRun(mapping, text.data, {offset, text: event.data})) return false;
-    if (frame || pressedLayout || moving || restoring || printing) return false;
-    return reflowProjected(record);
-  }
-
-  function reconcileProjected(parent, candidate) {
-    const desired = [...candidate.childNodes];
-    for (let index = 0; index < desired.length; index++) {
-      const next = desired[index], current = parent.childNodes[index];
-      if (!current) { parent.append(next); continue; }
-      if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
-        current.replaceWith(next); continue;
-      }
-      if (next.nodeType === Node.TEXT_NODE) {
-        const before = current.data, after = next.data;
-        if (before !== after) {
-          let head = 0, tail = 0;
-          while (head < Math.min(before.length, after.length) && before[head] === after[head]) head++;
-          head = _safeGraphemePrefix(before, after, head);
-          while (tail < Math.min(before.length, after.length) - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-          tail = _safeGraphemeSuffix(before, after, head, tail);
-          current.replaceData(head, before.length - head - tail, after.slice(head, after.length - tail));
-        }
-        endpoints.set(current, endpoints.get(next));
-      } else {
-        for (const attribute of [...current.attributes]) if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
-        for (const attribute of next.attributes) if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
-        reconcileProjected(current, next);
-      }
-    }
-    while (parent.childNodes.length > desired.length) parent.lastChild.remove();
-  }
-
-  function reflowProjected(record) {
-    const selection = window.getSelection(), paragraph = record.paragraph;
-    if (record.fit || cache.get(paragraph) !== record || !rich.current(record.flow) || projections.get(paragraph) !== record || !record.geometry ||
-        !selection?.isCollapsed || !paragraph.contains(selection.anchorNode) ||
-        !record.projected || paragraph.childNodes.length !== record.projected.length ||
-        record.projected.some((node, at) => node !== paragraph.childNodes[at])) return false;
-    if (record.structure.some(([node, children]) => node.childNodes.length !== children.length ||
-        children.some((child, at) => child !== node.childNodes[at]))) return false;
-    const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-    for (let node; (node = texts.nextNode());) {
-      const mapping = endpoints.get(node);
-      if (mapping?.record !== record || mapping.text !== node.data) return false;
-    }
-    const source = mappedPoint(selection.anchorNode, selection.anchorOffset);
-    if (!source?.mapping || source.mapping.record !== record ||
-        _rapierRenderModule('render-markdown')._rapierFirstStrongDir(record.runs.map(run => run.node.data).join('')) !== record.direction) return false;
-    const changed = [];
-    for (let index = 0; index < record.runs.length; index++) {
-      const run = record.runs[index];
-      if (run.node.data === run.raw) continue;
-      if (run.parents.some(parent => parent.hasAttribute('data-rapier-source'))) return false;
-      record.items[index] = {...record.items[index], text: run.node.data};
-      changed.push(index);
-    }
-    const flow = rich.prepare(paragraph, record.items, record.options);
-    if (!flow) return false;
-    record.flow = flow;
-    for (const index of changed) {
-      const run = record.runs[index];
-      run.raw = run.node.data;
-    }
-    const {width, top, obstacles, height} = record.geometry;
-    const plan = geometry.flowLines(record.flow, width, top, obstacles, record.lineHeight,
-      narrowestColumn(record.fontSize), record.direction, record.balance, record.align);
-    if (!plan || plan.height !== height) return false;
-    let replacement = null;
-    if (record.runs.every(run => !run.parents.length)) {
-      const updates = projectedLines(record, plan, record.paragraph);
-      if (updates) {
-        for (const [node, mapping] of updates) endpoints.set(node, mapping);
-      } else {
-        replacement = projectedLines(record, plan);
-        if (!replacement) return false;
-      }
-    } else {
-      const output = projectedLines(record, plan), live = record.paragraph.childNodes;
-      if (!output) return false;
-      if (live.length !== output.childNodes.length ||
-          [...output.childNodes].some((node, at) => !node.isEqualNode(live[at]))) replacement = output;
-      else {
-        const before = document.createTreeWalker(output, NodeFilter.SHOW_TEXT);
-        const after = document.createTreeWalker(record.paragraph, NodeFilter.SHOW_TEXT);
-        for (let node; (node = before.nextNode());) endpoints.set(after.nextNode(), endpoints.get(node));
-      }
-    }
-    if (replacement) {
-      const point = source && projectedPoint(record.paragraph, source.node, source.offset, replacement);
-      if (!point) return false;
-      observer?.disconnect();
-      try {
-        reconcileProjected(record.paragraph, replacement);
-        record.projected = [...record.paragraph.childNodes];
-        record.structure = [...record.paragraph.querySelectorAll('*')].map(node => [node, [...node.childNodes]]);
-        const live = projectedPoint(record.paragraph, source.node, source.offset);
-        if (!sameSelection(selection, live, live)) selection.setBaseAndExtent(live.node, live.offset, live.node, live.offset);
-      } finally { watch(); }
-    }
-    record.plan = plan;
-    caretPlaced = {anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset};
-    return true;
-  }
-
-  function paragraphStyle(paragraph) {
-    const record = projections.get(paragraph);
-    return !frame && cache.get(paragraph) === record && record ? {align: record.align, direction: record.direction} : null;
-  }
-
-  function caretBand(node, offset) {
-    const mapping = endpoints.get(node), record = mapping?.record;
-    if (frame || restoring || printing || moving || rapier.composition.block || !record?.plan ||
-        cache.get(record.paragraph) !== record || projections.get(record.paragraph) !== record ||
-        node?.nodeType !== Node.TEXT_NODE || node.data !== mapping.text || mapping.parents?.length ||
-        node.parentElement?.parentElement !== record.paragraph || offset < 0 || offset > node.length ||
-        record.lineHeight < record.fontSize) return null;
-    const index = record.projected.indexOf(node.parentElement), line = record.plan.lines[index];
-    if (!line || record.paragraph.childNodes[index] !== node.parentElement) return null;
-    const top = record.geometry.top + line.y;
-    return {top: top - record.fontSize, bottom: top + record.lineHeight + record.fontSize};
-  }
-
-  function floatAround(paragraph, natural, top, obstacles) {
-    if (paragraph.tagName === 'DETAILS') {
-      const computed = getComputedStyle(paragraph), floor = narrowestColumn(parseFloat(computed.fontSize));
-      const marginLeft = parseFloat(computed.marginLeft) || 0, marginRight = parseFloat(computed.marginRight) || 0;
-      let height = natural.height, clear = null;
-      for (let pass = 0; pass < 3; pass++) {
-        const next = geometry.boxClearance(obstacles, natural.width, top, height, floor);
-        if (!next) break;
-        if (!next.fits) return null;
-        clear = {left: Math.max(clear?.left || 0, next.left), right: Math.max(clear?.right || 0, next.right)};
-        style(paragraph, {'margin-left': px(marginLeft + clear.left), 'margin-right': px(marginRight + clear.right)});
-        const grown = rect(paragraph).height;
-        if (Math.abs(grown - height) < .5) break;
-        height = grown;
-      }
-      if (clear) return rect(paragraph).height;
-    }
-    if (paragraph.tagName === 'DETAILS' && !paragraph.open) {
-      const summary = paragraph.querySelector(':scope > summary');
-      if (!summary) return null;
-      const bounds = rect(summary);
-      const height = floatAround(summary, bounds, top + bounds.top - natural.top,
-        obstacles.map(obstacle => ({...obstacle, x: obstacle.x - bounds.left + natural.left})));
-      return height == null ? null : rect(paragraph).height;
-    }
-    const computed = getComputedStyle(paragraph);
-    const left = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.borderLeftWidth) || 0);
-    const right = (parseFloat(computed.paddingRight) || 0) + (parseFloat(computed.borderRightWidth) || 0);
-    const inset = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.borderTopWidth) || 0);
-    top += inset;
-    const width = natural.width - left - right, bottom = top + natural.height;
-    obstacles = obstacles.map(obstacle => ({...obstacle, x: obstacle.x - left}));
-    const inside = obstacles.filter(obstacle => obstacle.y < bottom + 4096 && obstacle.y + obstacle.height > top &&
-      obstacle.x < width && obstacle.x + obstacle.width > 0);
-    if (!inside.length) return null;
-    const start = computed.direction === 'rtl' ? 'right' : 'left';
-    const shapeFor = side => {
-      const shape = geometry.wrapShape(side, side !== start ? inside : inside.map(obstacle => ({...obstacle, x: obstacle.x + (side === 'left' ? left : -right)})), width, top);
-      if (!shape) return null;
-      return {...shape, shapeCss: ';shape-outside:polygon(' + shape.points.map(point => px(point[0]) + ' ' + px(point[1])).join(',') + ') border-box'};
-    };
-    const shapes = {left: shapeFor('left'), right: shapeFor('right')};
-    const spent = (shapes.left?.boxWidth || 0) + (shapes.right?.boxWidth || 0);
-    if (!spent || spent > width - narrowestColumn(parseFloat(getComputedStyle(paragraph).fontSize))) return null;
-    const before = geometry.edgeLines(paragraph);
-    for (const [side, map] of [['left', floats], ['right', floatsRight]]) {
-      const shape = shapes[side];
-      let box = map.get(paragraph);
-      if (!shape) { box?.remove(); map.delete(paragraph); continue; }
-      if (!box) {
-        box = document.createElement('span'); box.className = 'rapier-flow-float';
-        box.setAttribute('contenteditable', 'false'); box.setAttribute('aria-hidden', 'true');
-        map.set(paragraph, box);
-      }
-      box.style.cssText = `float:${side};width:${px(shape.boxWidth)};height:${px(shape.boxHeight)};margin-top:${px(shape.startY)}${shape.shapeCss}`;
-      if (paragraph.firstChild !== box) paragraph.prepend(box);
-    }
-    const contentBottom = () => {
-      const range = document.createRange();
-      let first = paragraph.firstChild;
-      while (first && first.classList?.contains('rapier-flow-float')) first = first.nextSibling;
-      if (!first || !paragraph.lastChild) return rect(paragraph).height - inset;
-      range.setStartBefore(first); range.setEndAfter(paragraph.lastChild);
-      return range.getBoundingClientRect().bottom - rect(paragraph).top - inset;
-    };
-    for (let pass = 0; pass < 4; pass++) {
-      const content = contentBottom();
-      let changed = false;
-      for (const [side, map] of [['left', floats], ['right', floatsRight]]) {
-        const box = map.get(paragraph), shape = shapes[side];
-        if (!box || !shape) continue;
-        const bounded = Math.min(shape.boxHeight, content - shape.startY);
-        if (bounded <= 0) { box.remove(); map.delete(paragraph); changed = true; }
-        else if (Math.abs((parseFloat(box.style.height) || 0) - bounded) > 0.5) { box.style.height = px(bounded); changed = true; }
-      }
-      if (!changed) break;
-    }
-    const {markers, bars: runs, steps: breaks} = geometry.edgeMarks(paragraph, before);
-    for (const {item, shift} of markers) style(item, {'--md-marker': `calc(${item.style.getPropertyValue('--md-marker') || '0px'} + ${px(shift)})`});
-    for (const item of breaks) { item.setAttribute('data-rapier-wrap-step', ''); steps.add(item); }
-    for (const {quote, runs: parts} of runs) {
-      const look = getComputedStyle(quote), box = rect(quote), width = parseFloat(look.borderInlineStartWidth);
-      const color = look.borderInlineStartColor, edge = box.top + (parseFloat(look.borderTopWidth) || 0), drawn = bars.get(paragraph) || [];
-      style(quote, {'border-inline-start-color': 'transparent', ...(look.position === 'static' ? {position: 'relative'} : {})});
-      for (const part of parts) {
-        const bar = document.createElement('span'); bar.className = 'rapier-flow-float';
-        bar.setAttribute('contenteditable', 'false'); bar.setAttribute('aria-hidden', 'true');
-        bar.style.cssText = `position:absolute;inset-inline-start:${px(part.shift - width)};top:${px(part.top - edge)};width:${px(width)};height:${px(part.bottom - part.top)};background:${color}`;
-        quote.prepend(bar); drawn.push(bar);
-      }
-      bars.set(paragraph, drawn);
-    }
-    return rect(paragraph).height;
   }
 
   function layoutOf(image) {
@@ -1173,8 +354,7 @@ const _rapierImageFlow = (() => {
   }
 
   function hasFlow(wrapper) {
-    return !!wrapper && ([...projections.values()].some(row => row.wrapper === wrapper) ||
-      [...floats.keys(), ...floatsRight.keys()].some(element => wrapper.contains(element)));
+    return !!flow.groupOf(wrapper);
   }
 
   function textOf(surface) {
@@ -1403,7 +583,7 @@ const _rapierImageFlow = (() => {
     laidHeights = new WeakMap();
     syncPreparationDocument();
     const pending = settle;
-    if (!pending && !moving && !anchorWrapper && !ownedStyles.size && !projections.size && !lastPictures.length &&
+    if (!pending && !moving && !anchorWrapper && !ownedStyles.size && !flow.groups().length && !lastPictures.length &&
       !host?.querySelector('img[data-rapier-image-layout]')) { frame = 0; positionGrip(); return; }
     const settledWrapper = !pending && !moving && !anchorWrapper && performance.now() - settledAt < 400 && settledImage?.isConnected
       ? settledImage.closest(':is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper') : null;
@@ -1411,7 +591,7 @@ const _rapierImageFlow = (() => {
       : anchorWrapper?.isConnected ? _rapierCaptureEditorViewport(anchorWrapper, false, true)
       : settledWrapper ? _rapierCaptureEditorViewport(settledWrapper, false, true)
       : _rapierEditorReadingPoint(viewAnchor, false);
-    try { projectDocument(anchorWrapper?.isConnected ? anchorWrapper : null); }
+    try { projectDocument(); }
     catch (error) {
       restore();
       if (moving) { cancel(); showToast('Can’t lay out a picture here.', 'info'); }
@@ -1491,30 +671,34 @@ const _rapierImageFlow = (() => {
     settle.frame = requestAnimationFrame(tick);
   }
 
-  function projectDocument(forceWrapper = null) {
+  const page = () => { const area = rect(host); return {left: area.left, top: area.top - host.scrollTop}; };
+  const flow = geometry && host ? geometry.createFlow({style, page, model: geometry, floorOf: narrowestColumn,
+    fit: {set: (words, rows) => globalThis.RapierTypography?.fitRows(words, rows), leave: words => globalThis.RapierTypography?.leaveRows(words)},
+    prepare: (paragraph, items, options) => { syncPreparationDocument(); return rich.prepare(paragraph, items, options); }}) : null;
+  function blockOf(row, owner, top, holds) {
+    const {wrapper, padTarget} = row, drawn = () => [...padTarget?.children || []].map(rect).filter(bounds => bounds.width > 0 || bounds.height > 0);
+    return {element: wrapper, box: wrapper, words: owner ? row.paragraph || row.flowing : null, top, left: owner?.left, width: owner?.width, insets: row.insets, em: owner?.em, holds, open: row.editable,
+      inRow: wrapper.classList.contains('rapier-notes-pic'), drawn, push(below) {
+        let padding = row.paddingTop;
+        for (let pass = 0; pass < 3; pass++) {
+          const distance = below - (Math.min(...drawn().map(bounds => bounds.top)) - page().top);
+          if (Math.abs(distance) <= .5) break;
+          padding = Math.max(0, padding + distance);
+          style(padTarget, {'padding-top': px(padding)});
+        }
+      }};
+  }
+
+  function projectDocument() {
     frame = 0;
 
-    if (!host || !geometry || !metadata || !rich || restoring || printing || (hasSelection() && !forceWrapper) || rapier.composition.block || rapier.composition.source) return;
+    if (!host || !geometry || !metadata || !rich || restoring || printing || rapier.composition.block || rapier.composition.source) return;
     if (moving?.committing) return;
     if (moving && !rebaseGesture(moving)) return;
     observer?.disconnect();
 
-    const editSelection = window.getSelection();
-    let preserveStart = null, preserveEnd = null;
-    if (editSelection?.rangeCount && (host.contains(editSelection.anchorNode) || host.contains(editSelection.focusNode))) {
-      preserveStart = mappedPoint(editSelection.anchorNode, editSelection.anchorOffset);
-      preserveEnd = mappedPoint(editSelection.focusNode, editSelection.focusOffset);
-    }
     const uncontained = [...ownedStyles].filter(([, saved]) => saved.get('content-visibility')?.applied === 'visible').map(([element]) => element);
     restore(); observer?.disconnect();
-    if (preserveStart && !preserveStart.node?.isConnected && editSelection?.rangeCount && host.contains(editSelection.anchorNode)) {
-      preserveStart = {node: editSelection.anchorNode, offset: editSelection.anchorOffset};
-      preserveEnd = {node: editSelection.focusNode, offset: editSelection.focusOffset};
-    }
-    const inField = !!document.activeElement?.matches?.('input, textarea, select');
-    if (!inField && preserveStart?.node?.isConnected && preserveEnd?.node?.isConnected && !sameSelection(editSelection, preserveStart, preserveEnd)) {
-      try { editSelection.setBaseAndExtent(preserveStart.node, preserveStart.offset, preserveEnd.node, preserveEnd.offset); } catch (_) {}
-    }
     if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source' || rapier.compare.active) {
       lastObstacles = []; lastPictures = []; ownerBoxes.clear(); return;
     }
@@ -1560,24 +744,24 @@ const _rapierImageFlow = (() => {
       row.bounds = rect(row.wrapper); row.top = row.bounds.top - origin; row.height = row.bounds.height;
       row.paragraphBounds = row.paragraph && rect(row.paragraph);
       row.flowingBounds = row.flowing && rect(row.flowing);
+      if (row.flowingBounds && placed.size) row.lines = geometry.edgeLines(row.flowing);
     }
     for (const row of measured) if ((row.paragraphBounds || row.flowingBounds) && prose(row.wrapper)) {
       const element = row.paragraph || row.flowing, edges = row.insets = ownerInsetsOf(element);
       if (edges.lines === undefined && anchors.get(row.wrapper)?.some(({layout}) => layout.lines != null)) edges.lines = geometry.lineMetrics(element);
     }
-    const obstacles = [], pictures = [], writes = [];
-    const flush = () => { for (const apply of writes) apply(); writes.length = 0; };
-    let shift = 0, rowShift = 0, preparedCount = 0, lastBottom = 0;
+    const obstacles = [], pictures = [], inColumn = wrapper => { const box = rect(wrapper); return {left: box.left - area.left, top: topOf(box), width: box.width}; };
+    const topOf = box => box.top - page().top;
+    let shift = 0, group = null;
     for (const row of measured) {
-      const inRow = row.wrapper.classList.contains('rapier-notes-pic');
-      if (inRow) { if (row.wrapper.classList.contains('rapier-notes-pic-row')) rowShift = shift; else shift = rowShift; }
-      const top = row.top + shift;
       if (placed.has(row) && row.standalone) continue;
+      let top = row.top + shift;
+      if (group) { top = topOf(rect(row.wrapper)); shift = top - row.top; if (top >= group.end) group = null; }
       const natural = row.paragraphBounds || row.flowingBounds;
       const owner = natural && row.insets && ownerBox(row.wrapper, row.paragraph || row.flowing, natural,
         natural.left - area.left, top + natural.top - row.bounds.top, row.insets);
       if (owner) ownerBoxes.set(row.wrapper, owner);
-      const own = anchors.get(row.wrapper) || [];
+      const own = anchors.get(row.wrapper) || [], from = obstacles.length;
       if (moving && moving.originalOwnerId !== moving.owner?.dataset.blockId) {
         const order = entry => entry.active ? 1 :
           entry.row.wrapper.compareDocumentPosition(row.wrapper) & Node.DOCUMENT_POSITION_FOLLOWING ? 0 : 2;
@@ -1585,7 +769,7 @@ const _rapierImageFlow = (() => {
       }
       for (const {row: source, layout, active} of own) {
         const defaultWidth = active && (moving?.kind === 'rotate' || moving?.kind === 'shape')
-          ? source.naturalWidth * moving.presentationScale : source.imageBounds.width;
+          ? source.naturalWidth * moving.presentationScale : layout.wrap === 'inside' ? source.naturalWidth : source.imageBounds.width;
         const lines = layout.lines != null ? ownerLines(owner) : null;
         const unrotated = geometry.imageBox(owner.width, source.naturalWidth, source.naturalHeight, layout, defaultWidth, lines);
         if (!unrotated) continue;
@@ -1623,6 +807,7 @@ const _rapierImageFlow = (() => {
             : layout.wrap === 'beside'
               ? geometry.besideSlices(rasterRad ? tilt() : geometry.pictureSlices(null, x, y, box.width, box.height, scale), owner.left, owner.left + owner.width, x, box.width)
               : pictureSlices(source.image, x, y, box.width, box.height, rasterRad);
+          if (layout.wrap === 'inside') slices = geometry.insideSlices(slices, owner.left, owner.left + owner.width, x, y, box.width, box.height, scale, owner.em * 5);
           for (const slice of geometry.linesSlices(slices, layout, lines, y, box.height)) obstacles.push({...slice, wrapper: source.wrapper, owner: row.wrapper});
         }
         if (active) {
@@ -1631,63 +816,20 @@ const _rapierImageFlow = (() => {
           moving.shown = {x, y, rotate: rasterRad ? rasterRad * 180 / Math.PI : 0, owner: row.wrapper};
         }
       }
-      const relevant = obstacles.filter(obstacle => obstacle.y + obstacle.height > top && obstacle.y < top + row.height + 4096);
-      if (!relevant.length) { lastBottom = top + row.height; continue; }
-      if (row.paragraph) {
-        if (row.editable) cache.delete(row.paragraph);
-        const record = preparedCount++ < 192 ? prepareParagraph(row.paragraph, row.wrapper) : null;
-        const horizontal = natural.left - area.left;
-        const paragraphTop = top + natural.top - row.bounds.top;
-        const mapped = relevant.map(obstacle => ({...obstacle, x: obstacle.x - horizontal}));
-        let height = record ? project(record, natural.width, paragraphTop, mapped, writes) : null;
-        if (height == null) { flush(); height = floatAround(row.paragraph, natural, paragraphTop, mapped); }
-        if (height != null) {
-          writes.push(() => style(row.wrapper, {'content-visibility': 'visible', contain: 'none'}));
-          shift += height - natural.height;
-          lastBottom = row.top + shift + row.height;
-          continue;
-        }
-      }
-      if (row.flowing && row.flowingBounds) {
-        flush();
-        const box = row.flowingBounds, horizontal = box.left - area.left, blockTop = top + box.top - row.bounds.top;
-        const height = floatAround(row.flowing, box, blockTop, relevant.map(obstacle => ({...obstacle, x: obstacle.x - horizontal})));
-        if (height != null) {
-          style(row.wrapper, {'content-visibility': 'visible', contain: 'none'});
-          shift += height - box.height;
-          lastBottom = row.top + shift + row.height;
-          continue;
-        }
-      }
-      flush();
-      const drawn = () => [...row.padTarget?.children || []].map(rect).filter(bounds => bounds.width > 0 || bounds.height > 0);
-      const shown = drawn();
-      const overlap = relevant.filter(obstacle => shown.some(bounds => (inRow || obstacle.x < bounds.right - area.left && obstacle.x + obstacle.width > bounds.left - area.left) &&
-        obstacle.y < bounds.bottom - origin && obstacle.y + obstacle.height > bounds.top - origin));
-      if (overlap.length) {
-        const below = Math.max(...overlap.map(obstacle => obstacle.y + obstacle.height));
-        let padding = row.paddingTop;
-        for (let pass = 0; pass < 3; pass++) {
-          const distance = below - (Math.min(...drawn().map(bounds => bounds.top)) - origin);
-          if (Math.abs(distance) <= 0.5) break;
-          padding = Math.max(0, padding + distance);
-          style(row.padTarget, {'padding-top': px(padding)});
-        }
-        shift += rect(row.wrapper).height - row.height;
-      }
-      lastBottom = row.top + shift + row.height;
+      const added = obstacles.slice(from);
+      if (!group && !added.length) continue;
+      style(row.wrapper, {'content-visibility': 'visible', contain: 'none', display: 'block'});
+      if (!group) group = flow.open(row.wrapper, inColumn(row.wrapper), owner.em);
+      if (added.length) flow.add(group, added);
+      flow.lay(group, blockOf(row, owner, top, own.length > 0));
     }
-    flush();
-    if (preserveStart?.node && preserveEnd?.node) {
-      const from = livePoint(null, preserveStart.node, preserveStart.offset) || preserveStart;
-      const to = livePoint(null, preserveEnd.node, preserveEnd.offset) || preserveEnd;
-      if (from.node?.isConnected && to.node?.isConnected) {
-        try {
-          if (!sameSelection(editSelection, from, to)) editSelection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
-          caretPlaced = {anchor: from.node, anchorOffset: from.offset, focus: to.node, focusOffset: to.offset};
-        } catch (_) {}
-      }
+    for (const row of measured) {
+      const group = flow.groupOf(row.wrapper);
+      if (!group) continue;
+      if (row.lines?.length) flow.moveMarks(row.flowing, row.lines);
+      group.heights.set(row.wrapper, rect(row.wrapper).height);
     }
+    const end = measured.findLast(row => !(placed.has(row) && row.standalone)), lastBottom = end ? topOf({top: rect(end.wrapper).bottom}) : 0;
 
     const positions = pictures.map(picture => ({...picture, anchor: rect(moving?.image === picture.row.image && moving.carrier || picture.row.read)}));
     if (free) positions.push({row: free, ...freePreviewBox(moving), anchor: rect(moving.carrier || free.read)});
@@ -1695,7 +837,7 @@ const _rapierImageFlow = (() => {
       style(row.image, {position: 'absolute', left: px(area.left + (visualX ?? x) - anchor.left), top: px(origin + (visualY ?? y) - anchor.top),
         width: px(visualWidth ?? width), height: px(visualHeight ?? height), 'max-width': 'none', margin: '0',
         transform: rotateDeg ? `rotate(${rotateDeg}deg)` : 'none', 'transform-origin': '50% 50%',
-        'z-index': wrap === 'behind' ? '-1' : moving?.image === row.image ? '4' : '3'});
+        'z-index': wrap === 'behind' || wrap === 'inside' && moving?.image !== row.image ? '-1' : moving?.image === row.image ? '4' : '3'});
     lastObstacles = obstacles; lastPictures = pictures;
     const bottom = Math.max(lastBottom, ...obstacles.map(value => value.y + value.height));
     const last = measured.at(-1)?.wrapper;
@@ -1733,61 +875,38 @@ const _rapierImageFlow = (() => {
     if (pressed && !moving) { pressedLayout = true; return; }
     if (covered() && !moving) { replanWrapper = null; return; }
     if (!frame && host) frame = requestAnimationFrame(() => {
+      frame = 0;
       if (host.hasAttribute('data-rapier-early-source') ||
-          document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) { frame = 0; return; }
-      if (covered() && !moving) { frame = 0; replanWrapper = null; return; }
+          document.documentElement.classList.contains('rapier-draft-start') && !document.body.classList.contains('rapier-first-ready')) return;
+      if (covered() && !moving) { replanWrapper = null; return; }
       if (!moving && pendingWindow()) {
-        frame = 0; _rapierScheduleRenderWindow(); schedule(); return;
+        _rapierScheduleRenderWindow(); schedule(); return;
       }
-      if (!host.clientWidth) { frame = 0; replanWrapper = null; putBack.clear(); staleWhileHidden = true; return; }
-      const wrapper = replanWrapper, put = [...putBack]; replanWrapper = null; putBack.clear();
-      if (put.length) { frame = 0; if (!put.every(settledOwn)) layout(); return; }
+      const wrapper = replanWrapper, put = [...putBack], all = everything; replanWrapper = null; putBack.clear(); everything = false;
+      if (!host.clientWidth) { staleWhileHidden = true; return; }
+      if (all) { layout(); return; }
+      if (put.length) { if (!put.every(settledOwn)) layout(); return; }
       if (wrapper) laidHeights.delete(wrapper);
       if (!(wrapper && replan(wrapper))) layout();
     });
   }
 
-  let replanWrapper = null;
+  let replanWrapper = null, everything = false;
   const putBack = new Set();
   function replan(wrapper, previousHeight = null) {
-    if (window.__rapierWholeProjection || !wrapper?.isConnected || !host || !geometry || !metadata || !rich || moving || restoring || printing) return false;
-    if (hasSelection() || rapier.composition.block || rapier.composition.source) return false;
+    if (!wrapper?.isConnected || !host || moving || restoring || printing || rapier.composition.source || rapier.composition.block && !flow.jumped.has(editProse(wrapper))) return false;
     if (rapier.document.docKind !== 'markdown' || rapier.view.mode === 'source' || rapier.compare.active) return false;
-    const [row] = rows([wrapper]);
-    if (!row?.paragraph || row.image || !prose(wrapper)) return false;
-    const area = rect(host), origin = area.top - host.scrollTop;
-    const before = rect(wrapper), top = before.top - origin, wasHeight = previousHeight ?? before.height;
-    const relevant = lastObstacles.filter(obstacle => obstacle.y + obstacle.height > top && obstacle.y < top + wasHeight + 4096);
-    if (!relevant.length) return false;
-    frame = 0;
-    observer?.disconnect();
-    const editSelection = window.getSelection();
-    let preserveStart = null, preserveEnd = null;
-    if (editSelection?.rangeCount && (host.contains(editSelection.anchorNode) || host.contains(editSelection.focusNode))) {
-      preserveStart = mappedPoint(editSelection.anchorNode, editSelection.anchorOffset);
-      preserveEnd = mappedPoint(editSelection.focusNode, editSelection.focusOffset);
+    const group = flow.groupOf(wrapper), before = previousHeight ?? group?.heights.get(wrapper);
+    const [row] = group && before != null ? rows([wrapper]) : [];
+    if (!row || row.image || !(row.paragraph || row.flowing) || !prose(wrapper)) return false;
+    if (replanWrapper === wrapper) { replanWrapper = null; if (!putBack.size && !everything) { cancelAnimationFrame(frame); frame = 0; } }
+    if (row.paragraph) {
+      observer?.disconnect();
+      const start = page(), bounds = rect(row.paragraph); row.insets = ownerInsetsOf(row.paragraph);
+      flow.again(group, blockOf(row, ownerBox(wrapper, row.paragraph, bounds, bounds.left - start.left, bounds.top - start.top), rect(wrapper).top - start.top, false));
+      watch();
     }
-    restore(wrapper); observer?.disconnect();
-    const bounds = rect(wrapper), natural = rect(row.paragraph);
-    if (row.editable) cache.delete(row.paragraph);
-    const record = prepareParagraph(row.paragraph, wrapper);
-    const horizontal = natural.left - area.left, paragraphTop = top + natural.top - bounds.top;
-    const mapped = relevant.map(obstacle => ({...obstacle, x: obstacle.x - horizontal}));
-    let height = record ? project(record, natural.width, paragraphTop, mapped) : null;
-    if (height == null) height = floatAround(row.paragraph, natural, paragraphTop, mapped);
-    if (height != null) style(wrapper, {'content-visibility': 'visible', contain: 'none'});
-    if (preserveStart?.node && preserveEnd?.node) {
-      const from = livePoint(null, preserveStart.node, preserveStart.offset) || preserveStart;
-      const to = livePoint(null, preserveEnd.node, preserveEnd.offset) || preserveEnd;
-      if (from.node?.isConnected && to.node?.isConnected) {
-        try {
-          if (!sameSelection(editSelection, from, to)) editSelection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
-          caretPlaced = {anchor: from.node, anchorOffset: from.offset, focus: to.node, focusOffset: to.offset};
-        } catch (_) {}
-      }
-    }
-    watch();
-    if (height == null || Math.abs(rect(wrapper).height - wasHeight) > 0.5) return false;
+    if (Math.abs(rect(wrapper).height - before) > .5) return false;
     positionGrip();
     return true;
   }
@@ -1902,7 +1021,6 @@ const _rapierImageFlow = (() => {
     wrapRowOpen = false;
     if (wrapRow) wrapRow.hidden = true;
     _rapierImageRuntime.toolbar?.querySelector('.rapier-image-wrap')?.setAttribute('aria-expanded', 'false');
-    try { _rapierScheduleToastLift(); } catch (_) {}
   }
 
   function toggleWrapRow() {
@@ -1911,7 +1029,6 @@ const _rapierImageFlow = (() => {
     closeFadeRow();
     wrapRowOpen = true; wrapRow.hidden = false;
     _rapierImageRuntime.toolbar?.querySelector('.rapier-image-wrap')?.setAttribute('aria-expanded', 'true');
-    try { _rapierScheduleToastLift(); } catch (_) {}
     updateWrapRow(selected && layoutOf(selected));
   }
 
@@ -1932,7 +1049,6 @@ const _rapierImageFlow = (() => {
     if (fadeRow) fadeRow.hidden = true;
     previewFade(null);
     _rapierImageRuntime.toolbar?.querySelector('.rapier-image-fade')?.setAttribute('aria-expanded', 'false');
-    try { _rapierScheduleToastLift(); } catch (_) {}
   }
 
   function toggleFadeRow() {
@@ -1941,7 +1057,6 @@ const _rapierImageFlow = (() => {
     closeWrapRow();
     fadeRowOpen = true; fadeRow.hidden = false;
     _rapierImageRuntime.toolbar?.querySelector('.rapier-image-fade')?.setAttribute('aria-expanded', 'true');
-    try { _rapierScheduleToastLift(); } catch (_) {}
     updateFadeRow(selected && layoutOf(selected));
   }
 
@@ -2302,7 +1417,7 @@ const _rapierImageFlow = (() => {
       const marker = document.createComment(''), carrier = document.createElement('span');
       carrier.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0';
       moving.image.before(marker); moving.anchor.append(carrier); carrier.append(moving.image);
-      moving.marker = marker; moving.carrier = carrier; cache = new WeakMap();
+      moving.marker = marker; moving.carrier = carrier;
     }
 
     const standing = moving.owner === moving.anchor ? moving.owner : ownerAtTop(moving.box.y);
@@ -2464,7 +1579,6 @@ const _rapierImageFlow = (() => {
     if (moving.activated) {
       restore(); observer?.disconnect();
       if (moving.carrier) { moving.marker.replaceWith(moving.image); moving.carrier.remove(); }
-      cache = new WeakMap();
     }
     moving = null; controls(); notify();
     if (click && image.isConnected) { settleNow(image, top); return; }
@@ -3242,13 +2356,11 @@ const _rapierImageFlow = (() => {
     return committed;
   }
 
-  if (!host || !geometry || !metadata) return Object.freeze({rotateGlyph, schedule() {}, close() {}, select() {}, restore() {}, retire() {}, prepareRetire() {},
-    restoreSelection() {}, invalidate() {}, sourcePoint() {}, mappedPoint: (node, offset) => ({node, offset}),
-    textOffset: () => undefined, activation: (_wrapper, value) => value, heldWrappers: () => [], windowWrappers: () => [], setWrapShape() { return false; },
-    status: () => ({moving: false, projections: 0, images: 0})});
+  if (!host || !geometry || !metadata) return Object.freeze({schedule() {}, close() {}, select() {}, restore() {}, retire() {}, prepareRetire() {},
+    restoreSelection() {}, invalidate() {}, activation: (_wrapper, value) => value, heldWrappers: () => [], windowWrappers: () => [], setWrapShape() { return false; },
+    status: () => ({moving: false, images: 0})});
   const sheet = document.createElement('style');
   sheet.textContent = `
-    .rapier-flow-line{position:absolute;display:block;white-space:pre;line-height:inherit}
     img[data-rapier-image-selected]{outline:1px solid var(--color-accent);outline-offset:2px;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;cursor:move;-webkit-touch-callout:none}
     img[data-rapier-image-gesture]{cursor:grabbing;touch-action:none}
     #editor-blocks[data-rapier-image-gesture]{overflow-anchor:none;overscroll-behavior:contain}
@@ -3295,7 +2407,7 @@ const _rapierImageFlow = (() => {
     .rapier-image-fade-seek input::-moz-range-track{height:100%;background:transparent;border:0}
     .rapier-image-fade-seek input::-moz-range-thumb{width:44px;height:56px;border:0;background:transparent}
     .rapier-image-fade-seek input:focus-visible{outline:0}
-    .rapier-image-fade-row output{min-width:56px;display:inline-flex;align-items:center;justify-content:center;font:var(--fw-medium) var(--text-xs)/1 var(--font-mono);letter-spacing:var(--track-caps);color:var(--color-text)}
+    .rapier-image-fade-row output{min-width:56px;display:inline-flex;align-items:center;justify-content:center;font:inherit;color:var(--color-text)}
     @media(prefers-reduced-motion:reduce){.rapier-image-tools{animation:none}}
     @media print{.rapier-image-grip,.rapier-image-move,.rapier-image-rotate,.rapier-image-tools{display:none!important}}
     @media(max-width:640px){.rapier-image-tools__btn{--image-button-width:44px;padding-inline:10px}.rapier-image-tools__size{--image-button-width:56px}}
@@ -3327,11 +2439,7 @@ const _rapierImageFlow = (() => {
     }
     return wrappers.size ? wrappers : null;
   }
-  function wrappedBlock(wrapper) {
-    if (wrapper.querySelector('[data-rapier-flow="true"]')) return true;
-    for (const map of [floats, floatsRight]) for (const paragraph of map.keys()) if (wrapper.contains(paragraph)) return true;
-    return false;
-  }
+  const wrappedBlock = hasFlow;
   const asleep = record => {
     const target = record.target;
     if (!target.isConnected) return true;
@@ -3354,7 +2462,11 @@ const _rapierImageFlow = (() => {
       if (!host.clientWidth) { hostGone = true; return; }
       if (hostGone) { hostGone = false; return; }
     }
-    if (records.every(record => record.type === 'characterData' && record.target.parentElement?.closest('.block-edit'))) return;
+    if (records.every(record => record.type === 'characterData' && record.target.parentElement?.closest('.block-edit'))) {
+      const wrapper = typedBlock(records);
+      if (wrapper && [...flow.jumped].some(paragraph => wrapper.contains(paragraph))) { replanWrapper = wrapper; schedule(); }
+      return;
+    }
     if (records.every(asleep)) return;
     const typed = typedBlock(records);
     if (typed && !typed.querySelector('img[data-rapier-image-layout]')) {
@@ -3378,14 +2490,14 @@ const _rapierImageFlow = (() => {
       if (lastWidth && width !== lastWidth && moving) { cancel(); showToast('Page resized. Move it again.', 'info'); }
       const widthChanged = width !== lastWidth;
       lastWidth = width; lastHeight = height;
-      if (widthChanged || moving || settle) schedule();
+      if (widthChanged) invalidate(); else if (moving || settle) schedule();
       else if (host.classList.contains('editor-area--virtualized')) _rapierScheduleRenderWindow();
     }
   }).observe(host);
-  const invalidate = () => { cache = new WeakMap(); schedule(); };
+  const invalidate = () => { everything = true; schedule(); };
   new MutationObserver(invalidate).observe(document.body, {attributes: true, attributeFilter: ['class', 'style']});
   new MutationObserver(invalidate).observe(document.documentElement, {attributes: true, attributeFilter: ['style', 'lang', 'dir']});
-  const fontsChanged = () => { rich?.invalidateFonts(); invalidate(); };
+  const fontsChanged = () => { rich?.invalidateFonts(); flow?.fonts(); invalidate(); };
   for (const name of ['loading', 'loadingdone', 'loadingerror']) document.fonts.addEventListener(name, fontsChanged);
   host.addEventListener('load', event => { if (event.target?.tagName === 'IMG') schedule(); }, true);
   host.addEventListener('rapier-html-resize', schedule);
@@ -3412,19 +2524,15 @@ const _rapierImageFlow = (() => {
     const inHost = !!selection?.anchorNode && host.contains(selection.anchorNode), wasInHost = caretInHost;
     caretInHost = inHost;
     if (!inHost && (!wasInHost || _rapierHostNativeField(document.activeElement))) return;
-    if (caretPlaced && selection?.anchorNode === caretPlaced.anchor && selection.anchorOffset === caretPlaced.anchorOffset &&
-        selection.focusNode === caretPlaced.focus && selection.focusOffset === caretPlaced.focusOffset) return;
     const anchor = selection?.anchorNode, element = anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
     const wrapper = element?.closest?.(':is(#editor-blocks, #editor-blocks > .block-sleep-group) > .block-wrapper');
     const editing = !!wrapper && wrapper === element.closest('.block-wrapper--editing') && !wrapper.querySelector('img[data-rapier-image-layout]');
-    const stayed = editing && wrapper === caretWrapper && !hasFlow(wrapper);
+    const stayed = editing && wrapper === caretWrapper;
     caretWrapper = wrapper || null;
     if (stayed) return;
-    if (editing && wrappedBlock(wrapper) && !frame) replanWrapper = wrapper;
     schedule();
   });
-  let composeFrame = 0;
-  document.addEventListener('compositionend', () => { const pending = frame; schedule(); composeFrame = !pending && frame ? frame : 0; });
+  document.addEventListener('compositionend', schedule);
   for (const name of ['pointerdown', 'wheel', 'keydown']) window.addEventListener(name, event => {
     if (event.isTrusted) userIntent++;
   }, {capture: true, passive: true});
@@ -3734,7 +2842,7 @@ const _rapierImageFlow = (() => {
       offsetX: x - bounds.left, offsetY: y - bounds.top,
       contact: Number(event.height) || 1, moved: false};
     try { owner.setPointerCapture(event.pointerId); } catch (_) { cancel(); return; }
-    if (at?.held) { try { navigator.vibrate?.(12); } catch (_) {} }
+    if (at?.held) _rapierFeel('lift', true, 12);
     notify();
   }
   document.addEventListener('pointerdown', event => {
@@ -3990,30 +3098,6 @@ const _rapierImageFlow = (() => {
     if (!event.isTrusted || !moving?.keyboard || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault(); event.stopImmediatePropagation(); commitKeyboard();
   }, true);
-  for (const name of ['copy', 'cut']) document.addEventListener(name, event => {
-    if (!_rapierClipboardOutsideDocument(event) && hasSelection() && projections.size) restoreSelected();
-  }, true);
-  let reprojectAfterInput = null, reprojectHeight = null, insertInProjection = null;
-  window.addEventListener('beforeinput', event => {
-    reprojectAfterInput = null; reprojectHeight = null; insertInProjection = null;
-    if (_rapierHostNativeField(event.target)) return;
-    const composing = event.isComposing || event.inputType === 'insertCompositionText' || rapier.composition.block;
-    if (event.isTrusted && !composing && hasSelection() && projections.size) { restoreSelected(); return; }
-
-    if (!event.isTrusted || !projections.size || composing) return;
-    const selection = window.getSelection();
-    if (!selection?.rangeCount || !selection.isCollapsed) return;
-    const node = selection.anchorNode;
-    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    const paragraph = element?.closest?.('[data-rapier-flow="true"]');
-    const record = paragraph && projections.get(paragraph);
-    if (!record || !record.wrapper.classList.contains('block-wrapper--editing')) return;
-    insertInProjection = projectedInsert(event, record, selection);
-    if (insertInProjection) { reprojectAfterInput = record.wrapper; return; }
-    reprojectHeight = rect(record.wrapper).height;
-    reprojectAfterInput = unproject(record.wrapper) ? record.wrapper : null;
-  }, true);
-
   const ownersLaid = new WeakSet(), PHRASING = /^(?:A|ABBR|B|BDI|BDO|BR|CODE|DEL|EM|I|INS|KBD|MARK|Q|S|SAMP|SMALL|SPAN|STRONG|SUB|SUP|U|WBR)$/;
   function besideWrapped(wrapper) {
     for (const direction of [-1, 1]) {
@@ -4044,51 +3128,19 @@ const _rapierImageFlow = (() => {
     ownersLaid.add(wrapper);
     return true;
   }
-  window.addEventListener('input', event => {
-    if (!reprojectAfterInput) {
-      if (event.isTrusted && !rapier.composition.block && !_rapierHostNativeField(event.target) && newOwner()) schedule();
-      return;
-    }
-    const wrapper = reprojectAfterInput, wasHeight = reprojectHeight, pending = insertInProjection;
-    reprojectAfterInput = null; reprojectHeight = null; insertInProjection = null;
-    if (pending) {
-      if (retainProjectedInsert(pending, event)) return;
-      settleComposition(pending.record.paragraph, pending.record);
-    }
-    if (!_rapierHostNativeField(event.target) && !rapier.composition.block && !replan(wrapper, wasHeight)) layoutNow(wrapper);
-  }, true);
-
-  window.addEventListener('compositionstart', event => {
-    if (!event.isTrusted || event.defaultPrevented || rapier.composition.block ||
-        !host.contains(event.target) || _rapierHostNativeField(event.target)) return;
-    if (hasSelection() && projections.size) restoreSelected();
-  }, true);
-
-  let composeWrapper = null, composeHeight = null;
-  window.addEventListener('compositionstart', event => {
-    composeWrapper = null; composeHeight = null;
-    if (_rapierHostNativeField(event.target) || !projections.size) return;
-    const selection = window.getSelection();
-    const text = selection?.rangeCount ? selection.anchorNode : null;
-    const record = text?.nodeType === Node.TEXT_NODE ? endpoints.get(text)?.record : null;
-    if (record?.wrapper?.isConnected) { composeWrapper = record.wrapper; composeHeight = rect(record.wrapper).height; }
-  });
-  window.addEventListener('compositionend', event => {
-    const wrapper = composeWrapper, height = composeHeight;
-    composeWrapper = null; composeHeight = null;
-    if (_rapierHostNativeField(event.target) || !projections.size) return;
-    const selection = window.getSelection();
-    const text = selection?.rangeCount ? selection.anchorNode : null;
-    if (!text || text.nodeType !== Node.TEXT_NODE) return;
-    const mapping = endpoints.get(text);
-    const record = mapping?.record;
-    if (!mapping || !record || record.paragraph?.dataset.rapierFlow !== 'true' ||
-        !record.wrapper.classList.contains('block-wrapper--editing')) return;
-    mirrorComposedText(record, text, mapping, record.wrapper === wrapper ? height : null);
-  });
+  const paragraphAt = node => (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.('p, h1, h2, h3, h4, h5, h6');
   window.addEventListener('keydown', event => {
-    if (event.isTrusted && !event.isComposing && !_rapierHostNativeField(event.target) && !moving && hasSelection() && projections.size &&
-        ['Backspace', 'Delete', 'Enter'].includes(event.key)) restoreSelected();
+    if (!event.isTrusted || event.isComposing || rapier.composition.block || !/^(.|Backspace|Delete|Enter|Unidentified)$/u.test(event.key) || (event.ctrlKey || event.metaKey) && event.key.length < 2) return;
+    const paragraph = paragraphAt(window.getSelection()?.anchorNode);
+    if (flow.jumped.has(paragraph)) { geometry.clearJumps(paragraph); replanWrapper = paragraph.closest('.block-wrapper'); schedule(); }
+  }, true);
+  window.addEventListener('input', event => {
+    if (!event.isTrusted || _rapierHostNativeField(event.target)) return;
+    const node = window.getSelection()?.anchorNode, paragraph = paragraphAt(node);
+    if (rapier.composition.block) { if (flow.jumped.has(paragraph)) replan(paragraph.closest('.block-wrapper')); return; }
+    if (flow.jumped.has(paragraph)) { const wrapper = paragraph.closest('.block-wrapper'); if (!replan(wrapper)) layoutNow(wrapper); return; }
+    const wrapper = paragraph?.closest('.block-wrapper') || node?.parentElement?.closest?.('.block-wrapper');
+    if (hasFlow(wrapper)) { replanWrapper = wrapper; schedule(); } else if (newOwner()) schedule();
   }, true);
   window.addEventListener('beforeprint', () => { printing = true; restoreSelection(); close(); });
   window.addEventListener('afterprint', () => { printing = false; schedule(); });
@@ -4096,8 +3148,8 @@ const _rapierImageFlow = (() => {
   window.addEventListener('pagehide', cancel);
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
   schedule();
-  return Object.freeze({rotateGlyph, schedule, layoutNow, select, close, activation, restoreSelection, restore, retire, prepareRetire, heldWrappers, windowWrappers, mappedPoint, sourcePoint, textOffset, invalidate, pinSettled,
-    remove, armSettle, settleNow, unproject, editSource, livePoint, setWrapShape, splitPlan, behindPictureAt, paragraphStyle, caretBand,
-    status: () => ({moving: !!moving && !moving.committing, committing: !!moving?.committing, settling: !!settle || !!moving?.committing || performance.now() - settledAt < 400, projections: projections.size, images: lastObstacles.length, rotatePerf: {...rotatePerf}})});
+  return Object.freeze({schedule, layoutNow, select, close, activation, restoreSelection, restore, retire, prepareRetire, heldWrappers, windowWrappers, invalidate, pinSettled,
+    remove, armSettle, settleNow, unproject, editSource, setWrapShape, splitPlan, behindPictureAt,
+    status: () => ({moving: !!moving && !moving.committing, committing: !!moving?.committing, settling: !!settle || !!moving?.committing || performance.now() - settledAt < 400, groups: flow.groups().length, jumps: flow.jumped.size, refusals: flow.refusals(), images: lastObstacles.length, rotatePerf: {...rotatePerf}})});
 })();
 globalThis.RapierImageFlow = _rapierImageFlow;

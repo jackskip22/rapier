@@ -974,7 +974,7 @@ function _rapierSwitcherDocuments() {
 			kind: 'document',
 			id: 'document:' + (authority || title),
 			title,
-			first: _rapierSwitcherBound(typeof _rapierSourceText === 'function' ? _rapierSourceText() : ''),
+			first: _rapierSwitcherBound(rapier.document?.source?.readSlice ? rapier.document.source.readSlice(0, 81) : ''),
 			modified: maxTs + 1,
 			current: true,
 		});

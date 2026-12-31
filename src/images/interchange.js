@@ -7,7 +7,7 @@ async function _rapierSourceWithoutPlace(source, metadata, signal) {
     try { bytes = globalThis.RapierImageAssets.decodeDataImage(url); } catch (_) { return url; }
     const key = RapierBundleIO.toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
     if (!_rapierPlaceless.has(key)) {
-      if (typeof _rapierPictureWithoutPlace !== 'function' && !await _rapierPartReady('imagetools')) throw new Error('The picture tools did not load.');
+      if (typeof _rapierPictureWithoutPlace !== 'function' && !await _rapierPartReady('partshared')) throw new Error('The picture tools did not load.');
       const clean = await _rapierPictureWithoutPlace(bytes, signal);
       if (_rapierPlaceless.size > 63) _rapierPlaceless.delete(_rapierPlaceless.keys().next().value);
       _rapierPlaceless.set(key, clean === bytes ? '' : RapierBundleIO.toBase64(clean));

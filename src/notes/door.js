@@ -148,7 +148,7 @@ const _rapierNotesDoor = (() => {
 			void _rapierPartRetry('notes', error);
 		});
 	}
-	for (const name of ['rapierNotesStart', 'rapierNotesWidgetOpen', 'rapierNotesReceiveShares', 'rapierNotesReceiveReminderActions']) {
+	for (const name of ['rapierNotesStart', 'rapierNotesWidgetOpen', 'rapierNotesNativeText', 'rapierNotesReceiveShares', 'rapierNotesReceiveReminderActions']) {
 		const entry = (...args) => _rapierPartWait('notes').then(() => {
 			if (globalThis[name] === entry) throw new Error('The Notes part did not answer ' + name);
 			return globalThis[name](...args);

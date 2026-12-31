@@ -26,11 +26,7 @@
 	}
 
 	function scheduleFrame(fn) {
-		if (typeof globalThis.requestAnimationFrame === 'function') {
-			globalThis.requestAnimationFrame(fn);
-			return;
-		}
-		setTimeout(fn, 16);
+		return typeof globalThis.requestAnimationFrame === 'function' ? globalThis.requestAnimationFrame(fn) : setTimeout(fn, 16);
 	}
 
 	function registryModule() {
@@ -38,46 +34,27 @@
 	}
 
 	function drawState() {
-		try {
-			if (typeof _rapierDrawState !== 'undefined' && _rapierDrawState) return _rapierDrawState;
-		} catch (_) {}
-		return globalThis._rapierDrawPart?.state || globalThis._rapierDrawState || null;
+		return (typeof _rapierDrawState !== 'undefined' && _rapierDrawState) || globalThis._rapierDrawPart?.state || globalThis._rapierDrawState || null;
 	}
 
 	function waterEngine() {
-		try {
-			if (typeof _rapierWaterEngine === 'function') return _rapierWaterEngine();
-		} catch (_) {}
-		return globalThis.RapierDrawWater || null;
+		return typeof _rapierWaterEngine === 'function' ? _rapierWaterEngine() : (globalThis.RapierDrawWater || null);
 	}
 
 	function drawIcons() {
-		try {
-			if (typeof RAPIER_DRAW_ICONS !== 'undefined' && RAPIER_DRAW_ICONS) return RAPIER_DRAW_ICONS;
-		} catch (_) {}
-		return globalThis.RAPIER_DRAW_ICONS || null;
+		return (typeof RAPIER_DRAW_ICONS !== 'undefined' && RAPIER_DRAW_ICONS) || globalThis.RAPIER_DRAW_ICONS || null;
 	}
 
 	function isWatercolorApp() {
-		try {
-			if (typeof _rapierWatercolorApp === 'function') return _rapierWatercolorApp() === true;
-		} catch (_) {}
-		return globalThis.RapierPlatform?.environment?.app === 'watercolor';
+		return typeof _rapierWatercolorApp === 'function' ? _rapierWatercolorApp() === true : globalThis.RapierPlatform?.environment?.app === 'watercolor';
 	}
 
 	function isCarriedHost() {
-		try {
-			if (typeof _rapierWaterCarriedHost === 'function') return _rapierWaterCarriedHost() === 'ios';
-		} catch (_) {}
-		const env = globalThis.RapierPlatform?.environment;
-		return env?.id === 'ios' && isWatercolorApp();
+		return typeof _rapierWaterCarriedHost === 'function' ? _rapierWaterCarriedHost() === 'ios' : (globalThis.RapierPlatform?.environment?.id === 'ios' && isWatercolorApp());
 	}
 
 	function isNativeChrome() {
-		try {
-			if (typeof _rapierDrawNativeChrome === 'function') return _rapierDrawNativeChrome() === true;
-		} catch (_) {}
-		return globalThis.RapierPlatform?.environment?.chrome === 'native';
+		return typeof _rapierDrawNativeChrome === 'function' ? _rapierDrawNativeChrome() === true : globalThis.RapierPlatform?.environment?.chrome === 'native';
 	}
 
 	function isDemoLocked() {
@@ -94,10 +71,7 @@
 	}
 
 	function waterOwner() {
-		try {
-			if (typeof _rapierWaterOwner === 'function') return _rapierWaterOwner();
-		} catch (_) {}
-		return globalThis.RapierPlatform?.water || null;
+		return typeof _rapierWaterOwner === 'function' ? _rapierWaterOwner() : (globalThis.RapierPlatform?.water || null);
 	}
 
 	function isStoreWatercolor() {
@@ -106,17 +80,11 @@
 	}
 
 	function waterProOffered() {
-		try {
-			if (typeof _rapierWaterProOffered === 'function') return _rapierWaterProOffered() === true;
-		} catch (_) {}
-		return typeof waterOwner()?.authorize === 'function' || isCarriedHost() || isStoreWatercolor();
+		return typeof _rapierWaterProOffered === 'function' ? _rapierWaterProOffered() === true : (typeof waterOwner()?.authorize === 'function' || isCarriedHost() || isStoreWatercolor());
 	}
 
 	function waterProAvailable() {
-		try {
-			if (typeof _rapierWaterProAvailable === 'function') return _rapierWaterProAvailable() === true;
-		} catch (_) {}
-		return waterOwner()?.available === true || isCarriedHost() || (isStoreWatercolor() && !isDemoLocked());
+		return typeof _rapierWaterProAvailable === 'function' ? _rapierWaterProAvailable() === true : (waterOwner()?.available === true || isCarriedHost() || (isStoreWatercolor() && !isDemoLocked()));
 	}
 
 	function hasVideoExport() {
@@ -126,9 +94,7 @@
 	}
 
 	function choiceLocked(key, id) {
-		try {
-			if (typeof _rapierWaterChoiceLocked === 'function') return _rapierWaterChoiceLocked(key, id) === true;
-		} catch (_) {}
+		if (typeof _rapierWaterChoiceLocked === 'function') return _rapierWaterChoiceLocked(key, id) === true;
 		if (isCarriedHost()) {
 			const order = globalThis.RapierWatercolorOrder;
 			const engine = waterEngine();
@@ -148,23 +114,15 @@
 	}
 
 	function ownBrushes() {
-		try {
-			if (typeof _rapierWaterOwn === 'function') return _rapierWaterOwn() || [];
-		} catch (_) {}
-		return drawState()?.waterBrushes || [];
+		return typeof _rapierWaterOwn === 'function' ? (_rapierWaterOwn() || []) : (drawState()?.waterBrushes || []);
 	}
 
 	function ownBrushAvailable(row) {
-		try {
-			if (typeof _rapierWaterProBrushAvailable === 'function') return _rapierWaterProBrushAvailable(row) === true;
-		} catch (_) {}
-		return true;
+		return typeof _rapierWaterProBrushAvailable === 'function' ? _rapierWaterProBrushAvailable(row) === true : true;
 	}
 
 	function readWaterSettings() {
-		try {
-			if (typeof _rapierWaterState === 'function' && waterEngine()) return _rapierWaterState();
-		} catch (_) {}
+		try { if (typeof _rapierWaterState === 'function' && waterEngine()) return _rapierWaterState(); } catch (_) {}
 		return drawState()?.waterSettings || null;
 	}
 
@@ -415,24 +373,7 @@
 		}
 	}
 
-	function formatMixWords(mix) {
-		if (typeof _rapierWaterProRecipe === 'function') {
-			return _rapierWaterProRecipe(mix);
-		}
-		const [a, b] = mix.amounts;
-		const [p, q] = mix.paints;
-		const total = a + (b || 0);
-		const say = !q
-			? p.name
-			: Math.max(a, b) / Math.min(a, b) < 1.25
-				? 'Equal parts ' + p.name + ' and ' + q.name
-				: Math.max(a, b) / Math.min(a, b) > 4
-					? (a > b ? p.name : q.name) + ' with a touch of ' + (a > b ? q.name : p.name)
-					: Math.round(2 * Math.max(a, b) / Math.min(a, b)) / 2 + ' parts ' + (a > b ? p.name : q.name) + ' to 1 of ' + (a > b ? q.name : p.name);
-		const detail = (total < 0.25 ? 'Pale wash' : total < 0.6 ? 'Light wash' : total < 1.2 ? 'Mid wash' : 'Strong paint') +
-			(mix.distance < 2 ? ', matches' : mix.distance < 5 ? ', close' : ', nearest your paints reach');
-		return {say, detail};
-	}
+
 
 	function computeMixesForHex(engine, currentDraw, rawHex) {
 		const cleaned = String(rawHex || '').trim();
@@ -464,7 +405,7 @@
 		const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 		const mixes = engine.waterMixes(rgb, paints) || [];
 		const options = mixes.map((mix, index) => {
-			const words = formatMixWords(mix);
+			const words = _rapierWaterProRecipe(mix);
 			return {
 				index,
 				label: words.say,
@@ -481,12 +422,7 @@
 	}
 
 	function decodeBase64Bytes(b64) {
-		const raw = String(b64 || '').replace(/^data:[^,]*,/, '');
-		if (typeof Buffer === 'function') {
-			return new Uint8Array(Buffer.from(raw, 'base64'));
-		}
-		const bin = atob(raw);
-		const out = new Uint8Array(bin.length);
+		const bin = atob(String(b64 || '').replace(/^data:[^,]*,/, '')), out = new Uint8Array(bin.length);
 		for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
 		return out;
 	}
@@ -502,12 +438,7 @@
 		const bytes = typeof parsed.text === 'string'
 			? new TextEncoder().encode(parsed.text)
 			: decodeBase64Bytes(parsed.base64 || parsed.dataUrl || '');
-		if (typeof File === 'function') {
-			return new File([bytes], name, {type});
-		}
-		const blob = new Blob([bytes], {type});
-		Object.defineProperty(blob, 'name', {value: name});
-		return blob;
+		return Object.defineProperty(new Blob([bytes], {type}), 'name', {value: name});
 	}
 
 	async function useWell(engine, value) {
@@ -550,10 +481,18 @@
 		}
 		if (currentDraw.finishing) return null;
 		if (currentDraw.open) {
-			if (currentDraw.editing || (typeof RapierLedger !== 'undefined' && currentDraw.ledger ? RapierLedger.drawingHasHistory(currentDraw) : (currentDraw.undoStack?.length || currentDraw.redoStack?.length))) return null;
+			if (currentDraw.editing) return null;
+			let untouchedSaved = false;
 			try {
-				if (typeof _rapierDrawCanvasBlank === 'function' && !_rapierDrawCanvasBlank(true)) return null;
+				untouchedSaved = currentDraw.watercolorSaved?.session === currentDraw.session &&
+					(typeof _rapierDrawChangedSinceOpen !== 'function' || !_rapierDrawChangedSinceOpen());
 			} catch (_) {}
+			if (!untouchedSaved) {
+				if (typeof RapierLedger !== 'undefined' && currentDraw.ledger ? RapierLedger.drawingHasHistory(currentDraw) : (currentDraw.undoStack?.length || currentDraw.redoStack?.length)) return null;
+				try {
+					if (typeof _rapierDrawCanvasBlank === 'function' && !_rapierDrawCanvasBlank(true)) return null;
+				} catch (_) {}
+			}
 		}
 		return offer;
 	}
@@ -936,6 +875,7 @@
 		});
 		check();
 		const shared = await shareFn(result.blob, 'drawing.mp4');
+		if (shared !== false && typeof _rapierFeel === 'function') _rapierFeel('done');
 		return shared === false ? {ok: false, reason: 'cancelled'} : {ok: true, value: true};
 	}
 
@@ -1211,12 +1151,10 @@
 					if (demo || typeof _rapierWaterProChange !== 'function' || !currentDraw) {
 						return {ok: false, reason: demo ? 'locked' : 'unavailable'};
 					}
-					const rawName = String(value || '').trim() || ('Palette ' + ((currentDraw.waterPalettes?.palettes?.length || 0) + 1));
-					const validName = typeof _rapierWaterProName === 'function' ? _rapierWaterProName(rawName) : rawName.slice(0, 80);
+					const validName = _rapierWaterProName(String(value || '').trim() || ('Palette ' + ((currentDraw.waterPalettes?.palettes?.length || 0) + 1)));
 					const pigment = structuredClone(readWaterSettings()?.pigment || 'ultramarine');
 					const entryName = engine?.waterPigmentById?.(pigment)?.name || 'Mix';
-					const newId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : ('pal-' + Date.now());
-					const entryId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : ('ent-' + Date.now());
+					const newId = crypto.randomUUID(), entryId = crypto.randomUUID();
 					await _rapierWaterProChange(rows => {
 						rows.push({id: newId, name: validName, entries: [{id: entryId, name: entryName, pigment}]});
 					});
@@ -1234,10 +1172,9 @@
 						return invoke('palette.new', value);
 					}
 					const pigment = structuredClone(readWaterSettings()?.pigment || 'ultramarine');
-					const rawName = String(value || '').trim() || (engine?.waterPigmentById?.(pigment)?.name || 'Mix');
-					const validName = typeof _rapierWaterProName === 'function' ? _rapierWaterProName(rawName) : rawName.slice(0, 80);
+					const validName = _rapierWaterProName(String(value || '').trim() || (engine?.waterPigmentById?.(pigment)?.name || 'Mix'));
 					const paletteId = currentDraw.waterPaletteId;
-					const entryId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : ('ent-' + Date.now());
+					const entryId = crypto.randomUUID();
 					await _rapierWaterProChange(rows => {
 						const target = rows.find(row => row.id === paletteId) || rows[0];
 						if (!target) throw new Error('Create a palette first.');
@@ -1270,7 +1207,7 @@
 					if (demo || typeof _rapierWaterProChange !== 'function' || !currentDraw) return {ok: false, reason: 'unavailable'};
 					const parsed = typeof value === 'string' && value.startsWith('{') ? JSON.parse(value) : {};
 					const paletteId = String(parsed.id || currentDraw.waterPaletteId || '');
-					const validName = typeof _rapierWaterProName === 'function' ? _rapierWaterProName(parsed.name) : String(parsed.name || '').trim().slice(0, 80);
+					const validName = _rapierWaterProName(parsed.name);
 					if (!paletteId || !validName) return {ok: false, reason: 'invalid'};
 					await _rapierWaterProChange(rows => {
 						const target = rows.find(row => row.id === paletteId);
@@ -1488,13 +1425,12 @@
 						if (typeof _rapierDrawResizeStart !== 'function') return {ok: false, reason: 'unavailable'};
 						_rapierDrawResizeStart();
 					} else if (cmd === 'done') {
-						if (typeof _rapierDrawResizeDone === 'function') await _rapierDrawResizeDone(false);
+						await _rapierDrawResizeDone(false);
 					} else if (cmd === 'cancel') {
-						if (typeof _rapierDrawResizeDone === 'function') await _rapierDrawResizeDone(true);
+						await _rapierDrawResizeDone(true);
 					} else if (cmd.startsWith('preset:')) {
-						const preset = cmd.slice('preset:'.length);
-						if (!currentDraw.resize && typeof _rapierDrawResizeStart === 'function') _rapierDrawResizeStart();
-						if (typeof _rapierDrawResizePreset === 'function') _rapierDrawResizePreset(preset);
+						if (!currentDraw.resize) _rapierDrawResizeStart();
+						_rapierDrawResizePreset(cmd.slice(7));
 					} else {
 						return {ok: false, reason: 'invalid'};
 					}
@@ -1507,9 +1443,9 @@
 					if (value && typeof _rapierDrawImportImages === 'function') {
 						const file = makeUploadedFile(value);
 						if (!file) return {ok: false, reason: 'invalid'};
-						await _rapierDrawImportImages([file]);
+						const added = await _rapierDrawImportImages([file]);
 						notify();
-						return {ok: true, value: true};
+						return added === true ? {ok: true, value: true} : {ok: false, reason: added || 'unavailable'};
 					}
 					if (currentDraw.imageInput) {
 						currentDraw.imageInput.value = '';
@@ -1560,7 +1496,7 @@
 					if (demo || typeof _rapierDrawEditSelection !== 'function') return {ok: false, reason: 'unavailable'};
 					const ids = typeof _rapierDrawSelection === 'function' ? _rapierDrawSelection() : [];
 					if (!ids.length) return {ok: false, reason: 'empty'};
-					const newIds = ids.map((_, idx) => typeof _rapierDrawNextId === 'function' ? _rapierDrawNextId() : ('s-' + Date.now() + '-' + idx));
+					const newIds = ids.map(() => _rapierDrawNextId());
 					await _rapierDrawEditSelection({type: 'duplicate', dx: 18, dy: 18, newIds});
 					notify();
 					return {ok: true, value: true};
@@ -1653,8 +1589,8 @@
 				}
 
 				case 'selection.clear': {
-					if (typeof _rapierDrawSetSelection === 'function') _rapierDrawSetSelection([]);
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					_rapierDrawSetSelection([]);
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: true};
 				}
@@ -1663,7 +1599,7 @@
 					if (!currentDraw?.recipe || typeof _rapierDrawSetSelection !== 'function') return {ok: false, reason: 'unavailable'};
 					const allIds = currentDraw.recipe.shapes.filter(s => !s.hidden).map(s => s.id);
 					_rapierDrawSetSelection(allIds);
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: allIds.length};
 				}
@@ -1692,10 +1628,8 @@
 							else delete shape.hidden;
 						}
 					});
-					if (nextHidden && typeof _rapierDrawSetSelection === 'function' && typeof _rapierDrawSelection === 'function') {
-						_rapierDrawSetSelection(_rapierDrawSelection().filter(id => !idSet.has(id)));
-					}
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					if (nextHidden) _rapierDrawSetSelection(_rapierDrawSelection().filter(id => !idSet.has(id)));
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: nextHidden};
 				}
@@ -1715,7 +1649,7 @@
 							else shape.opacity = opacity;
 						}
 					});
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: opacity};
 				}
@@ -1741,7 +1675,7 @@
 							currentDraw.recipe.shapes = nextShapes;
 						}
 					});
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: bounded};
 				}
@@ -1751,15 +1685,8 @@
 					const targetId = String(value || '');
 					const layer = readLayers(currentDraw).find(row => row.id === targetId && !row.live);
 					if (!layer) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierDrawEditSelection === 'function') {
-						await _rapierDrawEditSelection({type: 'delete'}, layer.ids);
-					} else if (typeof _rapierDrawCommand === 'function') {
-						const idSet = new Set(layer.ids);
-						await _rapierDrawCommand(() => {
-							currentDraw.recipe.shapes = currentDraw.recipe.shapes.filter(shape => !idSet.has(shape.id));
-						});
-					}
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					await _rapierDrawEditSelection({type: 'delete'}, layer.ids);
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: true};
 				}
@@ -1772,10 +1699,8 @@
 					if (layer.kind === 'water' || layer.kind === 'paint') {
 						currentDraw.paintChosenId = layer.id;
 					}
-					if (typeof _rapierDrawSetSelection === 'function') {
-						_rapierDrawSetSelection(layer.ids);
-					}
-					if (typeof _rapierDrawRenderAll === 'function') _rapierDrawRenderAll();
+					_rapierDrawSetSelection(layer.ids);
+					_rapierDrawRenderAll();
 					notify();
 					return {ok: true, value: layer.id};
 				}
@@ -1791,12 +1716,7 @@
 				case 'draw.ink': {
 					const ink = typeof value === 'string' ? value.trim() : '';
 					if (!ink) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierDrawSetColour === 'function') {
-						_rapierDrawSetColour('next', ink);
-					} else if (currentDraw) {
-						currentDraw.ink = ink;
-						currentDraw.inkChosen = true;
-					}
+					_rapierDrawSetColour('next', ink);
 					notify();
 					return {ok: true, value: state().values.drawInk};
 				}
@@ -1804,8 +1724,7 @@
 				case 'draw.nib': {
 					const clamped = clampRange(value, 2, 24, true);
 					if (clamped === null) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierDrawSetSetting === 'function') _rapierDrawSetSetting('nib', clamped);
-					else if (currentDraw) currentDraw.nib = clamped;
+					_rapierDrawSetSetting('nib', clamped);
 					notify();
 					return {ok: true, value: state().values.drawNib};
 				}
@@ -1813,8 +1732,7 @@
 				case 'draw.smooth': {
 					const clamped = clampRange(value, 0, 100, true);
 					if (clamped === null) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierDrawSetSetting === 'function') _rapierDrawSetSetting('smooth', clamped);
-					else if (currentDraw) currentDraw.smooth = clamped;
+					_rapierDrawSetSetting('smooth', clamped);
 					notify();
 					return {ok: true, value: state().values.drawSmooth};
 				}
@@ -1822,8 +1740,7 @@
 				case 'erase.edge': {
 					const clamped = clampRange(value, 0, 100, true);
 					if (clamped === null) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierDrawSetEraseSoftness === 'function') _rapierDrawSetEraseSoftness(clamped);
-					else if (currentDraw) currentDraw.eraseSoftness = clamped;
+					_rapierDrawSetEraseSoftness(clamped);
 					notify();
 					return {ok: true, value: state().values.eraseEdge};
 				}
@@ -1831,8 +1748,7 @@
 				case 'shape.kind': {
 					const kind = String(value || '');
 					if (!kind) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierDrawSetShapeKind === 'function') _rapierDrawSetShapeKind(kind);
-					else if (currentDraw) currentDraw.shapeKind = kind;
+					_rapierDrawSetShapeKind(kind);
 					notify();
 					return {ok: true, value: state().values.shapeKind};
 				}
@@ -1887,8 +1803,7 @@
 				case 'paint.size': {
 					const clamped = clampRange(value, 0, 100, true);
 					if (clamped === null) return {ok: false, reason: 'invalid'};
-					if (typeof _rapierPaintSetSize === 'function') _rapierPaintSetSize(clamped);
-					else if (currentDraw) currentDraw.paintSize = clamped;
+					_rapierPaintSetSize(clamped);
 					notify();
 					return {ok: true, value: state().values.paintSize};
 				}
@@ -2325,6 +2240,7 @@
 					label: String(payload.label || ''),
 					fraction,
 					cancellable: typeof payload.cancel === 'function',
+					...(payload.figures ? {figures: String(payload.figures)} : {}),
 				},
 			};
 		}
@@ -2350,7 +2266,6 @@
 			}
 			if (currentDraw?.open && currentDraw.svgRoot) {
 				if (typeof _rapierDrawCameraSettle === 'function') _rapierDrawCameraSettle();
-				else if (typeof _rapierDrawApplyView === 'function') _rapierDrawApplyView();
 				if (typeof _rapierDrawUpdateHandles === 'function') _rapierDrawUpdateHandles();
 				notify();
 			}
@@ -2360,6 +2275,7 @@
 			return false;
 		}
 		if (op === 'begin') {
+			if (currentDraw.wand) return false;
 			const rect = typeof _rapierDrawStageRect === 'function' ? _rapierDrawStageRect() : currentDraw.svgRoot.getBoundingClientRect();
 			if (!rect || !rect.width || !rect.height) return false;
 			globalThis.__rapierNativeCameraActive = true;
@@ -2370,10 +2286,6 @@
 				} else if (gesture.before && typeof _rapierDrawRestoreRecipe === 'function') {
 					currentDraw.recipe = _rapierDrawRestoreRecipe(gesture.before);
 					if (gesture.beforeBranch && typeof RapierLedger !== 'undefined') RapierLedger.drawingRestoreBranch(currentDraw, gesture.beforeBranch);
-					else {
-						if (gesture.beforeUndo) currentDraw.undoStack = gesture.beforeUndo;
-						if (gesture.beforeRedo) currentDraw.redoStack = gesture.beforeRedo;
-					}
 				}
 				if (typeof _rapierDrawCancelGesture === 'function') _rapierDrawCancelGesture();
 			}
@@ -2399,7 +2311,7 @@
 			const start = nativeCamera.view;
 			const base = _rapierDrawViewBase();
 			const factor = Number.isFinite(scale) && scale > 0 ? scale : 1;
-			const k = Math.min(8, Math.max(0.2, start.k * factor));
+			const k = Math.min(typeof _rapierDrawZoomMax === 'function' ? _rapierDrawZoomMax() : 8, Math.max(0.2, start.k * factor));
 			const span0 = {w: base.w / start.k, h: base.h / start.k};
 			const t0 = Math.min(rect.width / span0.w, rect.height / span0.h);
 			const off0 = {x: (rect.width - span0.w * t0) / 2, y: (rect.height - span0.h * t0) / 2};
@@ -2415,7 +2327,6 @@
 			v.x = anchorX - (curX - rect.left - off1.x) / t1;
 			v.y = anchorY - (curY - rect.top - off1.y) / t1;
 			if (typeof _rapierDrawCameraMove === 'function') _rapierDrawCameraMove();
-			else if (typeof _rapierDrawApplyView === 'function') _rapierDrawApplyView();
 			if (typeof _rapierDrawUpdateHandles === 'function') _rapierDrawUpdateHandles();
 			const pct = Math.round(k * 100);
 			if (pct !== nativeCameraLastPercent) {

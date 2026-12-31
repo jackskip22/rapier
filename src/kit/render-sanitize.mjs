@@ -71,13 +71,26 @@ function inlineEdgeSmall(body) {
 	});
 }
 
-function cleanDocumentStyle(tag, value, context, classes = '') {
+function lineHeld(tag, size, line) {
+	const pixels = length => {
+		const at = /^([\d.]+)(px|pt|r?em|%)$/i.exec(length);
+		return at ? at[1] * {px: 1, pt: 4 / 3, em: 16, rem: 16, '%': .16}[at[2].toLowerCase()] : /^(?:x{0,2}-?small|medium|large|x-large|smaller|larger)$/i.test(length) ? 16 : NaN;
+	};
+	const letters = pixels(size), large = !!size && !(letters <= 28);
+	if (!large && INLINE_TAGS.has(tag) || letters === 0 || /^(?:normal|max\(1em,.*)$/i.test(line)) return line;
+	const near = /^([\d.]+)(em|%)?$/i.exec(line), points = /^[\d.]+(?:px|pt)$/i.test(line) ? pixels(line) : NaN;
+	if (near && near[1] >= (near[2] === '%' ? 80 : .8) || points >= letters) return line;
+	if (points < letters) return 'normal';
+	if (line && !near && !/^(?:inherit|unset|revert)/i.test(line)) return 'max(1em,' + line + ')';
+	return large && !/^(?:p|blockquote|[uo]l|li|h[1-6]|span)$/.test(tag) ? 'max(1em,1lh)' : '';
+}
+function cleanDocumentStyle(tag, value, context, classes = '', laidOut = false) {
 	if (context === 'raw' && tag === 'span') return typography.style(typography.parseStyle(value));
 	const names = classes.split(/\s+/), diagram = tag === 'svg' && names.includes('pele') &&
 		(context === 'diagram' || ['render', 'export', 'source'].includes(context) && names.includes('rapier-diagram'));
 	const kept = [];
 	const inline = INLINE_TAGS.has(tag) && !/(?:^|;)\s*display\s*:\s*(?!inline\s*(?:;|$))/i.test(value);
-	let start = 0, quote = '', depth = 0;
+	let start = 0, quote = '', depth = 0, size = '', line = '', lineForced = '';
 	const take = end => {
 		const part = value.slice(start, end), colon = part.indexOf(':');
 		if (colon < 0) return;
@@ -92,6 +105,13 @@ function cleanDocumentStyle(tag, value, context, classes = '') {
 		if (flow && (property === 'max-height' || property === 'filter' && /\b(?:drop-shadow|blur)\s*\(/i.test(body))) return;
 		const withoutLocal = body.replace(/\burl\(\s*(['"]?)#[a-z0-9_.:-]+\1\s*\)/gi, '');
 		if (/(?:url|image|image-set|-webkit-image-set|element|paint|attr|expression)\s*\(/i.test(withoutLocal)) return;
+		if (property === 'font-size') size = body;
+		const plain = body.replace(/\s*!\s*important$/i, ''), forced = plain === body ? '' : '!important';
+		if (flow && !laidOut && property === 'line-height') { line = plain; lineForced = forced; return; }
+		if (flow && /^(?:letter|word)-spacing$/.test(property) && /-|\(/.test(plain) && !/^-0?\.0\d*em$/i.test(plain) && !/^max\(-\.(?:1|25)em,/.test(plain)) {
+			kept.push(property + ':max(' + (property === 'letter-spacing' ? '-.1em,' : '-.25em,') + plain + ')' + forced);
+			return;
+		}
 		kept.push(flow && property === 'height' ? 'min-height:' + body : part.trim());
 	};
 	for (let at = 0; at <= value.length; at++) {
@@ -102,7 +122,9 @@ function cleanDocumentStyle(tag, value, context, classes = '') {
 		else if (ch === ')') { if (--depth < 0) return ''; }
 		else if ((ch === ';' || at === value.length) && !depth) { take(at); start = at + 1; }
 	}
-	return quote || depth ? '' : kept.join(';');
+	if (quote || depth) return '';
+	if (!laidOut && (FLOW_TAGS.has(tag) || INLINE_TAGS.has(tag)) && (line = lineHeld(tag, size, line))) kept.push('line-height:' + line + lineForced);
+	return kept.join(';');
 }
 const DIAGRAM_LABEL_SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const DIAGRAM_LABEL_HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
@@ -270,7 +292,7 @@ function createInertHtmlSanitizer({parseFragment, serialize, sanitizeHtml, safeR
 							if (!_rapierImageDataAttributeAllowed(tag, key, compact, safeRasterDataUrl)) continue;
 						} else if (!uri.test(compact)) continue;
 					}
-					const cleaned = key === 'style' ? cleanDocumentStyle(tag, value, selected, input.class || '') : value;
+					const cleaned = key === 'style' ? cleanDocumentStyle(tag, value, selected, input.class || '', 'data-md-layout' in input) : value;
 					if (key !== 'style' || cleaned) attribs[name] = cleaned;
 				}
 				if ((tag === 'a' || tag === 'area') && attribs.target?.trim().toLowerCase() === '_blank') attribs.rel = 'noopener noreferrer';
@@ -280,6 +302,8 @@ function createInertHtmlSanitizer({parseFragment, serialize, sanitizeHtml, safeR
 		return serialize(parseFragment(cleaned));
 	};
 }
+
+let cardShown = false;
 
 function createRenderSanitizer(runtime) {
   const {CSSStyleSheet, DOMPurify, RAPIER_RASTER_DATA_URL_RE, URL, _rapierCssDeclaration, _rapierDropRemoteDeclarations, _rapierRemoteContent, _rapierRuleDescriptorIsRemote, _rapierSanitizeRuntime, document, globalThis, location} = runtime;
@@ -407,7 +431,21 @@ function _rapierInstallSanitizeHooks() {
 	});
 }
 
+const PATH_ONLY_ATTRIBUTES = /^(?:src|srcset|poster|background|href|xlink:href)$/;
+function _rapierPathOnly(value) {
+	const raw = String(value ?? '').replace(/[\u0009\u000a\u000d]+/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+	return !!raw && raw[0] !== '#' && !/^[a-z][a-z0-9+.\-]*:/i.test(raw) && !/^[\\/]{2}/.test(raw) &&
+		/^https?:$/.test(globalThis.location?.protocol || '') && !globalThis.document?.getElementById?.('rapier-document');
+}
+function _rapierShownContext() { return cardShown || /^(?:paste|render|raw|diagram)$/.test(_rapierSanitizeRuntime.context); }
+
 function _rapierInstallDocumentSanitizeHooks() {
+	DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+		const name = String(data.attrName || '').toLowerCase(), value = String(data.attrValue ?? '');
+		if (!_rapierShownContext() || !PATH_ONLY_ATTRIBUTES.test(name) || /^(?:a|area)$/i.test(node?.localName || '') ||
+			!(name === 'srcset' ? _rapierSrcsetUrls(value).some(_rapierPathOnly) : _rapierPathOnly(value))) return;
+		data.keepAttr = data.forceKeepAttr = false;
+	});
 	DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
 		const attrLc = String(data.attrName || '').toLowerCase();
 		const elemLc = String(node?.localName || node?.nodeName || '').toLowerCase();
@@ -432,10 +470,10 @@ function _rapierInstallDocumentSanitizeHooks() {
 		if (!rasterAllowed) data.keepAttr = false;
 	});
 	DOMPurify.addHook('uponSanitizeElement', node => {
-		if (_rapierRemoteContent.allowed || !/^(?:paste|render|raw|export)$/.test(_rapierSanitizeRuntime.context)) return;
+		if (!/^(?:paste|render|raw|export)$/.test(_rapierSanitizeRuntime.context)) return;
 		if (!node || node.nodeName !== 'IMG' || node.hasAttribute('data-rapier-remote-src')) return;
 		const src = node.getAttribute('src') || '';
-		if (!src || !_rapierRemoteSubresourceOrigin(src) || globalThis.RapierEmbedPictureBase?.vouched?.has(src)) return;
+		if (!src || !(_rapierShownContext() && _rapierPathOnly(src) || !_rapierRemoteContent.allowed && _rapierRemoteSubresourceOrigin(src)) || globalThis.RapierEmbedPictureBase?.vouched?.has(src)) return;
 		node._rapierHeldBack = true;
 		node.setAttribute('data-rapier-remote-src', src);
 		const alt = node.getAttribute('alt');
@@ -455,15 +493,16 @@ function _rapierInstallDocumentSanitizeHooks() {
 	DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
 		const value = String(data.attrValue == null ? '' : data.attrValue);
 		if (data.attrName?.toLowerCase() === 'style') {
-			data.attrValue = cleanDocumentStyle(node?.localName?.toLowerCase(), value, _rapierSanitizeRuntime.context, node?.getAttribute('class') || '');
+			data.attrValue = cleanDocumentStyle(node?.localName?.toLowerCase(), value, _rapierSanitizeRuntime.context, node?.getAttribute('class') || '', !!node?.hasAttribute?.('data-md-layout'));
 			data.keepAttr = !!data.attrValue;
 			return;
 		}
 		if (/^(?:id|name)$/.test(String(data.attrName || '').toLowerCase()) && _rapierChromeOwnsId(value)) { data.keepAttr = false; return; }
-		if (_rapierRemoteContent.allowed || _rapierSanitizeRuntime.context === 'source') return;
+		if (_rapierSanitizeRuntime.context === 'source') return;
 		const attribute = String(data.attrName || '').toLowerCase();
-		if (attribute === 'alt' || attribute === 'title') return;
 		if (/^data-rapier-remote-(?:src|alt|title)$/.test(attribute) && node && node._rapierHeldBack === true) { data.forceKeepAttr = true; return; }
+		if (_rapierRemoteContent.allowed) return;
+		if (attribute === 'alt' || attribute === 'title') return;
 		if (attribute.startsWith('data-')) return;
 		const element = String(node && node.nodeName || '').toUpperCase();
 		if (attribute === 'href' && (element === 'A' || element === 'AREA')) return;
@@ -501,6 +540,11 @@ const purifyOptions = new Map();
 
 function sanitizeRapierHtml(value, context = 'render') {
 	return sanitize(value, context, false);
+}
+
+function sanitizeRapierCard(value) {
+	cardShown = true;
+	try { return sanitize(value, 'export', false); } finally { cardShown = false; }
 }
 
 function sanitizeRapierFragment(value, context = 'render') {
@@ -702,8 +746,8 @@ function _rapierVerifyRasterBytes(bytes, mime) {
 	return false;
 }
 
-  return {_rapierVerifyRasterBytes, _rapierInstallSanitizeHooks, _rapierInstallDocumentSanitizeHooks, sanitizeRapierHtml,
+  return {_rapierVerifyRasterBytes, _rapierInstallSanitizeHooks, _rapierInstallDocumentSanitizeHooks, sanitizeRapierHtml, sanitizeRapierCard,
     sanitizeRapierFragment: typeof DOMPurify?.sanitize === 'function' ? sanitizeRapierFragment : undefined,
-    diagramLabelStyle, escapeRapierHtmlText, _rapierChromeOwnsId, _rapierLinkDestinationToConfirm, _rapierSafeRasterDataUrl, _rapierCssPresentationIsRemote, _rapierRemoteSubresourceOrigin, _rapierStyleWithoutRemoteUrls, _rapierStylesheetWithoutRemoteUrls, _rapierDropRemoteRules};
+    diagramLabelStyle, escapeRapierHtmlText, _rapierChromeOwnsId, _rapierLinkDestinationToConfirm, _rapierSafeRasterDataUrl, _rapierCssPresentationIsRemote, _rapierRemoteSubresourceOrigin, _rapierPathOnly, _rapierStyleWithoutRemoteUrls, _rapierStylesheetWithoutRemoteUrls, _rapierDropRemoteRules};
 }
 export {RAPIER_SANITIZE_FORBID_TAGS as forbidTags, RAPIER_SANITIZE_FORBID_ATTR as forbidAttributes, createRenderSanitizer, createInertHtmlSanitizer, RAPIER_SANITIZE_OPTIONS as options, prepareMathSource};

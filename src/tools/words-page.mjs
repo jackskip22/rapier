@@ -10,12 +10,14 @@ import {matchedWords, markupPlaces, namesAt, readWords, scriptFlow, scriptLitera
 import {koreanScript, koreanWords} from './korean.mjs';
 import {atomicWriteFileSync, cachedCodeIdentity, cachedCodeIdentitySync, cachedStep, cachedStepSync, keepStep, keepStepSync, runtimeIdentity, runtimeIdentitySync, sha256, stepKey} from './build-cache.mjs';
 import {runWorkerPool} from './build-worker.mjs';
+import {webWelcome} from './native-only.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const WORD_LANGUAGES = Object.freeze({ko: 'korean', ja: 'japanese'});
+export const WORD_LANGUAGES = Object.freeze({ko: 'korean', ja: 'japanese', zh: 'chinese', ru: 'russian'});
 const QUIET = /worker|-styles\.json$|^dompurify|^turndown|^gpu-lexer|codecs|markdown-binding|^rapier-part-agent-shared|^rapier-part-(?:jxl\w*|acorn|mediabunny|fonts|ocr)(?:-shared)?\.js$/;
 export const SEEN = {'rapier-part-agent.js': ['editor/will.js', 'editor/agent-bar.js', 'agent/presence.js']};
 const COUNTED = new Set(['paragraph', 'heading', 'list item', 'task item', 'table row', 'code block', 'code change', 'code fence', 'spacing', 'section', 'table', 'quote', 'rule', 'picture', 'image', 'footnote', 'declaration', 'function', 'variable', 'comment', 'list', 'block', 'cell', 'html', 'math']);
+const NOTE_COLOURS = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'brown'];
 export const WRITTEN_OUTSIDE = ['Signed text put back', 'Signature waits'];
 const hash = (value, algorithm = 'sha256', form = 'hex') => createHash(algorithm).update(value).digest(form);
 
@@ -37,7 +39,7 @@ export const isKept = (file, english) => !!file && (WRITERS.test(file) || isShor
 const REVIEWED = resolve(ROOT, 'words/single-words.txt'), REVIEW = process.env.RAPIER_WORDS_REVIEW === '1';
 export function welcomeWords(language) {
 	const file = resolve(ROOT, 'words/welcome-' + language + '.md');
-	return readFileSync(file, 'utf8').replace(/^\/\/ \[ios-split:ios\]\n[\s\S]*?^\/\/ \[\/ios-split:ios\]\n/gm, '').replace(/^\/\/ \[\/?ios-split:\w+\]\n/gm, '')
+	return webWelcome(readFileSync(file, 'utf8'))
 		.replace(/\{color:(#\w+)\|([^}]*)\}/g, (_, color, text) => formatColorRun(color, text)).replace(/\n$/, '');
 }
 export function welcomeOpening(blocks, language) {
@@ -46,6 +48,7 @@ export function welcomeOpening(blocks, language) {
 	const pictures = welcomeWords(language).match(/^!\[[^\]]*\]\[[^\]]*\]/gm);
 	return blocks.map((block, index) => {
 		if (!index) { next(); return null; }
+		if (/<img [^>]*data-rapier-html=/.test(block.html || '')) return null;
 		if (/<img /.test(block.html || '')) return pictures.shift();
 		return block.html.replace(/<(h[1-6]|li|p)( [^>]*)?>([\s\S]*?)<\/\1>/g, (_, tag, attributes = '', held) => {
 			const before = /^<span class="callout__label">[\s\S]*?<\/span><span [^>]*>[\s\S]*?<\/span>|^<span data-md-color[^>]*>/.exec(held)?.[0] || '';
@@ -275,7 +278,7 @@ export function wordFiles(html, parts, symbols, report = null, {opening = null, 
 		}
 		const said = {};
 		for (const [key, item] of table) if (typeof item.said === 'string' && (/^\u0000 [a-z][a-z ]*$/.test(key) || COUNTED.has(key.replace(/s$/, '')))) said[item.english] = item.said;
-		for (const english of ['Signature', ...WRITTEN_OUTSIDE]) if (typeof table.get(english)?.said === 'string') said[english] = table.get(english).said;
+		for (const english of ['Signature', ...NOTE_COLOURS, 'now', ...WRITTEN_OUTSIDE]) if (typeof table.get(english)?.said === 'string') said[english] = table.get(english).said;
 		const counted = noun => { for (const key of [noun, noun.replace(/s$/, '')].flatMap(word => [word, word[0].toUpperCase() + word.slice(1)])) if (list[key]) return typeof list[key] === 'string' ? list[key] : list[key]['editor/compare-block.js'] ?? list[key]['']; };
 		for (const noun of COUNTED) for (const word of [noun, noun + 's']) { const words = counted(word); if (words) said[word] = words; }
 		for (const {english, said: words} of table.values()) if (typeof words === 'string' && (loose.has(english) || [...begun].some(text => english.startsWith(text)) || thrown.has(english.replace(/\{[a-z]\w*\}/g, '\u0000')))) said[english] = words;
@@ -480,7 +483,7 @@ export async function wordFilesAsync(html, parts, symbols, report = null, {openi
 		}
 		const said = {};
 		for (const [key, item] of table) if (typeof item.said === 'string' && (/^\u0000 [a-z][a-z ]*$/.test(key) || COUNTED.has(key.replace(/s$/, '')))) said[item.english] = item.said;
-		for (const english of ['Signature', ...WRITTEN_OUTSIDE]) if (typeof table.get(english)?.said === 'string') said[english] = table.get(english).said;
+		for (const english of ['Signature', ...NOTE_COLOURS, 'now', ...WRITTEN_OUTSIDE]) if (typeof table.get(english)?.said === 'string') said[english] = table.get(english).said;
 		const counted = noun => { for (const key of [noun, noun.replace(/s$/, '')].flatMap(word => [word, word[0].toUpperCase() + word.slice(1)])) if (list[key]) return typeof list[key] === 'string' ? list[key] : list[key]['editor/compare-block.js'] ?? list[key]['']; };
 		for (const noun of COUNTED) for (const word of [noun, noun + 's']) { const words = counted(word); if (words) said[word] = words; }
 		for (const {english, said: words} of table.values()) if (typeof words === 'string' && (loose.has(english) || [...begun].some(text => english.startsWith(text)) || thrown.has(english.replace(/\{[a-z]\w*\}/g, '\u0000')))) said[english] = words;

@@ -127,7 +127,7 @@ function _rapierUiOpenLicenses() {
 
 async function _rapierUiOpenPlatformPayload(payload) {
 	if (!payload || !await _rapierOpenBootWaitSteps(payload)) return false;
-	return rapierOpenPlatformPayload(payload);
+	return payload.text == null ? rapierOpenPlatformPayload(payload) : _rapierKeysForNext(() => rapierOpenPlatformPayload(payload));
 }
 async function _rapierUiOpenWelcome() {
 	closeDialog(_rapierUi.refs.settingsOverlay);

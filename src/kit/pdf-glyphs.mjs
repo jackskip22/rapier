@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-import {needFrameYield, pause} from './render-work.mjs';
+import {finish, finishAsync, needFrameYield, pause} from './render-work.mjs';
+import {weightRank} from './export-fonts.mjs';
 import {markReader} from './pdf-marks.mjs';
 
 const familyName = value => value.trim().replace(/^['"]|['"]$/g, '');
@@ -102,7 +103,7 @@ export function readFont(asset, fontCache) {
     outline: tables.has('glyf') ? 'truetype' : 'cff', advance: id => u16(hmtx + Math.min(id, metricCount - 1) * 4),
     bbox: [36, 38, 40, 42].map(offset => i16(head + offset)), ascent: i16(hhea + 4), descent: i16(hhea + 6),
     capHeight: os2 && os2.length >= 90 && u16(os2.at) >= 2 ? i16(os2.at + 88) : i16(hhea + 4)};
-  font.marked = markReader({view, tables, glyph, advance: font.advance, coverage});
+  Object.assign(font, markReader({view, tables, glyph, advance: font.advance, coverage}));
   fontCache.set(asset, font); return font;
 }
 
@@ -144,28 +145,22 @@ function applyLigatures(result, font, style) {
   return result;
 }
 
-function shape(value, font, style) {
-  const result = [], preserve = /pre|break-spaces/.test(style.whiteSpace), tabularNums = style.fontVariantNumeric === 'tabular-nums';
-  for (const {segment, index: start} of GRAPHEME_SEGMENTER.segment(value)) {
-    pushShapedSegment(result, segment, start, font, style, preserve, tabularNums);
-  }
-  return applyLigatures(result, font, style);
-}
-
-async function shapeAsync(value, font, style, work, check) {
+function* shapeSteps(value, font, style) {
   const result = [], preserve = /pre|break-spaces/.test(style.whiteSpace), tabularNums = style.fontVariantNumeric === 'tabular-nums';
   let count = 0;
   for (const {segment, index: start} of GRAPHEME_SEGMENTER.segment(value)) {
-    if (work && (++count & 255) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
+    if ((++count & 255) === 0) yield;
     pushShapedSegment(result, segment, start, font, style, preserve, tabularNums);
   }
   return applyLigatures(result, font, style);
 }
+const shape = (value, font, style) => finish(shapeSteps(value, font, style));
+const shapeAsync = (value, font, style, work) => finishAsync(shapeSteps(value, font, style), work);
 
-export async function collectPdfGlyphs(main, {width, check, faces = [], prepareFont, systemFonts, maskFont, origin = main.getBoundingClientRect(), work = null, shared = null}) {
+export async function collectPdfGlyphs(main, {width, check, faces = [], prepareFont, systemFonts, maskFont, origin = main.getBoundingClientRect(), work = null, along = null}) {
   const document = main.ownerDocument, window = document.defaultView;
   const nodes = new Map(), markers = new Map(), painted = [], restoreSteps = [], pending = [];
-  const fontCache = shared?.fontCache || new Map(), prepared = shared?.prepared || new Map();
+  const fontCache = new Map(), prepared = new Map();
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
   const context = canvas.getContext('2d', {willReadFrequently: true});
   const restore = () => {for (const undo of restoreSteps.reverse()) undo(); restoreSteps.length = 0; canvas.width = canvas.height = 0;};
@@ -209,14 +204,14 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     }
     return true;
   };
-  let localFonts = shared?.localFonts || null;
+  let localFonts = null;
   const prepare = async (asset, style) => {
     const key = faces.indexOf(asset) + ':' + (asset.system ? asset.postscriptName : '') +
       (String(asset.weight).includes(' ') || asset.system ? ':' + style.fontWeight + ':' + style.fontStyle + ':' + style.fontSize : '');
     if (!prepared.has(key)) prepared.set(key, (async () => {
       try {
         const raw = typeof asset.read === 'function' ? await asset.read() : Uint8Array.from(atob(asset.data), c => c.charCodeAt(0));
-        const fullText = shared?.shapingText || (main.textContent + '0123456789.- ');
+        const fullText = main.textContent + '0123456789.- ';
         const compactText = fullText.length > 32768 ? [...new Set(fullText.split(/\s+/))].join(' ') : fullText;
         const prepared = prepareFont ? await prepareFont(raw, compactText, style, asset) : raw;
         if (!prepared) return null;
@@ -230,18 +225,14 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     const family = familyName(style.fontFamily.split(',')[0]), weight = Number(style.fontWeight), italic = style.fontStyle !== 'normal';
     const candidates = faces.filter(face => face.family.toLowerCase() === family.toLowerCase());
     const styled = candidates.filter(face => !!(face.italic || /italic|oblique/i.test(face.style)) === italic);
-    const rank = face => {
-      const range = String(face.weight).split(/\s+/).map(Number), chosen = Math.max(range[0], Math.min(range[1] || range[0], weight));
-      return weight >= 400 && weight <= 500 ? chosen >= weight && chosen <= 500 ? chosen - weight : chosen < weight ? 1000 + weight - chosen : 2000 + chosen - weight :
-        (weight < 400 ? chosen <= weight : chosen >= weight) ? Math.abs(chosen - weight) : 1000 + Math.abs(chosen - weight);
-    };
-    const asset = (styled.length ? styled : candidates).sort((left, right) => rank(left) - rank(right))[0];
+    const asset = (styled.length ? styled : candidates).sort((left, right) => weightRank(left.weight, weight) - weightRank(right.weight, weight))[0];
     if (!asset) return null;
     if (weight >= 600 && Number(String(asset.weight).split(/\s+/).at(-1)) < 600) return null;
     return prepare(asset, style);
   };
 
-  const matches = shared?.matches || new Map(), aliases = new Map(), systemChoices = shared?.systemChoices || new Map(), proofCanvas = document.createElement('canvas');
+  let far;
+  const matches = new Map(), aliases = new Map(), systemChoices = new Map(), proofCanvas = document.createElement('canvas');
   proofCanvas.width = 512; proofCanvas.height = 128;
   const proofContext = proofCanvas.getContext('2d', {willReadFrequently: true});
   restoreSteps.push(() => {proofCanvas.width = proofCanvas.height = 0;});
@@ -258,10 +249,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     if (matches.has(key)) return matches.get(key);
     if (work && needFrameYield(2.5)) { await pause(work); check(); }
     const actual = pixels(text, style, style.fontFamily), families = style.fontFamily.split(',').map(familyName);
-    if (!localFonts) {
-      localFonts = await systemFonts?.() || [];
-      if (shared) shared.localFonts = localFonts;
-    }
+    if (!localFonts) localFonts = await systemFonts?.() || [];
     for (const asset of [...faces.filter(face => families.includes(face.family)), ...localFonts]) {
       if (work && needFrameYield(2.5)) { await pause(work); check(); }
       const candidate = pixels(text, style, '"' + asset.family.replace(/["\\]/g, '\\$&') + '"', actual.width);
@@ -273,9 +261,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
         if (!systemChoices.has(key)) {
           const fonts = (await Promise.all(localFonts.filter(face => face.family === asset.family).map(face => prepare(face, style)))).filter(Boolean);
           const italic = style.fontStyle !== 'normal', styled = fonts.filter(font => font.italic === italic), weight = Number(style.fontWeight);
-          const rank = font => weight >= 400 && weight <= 500 ? font.weight >= weight && font.weight <= 500 ? font.weight - weight : font.weight < weight ? 1000 + weight - font.weight : 2000 + font.weight - weight :
-            (weight < 400 ? font.weight <= weight : font.weight >= weight) ? Math.abs(font.weight - weight) : 1000 + Math.abs(font.weight - weight);
-          systemChoices.set(key, (styled.length ? styled : fonts).sort((a, b) => rank(a) - rank(b))[0]);
+          systemChoices.set(key, (styled.length ? styled : fonts).sort((a, b) => weightRank(a.weight, weight) - weightRank(b.weight, weight))[0]);
         }
         if (systemChoices.get(key) !== font || Number(style.fontWeight) >= 600 && font.weight < 600) continue;
       }
@@ -313,9 +299,9 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       for (let text; (text = walker.nextNode()) && text !== node;) svgOffset += text.data.length;
     }
     const fallbackStub = font || {glyph: () => 0, ligatures: [], tabular: new Map(), glyphCount: 0};
-    const shaped = work && node.data.length > 256 ? await shapeAsync(node.data, fallbackStub, style, work, check) : shape(node.data, fallbackStub, style);
+    const shaped = work && node.data.length > 256 ? await shapeAsync(node.data, fallbackStub, style, work) : shape(node.data, fallbackStub, style);
     for (let index = 0; index < shaped.length; index++) {
-      if ((index & 7) === 7 && needFrameYield(2.5)) { await pause(work); check(); }
+      if ((index & 7) === 7 && needFrameYield(2.5)) { await pause(work, far); check(); }
       let item = shaped[index], face = font;
       if (item.reason === 'missing-glyph') {
         face = await fallbackFor(item.text, style);
@@ -325,11 +311,16 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       const italic = style.fontStyle !== 'normal' && !face?.italic && face?.asset.style !== 'italic';
       const skew = italic ? style.fontStyle.startsWith('oblique ') ? Math.tan(parseFloat(style.fontStyle.slice(8)) * Math.PI / 180) : .25 : 0;
       range.setStart(node, item.start); range.setEnd(node, item.end);
-      const rects = Array.from(range.getClientRects()).filter(rect => rect.height > 0 && rect.width > .001);
-      const first = shaped[index - 1]?.soft && rects.length > 1 ? rects.at(-1) : rects[0];
+      const rawRects = range.getClientRects();
+      let firstRect = null, lastRect = null, rectCount = 0, minTop = Infinity, maxTop = -Infinity;
+      for (let ri = 0; ri < rawRects.length; ri++) {
+        const r = rawRects[ri];
+        if (r.height > 0 && r.width > .001) { if (!firstRect) firstRect = r; lastRect = r; rectCount++; if (r.top < minTop) minTop = r.top; if (r.top > maxTop) maxTop = r.top; }
+      }
+      const first = shaped[index - 1]?.soft && rectCount > 1 ? lastRect : firstRect;
       if (!first) continue;
       const page = Math.max(0, Math.floor((first.left - origin.left + .01) / width));
-      const split = rects.some(rect => Math.abs(rect.top - first.top) > .25) && !item.soft && !shaped[index - 1]?.soft && item.text.trim();
+      const split = rectCount > 1 && (maxTop - first.top > .25 || first.top - minTop > .25) && !item.soft && !shaped[index - 1]?.soft && item.text.trim();
       let advance = first.width, x = first.left - origin.left - page * width, baseline = first.top - origin.top + ascent;
       if (svg && !item.reason) {
         const point = svg.getStartPositionOfChar(svgOffset + item.start).matrixTransform(svg.getScreenCTM());
@@ -359,7 +350,8 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     const allElements = [main, ...main.querySelectorAll('*')];
     if (work && needFrameYield(2.5)) { await pause(work); check(); }
     for (const element of allElements) {
-      if ((++visited & 3) === 0 && needFrameYield(2.5)) { await pause(work); check(); }
+      far = along?.(++visited / allElements.length);
+      if ((visited & 3) === 0 && needFrameYield(2.5)) { await pause(work, far); check(); }
       const svg = element.namespaceURI === 'http://www.w3.org/2000/svg';
       if (svg && !['text','tspan'].includes(element.localName) || element.closest('style,script,defs,title,desc,.rapier-will-carrier,.math-rendered')) continue;
       const textNodes = Array.from(element.childNodes).filter(node => node.nodeType === 3 && node.data.length);
@@ -385,6 +377,22 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
       }
     }
     const markerRules = [], sheet = document.createElement('style');
+    let holder = null;
+    const beside = () => {
+      if (holder) return holder;
+      holder = document.createElement('div'); holder.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden';
+      main.parentNode.append(holder); restoreSteps.push(() => holder.remove());
+      return holder;
+    };
+    const stand = (probe, item, style) => {
+      let host = item; while (host !== main && window.getComputedStyle(host).position === 'static') host = host.parentElement;
+      const box = host.getClientRects()[0], corner = beside().getBoundingClientRect(), rtl = window.getComputedStyle(host).direction === 'rtl';
+      for (const property of style) probe.style.setProperty(property, style.getPropertyValue(property));
+      for (const [name, value] of Object.entries({visibility: 'hidden', bottom: 'auto', top: box.top + host.clientTop + parseFloat(style.top) - corner.top + 'px',
+        left: rtl ? 'auto' : box.left + host.clientLeft + parseFloat(style.left) - corner.left + 'px',
+        right: rtl ? corner.left - box.left - host.clientLeft - host.clientWidth + parseFloat(style.right) + 'px' : 'auto'})) probe.style.setProperty(name, value, 'important');
+      beside().replaceChildren(probe);
+    };
     for (const list of main.querySelectorAll('ol')) {
       const step = list.reversed ? -1 : 1;
       let value = (list.reversed && !list.hasAttribute('start') ? list.children.length : list.start) - step;
@@ -393,13 +401,17 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
         if (needFrameYield(2.5)) { await pause(work); check(); }
         value = item.hasAttribute('value') ? item.value : value + step;
         const style = window.getComputedStyle(item, '::before');
-        if (style.content !== 'counter(list-item)' || !safe(item) || admit(style)) continue;
+        if (style.content !== 'counter(list-item)' || !item.getClientRects().length || !safe(item) || admit(style)) continue;
         const font = await fontFor(style); if (!font) {record(String(value), 'marker-font-unavailable', style); continue;}
         const probe = document.createElement('span');
-        for (const property of style) probe.style.setProperty(property, style.getPropertyValue(property));
-        probe.style.setProperty('visibility', 'hidden', 'important'); probe.textContent = String(value); item.prepend(probe);
+        probe.textContent = String(value); stand(probe, item, style);
         const parts = await measure(probe.firstChild, style, font); probe.remove();
         if (!parts.length || parts.some(part => !part.font)) continue;
+        const drawn = font.joined(probe.textContent), first = parts[0], scale = first.size / font.units; let end = first.x;
+        if (drawn) parts.splice(0, parts.length, ...drawn.map((glyph, at) => {
+          const x = end, width = font.advance(glyph) * scale; end += width;
+          return {...first, glyph, x, width, text: at < drawn.length - 1 ? probe.textContent[at] : probe.textContent.slice(at)};
+        }));
         parts.at(-1).text += '. ';
         markers.set(item, {text: String(value) + '. ', parts, ...Object.fromEntries(['x','y','width','height','page'].map(key => [key, parts[0][key]]))});
         const id = 'm' + markers.size, old = item.getAttribute('data-rapier-pdf-marker'); item.setAttribute('data-rapier-pdf-marker', id);
@@ -411,10 +423,9 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
     for (const item of main.querySelectorAll('ul>li')) {
       if (needFrameYield(2.5)) { await pause(work); check(); }
       const style = window.getComputedStyle(item, '::before');
-      if (style.content !== '""' && style.content !== "''" || !safe(item) || style.transform !== 'none') continue;
+      if (style.content !== '""' && style.content !== "''" || !item.getClientRects().length || !safe(item) || style.transform !== 'none') continue;
       const probe = document.createElement('span');
-      for (const property of style) probe.style.setProperty(property, style.getPropertyValue(property));
-      probe.style.setProperty('visibility', 'hidden', 'important'); item.prepend(probe);
+      stand(probe, item, style);
       const box = probe.getBoundingClientRect(); probe.remove();
       if (!(box.width > 0 && box.height > 0)) continue;
       const fill = color(style.backgroundColor), stroke = color(style.borderTopColor), border = parseFloat(style.borderTopWidth) || 0;
@@ -464,7 +475,7 @@ export async function collectPdfGlyphs(main, {width, check, faces = [], prepareF
         const probe = document.createElement('span');
         for (const property of style) probe.style.setProperty(property, style.getPropertyValue(property));
         probe.style.cssText += ';position:absolute;left:0;top:0;white-space:pre;visibility:hidden';
-        probe.textContent = text; main.append(probe);
+        probe.textContent = text; beside().replaceChildren(probe);
         const box = probe.getBoundingClientRect(), parts = await measure(probe.firstChild, style, await fontFor(style)); probe.remove();
         if (!parts.length || parts.some(part => !part.font)) {record(text, 'marker-font-unavailable', style, {node: item}); continue;}
         const edge = itemStyle.listStylePosition === 'inside' ? line.left : item.getBoundingClientRect().left + parseFloat(itemStyle.borderLeftWidth) + parseFloat(itemStyle.paddingLeft);

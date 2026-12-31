@@ -251,8 +251,10 @@ function* produceLedger({text, metadata, records, documentAuthority, revision, r
     headBytes, startText, startMetadata: {...startMetadata}, startFacts, startBytes: bytes, documentAuthority, complete: payload.complete,
     startRoot, startRevision, chainRoot: payload.head.root, chainRevision: payload.head.revision}, ...others].slice(0, 4);
   ownLedger(ledger);
+  const own = _rapierPrepareHistoryRecords(ledger.records);
+  for (const [at, row] of (own.rows || []).entries()) expandedRows.set(row.record, {row: expanded[at], rows: row.splices, effect: row.metadata, drawing: row.drawing});
   proofs.set(ledger, {shell: Array.from(envelopeParts({...ledger, start: {...ledger.start, text: ''}})).join(''), startText,
-    text, metadata: {...metadata}, root, revision, prepared: _rapierPrepareHistoryRecords(ledger.records),
+    text, metadata: {...metadata}, root, revision, prepared: own,
     source: new HistorySource(text)});
   return {ledger, contentRoot, utf8Bytes: headBytes};
 }
@@ -501,8 +503,28 @@ function canonicalDrawingObject(recipe, resources) {
   return out;
 }
 
+const shapeTexts = new WeakMap(), RASTER_KEYS = new Set(['raster', 'beforeRaster', 'afterRaster', 'baseRaster']);
+const lastingData = (value, depth = 0) => value === null || typeof value !== 'object' || depth < 60 && Object.isFrozen(value) && !ArrayBuffer.isView(value) &&
+  !(value instanceof ArrayBuffer) && Reflect.ownKeys(value).every(key => Object.hasOwn(Object.getOwnPropertyDescriptor(value, key), 'value') && !RASTER_KEYS.has(key) && lastingData(value[key], depth + 1));
+function shapeText(shape, resources) {
+  const held = shape && typeof shape === 'object' ? shapeTexts.get(shape) : undefined;
+  if (held !== undefined) return held;
+  const cleaned = cleanLedgerScalar(shape, resources), text = canonicalJSON(cleaned === undefined ? null : cleaned, 2);
+  if (shape && typeof shape === 'object' && lastingData(shape)) shapeTexts.set(shape, text);
+  return text;
+}
 function canonicalDrawingText(recipe, resources) {
-  return canonicalJSON(canonicalDrawingObject(recipe, resources));
+  const shapes = Array.isArray(recipe?.shapes) ? recipe.shapes : [], strokes = cleanLedgerScalar(Array.isArray(recipe?.strokes) ? recipe.strokes : [], resources) || [];
+  const texts = []; for (let i = 0; i < shapes.length; i++) texts.push(shapeText(shapes[i], resources));
+  const rest = canonicalDrawingObject({...recipe, strokes: [], shapes: []}, resources), out = [];
+  for (const key of Object.keys(rest).sort()) out.push(JSON.stringify(key) + ':' + (key === 'shapes' ? '[' + texts.join(',') + ']' : canonicalJSON(key === 'strokes' ? strokes : rest[key], 1)));
+  return '{' + out.join(',') + '}';
+}
+function sameData(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameData(a[key], b[key]));
 }
 
 function fastStringSplice(before, after) {
@@ -914,6 +936,9 @@ function pruneUnusedRasters(state, rt) {
   }
 }
 
+const drawingActor = entry => entry.agent ? {kind: 'agent', id: 'agent'} : entry.act?.actor || {kind: 'human', id: 'local'};
+const drawingOperation = (entry, drawing) => entry.act?.operation && entry.act.operation !== 'drawing.change' ? entry.act.operation
+  : entry.agent ? 'drawing.agent' : drawing.kind === 'vector-stroke' ? 'drawing.vector-stroke' : 'drawing.' + drawing.kind;
 function rebuildLedgerFromBranch(state, rt, branchEntries, cursorIndex, afterRecipe, completeFlag) {
   const resources = rt.resources;
   const currentText = canonicalDrawingText(afterRecipe, resources);
@@ -950,7 +975,7 @@ function rebuildLedgerFromBranch(state, rt, branchEntries, cursorIndex, afterRec
   let rev = startRev;
   let parent = startRev === 0 ? null : ('trimmed:' + startRev);
   let text = walkText;
-  const records = [];
+  const records = [], earlier = new Map(state.ledger.records.map(record => [record.transaction.id, record]));
   const nextEntries = new Map();
   const nextExtras = new Map();
   const nextCheckpoints = new Map();
@@ -970,9 +995,9 @@ function rebuildLedgerFromBranch(state, rt, branchEntries, cursorIndex, afterRec
       documentAuthority: state.ledger.documentAuthority,
       baseRevision: rev - 1,
       revision: rev,
-      actor: entry.act.actor || {kind: 'human', id: 'local'},
+      actor: drawingActor(entry),
       transport: 'platform',
-      operation: entry.act.operation || (drawing.kind === 'watercolor-layer' ? 'drawing.watercolor-layer' : drawing.kind === 'raster-tile' ? 'drawing.raster-tile' : 'drawing.vector-stroke'),
+      operation: drawingOperation(entry, drawing),
       requestId: null,
       sourceTransactionId: entry.act.sourceActIds?.length === 1 ? entry.act.sourceActIds[0] : null,
       ...(entry.act.sourceActIds?.length > 1 ? {sourceTransactionIds: entry.act.sourceActIds.slice()} : {}),
@@ -984,7 +1009,8 @@ function rebuildLedgerFromBranch(state, rt, branchEntries, cursorIndex, afterRec
       ...(entry.act.turnId ? {turnId: entry.act.turnId} : {}),
       ...(entry.act.turnLabel ? {turnLabel: entry.act.turnLabel} : {}),
     };
-    records.push({beforeHash, afterHash: root, splices, drawing, transaction: tx});
+    const record = {beforeHash, afterHash: root, splices, drawing, transaction: tx}, was = earlier.get(id);
+    records.push(was && sameData(record, was) ? was : record);
     nextEntries.set(id, entry);
     if (entry.paintHistory || entry.agent) nextExtras.set(id, {paintHistory: entry.paintHistory, savedBefore: entry.agent?.savedBefore, savedAfter: entry.agent?.savedAfter});
     nextCheckpoints.set(id, {beforeText: text, afterText: afterT, beforeHash, afterHash: root, splices});
@@ -1340,13 +1366,10 @@ export function drawingSealSnapshot(state, before, entry, afterRecipe, explicitB
   if (entry.act) entry.act = {...entry.act, id};
   else if (!entry.agent) entry.act = {id, actor: {kind: 'human', id: 'local'}, createdAt: stateNow(state), operation: 'drawing.change'};
   const drawing = drawingPayloadFromDelta(entry, {resources: rt.resources});
-  const op = entry.act?.operation && entry.act.operation !== 'drawing.change'
-    ? entry.act.operation
-    : (entry.agent ? 'drawing.agent' : drawing.kind === 'watercolor-layer' ? 'drawing.watercolor-layer' : drawing.kind === 'raster-tile' ? 'drawing.raster-tile' : 'drawing.vector-stroke');
+  const op = drawingOperation(entry, drawing), actor = drawingActor(entry);
   let afterHash = state.ledger.head.root;
   for (const sp of splices) afterHash = rootAfter(afterHash, sp);
   const rev = state.ledger.head.revision + 1;
-  const actor = entry.agent ? {kind: 'agent', id: 'agent'} : (entry.act?.actor || {kind: 'human', id: 'local'});
   const sourceIds = entry.act?.sourceActIds?.filter(sid => state.ledger.records.some(r => r.transaction.id === sid)) || [];
   const rec = {
     beforeHash: state.ledger.head.root,

@@ -2,11 +2,11 @@
   "fonts": {
     "Rapier Sans": {
       "file": "RapierSans.woff2",
-      "version": "0.5.0",
-      "source": "https://cdn.jsdelivr.net/npm/rapier-sans@0.5.0/fonts/webfonts/RapierSans.woff2",
+      "version": "1.2.0",
+      "source": "https://cdn.jsdelivr.net/npm/rapier-sans@1.2.0/fonts/webfonts/RapierSans.woff2",
       "note": "The published file, unchanged.",
-      "bytes": 241008,
-      "sha256": "569303c6d53b8e71cd1334ad1b9b1cd7f47cfb882ebf2a9f36e0bc37de8d956b",
+      "bytes": 386232,
+      "sha256": "429a6077cf4b3be000500e724da448a455a20690d52939af26b6bc6d8c7d1e45",
       "axes": {
         "wght": [
           100.0,
@@ -27,21 +27,21 @@
       "latin": {
         "file": "RapierSans-latin.woff2",
         "note": "The published latin part, for the site pages.",
-        "bytes": 123852,
-        "sha256": "be359297171a6a20c9dcc7def132ba93d9816b6811b0792b73b408fcf7b1c070"
+        "bytes": 209136,
+        "sha256": "ddde3087ffc059a0096714a1b1e481c36c78ac5013eff7da523f99decc8dea0a"
       },
-      "text": {
-        "file": "RapierSans-text.woff2",
-        "note": "The published text part, for the editor's screens.",
-        "bytes": 44308,
-        "sha256": "0d1d60a50b094270a2e3488e428f5e6056a4d3511a5f34d4b6cf7ac004bd011e"
+      "published": {
+        "fonts/variable/RapierSans[GRAD,opsz,wght].ttf": "305ec62fb0233ff8ca56cb0e1120c189949728607e37d6d8da41ca46528433aa",
+        "fonts/ttf/RapierSans-Regular.ttf": "73c3b367063b07b7217f722968395c688c4342d3e1937f1d711d778ae71a3292",
+        "fonts/ttf/RapierSans-Bold.ttf": "43b496fd25f93e7fc2f48629e2bdbde1c33c76071bd1293b9154ae55870eeb9b",
+        "fonts/webfonts/RapierSansCircled.woff2": "64d4babc63396742d43c6463013514cd7ac599f8908ae0846abe5ad84167d72f"
       }
     },
     "Gothic Web Mono": {
       "file": "GothicWebMono.wght400-700.woff2",
-      "bytes": 31064,
-      "sha256": "3fdd7c4c5fee909d9c17b0e0bf96b7b7a5589ab4680d31903e29c841ea26ad64",
-      "version": "1.5.0",
+      "bytes": 36332,
+      "sha256": "c827abf316da710acef558f0d574198a7f494913f1a8cfdc3a1f77155208aa41",
+      "version": "1.7.0",
       "axes": {
         "wght": [
           300.0,
@@ -54,8 +54,8 @@
   "word": {
     "generator": "tools/build-docx-fonts.py",
     "fonttools": "4.61.1",
-    "source": "the WOFF2 files above, Rapier Sans without the signs and loose accents that come when words need them; no glyph redrawn",
-    "instancing": "static wght400,560 sfnt, every other axis at its default; recalcTimestamp=False; native regular/bold family names; original copyright retained; full OFL license from editor/ui.html in name13",
+    "source": "Rapier Sans: fonts/ttf/RapierSans-Regular.ttf and -Bold.ttf of the package above, cut to Latin letters alone. Gothic Web Mono: the WOFF2 file above; no glyph redrawn",
+    "instancing": "the Mono alone: static wght400,600 sfnt, every other axis at its default; recalcTimestamp=False; native regular/bold family names; original copyright retained; full OFL license from editor/ui.html in name13",
     "packing": "one Brotli stream (Node, quality11, font mode, lgwin22); exact sfnt bytes expanded lazily by draw/font-brotli.mjs; immutable faces expose owned binary reads and synchronous base64 data",
     "fonts": [
       {
@@ -63,42 +63,40 @@
         "style": "Regular",
         "weight": 400,
         "also": "Geist",
-        "bytes": 90712,
-        "sha256": "655c87cb392e3438bf598848fa8bf7ab6e3f1a3647354eacd01c503d9fba8298"
+        "bytes": 78140,
+        "sha256": "e4fe85e229847dd7efba42d9cbe7ff3c57098eabae31e62eb806876e0d3e0e19"
       },
       {
         "family": "Rapier Sans",
         "style": "Bold",
-        "weight": 560,
+        "weight": 700,
+        "weights": [
+          600,
+          700
+        ],
         "also": "Geist",
-        "bytes": 90872,
-        "sha256": "170df776f34a0928baf2e0d52d33947db695d76fa4ff9bd3f0b44ad7470945a4"
+        "bytes": 78340,
+        "sha256": "68d6d92d86d075fc6b8b1baf837b43a705c5d755151a7f8d2312577d6c041a0c"
       },
       {
         "family": "Gothic Web Mono",
         "style": "Regular",
         "weight": 400,
         "also": "Geist Mono",
-        "bytes": 65572,
-        "sha256": "ffe7a484bba8aa06f3a88dc3787d32a7914e8933e3e33442a577358d84241b2b"
+        "bytes": 72132,
+        "sha256": "be04441acc793172baabdd4a39b70dea367258dcb0a156cc5929a6831870378c"
       },
       {
         "family": "Gothic Web Mono",
         "style": "Bold",
-        "weight": 560,
+        "weight": 600,
+        "weights": [
+          "600 700"
+        ],
         "also": "Geist Mono",
-        "bytes": 65492,
-        "sha256": "3f01a60c009b1440023438fcad82e12854be0774a1f7dc14820049294a95f76c"
+        "bytes": 72236,
+        "sha256": "16444c393941970f8264800d54de207553a0176abc59bfc0f91f0df7e11c3389"
       }
     ]
-  },
-  "title": {
-    "file": "notes/title-font.mjs",
-    "family": "Rapier Title",
-    "from": "RapierSans.woff2",
-    "generator": "tools/build-docx-fonts.py",
-    "instancing": "static wght 700, every advance 1.5% of the em narrower, woff2",
-    "bytes": 23612,
-    "sha256": "5ed6680896af8fddc3a7d725e1e9e836b743abff9de797ff562973542f717f63"
   }
 }

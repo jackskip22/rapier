@@ -5,8 +5,8 @@
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
 <title>Embed Rapier · Try it</title>
-<style>@font-face{font-family:'Rapier Sans';src:url('/shell/fonts/RapierSans-latin-be359297.woff2') format('woff2');font-weight:100 1000;font-display:swap;unicode-range:U+20-7E,U+A0-AC,U+AE-FF,U+131,U+152-153,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+20AC,U+2122,U+2190-2193,U+2212,U+2248}
-@font-face{font-family:'Gothic Web Mono';src:url('/shell/fonts/GothicWebMono.wght400-700-3fdd7c4c.woff2') format('woff2');font-weight:300 600;font-display:swap}
+<style>@font-face{font-family:'Rapier Sans';src:url('/shell/fonts/RapierSans-latin-ddde3087.woff2') format('woff2');font-weight:100 1000;font-display:swap;unicode-range:U+20-7E,U+A0-AC,U+AE-FF,U+106-109,U+11C-11D,U+122-125,U+128-129,U+131,U+134-137,U+139-13C,U+143-146,U+152-157,U+15A-15F,U+162-163,U+168-169,U+16E-16F,U+174-17A,U+1D7-1D8,U+1DB-1DC,U+1F8-1FF,U+300-303,U+308,U+30A,U+327,U+1E3E-1E3F,U+1E80-1E85,U+1E90-1E91,U+1E97,U+1EA4-1EA7,U+1EAA-1EAB,U+1EBC-1EC1,U+1EC4-1EC5,U+1ED0-1ED3,U+1ED6-1ED7,U+1EF2-1EF3,U+1EF8-1EF9,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+20AC,U+2122,U+2190-2193,U+2212,U+2248}
+@font-face{font-family:'Gothic Web Mono';src:url('/shell/fonts/GothicWebMono.wght400-700-c827abf3.woff2') format('woff2');font-weight:300 600;font-display:swap}
 :root{--bg:#ffffff;--ink:#000000;--muted:#4a4a4a;--row:#f2f2f2;--stage:#f5f5f5;color-scheme:light;background:var(--bg);color:var(--ink);font-family:Rapier Sans,Inter,system-ui,-apple-system,sans-serif}
 :root[data-theme="dark"]{--bg:#000000;--ink:#ffffff;--muted:#a8a8a8;--row:#181818;--stage:#121212;color-scheme:dark}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#000000;--ink:#ffffff;--muted:#a8a8a8;--row:#181818;--stage:#121212;color-scheme:dark}}
@@ -16,10 +16,10 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-size:1
 .rail{display:flex;flex-direction:column;justify-content:space-between;gap:24px;min-width:0}
 .rail-top{display:grid;gap:20px}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.brand{font-size:15px;font-weight:560;letter-spacing:-.02em;text-decoration:none;color:inherit}
-h1{margin:0;font-size:34px;font-weight:560;letter-spacing:-.04em;line-height:1.05}
+.brand{font-size:15px;font-weight:600;text-decoration:none;color:inherit}
+h1{margin:0;font-size:34px;font-weight:600;line-height:1.05}
 .summary{margin:8px 0 0;font-size:15px;color:var(--ink)}
-button,.choice-box{border:0;outline:none;box-shadow:none;background:var(--row);color:var(--ink);min-height:48px;padding:12px 16px;font:560 12px/1.2 "Gothic Web Mono","Liberation Mono",ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;text-decoration:none;display:inline-flex;align-items:center;justify-content:flex-start;gap:10px;cursor:pointer}
+button,.choice-box{border:0;outline:none;box-shadow:none;background:var(--row);color:var(--ink);min-height:48px;padding:12px 16px;font:600 12px/1.2 "Gothic Web Mono","Liberation Mono",ui-monospace,monospace;text-transform:uppercase;text-decoration:none;display:inline-flex;align-items:center;justify-content:flex-start;gap:10px;cursor:pointer}
 .topbar button{min-height:40px;padding:8px 14px}
 button:hover,.choice-box:hover{background:color-mix(in srgb,var(--row) 86%,var(--ink))}
 button.inverted,.choice-box.inverted{background:var(--ink);color:var(--bg)}

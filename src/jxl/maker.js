@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 (() => {
 	const C = globalThis.RapierJxlConvert, M = globalThis.RapierJxlMaker;
-	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
+	const QUALITY_WORDS = C.NAMES;
 	const SIZE_WORDS = Object.freeze({first: 'First', largest: 'Largest', smallest: 'Smallest'});
 	const FIT_WORDS = Object.freeze({contain: 'Fit', cover: 'Fill', none: 'Original'});
 	const SLOP = 6, HOLD = 380;
@@ -67,7 +67,7 @@
 		if (typeof _rapierConverterAlone === 'function' && _rapierConverterAlone()) note.hidden = true; else note.append(document.createTextNode(C.LOCAL_NOTE[0]));
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input');
 		pick.append(C.pickLabel(make('span')), input);
-		input.type = 'file'; input.accept = 'image/*,video/*,.mkv,.mov,.heic,.heif,.hif'; input.multiple = true;
+		input.type = 'file'; input.accept = C.acceptOf(C.opened().filter(format => format.kind !== 'raw' && format.opens !== 'part:jxlcomplete')); input.multiple = true;
 
 		const strip = make('div', 'rapier-jxl-maker__strip');
 		strip.setAttribute('role', 'listbox'); strip.setAttribute('aria-multiselectable', 'true'); strip.setAttribute('aria-label', 'Frames'); strip.tabIndex = 0;
@@ -178,7 +178,7 @@
 		working(self, true, 'Reading ' + file.name);
 		const signal = (self.controller = new AbortController()).signal;
 		const icc = await C.animationProfileOf?.(bytes).catch(() => null) || null;
-		const meta = await C.metadataOf?.(bytes).catch(() => null) || null;
+		const meta = await C.metadataOf?.(bytes, {changed: true}).catch(() => null) || null;
 		if (animated && animated !== 'video') {
 			await complete(self);
 			const read = await M.readAnimation(bytes, animated, {signal, convert: !icc, budget: Math.max(0, M.FRAME_PIXELS - held(self)), say: text => say(self, file.name + ' · ' + text), progress: value => progressTo(self, value)});
@@ -338,7 +338,7 @@
 			self.strip.setAttribute('data-dragging', '');
 			try { self.strip.setPointerCapture(event.pointerId); } catch (_) {}
 		};
-		if (touch) timer = setTimeout(() => { held = true; if (!self.selected.has(id)) { const next = new Set(self.selected); next.add(id); self.selected = next; self.anchor = id; changed(self); } begin(); navigator.vibrate?.(10); }, HOLD);
+		if (touch) timer = setTimeout(() => { held = true; if (!self.selected.has(id)) { const next = new Set(self.selected); next.add(id); self.selected = next; self.anchor = id; changed(self); } begin(); _rapierFeel('lift', true, 10); }, HOLD);
 		const over = x => {
 			const cells = [...self.strip.children];
 			for (let at = 0; at < cells.length; at++) { const box = cells[at].getBoundingClientRect(); if (x < box.left + box.width / 2) return at; }

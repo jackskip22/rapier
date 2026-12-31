@@ -201,11 +201,7 @@ export function pendingSyncWords(counts, formatBytes = attachmentSizeWords) {
 	return parts.join(', ') + size + ' waiting';
 }
 
-export function uploadProgressWords(info, formatBytes = attachmentSizeWords) {
+export function uploadProgressWords(info) {
 	if (!info || !Number.isSafeInteger(info.total) || info.total < 1) return 'Syncing notes';
-	const done = Math.min(info.total, Math.max(1, info.done || 1));
-	const noun = info.total === 1 ? ' file' : ' files';
-	const size = Number.isFinite(info.bytes) && info.bytes > 0 ? ' (' + formatBytes(info.bytes) + ')' : '';
-	const verb = info.phase === 'download' ? 'Receiving ' : 'Sending ';
-	return verb + done + ' of ' + info.total + noun + size;
+	return info.phase === 'download' ? 'Receiving' : 'Sending';
 }

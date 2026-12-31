@@ -70,6 +70,7 @@ export async function pluginManifest({root, version, loader, built}) {
 		{name: 'heic', rapier: version,
 				adds: 'Opens HEIC and HEIF photos on hosts without a built-in HEVC decoder (libheif 1.23.7 WebAssembly, LGPL-3.0-or-later).',
 				builds: ['full'], files: shared('heic')},
+			{name: 'raw', rapier: version, adds: '', builds: ['full'], files: shared('raw')},
 			{name: 'ocr', rapier: version, adds: 'Reads the words in pictures on the device (' + OCR_MODEL + ' on ONNX Runtime Web), so search finds them. About 21 MB.', builds: BUILDS, files: shared('ocr')},
 		{name: 'font-subset', rapier: version, adds: 'Keeps the used characters in fonts embedded in exported pages.', builds: ['full'],
 			files: shared('font-subset')},

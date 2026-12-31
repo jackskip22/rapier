@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {HIGHLIGHT_HEX} from './md-layout.mjs';
+export {HIGHLIGHT_HEX};
+
 export const THEMATIC_BREAK = '---';
 
 export const HARD_BREAK = '  ';
@@ -93,9 +96,6 @@ export function highlightOfStyle(style, tagName) {
 	return best;
 }
 
-export const HIGHLIGHT_HEX = Object.freeze({
-	green: '#35c57a', red: '#f05a62', blue: '#4f91f7', yellow: '#e6b91e', purple: '#9b6dea',
-});
 export const highlightOpen = colour => '<mark style="background-color:' + HIGHLIGHT_HEX[colour] + '">';
 
 export function highlightRun(content, visible, colour, colours) {

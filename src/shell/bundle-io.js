@@ -111,7 +111,7 @@ const RapierBundleIO = (function () {
 	function fetchBytes(url, timeoutMs, options) {
 		var opts = options || {};
 		var bound = Number.isFinite(opts.length) ? opts.length : -1;
-		var wrongSize = function (short) { return new Error((short ? 'incomplete download from ' : 'unexpected size from ') + shortUrl(url)); };
+		var wrongSize = function (short) { return Object.assign(new Error((short ? 'incomplete download from ' : 'unexpected size from ') + shortUrl(url)), {bundleFetchUnavailable: short}); };
 		var unavailable = function (error) { throw Object.assign(error, {bundleFetchUnavailable: true}); };
 		var signal = opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
 		return fetch(url, {

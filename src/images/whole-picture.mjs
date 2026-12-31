@@ -6,6 +6,8 @@ const u32 = (b, at) => (b[at] << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 
 const u32le = (b, at) => (b[at] | b[at + 1] << 8 | b[at + 2] << 16 | b[at + 3] << 24) >>> 0;
 const name = (b, at) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
 
+export const scanBroken = error => /^JPEG: (scan: incomplete|past (block|band)|trailing scan bytes|Huffman code)/.test(error?.message);
+
 export function pictureBroken(b) {
 	if (b.length < 16) return false;
 	if (b[0] === 0xFF && b[1] === 0xD8) return jpegBroken(b);
@@ -530,14 +532,14 @@ function boxesBroken(b) {
 	const boxes = (at, end, each) => {
 		while (at + 8 <= end) {
 			const large = u32(b, at) === 1, size = large ? u32(b, at + 8) * 2 ** 32 + u32(b, at + 12) : u32(b, at) || end - at;
-			if (size < 8 || at + size > end) return at + size;
+			if (size < 8 || at + size > end) return size < 8 ? -1 : at;
 			each(name(b, at + 4), at + (large ? 16 : 8), at + size);
 			at += size;
 		}
-		return 0;
+		return -1;
 	};
 	let held = 0;
-	const past = boxes(0, b.length, (kind, body, end) => {
+	const cut = boxes(0, b.length, (kind, body, end) => {
 		if (kind === 'meta' && !seen.has('meta')) boxes(body + 4, end, (kind, body, end) => {
 			const version = b[body];
 			if (kind === 'idat') held = body;
@@ -563,7 +565,7 @@ function boxesBroken(b) {
 		const start = (way ? held : 0) + from;
 		if (start + size > b.length || kind === 'hvc1' && zeroRun(b, start, start + size, SECTOR)) return true;
 	}
-	return !pictures.length && past > b.length && !(seen.has('mdat') && (seen.has('meta') || seen.has('moov')));
+	return cut >= 0 && (name(b, cut + 4) === 'mdat' && seen.has('moov') || !pictures.length && !(seen.has('mdat') && (seen.has('meta') || seen.has('moov'))));
 }
 function zeroRun(b, start, end, least) {
 	for (let at = start + least - 1; at < end; at += least) {

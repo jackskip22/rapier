@@ -4,7 +4,7 @@
 	const C = globalThis.RapierJxlConvert;
 	const LANES = Math.max(2, Math.min(4, Number(globalThis.navigator?.hardwareConcurrency) || 2));
 	const LARGE = Math.max(1, Math.min(LANES, Math.floor((Number(globalThis.navigator?.deviceMemory) || 0) / 6)));
-	const QUALITY_WORDS = Object.freeze({high: 'High', veryhigh: 'Very high', lossless: 'Lossless'});
+	const QUALITY_WORDS = C.NAMES;
 	const START_MODE = 'high';
 	const JXL_VERSION = (() => { try { return JSON.parse('RAPIER_JXL_VERSION'); } catch (_) { return null; } })();
 	const UPLOAD_KB = (() => { try { return JSON.parse('RAPIER_JXL_UPLOAD_KB'); } catch (_) { return null; } })();
@@ -261,7 +261,7 @@
 		const body = make('div', 'rapier-jxl-view__body');
 		const pick = make('label', 'settings-action-btn rapier-jxl-view__pick'), input = make('input'), pickText = C.pickLabel(make('span'));
 		pick.append(pickText, input);
-		input.type = 'file'; input.accept = 'image/*,video/*,.jxl,.exr,.hdr,.dng,.heic,.heif,.hif'; input.multiple = true;
+		input.type = 'file'; input.accept = C.acceptOf(); input.multiple = true;
 		const group = make('div', 'theme-switcher theme-switcher--joined theme-switcher--onoff');
 		group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Quality');
 		const modes = Object.keys(C.QUALITY).map(mode => {
@@ -343,7 +343,7 @@
 		_rapierJxlMakerPart.tabs(body, [fold, localNote, example.section, links, more, big.section, clip.section, _rapierToolAlso('/jxl')], [scene, _rapierToolAlso('/jxl')]);
 		if (modeMenu) body.prepend(strip, modeMenu.menu);
 		root.append(bar, body);
-		return {alone, info, root, title, shut, bar, strip, stripHead, modeMenu, headingBox: heading, input, group, modes, qualityBox: quality, effortBox: effort, quick: {root: quick, qualityOpen, effortOpen, qualityDrop, effortDrop}, to: 'jxl', trace: '', effort: C.EFFORT.start, quality: C.QUALITY[START_MODE], limit: 0, side: 0, location: true, advanced, slider, seek, level, line, count, cancel, list, all, help, pick, pickText, more, scene, stage, clips: [example, clip], big, showing: null, following: null, pickPicture: null, rows: [], archived: {count: 0, done: 0, before: 0, after: 0}, takenNames: new Set(), nextWaiting: 0, lastOverall: 0, mode: START_MODE, look: '', smallerOnly: false, compare: null, before: false, running: false, controller: null, inert: [], wasFocus: null};
+		return {alone, info, root, title, shut, bar, strip, stripHead, modeMenu, headingBox: heading, input, group, modes, qualityBox: quality, effortBox: effort, quick: {root: quick, qualityOpen, effortOpen, qualityDrop, effortDrop}, to: 'jxl', trace: '', effort: C.EFFORT.start, quality: C.QUALITY[START_MODE], limit: 0, side: 0, location: true, advanced, slider, seek, level, line, count, cancel, list, all, help, pick, pickText, more, scene, stage, clips: [example, clip], big, showing: null, following: null, pickPicture: null, rows: [], archived: {count: 0, done: 0, before: 0, after: 0}, takenNames: new Set(), nextWaiting: 0, lastOverall: 0, mode: START_MODE, smallerOnly: false, compare: null, before: false, running: false, controller: null, inert: [], wasFocus: null};
 	}
 
 	function clearPicture(self) {
@@ -410,10 +410,11 @@
 		else if (row.state === 'failed' || row.state === 'stopped') text = row.say;
 		else if (r.back) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size);
 		else if (r.svg) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · SVG';
-		else if (r.frames) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + (r.video ? '' : ' · ' + percent(r)) + C.mediaNote(r);
+		else if (r.frames) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + (r.video ? '' : ' · ' + percent(r)) + C.mediaNote(r) + (unsaved(row) ? ' · no smaller, so not saved' : '');
 		else if (unsaved(row)) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · no smaller, so not saved';
 		else if (r.jpegOut) text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · ' + percent(r) + ' · JPEG';
 		else text = C.sizeWords(r.before) + ' → ' + C.sizeWords(r.size) + ' · ' + percent(r) + (r.side ? ' · ' + r.side + ' px' : '') + (r.located ? ' · location removed' : '') + (r.exact ? ' · restores your JPEG exactly' + (r.exactKept ? ' · lossy is no smaller' : '') : r.fallback ? ' · made lossless: ' + (globalThis.RapierPlatform?.environment?.native ? 'this device' : 'this browser') + ' could not open the smaller file' : r.jpeg ? (r.before > C.CARRY_BYTES ? ' · over ' + C.CARRY_BYTES / 1048576 + ' MB, so made from its pixels' : ' · ' + (r.mode === 'lossless' ? 'made from its pixels, so the JPEG can\'t be restored' : 'lossy')) : r.note === 'bits8' ? ' · kept at 8 bits' : r.note === 'colors' ? ' · converted to sRGB' : r.mode === 'lossless' ? ' · lossless' : '') + (r.refused ? ' · ' + (globalThis.RapierPlatform?.environment?.native ? 'this device' : 'this browser') + ' cannot open this file' : '');
+		if (row.state === 'done' && r.damaged) text += ' · This picture is damaged.';
 		note.textContent = text;
 		if (row.node) row.node.dataset.state = row.state;
 		if (row.cropButton) row.cropButton.hidden = row.state === 'failed' || !isStillRow(row);
@@ -424,7 +425,7 @@
 		media(row);
 		if (row.owner?.showing === row) paintCompare(row.owner);
 	}
-	const unsaved = row => !!row.owner?.smallerOnly && row.state === 'done' && !!row.result && !row.result.back && !row.crop && row.result.size >= row.result.before;
+	const unsaved = row => !!row.owner?.smallerOnly && row.state === 'done' && !!row.result && !row.result.back && !row.result.svg && !row.crop && row.result.size >= row.result.before;
 	function paintCompare(of) {
 		const box = of.compare;
 		if (!box) return;
@@ -493,9 +494,9 @@
 		of.count.textContent = !total ? (prep ? 'Reading the picture' : '') : (working ? settled + ' of ' + total : doneCount + ' of ' + total + ' converted') + (doneCount ? ' · ' + C.sizeWords(before) + ' → ' + C.sizeWords(after) : '') + (!working && liveFailed ? ' · ' + liveFailed + ' failed' : '');
 		of.cancel.hidden = !of.running;
 		if (working && !of.follow) {
-			const words = (of.to === 'svg' ? 'Tracing ' : 'Converting ') + (total > 1 ? Math.min(settled + 1, total) + ' of ' + total : 'picture');
+			const words = (of.to === 'svg' ? 'Tracing' : 'Converting') + (total > 1 ? '' : ' picture');
 			if (!of.box) { of.box = _rapierProgressOpen({label: words, cancel: () => of.cancel.click()}); of.box.now(); }
-			of.box.set(Math.min(1, fraction), words);
+			of.box.set(Math.min(1, fraction), words, total > 1 ? [settled, total] : null);
 		} else if (of.box) { of.box.end(); of.box = null; }
 		if (of.box) { of.line.hidden = true; of.count.parentElement.hidden = true; } else of.count.parentElement.hidden = false;
 		of.all.hidden = liveDone < 2;
@@ -517,7 +518,7 @@
 				const popup = _rapierProgressOpen({label: 'Downloading JPEG XL complete'});
 				const follow = ({detail: {id, status, progress}}) => {
 					if (id !== PART) return;
-					if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading JPEG XL complete' + (progress > 0 ? ' · ' + Math.floor(progress * 100) + '%' : ''));
+					if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading JPEG XL complete', progress > 0 && bytes ? [progress * bytes, bytes, 'bytes'] : null);
 					else if (status === 'installing') popup.set(null, 'Starting JPEG XL complete');
 				};
 				addEventListener('rapier:part', follow);
@@ -545,7 +546,7 @@
 		const signal = self.controller.signal;
 		let out = false, activeLanes = 0, wakeDone = null, large = 0;
 		const line = [];
-		const isLarge = row => row.file?.size > 524288 && !((self.quality === 100 || row.file._rapierCarryJpeg) && !self.limit && !(row.side ?? self.side) && !row.crop && /\.(?:jpe?g|jpe|jfif)$/i.test(row.name || ''));
+		const isLarge = row => row.file?.size > 524288 && !(self.quality === 100 && !self.limit && !(row.side ?? self.side) && !row.crop && /\.(?:jpe?g|jpe|jfif)$/i.test(row.name || ''));
 		const takeLarge = () => large < LARGE ? void large++ : new Promise(go => line.push(go));
 		const leaveLarge = () => { const next = line.shift(); if (next) next(); else large--; };
 		const lane = async () => {
@@ -562,8 +563,8 @@
 				if (heavy) await takeLarge();
 				try {
 					signal.throwIfAborted(); row.stop.signal.throwIfAborted();
-					const key = rowKey(self, row), {to, quality, look, effort, limit, trace} = self, side = row.side ?? self.side, location = row.location ?? self.location, crop = row.crop || null;
-					const made = await C.convert(row.file, {to, trace, quality, look, effort, maxBytes: limit, side, location, crop, complete: completeFor(self, row), signal: AbortSignal.any([signal, row.stop.signal]),
+					const key = rowKey(self, row), {to, quality, effort, limit, trace} = self, side = row.side ?? self.side, location = row.location ?? self.location, crop = row.crop || null;
+					const made = await C.convert(row.file, {to, trace, quality, effort, maxBytes: limit, side, location, crop, complete: completeFor(self, row), signal: AbortSignal.any([signal, row.stop.signal]),
 						...heavy && LARGE > 1 ? {codec: RapierEmbeddedImages.codec.besides} : {},
 						say: text => { row.say = text; paint(row); follow1(self, row); },
 						progress: value => {
@@ -572,7 +573,7 @@
 						}});
 					const {also, ...kept} = made;
 					row.results.set(key, kept);
-					if (also && to === 'jxl' && (!limit || also.size <= limit)) row.results.set(rowKey({to: 'jxl', effort, limit, side, location, look}, row, 100), also);
+					if (also && to === 'jxl' && (!limit || also.size <= limit)) row.results.set(rowKey({to: 'jxl', effort, limit, side, location}, row, 100), also);
 					if (kept.ext && !row.outputName.toLowerCase().endsWith(kept.ext)) {
 						self.takenNames.delete(row.outputName.toLowerCase());
 						const stem = row.customName ? row.outputName.replace(/\.(?:jxl|jpe?g|png|svg)$/i, '') : row.name;
@@ -588,7 +589,7 @@
 					else if (C.exhausted(error)) {
 						out = true; row.state = 'stopped'; row.say = 'Not converted: this device ran out of memory';
 						self.help.textContent = 'This device ran out of memory. The files that finished are kept. Choose the rest again, a few at a time.';
-					} else { row.state = 'failed'; row.say = C.refusal(error, row.file); }
+					} else { row.state = error?.asItIs ? 'stopped' : 'failed'; row.say = C.refusal(error, row.file); }
 				} finally { if (heavy) leaveLarge(); }
 				row.stop = null; row.attempt = null;
 				if (row.removed) row.results.clear();
@@ -635,7 +636,7 @@
 		} catch (_) {}
 	}
 
-	const rowKey = (of, row, quality = of.quality) => [of.to === 'svg' ? 'svg' + (of.trace ? ':' + of.trace : '') : of.to === 'jpeg' ? 'jpeg' : quality, of.to !== 'jxl' ? '' : of.effort, of.to !== 'jxl' ? 0 : of.limit, of.to === 'jpeg' ? 0 : row ? row.side ?? of.side : of.side, of.to === 'svg' ? true : (row ? row.location ?? of.location : of.location), row?.crop ? C.cropKey(row.crop) : '', of.to !== 'jxl' ? '' : of.look || ''].join('|');
+	const rowKey = (of, row, quality = of.quality) => [of.to === 'svg' ? 'svg' + (of.trace ? ':' + of.trace : '') : of.to === 'jpeg' ? 'jpeg' : quality, of.to !== 'jxl' ? '' : of.effort, of.to !== 'jxl' ? 0 : of.limit, of.to === 'jpeg' ? 0 : row ? row.side ?? of.side : of.side, of.to === 'svg' ? true : (row ? row.location ?? of.location : of.location), row?.crop ? C.cropKey(row.crop) : ''].join('|');
 	const settingsOf = of => ({...(of.to === 'svg' ? {to: 'svg', ...(of.trace ? {trace: of.trace} : {})} : of.to === 'jpeg' ? {to: 'jpeg'} : {}), quality: of.quality, effort: of.effort, maxBytes: of.limit, side: of.side, location: of.location});
 	function changed(of, closed = false) {
 		if (of !== view) return;
@@ -692,10 +693,10 @@
 		self.help.textContent = '';
 		const hosted = files.every(f => f?._rapierHosted || f?._rapierAutoSave);
 		const candidates = L && self.to !== 'svg' && !hosted && !(self.side > 0 && self.side <= C.RECOMMENDED_SIDE)
-			&& files.some(f => f && f.size >= 4096 && !/^video\//.test(f.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg|dng)$/i.test(f.name || ''));
+			&& files.some(f => f && f.size >= 4096 && C.isStill(f));
 		if (!candidates) { enqueue(self, files, null, 0); return; }
 		void (async () => {
-			const reading = _rapierProgressOpen({label: files.length > 1 ? 'Reading pictures' : 'Reading picture'});
+			const reading = _rapierProgressOpen({still: true, label: files.length > 1 ? 'Reading pictures' : 'Reading picture'});
 			reading.now();
 			let checks;
 			try {
@@ -734,7 +735,7 @@
 	function isStillRow(row) {
 		const file = row.file;
 		if (!file || row.result?.frames || row.result?.back) return false;
-		return !/^video\//.test(file.type || '') && !/\.(?:mp4|m4v|mov|webm|ogv|mkv|avi|jxl|gif|svg|dng)$/i.test(file.name || '');
+		return C.isStill(file);
 	}
 
 	function openRowDetails(self, row) {
@@ -1029,7 +1030,7 @@
 		view.maker = _rapierJxlMakerPart.bind(root, {save, complete: state => face.complete(state)});
 		_rapierSwitchSlide(view.group);
 		const notices = document.getElementById('toast-root');
-		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
+		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); }
 		if (typeof _rapierBackHold === 'function') _rapierBackHold();
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('jxl', true);
 		if (typeof _rapierRenderDocumentHead === 'function') _rapierRenderDocumentHead();
@@ -1267,7 +1268,7 @@
 		paintQuick(of);
 		if (remember) store('quality', of.quality);
 	}
-	function configure({to, mode, quality, effort, maxBytes, side, location, trace, look, smallerOnly, compare} = {}) {
+	function configure({to, mode, quality, effort, maxBytes, side, location, trace, smallerOnly, compare} = {}) {
 		if (!view) return;
 		let again = false;
 		const nextTo = to === 'svg' || to === 'jxl' || to === 'jpeg' ? to : undefined;
@@ -1288,9 +1289,8 @@
 			again = true;
 		}
 		if (trace !== undefined && C.TRACE_WORDS.includes(trace) && trace !== view.trace) { view.trace = trace; again = true; }
-		if (look !== undefined && (look === 'auto' ? 'auto' : '') !== view.look) { view.look = look === 'auto' ? 'auto' : ''; again = true; }
-		if (smallerOnly !== undefined && !!smallerOnly !== view.smallerOnly) { view.smallerOnly = !!smallerOnly; for (const row of view.rows) paint(row); overall(); }
 		if (compare && !view.compare) view.compare = compareBox(view);
+		if (smallerOnly !== undefined && !!smallerOnly !== view.smallerOnly) { view.smallerOnly = !!smallerOnly; for (const row of view.rows) paint(row); overall(); }
 		const asked = typeof quality === 'number' ? C.qualityOf(quality) : C.QUALITY[quality] ?? C.QUALITY[mode];
 		if (asked !== undefined && asked !== view.quality) { setQuality(view, asked); again = true; }
 		const advanced = {...maxBytes !== undefined && {limit: Number.isSafeInteger(maxBytes) && maxBytes >= C.ADVANCED.limitRange[0] && maxBytes <= C.ADVANCED.limitRange[1] ? maxBytes : 0}, ...side !== undefined && {side: C.ADVANCED.sides.includes(side) ? side : 0}, ...location !== undefined && {location: !!location}};
@@ -1349,7 +1349,7 @@
 		saveSession(view);
 		return true;
 	}
-	const defaultExt = (of, file) => of.to === 'svg' ? '.svg' : of.to === 'jpeg' ? '.jpg' : file?.type === 'image/jxl' || /\.jxl$/i.test(file?.name || '') ? '.png' : /\.dng$/i.test(file?.name || '') ? '.jxl.dng' : '.jxl';
+	const defaultExt = (of, file) => of.to === 'svg' ? '.svg' : of.to === 'jpeg' ? '.jpg' : file?.type === 'image/jxl' || C.formatNamed(file?.name || '')?.id === 'jxl' ? '.png' : ['dng', 'camraw'].includes(C.formatNamed(file?.name || '')?.id) ? '.jxl.dng' : '.jxl';
 	const selfTakenDelete = (of, name) => { if (name) of.takenNames?.delete(name.toLowerCase()); };
 	const batchPending = flag => { if (view) { view.batchPending = !!flag; overall(view); } };
 	const preparing = (delta = 0) => { if (view) { view.preparing = Math.max(0, (view.preparing || 0) + delta); overall(view); } };

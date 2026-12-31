@@ -336,7 +336,7 @@ async function _rapierConvertImageFormat(blockId, imageIndex, format, alt) {
     };
     let file;
     const controller = new AbortController();
-    const popup = _rapierProgressOpen({label: 'Saving picture', after: 500, cancel: () => controller.abort()});
+    const popup = _rapierProgressOpen({still: true, label: 'Saving picture', after: 500, cancel: () => controller.abort()});
     try {
         const row = await embedded.portable(_rapierSourceText(), id, {png: format === 'png'});
         controller.signal.throwIfAborted();

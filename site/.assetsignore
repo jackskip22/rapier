@@ -33,6 +33,8 @@
 !/words/
 !/words/ko-*.json
 !/words/ja-*.json
+!/words/zh-*.json
+!/words/ru-*.json
 !/fonts/
 /fonts/*
 !/fonts/house/
@@ -72,6 +74,7 @@
 !/.well-known/mcp/server-card.json
 !/.well-known/mcp-registry-auth
 !/.well-known/assetlinks.json
+!/.well-known/apple-app-site-association
 !/.well-known/microsoft-identity-association.json
 !/drive-picker.html
 !/sync-return.html

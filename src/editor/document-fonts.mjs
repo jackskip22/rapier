@@ -2,7 +2,7 @@
 import {admitFonts, fontSession, fontAsset, fontMetadata, fontFaceFamily} from '../draw/font.mjs';
 import {readFontAssets, writeFontAssets, documentFontUsage, fontAssetKey} from '../spec/document-fonts.mjs';
 import {readDocumentSettings, writeDocumentFontSetting} from '../spec/document-settings.mjs';
-import {houseFontName, isSansFamily, isMonoFamily} from '../spec/md-marks.mjs';
+import {houseFontName} from '../spec/md-marks.mjs';
 import {HOUSE_NAMES} from '../draw/house.mjs';
 import {readBase} from '../kit/ledger/carried.mjs';
 
@@ -107,7 +107,7 @@ async function resolveDocumentFonts(source, {parser, catalog = [], defaultFont, 
     })) : inheritedFace ? [{font: selected || exact(inheritedId)}].filter(row => row.font)
       : catalog.filter(font => familyKey(font?.family || font?.name) === key).map(font => ({font: exact(font.id)}));
     if (!candidates.length) {
-      if (!inheritedFace && !carried.length && (isSansFamily(key) || isMonoFamily(key) || houseFontName(key))) continue;
+      if (!inheritedFace) continue;
       fail('Font ' + family + ' is missing. Add its original file before saving.', 'export_font_missing');
     }
     const seen = new Map();

@@ -504,7 +504,7 @@ function rapierFindRun() {
 		return true;
 	};
 	if (source.length < 262144) return publish(_rapierFindIndexHits(source, query, surface, projection));
-	const task = _rapierProgressTask({label: 'Finding', current});
+	const task = _rapierProgressTask({still: true, label: 'Finding', current});
 	_rapierFindRuntime.job = task;
 	return (async () => {
 		try {

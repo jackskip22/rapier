@@ -29,6 +29,18 @@ const message = error => String(error?.message || error);
 const forbidden = error => error?.name === 'SecurityError' || error?.name === 'NotAllowedError';
 const missing = error => error?.name === 'NotFoundError';
 const heldSlot = slot => slot === 'current:held' || String(slot || '').startsWith('current:held:');
+const draftScopes = () => {
+	const scopes = [recoveryScope];
+	try {
+		if (globalThis.__RAPIER_NATIVE_WINDOW !== undefined || location.protocol === 'file:' || typeof window !== 'undefined' && window.top !== window) return scopes;
+		const rows = JSON.parse(localStorage.getItem('rapier:recovery:tab-drafts' + scope)) || {};
+		for (const [number, row] of Object.entries(rows)) {
+			const n = Number(number), at = scope + (n > 1 ? '#t' + n : '');
+			if (Number.isInteger(n) && n >= 1 && n < 1000 && row?.dirty === true && !scopes.includes(at)) scopes.push(at);
+		}
+	} catch (_) {}
+	return scopes;
+};
 const PRIVATE = /^(?:history\/(?:manifests|texts|blobs)|imports|thumbs)$/, own = /^(?:history|imports|thumbs)(?:\/|$)/i;
 const admittedPath = name => typeof name === 'string' && !/[\\\0]/.test(name) && !name.startsWith('/') && !/^[a-z]:/i.test(name)
 	&& name.split('/').every(part => part && part !== '.' && part !== '..');
@@ -121,15 +133,15 @@ function downloadName(value, occupied) {
 	occupied.add(numbered.toLowerCase()); return numbered;
 }
 async function drafts(errors, publish) {
-	const values = [], embedded = [], artifacts = new Map();
-	try {
-		const key = 'rapier:recovery:snapshot:6' + recoveryScope, raw = localStorage.getItem(key);
+	const values = [], embedded = [], artifacts = new Map(), scopes = draftScopes();
+	for (const at of scopes) try {
+		const key = 'rapier:recovery:snapshot:6' + at, raw = localStorage.getItem(key);
 		if (raw) {
 			const header = JSON.parse(raw);
 			if (!recoveryHeaderMatches(header) || !header.bodyKey?.startsWith(key + ':body:')) throw new Error('The safety draft failed its stored integrity check.');
 			const body = parseRecoveryBody(localStorage.getItem(header.bodyKey));
 			const row = candidate({...header, markdown: body.text}, 'local');
-			if (row) values.push(row); else errors.push('The safety draft failed its stored integrity check.');
+			if (row) values.push({...row, at}); else errors.push('The safety draft failed its stored integrity check.');
 		}
 	} catch (error) { if (!forbidden(error)) errors.push('Safety draft: ' + message(error)); }
 	try {
@@ -151,7 +163,7 @@ async function drafts(errors, publish) {
 		const groups = new Map(), held = [];
 		for (const row of values) {
 			if (heldSlot(row.slot)) { held.push(row); continue; }
-			const key = row.documentAuthority || row.slot || 'current';
+			const key = (row.at || '') + '\0' + (row.documentAuthority || row.slot || 'current');
 			if (!groups.has(key)) groups.set(key, []); groups.get(key).push(row);
 		}
 		const selected = [...groups.values()].flatMap(candidates => {
@@ -172,9 +184,9 @@ async function drafts(errors, publish) {
 		return result;
 	};
 	publish(await files());
-	let db;
+	for (const at of scopes) { let db;
 	try {
-		db = await openDatabase('rapier:recovery:6' + recoveryScope);
+		db = await openDatabase('rapier:recovery:6' + at);
 		if (db) {
 			const saved = await readRecords(db, {meta: ['current'], checkpoints: null});
 			for (const [kind, rows] of [['idb', saved.meta], ['checkpoint', saved.checkpoints]]) for (const record of rows.values()) {
@@ -183,12 +195,12 @@ async function drafts(errors, publish) {
 				try { record.canonicalText = (await readRecoveryBody(record)).text; }
 				catch (_) { errors.push('A saved draft failed its stored integrity check: ' + String(record.filename || 'recovered.md')); continue; }
 				const row = candidate(record, kind);
-				if (row) values.push(row);
+				if (row) values.push({...row, at});
 				else if (typeof record.canonicalText === 'string') errors.push('A saved draft failed its stored integrity check: ' + String(record.filename || 'recovered.md'));
 			}
 		}
 	} catch (error) { if (!forbidden(error)) errors.push('Drafts: ' + message(error)); }
-	finally { db?.close(); }
+	finally { db?.close(); } }
 	const result = await files(); publish(result); return result;
 }
 

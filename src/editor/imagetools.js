@@ -10,7 +10,7 @@ function _rapierCommitImageSource(blockId, imageIndex, replacement, preservePlac
 	const before = String(block.raw || '');
 	const after = before.slice(0, image.start) + replacement + before.slice(image.end);
 	if (after === before) return true;
-	_rapierCommitBlockEdit(block.id, before, after, {operation: 'document.change-block'});
+	if (!_rapierCommitBlockEdit(block.id, before, after, {operation: 'document.change-block'})) return false;
 	block.raw = after;
 	block.rendered = renderBlock(after);
 	block.dirty = false;
@@ -53,7 +53,7 @@ async function _rapierSetImageWidth(blockId, imageIndex, width) {
 
     const plan = _rapierPlanImageLayoutChange(record, {width: width || null});
     if (!plan || plan.refuse) {
-        showToast(plan?.refuse === 'link' ? 'Move the picture to its own line to resize it.' : 'Move the picture to its own line to resize it.', 'info');
+        showToast('Move the picture to its own line to resize it.', 'info');
         return false;
     }
     const span = _rapierExcerptCanonicalBlockSpans().get(record.block.id);
@@ -228,7 +228,6 @@ function _rapierRefreshImageTools() {
     if (opening && drawBtn && !drawBtn.hidden && drawBtn.getAttribute('aria-label') === 'edit drawing' && bar.scrollWidth > bar.clientWidth) {
         bar.scrollLeft = Math.max(0, drawBtn.offsetLeft + drawBtn.offsetWidth - bar.clientWidth);
     }
-    _rapierScheduleToastLift();
 }
 
 function _rapierHandOffFocusToImageTools() {
@@ -291,7 +290,7 @@ function _rapierRunImageAction(action) {
     if (action === 'close') { _rapierCloseImageTools(); return; }
     if (record?.image.htmlBlock) {
         if (action === 'edit') { _rapierCloseImageTools(); _enterBlockEditAtOffset(record.block.id, 0); return; }
-        if (['view', 'draw', 'trace', 'words', 'download'].includes(action)) return;
+        if (['view', 'draw', 'trace', 'download'].includes(action)) return;
         if (['size', 'smaller', 'larger'].includes(action)) {
             const stamp = _rapierMutationStamp();
             const setHeight = async height => {
@@ -358,27 +357,11 @@ function _rapierRunImageAction(action) {
     }
     if (action === 'edit') _rapierEditSelectedImage();
     if (action === 'trace') { _rapierTraceSelectedImage(); return; }
-    if (action === 'words') { void _rapierPartReady('words', RAPIER_EDITABLE_WORD).then(ready => { if (ready) return globalThis.RapierPictureWords.selected(); }); return; }
     if (action === 'draw' && _rapierDrawOffered()) {
         const ours = _rapierDrawImageIsOurs(_rapierImageRuntime.image);
         void _rapierPartReady('drawing').then(ready => { if (ready) { if (ours) _rapierDrawPart.edit(); else void _rapierDrawPart.onPicture(); } });
     }
     if (action === 'delete') void globalThis.RapierImageFlow?.remove?.();
-}
-
-async function _rapierPictureWithoutPlace(bytes, signal) {
-    const {withoutLocation} = globalThis.RapierPicturePlace, codec = globalThis.RapierEmbeddedImages.codec;
-    try {
-        if (globalThis.RapierImageAssets.isJxl(bytes)) try {
-            const jpeg = withoutLocation(await codec('restore', bytes.slice(), {}, {signal}));
-            return jpeg.removed ? await codec('recompress', jpeg.bytes, {effort: 7}, {signal}) : bytes;
-        } catch (error) { if (error?.name === 'AbortError') throw error; }
-        return withoutLocation(bytes)?.bytes || bytes;
-    } catch (error) {
-        if (error?.name === 'AbortError') throw error;
-        console.warn('[rapier] the place could not be taken out', error);
-        return bytes;
-    }
 }
 
 async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, options = {}) {
@@ -457,14 +440,14 @@ async function _rapierNormaliseRaster(file, profile = 'jxl', transform = null, o
                         if (profile === 'jxl' && !transform && !(options.maxDimension > 0 && longest > options.maxDimension) && _rapierJxlEncoderPresent()) {
                             try {
                                 options.status?.('Making the compact image on this device…');
-                                const hd = await heic.decodeHeic(bytes, {wide: heic.heicBitDepth(bytes) > 8, signal: options.signal});
+                                const hd = await heic.decodeHeic(bytes, {wide: heic.parseHeicMeta(bytes).bitDepth > 8, signal: options.signal});
                                 check();
                                 const colorOpts = hd.icc ? {icc: hd.icc} : (hd.cicp || {});
                                 const input = {width: hd.width, height: hd.height, data: hd.data, ...(hd.bitDepth === 16 ? {bitDepth: 16} : {}), ...colorOpts};
                                 let encoded = await globalThis.RapierEmbeddedImages.codec('encode', input,
                                     {fidelity: {quality: 90}, effort: 7},
                                     {signal: options.signal, progress: value => options.progress(0.05 + value * 0.9)});
-                                encoded = globalThis.RapierPicturePlace.withoutLocation(heic.carryHeicMetadata(encoded, {exif: hd.exif, xmp: hd.xmp})).bytes;
+                                encoded = globalThis.RapierPicturePlace.withoutPreview(globalThis.RapierPicturePlace.withoutLocation(heic.carryHeicMetadata(encoded, {exif: hd.exif, xmp: hd.xmp})).bytes).bytes;
                                 check();
                                 options.status?.('Preparing the embedded image…');
                                 return await finish(encoded, hd.width, hd.height);
@@ -575,7 +558,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
     if (_rapierPictureBlocked()) return false;
     if (rapier.document.docKind !== 'markdown') { showToast('Pictures work only in Markdown.', 'info'); return false; }
 
-    const opening = target.direct?.progress ? null : _rapierProgressOpen({label: 'Opening image', after: 500});
+    const opening = target.direct?.progress ? null : _rapierProgressOpen({still: true, label: 'Opening image', after: 500});
     const reading = _rapierReadRasterFile(file).then(value => ({value}), error => ({error}));
     const loadToken = rapier.identity.loadToken;
     let stamp, read;
@@ -617,7 +600,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
     const nativeIntake = window.RapierPlatform?.environment?.native === true && Number.isSafeInteger(Number(target.nativeIntake?.nativeIntakeId)) &&
         Number(target.nativeIntake?.nativeIntakeId) > 0 ? target.nativeIntake : null;
     const keepHere = !nativeIntake && !_rapierEmbed.active && !_rapierNotesOwnTheDocument() && window.RapierPlatform?.recovery?.ownsStore !== true;
-    const keepInNote = !nativeIntake && !_rapierEmbed.active && !captured.replaceImage && _rapierNotesOwnTheDocument();
+    const keepInNote = (!nativeIntake || nativeIntake.purpose === 'clipboard') && !_rapierEmbed.active && !captured.replaceImage && _rapierNotesOwnTheDocument();
     let nativeRetired = false, inNote = null, inNoteReference = '';
     let keeping = null;
     const keepOriginal = (convertedAsset = null) => {
@@ -641,7 +624,7 @@ async function _rapierPasteRasterImage(file, target = {}) {
             const name = inNote; inNote = null;
             if (discard) await _rapierNotesOriginals.drop(name);
             else _rapierNotesOriginals.place(name, inNoteReference);
-            return;
+            if (!nativeIntake) return;
         }
         const record = nativeIntake ? null : await keeping?.catch(() => null);
         if (nativeIntake ? nativeRetired : !record) return;
@@ -944,7 +927,7 @@ function _rapierTraceSelectedImage() {
                 {value: 'poster', label: 'Poster'},
                 {value: 'silhouette', label: 'Silhouette'},
             ]},
-            {type: 'range', label: 'Detail', min: 1, max: 5, step: 1, value: 5},
+            {type: 'range', label: 'Detail', min: 1, max: 5, step: 1, value: 3},
             {type: 'select', label: 'Place', value: 'replace', options: [
                 {value: 'replace', label: 'Replace picture'},
                 {value: 'beside', label: 'Beside picture'},
@@ -962,7 +945,7 @@ function _rapierTraceSelectedImage() {
             const row = await globalThis.RapierEmbeddedImages.portable(_rapierSourceText(), id, {png: true});
             processing.signal?.throwIfAborted();
             const mode = values[0] || 'color';
-            const detail = Math.max(1, Math.min(5, Math.round(Number(values[1]) || 5)));
+            const detail = Math.max(1, Math.min(5, Math.round(Number(values[1]) || 3)));
             const traced = await globalThis.RapierSvgTracePart.traceSource(row.url, {mode, detail}, {
                 signal: processing.signal,
                 progress: fraction => processing.progress?.(fraction),

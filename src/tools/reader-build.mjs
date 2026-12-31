@@ -47,12 +47,12 @@ const MODULES = {
 };
 const READ_ALL = new Set(['RapierOcr']);
 const PLANNER_EXPORTS = {
-	RapierImageLayout: ['alphaProfile', 'besideSlices', 'boxClearance', 'edgeLines', 'edgeMarks', 'flowLines', 'frameScale', 'imageBox', 'imageOnly', 'lineMetrics', 'linesSlices', 'linesTop', 'mapFragment', 'parseProfile', 'pictureSlices', 'polygonProfile', 'rasterReserved', 'rasterTiltProfile', 'rotatedBoundsRad', 'rotatedRasterAlpha', 'serializeProfile', 'wrapShape'],
+	RapierImageLayout: ['alphaProfile', 'besideSlices', 'createFlow', 'edgeLines', 'edgeMarks', 'flowLines', 'frameScale', 'imageBox', 'imageOnly', 'insideSlices', 'lineMetrics', 'linesSlices', 'linesTop', 'parseProfile', 'pictureSlices', 'polygonProfile', 'rasterReserved', 'rasterTiltProfile', 'roomEnd', 'rotatedBoundsRad', 'rotatedRasterAlpha', 'serializeProfile', 'slotsForBand'],
 	RapierMdLayoutSpec: ['formatLayout', 'objectHeight', 'parseLayout', 'parseLayoutAttribute', 'wrapColumnFloor', 'wrapNeighbour', 'wrapTextBlock'],
-	RapierTextPreparation: ['captureFontAuthority', 'createPreparationScope', 'fontReady', 'invalidateRichMetrics', 'paragraphItems', 'prepareRichParagraph', 'supportsRichStyle'],
+	RapierTextPreparation: ['captureFontAuthority', 'createPreparationScope', 'fontReady', 'invalidateRichMetrics', 'paragraphItems', 'supportsRichStyle'],
 };
 export const READER_CAPABILITIES = Object.freeze(Object.keys(MODULES));
-const BROWSER = new Set(('arguments window document globalThis self location navigator history localStorage sessionStorage console performance crypto Node Element HTMLElement HTMLInputElement ' +
+const BROWSER = new Set(('arguments window document globalThis self location navigator BroadcastChannel history localStorage sessionStorage console performance crypto Node Element HTMLElement HTMLInputElement ' +
 	'Range Highlight CSS CSSStyleSheet DOMParser URL URLSearchParams TextEncoder TextDecoder Blob ClipboardItem Response FontFace Image Event CustomEvent MessageChannel DecompressionStream CompressionStream AbortSignal requestIdleCallback ' +
 	'NodeFilter ResizeObserver IntersectionObserver MutationObserver matchMedia getComputedStyle requestAnimationFrame cancelAnimationFrame setTimeout clearTimeout setInterval clearInterval ' +
 	'queueMicrotask addEventListener removeEventListener postMessage fetch atob btoa structuredClone indexedDB caches isSecureContext DOMException AbortController Promise Math JSON Object ' +
@@ -271,7 +271,7 @@ export async function buildReader({root = here, unchecked = [], toolchainCanonic
 	}
 	report.unresolved = linked.unresolved.filter(name => !BROWSER.has(name));
 	const PROVIDED = ['DOMPurify', 'IDBKeyRange', 'URIError', 'RapierImageAssets', 'RapierPictureMarks', 'RapierDiagramTheme', 'RapierPluginLoader', 'RapierUnpack', 'modules'];
-	const GUARDED = ['_rapierSourceWithoutPlace', '_rapierDocumentPart', '_rapierDrawReadSVGRecipe', '_rapierDrawShapeProfileFor', 'RapierBundledPlugins', 'RapierLexer', 'RapierParts', '_rapierPersonal', '_rapierNotesLib'];
+	const GUARDED = ['_rapierSeenSweep', '_rapierSourceWithoutPlace', '_rapierDocumentPart', '_rapierDrawReadSVGRecipe', '_rapierDrawShapeProfileFor', 'RapierBundledPlugins', 'RapierLexer', 'RapierParts', '_rapierPersonal', '_rapierNotesLib'];
 	const UNREACHED = ['RapierLedgerCarried'];
 	const known = new Set([...PROVIDED, ...GUARDED, ...UNREACHED]);
 	const missing = report.unresolved.filter(name => !known.has(name));

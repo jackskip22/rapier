@@ -22,17 +22,16 @@ if (typeof FontFace === 'function' && globalThis.__rapierServerRenderHost !== tr
 }
 if (_rapierHouseFaces.length) {
 	const cuts = new Map(), stood = new Set();
-	for (const cut of globalThis.RapierDrawHouse.FONT_CUTS) for (const {family, also, weight} of globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS)
-		if (family === cut.family) for (const name of [family, also]) {
+	for (const cut of globalThis.RapierDrawHouse.FONT_CUTS) for (const {family, also, weights, weight: own} of globalThis.RapierCodecs.modules['shell/fonts/docx-fonts.mjs'].DOCX_FONTS)
+		if (family === cut.family) for (const weight of weights || [own]) for (const name of [family, also]) {
 			const descriptors = {weight: String(weight), style: cut.style}, stand = name + weight + cut.style;
 			if (family === 'Gothic Web Mono' && !stood.has(stand)) { stood.add(stand); _rapierHouseStandIns(name, descriptors); }
 			cuts.set(_rapierHouseAdd(name, cut.path, {...descriptors, unicodeRange: cut.range}, cut.style === 'italic'), family + cut.style);
 		}
-	let said = false;
 	const tried = new Set(), missed = () => _rapierHouseFaces.filter(row => row[1].status === 'error');
 	const again = async () => {
 		const paths = new Set(missed().map(row => row[4]));
-		if (!paths.size) return void (said = false);
+		if (!paths.size) return;
 		await Promise.all([...paths].map(path => fetch('https://rapier.website/' + path, {cache: 'reload'}).catch(() => null)));
 		const names = new Set(missed().map(row => row[0]));
 		for (const row of _rapierHouseFaces) if (names.has(row[0])) { document.fonts.delete(row[1]); if (row[1].status === 'error') row[1] = row[3](); }
@@ -42,9 +41,7 @@ if (_rapierHouseFaces.length) {
 	document.fonts.addEventListener('loadingerror', event => {
 		if (_rapierFontApp) {
 			const paths = _rapierHouseFaces.filter(row => event.fontfaces.includes(row[1])).map(row => row[4]);
-			if (paths.some(path => !tried.has(path))) { for (const path of paths) tried.add(path); void again(); return; }
-			if (paths.length && !said) showToast('', 'error', null, globalThis.RapierDrawHouse.fontUnavailable());
-			said ||= paths.length > 0;
+			if (paths.some(path => !tried.has(path))) { for (const path of paths) tried.add(path); void again(); }
 			return;
 		}
 		const lost = new Set(event.fontfaces.map(face => cuts.get(face)).filter(Boolean));
@@ -677,7 +674,7 @@ function _rapierFontSheetOpen(options = null) {
 		if (busy) return;
 		if (!_rapierMutationStampIsCurrent(stamp) || _rapierSourceText() !== before) { note('Document changed. Open Fonts again.'); return; }
 		busy = true; panel.setAttribute('aria-busy', 'true');
-		const progress = _rapierProgressOver(overlay), popup = progress.open({label: 'Preparing font', after: 500});
+		const progress = _rapierProgressOver(overlay), popup = progress.open({still: true, label: 'Preparing font', after: 500});
 		try {
 			const changed = await _rapierDocumentFonts.chooseDefault(family, {current: () => overlay.isConnected &&
 				_rapierMutationStampIsCurrent(stamp) && _rapierSourceText() === before});
@@ -734,7 +731,7 @@ function _rapierFontSheetOpen(options = null) {
 		const files = [...(input.files || [])]; input.value = '';
 		if (!files.length || busy) return;
 		busy = true; panel.setAttribute('aria-busy', 'true'); note('');
-		const progress = _rapierProgressOver(overlay), popup = progress.open({label: 'Adding fonts', after: 500});
+		const progress = _rapierProgressOver(overlay), popup = progress.open({still: true, label: 'Adding fonts', after: 500});
 		try {
 			const result = await _rapierDocumentFonts.add(files);
 			paint(); note(result.refused.map(row => row.name + ': ' + row.reason).join('\n'));

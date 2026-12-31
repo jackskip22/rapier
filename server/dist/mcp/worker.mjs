@@ -29,7 +29,7 @@ import {browserWhere} from './browser-where.mjs';
 import {meter, routeClass, personOf, callerOf, takeDailyShare} from './governor.mjs';
 import { parseFlowchart } from '../spec/flowchart.mjs';
 import {packedSource, picturesWritten, withoutTakenOut} from '../spec/word-record.mjs';
-import {withoutLocation} from '../jxl/meta.mjs';
+import {withoutLocation, withoutPreview} from '../jxl/meta.mjs';
 import { GUIDE_TOPICS, HOST_TOOLS, TOOLS, HUMAN_OPERATIONS, ICONS, MAX_TEXT_BYTES, MAX_EXPORT_BYTES, MAX_FILENAME_CHARS, UI_RESOURCE, clipHumanMessage, getTool, getHumanOperation, inputGuide, mcpDescriptors, publishedSchema, validateInput, withoutNulls } from '../agent/catalog.mjs';
 import { analyzeDocument } from '../agent/structure.mjs';
 import { analyzeMarkdown, checkMarkdownReferences } from '../agent/markdown-server.mjs';
@@ -305,10 +305,13 @@ const fileSource = async (text, docKind) => docKind === 'markdown' && /<!-- (?:r
 
 function pictureWithoutPlace(url) {
   const comma = url.indexOf(',') + 1;
-  let clean;
-  try { clean = withoutLocation(decodeDataImage(url)); } catch { return url; }
-  if (!clean?.removed) return url;
-  return url.slice(0, comma) + encodeBase64(clean.bytes);
+  let placed, small;
+  try {
+    const given = decodeDataImage(url);
+    placed = withoutLocation(given); small = withoutPreview(placed?.bytes || given);
+  } catch { return url; }
+  if (!placed?.removed && !small.removed) return url;
+  return url.slice(0, comma) + encodeBase64(small.bytes);
 }
 const EXPORT_HEADERS = Object.freeze({'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex'});
 function exportedFile(request, headers, {name, mimeType, bytes: size}, bytes) {

@@ -141,7 +141,7 @@
 		view.inert = _rapierPageBehind();
 		document.body.append(root);
 		const notices = document.getElementById('toast-root');
-		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
+		if (notices) { view.notices = {root: notices, home: notices.parentElement}; root.append(notices); }
 		if (typeof _rapierBackHold === 'function') _rapierBackHold();
 		if (typeof _rapierDoorPathMark === 'function') _rapierDoorPathMark('diff', true);
 		document.documentElement.classList.remove('rapier-diff-start');

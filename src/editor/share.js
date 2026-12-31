@@ -589,10 +589,7 @@ async function _rapierQuoteCardDocument(blob, name) {
 	return null;
 }
 function _rapierLedgerCapture() {
-	return RapierLedger.exportLedger({text: _rapierGetCanonicalText(), metadata: _rapierDocumentMetadata(),
-		records: rapier.undo.ledger.map(_rapierJournalRecord), documentAuthority: String(rapier.identity.authority),
-		revision: Number(rapier.revision.settled), root: rapier.document.source.rootId,
-		complete: _rapierHistoryIsComplete() && !rapier.undo.trimReason});
+	return RapierLedger.exportLedger(_rapierLedgerInput());
 }
 function _rapierLedgerInput() {
 	return Object.defineProperty({text: _rapierGetCanonicalText(), metadata: _rapierDocumentMetadata(),

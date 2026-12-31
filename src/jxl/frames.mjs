@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {checkCanvas} from '../images/damaged.mjs';
+import {formatOf} from './formats.mjs';
 
 export const FRAME_PIXELS = 80_000_000, PIXELS = 24_000_000;
 export const FRAMES = 3600, DOCUMENT_BYTES = 16 * 1024 * 1024;
@@ -8,20 +9,17 @@ export const PIXEL_RATE = 16_000_000;
 
 const ascii = (bytes, at, text) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
 export function mediaKind(bytes, type = '') {
-	if (ascii(bytes, 0, 'GIF8')) return 'image/gif';
-	if (bytes[0] === 0x89 && ascii(bytes, 1, 'PNG')) {
+	const format = formatOf(bytes), is = format?.type ?? type;
+	if (/^video\//.test(is)) return 'video';
+	if (format?.id === 'png') {
 		for (let at = 8; at + 8 <= bytes.length;) {
 			const length = (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
-			if (ascii(bytes, at + 4, 'acTL')) return 'image/png';
+			if (ascii(bytes, at + 4, 'acTL')) return is;
 			if (ascii(bytes, at + 4, 'IDAT')) return '';
 			at += 12 + length;
 		}
-		return '';
 	}
-	if (ascii(bytes, 0, 'RIFF') && ascii(bytes, 8, 'WEBPVP8X')) return bytes[20] & 2 ? 'image/webp' : '';
-	if (bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3) return 'video';
-	if (ascii(bytes, 4, 'ftyp')) { const brand = String.fromCharCode(...bytes.subarray(8, 12)); return brand === 'avis' ? 'image/avif' : /^(avif|hei[cfmsx]|hev[cx]|mif1|msf1|jxl )/.test(brand) ? '' : 'video'; }
-	return /^video\//.test(type) ? 'video' : '';
+	return format?.id === 'gif' || format?.id === 'webp' && ascii(bytes, 12, 'VP8X') && bytes[20] & 2 || ascii(bytes, 4, 'ftypavis') ? is : '';
 }
 
 const stopped = () => new DOMException('Image processing canceled', 'AbortError');

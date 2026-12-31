@@ -1,0 +1,3 @@
+@font-face{font-family:'Rapier Russian Headline';font-weight:300 600;src:url(headline.woff2)}
+[lang=ru] .rapier-jxl-tabs .rapier-jxl-tabs__tab{font-family:'Rapier Russian Headline',var(--font-sans);font-weight:300;letter-spacing:-.05em}
+[lang=ru] .rapier-jxl-tabs .rapier-jxl-tabs__tab[aria-selected=true]{font-weight:600}

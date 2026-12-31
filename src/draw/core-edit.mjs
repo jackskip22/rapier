@@ -3,6 +3,7 @@ import {
 	RAPIER_DRAW_VERSION,
 	_rapierDrawAdmitRecipe,
 	_rapierDrawArrowHitPolyline,
+	_rapierDrawBBox,
 	_rapierDrawBuildSVG,
 	_rapierDrawClamp,
 	_rapierDrawClosestOnSeg,
@@ -10,6 +11,7 @@ import {
 	_rapierDrawIsClosedStroke,
 	_rapierDrawNibLevel,
 	_rapierDrawPointInPolygon,
+	_rapierDrawRDP,
 	_rapierDrawRDPClosed,
 	_rapierDrawReadRecipeFromSVGText,
 	_rapierDrawRectPolygon,
@@ -22,33 +24,7 @@ import {
 	_rapierDrawWorkCount,
 } from "./core.mjs";
 
-function _rapierDrawRDPWeighted(points, eps, channels) {
-	if (points.length < 3) return points.slice();
-	const keep = new Uint8Array(points.length), stack = [0, points.length - 1];
-	let work = 0;
-	keep[0] = keep[points.length - 1] = 1;
-	while (stack.length) {
-		const end = stack.pop(), start = stack.pop();
-		if (end - start < 2) continue;
-		work = _rapierDrawWorkCount(work + end - start - 1, 4194304);
-		const p1 = points[start], p2 = points[end];
-		const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy) || 1e-6;
-		let maxD = -1, index = start;
-		for (let i = start + 1; i < end; i++) {
-			const p = points[i], t = (i - start) / (end - start);
-			let d = Math.abs(dy * p[0] - dx * p[1] + p2[0] * p1[1] - p2[1] * p1[0]) / len;
-			for (const [idx, weight] of channels || []) {
-				const v = p[idx], v1 = p1[idx], v2 = p2[idx];
-				if (typeof v !== 'number' || typeof v1 !== 'number' || typeof v2 !== 'number') continue;
-				const chanD = Math.abs(v - (v1 + (v2 - v1) * t)) * weight;
-				if (chanD > d) d = chanD;
-			}
-			if (d > maxD) { maxD = d; index = i; }
-		}
-		if (maxD > eps) { keep[index] = 1; stack.push(start, index, index, end); }
-	}
-	return points.filter((point, index) => keep[index]);
-}
+const _rapierDrawRDPWeighted = _rapierDrawRDP;
 
 function _rapierDrawLabelFraction(shape, recipe, point) {
 	const path = _rapierDrawArrowHitPolyline(shape, recipe);
@@ -142,6 +118,17 @@ function _rapierDrawOrnamentSubpaths(shape) {
 		if (sp.closed && pts.length >= 3) closed.push(pts);
 	}
 	return {contours, closed};
+}
+
+function _rapierDrawOrnamentWithout(shape, gone) {
+	const written = shape.ornament.d.match(/M[^M]*/g) || [], rings = _rapierDrawOrnamentSubpaths(shape)?.contours;
+	if (written.length < 2 || rings?.length !== written.length) return null;
+	const turn = rings.map(r => r.reduce((sum, p, i) => { const q = r[(i + 1) % r.length]; return sum + p[0] * q[1] - q[0] * p[1]; }, 0));
+	const outer = Math.sign(turn.reduce((most, t) => Math.abs(t) > Math.abs(most) ? t : most, 0)), box = rings.map(_rapierDrawBBox);
+	const lost = rings.map((r, i) => Math.sign(turn[i]) === outer && gone(r, box[i])), taken = [...lost.keys()].filter(i => lost[i]);
+	if (!taken.length) return null;
+	const d = written.filter((_, i) => !lost[i] && !(Math.sign(turn[i]) !== outer && taken.some(k => box[i].minX >= box[k].minX && box[i].maxX <= box[k].maxX && box[i].minY >= box[k].minY && box[i].maxY <= box[k].maxY && _rapierDrawPointInPolygon(rings[i][0], rings[k])))).join('');
+	return {...shape, ornament: {...shape.ornament, d}};
 }
 
 function _rapierDrawPointInOrnament(shape, pt, allowOutline = false) {
@@ -1225,9 +1212,7 @@ function _parseSvgPathData(dAttr, ctm) {
 
 function _strokeWidthToNib(worldWidth) {
 	if (!(worldWidth > 0)) return undefined;
-	const scale = worldWidth / 2.6;
-	const approx = Math.round(1 + Math.pow(Math.max(0, (scale - 0.3) / 5.7), 0.72) * 24);
-	return _rapierDrawNibLevel(_rapierDrawClamp(approx, 1, 25));
+	return _rapierDrawNibLevel(worldWidth * 9 / 2.6);
 }
 
 function _rapierDrawParseSVG(svgText, options = {}) {
@@ -1344,7 +1329,7 @@ function _rapierDrawParseSVG(svgText, options = {}) {
 	}
 
 	const shapes = [];
-	let shapeSeq = 0, groupSeq = 0;
+	let shapeSeq = 0, groupSeq = 0, walked = 0;
 	const nextId = () => 's' + (++shapeSeq);
 	const nextGroup = () => 'g' + (++groupSeq);
 
@@ -1381,27 +1366,25 @@ function _rapierDrawParseSVG(svgText, options = {}) {
 		};
 	}
 
-	function collectText(node, lines, state) {
+	function collectText(node, lines) {
 		let cur = '';
-		for (const ch of node.children || []) {
-			if (ch.tag === '#text') {
-				cur += ch.text.replace(/\s+/g, ' ');
-			} else if (ch.tag === 'tspan') {
-				const newLine = ch.attrs?.role === 'line' || ch.attrs?.dy != null && parseFloat(ch.attrs.dy) > 0 || (ch.attrs?.y != null && (cur.trim() || lines.length));
-				if (cur.trim()) { lines.push(cur.trim()); cur = ''; }
-				else if (newLine && lines.length) {   }
-				const sub = [];
-				collectText(ch, sub, state);
-				if (sub.length) lines.push(...sub);
+		const read = parent => {
+			for (const ch of parent.children || []) {
+				if (ch.tag === '#text') cur += ch.text.replace(/\s+/g, ' ');
+				else if (ch.tag === 'tspan') {
+					if (cur.trim() && (ch.attrs?.role === 'line' || ch.attrs?.y != null || parseFloat(ch.attrs?.dy) > 0)) { lines.push(cur.trim()); cur = ''; }
+					read(ch);
+				}
 			}
-		}
+		};
+		read(node);
 		if (cur.trim()) lines.push(cur.trim());
 	}
 
 	const SKIP_TAGS = new Set(['defs', 'style', 'metadata', 'title', 'desc', 'namedview', 'clippath', 'mask', 'pattern', 'marker', 'symbol', 'filter', 'lineargradient', 'radialgradient', 'script', 'foreignobject']);
 
 	function walk(node, parentCtm, inheritedStyle, activeGroup, depth = 0, useCtx = null) {
-		if (!node || node.tag === '#text' || (SKIP_TAGS.has(node.tag) && !(useCtx && node.tag === 'symbol')) || shapes.length >= 2000) return;
+		if (!node || node.tag === '#text' || (SKIP_TAGS.has(node.tag) && !(useCtx && node.tag === 'symbol')) || shapes.length >= 2000 || ++walked > 50000) return;
 		const style = resolveStyle(node, inheritedStyle);
 		if ((style.display || '').toLowerCase() === 'none' || (style.visibility || '').toLowerCase() === 'hidden') return;
 		const ownMat = _parseTransform(node.attrs?.transform);
@@ -1417,16 +1400,14 @@ function _rapierDrawParseSVG(svgText, options = {}) {
 					ctm = _mulMat(ctm, [usx, 0, 0, usy, -symVb[0] * usx, -symVb[1] * usy]);
 				}
 			}
-			let nextGroup = activeGroup;
+			let group = activeGroup;
 			if (tag === 'g' && !activeGroup) {
 				const isLayer = (node.attrs?.groupmode || '').toLowerCase() === 'layer';
 				const elementChildren = (node.children || []).filter(c => c.tag !== '#text' && !SKIP_TAGS.has(c.tag));
 				const isSingleRootWrapper = depth === 1 && (root.children || []).filter(c => c.tag !== '#text' && !SKIP_TAGS.has(c.tag)).length === 1;
-				if (!isLayer && !isSingleRootWrapper && elementChildren.length >= 2) {
-					nextGroup = nextGroup || nextGroupId();
-				}
+				if (!isLayer && !isSingleRootWrapper && elementChildren.length >= 2) group = nextGroup();
 			}
-			for (const ch of node.children || []) walk(ch, ctm, style, nextGroup, depth + 1);
+			for (const ch of node.children || []) walk(ch, ctm, style, group, depth + 1);
 			return;
 		}
 
@@ -1464,7 +1445,7 @@ function _rapierDrawParseSVG(svgText, options = {}) {
 
 		if (tag === 'text') {
 			const lines = [];
-			collectText(node, lines, {});
+			collectText(node, lines);
 			const label = lines.join('\n').trim();
 			if (!label) return;
 			const paint = applyPaintFields(style, ctm);
@@ -1707,8 +1688,7 @@ function _rapierDrawParseSVG(svgText, options = {}) {
 		}
 	}
 
-	function nextGroupId() { return nextGroup(); }
-	walk(root, rootCtm, {opacity: 1}, options.groupAll ? nextGroupId() : null, 0);
+	walk(root, rootCtm, {opacity: 1}, options.groupAll ? nextGroup() : null, 0);
 	if (!shapes.length) return null;
 
 	const validShapes = [];
@@ -1743,7 +1723,7 @@ function _findBalancedGroupEnd(xml, openAt) {
 
 function _rapierDrawCleanSVG(svg) {
 	if (typeof svg !== 'string' || !svg) return '';
-	let out = svg.replace(/<metadata\b[^>]*id=["']rapier-(?:draw|ledger)["'][^>]*>[\s\S]*?<\/metadata>/g, '').replace(/<defs\b[^>]*data-rapier-ledger-rasters=[^>]*>[\s\S]*?<\/defs>/g, '');
+	let out = svg.replace(/<metadata\b[^>]*id=["']rapier-(?:draw|ledger)["'][^>]*>[\s\S]*?<\/metadata>/g, '').replace(/<defs\b[^>]*data-rapier-(?:ledger-rasters|hidden)=[^>]*>[\s\S]*?<\/defs>/g, '');
 	const bgStyleRe = /<style>\.(rapier-bg-[A-Za-z0-9_-]+)-d\{display:none\}@media\s*\(prefers-color-scheme:dark\)\{[^<]*\}<\/style>/g;
 	let bm;
 	while ((bm = bgStyleRe.exec(out)) !== null) {
@@ -1779,6 +1759,7 @@ export {
 	_rapierDrawRDPWeighted,
 	_rapierDrawLabelFraction,
 	_rapierDrawOrnamentSubpaths,
+	_rapierDrawOrnamentWithout,
 	_rapierDrawPointInOrnament,
 	_rapierDrawCanEditPath,
 	_rapierDrawCloneEditablePath,

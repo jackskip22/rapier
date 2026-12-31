@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {createPreparationScope, supportsRichStyle, captureFontAuthority} from './preparation.mjs';
+import {createPreparationScope, supportsRichStyle, captureFontAuthority, laysAsMeasured} from './preparation.mjs';
 import {createParagraphFitter} from './paragraph-fit.mjs';
 import {initialRange, segment, opening} from './initial-range.mjs';
 
@@ -7,11 +7,11 @@ export function createTypography() {
   const fitter = createParagraphFitter();
   const mark = 'data-rapier-typography', boundary = mark + '-break', hang = mark + '-hang';
   const protectedInitial = mark + '-protected-initial';
-  const gapMark = mark + '-gap', fitMark = mark + '-fit';
+  const gapMark = mark + '-gap', fitMark = mark + '-fit', jumpMark = mark + '-jump';
   const exclude = 'code,kbd,samp,math,script,style,.math-rendered,[hidden]';
   const candidates = 'p[data-md-hyphens="auto"],p[data-md-lines],p[data-md-hanging="on"],p[' + mark + ']';
   const properties = ['--md-drop-cap-font', '--md-hang-start'];
-  const states = new WeakMap(), documents = new WeakMap(), live = new Set(), refused = new WeakMap();
+  const states = new WeakMap(), documents = new WeakMap(), live = new Set(), refused = new WeakMap(), rowsOf = new WeakMap();
   function scope(document) {
     let value = documents.get(document);
     if (!value) { value = createPreparationScope(document); documents.set(document, value); }
@@ -397,7 +397,11 @@ export function createTypography() {
   }
 
   function floatMeasures(paragraph, style, box, width) {
-    const view = paragraph.ownerDocument.defaultView;
+    const view = paragraph.ownerDocument.defaultView, rows = rowsOf.get(paragraph);
+    if (rows) {
+      const slots = rows.rows.flatMap((runs, row) => runs.map(run => ({...run, row})));
+      return {slots, widths: slots.map(slot => Math.floor((slot.width - 1) * 64) / 64), width, lineHeight: rows.lineHeight, key: 'rows:' + slots.map(slot => [slot.row, slot.x, slot.width].join(',')).join(';')};
+    }
     const pictures = paragraph.ownerDocument.getElementsByClassName('rapier-wrap-picture');
     if (pictures.length) {
       const lines = [...paragraph.getClientRects()];
@@ -408,7 +412,10 @@ export function createTypography() {
         if (lines.some(line => line.left < bounds.right && line.right > bounds.left && line.top < bottom && line.bottom > bounds.top)) return {refuse: true};
       }
     }
-    const floats = [...paragraph.children].filter(element => element.matches(flowFloat) && view.getComputedStyle(element).cssFloat !== 'none');
+    const floats = [...paragraph.ownerDocument.querySelectorAll(flowFloat)].filter(element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.width > 0 && bounds.top < box.bottom && bounds.bottom > box.top && view.getComputedStyle(element).cssFloat !== 'none';
+    });
     if (!floats.length) return null;
     const lineHeight = parseFloat(style.lineHeight);
     if (!(lineHeight > 0)) return {refuse: true};
@@ -467,9 +474,28 @@ export function createTypography() {
     }
   }
 
-  function project(paragraph, saved, geometry, plan) {
+  function settleRows(paragraph, projection, plan, {slots, widths, width}, text) {
+    const left = contentLeft(paragraph), ends = projection.ends.map(node => node?.getClientRects()[0]?.right - left);
+    let row = NaN, moved = 0;
+    const gaps = plan.lines.map((line, index) => {
+      const slot = slots[index] ?? {row: -2 - index, x: 0}, spaces = text.slice(line.start, line.end).match(/[\t\r\n\f ]+/g)?.length;
+      if (!Number.isFinite(ends[index])) return null;
+      if (slot.row !== row) { row = slot.row; moved = 0; }
+      const over = ends[index] + moved - (slot.x + (widths[index] ?? width) + line.closing), next = slots[index + 1], give = spaces && Math.abs(over) > .5 ? over : 0;
+      if (give) for (const {node, property, line: at} of projection.bindings) if (at === index && property === 'wordSpacing') node.style.wordSpacing = line.wordSpacing - give / spaces + 'px';
+      const gap = next?.row === row ? next.x - (ends[index] + moved - give) : null;
+      moved += (gap ?? 0) - give;
+      return gap;
+    });
+    gaps.forEach((gap, index) => { if (gap != null) projection.ends[index].style.marginInlineEnd = Math.max(0, gap) + 'px'; });
+  }
+  function contentLeft(paragraph) {
+    const style = paragraph.ownerDocument.defaultView.getComputedStyle(paragraph);
+    return paragraph.getBoundingClientRect().left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0);
+  }
+  function project(paragraph, saved, geometry, plan, beside) {
     if (paragraph.textContent !== saved.text) return false;
-    const operations = [], inserts = [], bindings = [];
+    const operations = [], inserts = [], bindings = [], lineEnds = [], slots = beside?.slots;
     for (let lineIndex = 0; lineIndex < plan.lines.length; lineIndex++) {
       const line = plan.lines[lineIndex];
       const words = geometry.segments[line.segment].words;
@@ -485,8 +511,9 @@ export function createTypography() {
         add(line.end);
       }
       if (line.letterSpacing) operations.push({start:line.start,end:line.end,letter:true,line:lineIndex});
-      if (line.kind === 'space') operations.push({start:line.end,end:line.next,boundary:true});
-      else if (line.kind !== 'end') inserts.push({offset:line.end,glyph:line.glyph,line:lineIndex,protrudes:line.closing>0});
+      const jump = slots?.[lineIndex + 1]?.row === slots?.[lineIndex]?.row ? slots?.[lineIndex + 1] : null;
+      if (line.kind === 'space') operations.push({start:line.end,end:line.next,boundary:true,line:lineIndex,jump});
+      else if (line.kind !== 'end') inserts.push({offset:line.end,glyph:line.glyph,line:lineIndex,protrudes:line.closing>0,jump});
       const first = words[line.firstWord], last = words[line.lastWord];
       if (first.opening && line.start === first.start) operations.push({start:first.start,end:first.openEnd,opening:true,line:lineIndex});
       if (last.closing && line.end === last.end) operations.push({start:last.closeStart,end:last.end,closing:true,line:lineIndex});
@@ -525,7 +552,7 @@ export function createTypography() {
           if (op.letter) bindings.push({node:wrapper,property:'letterSpacing',line:op.line,sign:1});
           if (op.boundary) {
             wrapper.setAttribute(mark+'-separator','');
-            if (end===op.end) wrapper.setAttribute(boundary,'');
+            if (end===op.end) {wrapper.setAttribute(op.jump?jumpMark:boundary,'');lineEnds[op.line]=wrapper;}
           }
           if (op.opening && start===op.start) {wrapper.setAttribute(hang,'start');bindings.push({node:wrapper,property:'opening',line:op.line,sign:-1});}
           if (op.closing && end===op.end) {wrapper.setAttribute(hang,'end');bindings.push({node:wrapper,property:'closing',line:op.line,sign:-1});}
@@ -537,13 +564,15 @@ export function createTypography() {
     for (const insert of inserts) {
       const at=ends.get(insert.offset);
       const marker=paragraph.ownerDocument.createElement('span');marker.setAttribute(boundary,insert.glyph?'hyphen':'');
+      if (insert.jump) marker.setAttribute(jumpMark,'');
+      lineEnds[insert.line]=marker;
       if (insert.glyph) marker.style.setProperty('--md-fit-hyphen',JSON.stringify(insert.glyph));
       if (insert.protrudes) bindings.push({node:marker,property:'closing',line:insert.line,sign:-1});
       at.after(marker);
     }
-    const projection = {bindings,topology:topology(plan)};
+    const projection = {bindings,ends:Array.from({length:plan.lines.length},(_,index)=>lineEnds[index]),topology:topology(plan) + (slots ? beside.key : '')};
     updateProjection(projection,plan);
-    paragraph.setAttribute(fitMark,'');return projection;
+    paragraph.setAttribute(fitMark,'');if (slots) settleRows(paragraph,projection,plan,beside,saved.text);return projection;
   }
 
   function laidAsPlanned(paragraph, job) {
@@ -551,7 +580,9 @@ export function createTypography() {
     const totalHeight = rects.length > 1 && style.display !== 'inline' ? rects.reduce((sum, rect) => sum + rect.height, 0) : box.height;
     const inner = totalHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0) -
       (parseFloat(style.borderTopWidth) || 0) - (parseFloat(style.borderBottomWidth) || 0);
-    return Math.abs(inner - job.plan.lines.length * job.beside.lineHeight) < 1;
+    const slots = job.beside.slots, count = job.plan.lines.length;
+    const rows = !slots ? count : count <= slots.length ? slots[count - 1].row + 1 : slots.at(-1).row + 1 + count - slots.length;
+    return Math.abs(inner - rows * job.beside.lineHeight) < 1;
   }
 
   function apply(root, {all=false, editing=false, list=null}={}) {
@@ -571,7 +602,7 @@ export function createTypography() {
         : paragraphs(root));
     for (const paragraph of targetParagraphs) {
       if (paragraph._rapierUnrendered || paragraph.closest?.('.block-sleep-group, .block-wrapper--dormant')) continue;
-      if (paragraph.dataset.rapierFlow==='true') continue;
+      if (paragraph.querySelector('[data-rapier-jump]')) continue;
       if (paragraph.closest('table,pre,code,h1,h2,h3,h4,h5,h6')) {clear(paragraph);continue;}
       if (paragraph.closest('.block-edit')) {
         if (!editing) continue;
@@ -595,8 +626,9 @@ export function createTypography() {
       if (beside?.refuse) {clear(paragraph);continue;}
       if (beside?.widths.some(width=>!(width>0))) {clear(paragraph);continue;}
       if (beside) size.widths=beside.widths;
+      if (beside?.slots) size.shrink=Math.min(size.shrink??.25,.25);
       const drop=dropMeasure(paragraph,view,size.width);
-      if (drop?.refuse) {clear(paragraph);continue;}
+      if (drop?.refuse || drop && beside?.slots) {clear(paragraph);continue;}
       if (drop) {
         const widths=[...(size.widths||[])];
         while (widths.length<drop.lines) widths.push(size.width);
@@ -634,7 +666,7 @@ export function createTypography() {
     for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
       if (!all && jobIndex && performance.now() - started >= 8) {pending=true;break;}
       const job = jobs[jobIndex];
-      if (!job.saved && (job.justified || job.ragged)) {
+      if (!job.saved && (job.justified || job.ragged) && (job.beside?.slots || laysAsMeasured(job.paragraph.ownerDocument))) {
         if (job.needsClear) job.inspection=inspect(job.paragraph,own(job.paragraph),null,job.view.getComputedStyle(job.paragraph));
         job.saved=snapshot(job.paragraph,job.inspection);
         if (job.saved) {
@@ -662,7 +694,7 @@ export function createTypography() {
         }
         if (job.fitWork) {suspend(job);continue;}
       }
-      job.projection=job.reusable && job.plan && job.prior?.projection?.topology===topology(job.plan) ? job.prior.projection : null;
+      job.projection=job.reusable && job.plan && job.prior?.projection?.topology===topology(job.plan)+(job.beside?.slots?job.beside.key:'') ? job.prior.projection : null;
       if (job.needsClear && job.saved && !job.projection) clear(job.paragraph,{forget:false});
       const {paragraph,view,hanging,cap,justified,ragged}=job;
       if (!cap && !hanging && !justified && !ragged) {restoreSelection(paragraph,job.selected);continue;}
@@ -675,8 +707,8 @@ export function createTypography() {
         if (at?.node.parentElement) setProperty(paragraph,state,'--md-drop-cap-font',view.getComputedStyle(at.node.parentElement).fontFamily);
         if (initial && letter) unifyInitial(paragraph,state,initial,initial.start+letter.index);
       }
-      if (job.projection) {updateProjection(job.projection,job.plan);state.projection=job.projection;}
-      else if (job.plan) state.projection=project(paragraph,job.saved,job.geometry,job.plan);
+      if (job.projection) {updateProjection(job.projection,job.plan);state.projection=job.projection;if (job.beside?.slots) settleRows(paragraph,job.projection,job.plan,job.beside,job.saved.text);}
+      else if (job.plan) state.projection=project(paragraph,job.saved,job.geometry,job.plan,job.beside);
       paragraph.toggleAttribute(mark+'-ragged',!!ragged && !!state.projection);
       if (state.projection && job.beside && !laidAsPlanned(paragraph,job)) {
         refused.set(paragraph,job.sizeKey+'\u0000'+paragraph.textContent);clear(paragraph);restoreSelection(paragraph,job.selected);continue;
@@ -689,83 +721,15 @@ export function createTypography() {
     return {changed,released,pending,prepared:preparedCount};
   }
 
-  const slotPlans = new WeakMap();
-  function slotPlan(paragraph, items, options, input) {
-    const {width, top, obstacles, lineHeight, minWidth, justify, hyphenate} = input;
-    const round = value => Math.round(value * 100) / 100;
-    const key = [captureFontAuthority(paragraph.ownerDocument), width, lineHeight, minWidth, justify, hyphenate, options.language, options.wordBreak,
-      items.map(item => [item.text, item.font, item.letterSpacing, item.break, item.extraWidth].join('\u0001')).join('\u0002'),
-      obstacles.map(item => [item.x, item.y - top, item.width, item.height].map(round).join(',')).join(';')].join('\u0000');
-    const known = slotPlans.get(paragraph);
-    if (known?.key === key) return known.plan;
-    const plan = slotLines(paragraph, items, options, input);
-    slotPlans.set(paragraph, {key, plan});
-    return plan;
+  function fitRows(paragraph, rows) {
+    rowsOf.set(paragraph, rows);
+    apply(paragraph, {all: true, list: [paragraph]});
+    const state = states.get(paragraph);
+    if (state?.projection && !state.pending) return true;
+    leaveRows(paragraph);
+    return false;
   }
-  function slotLines(paragraph, items, options, {width, top, obstacles, lineHeight, minWidth, slotsForBand, slotSequence, columnsFilled, justify, hyphenate}) {
-    if (!obstacles.length) return null;
-    const doc = paragraph.ownerDocument, words = scope(doc);
-    const source = items.map(item => ({...item, hyphenate}));
-    const geometry = words.prepare(paragraph, source, {policy: 'paragraph', language: options.language, whiteSpace: 'normal',
-      wordBreak: options.wordBreak, hanging: false, paragraphBreaks: [0, source.length]});
-    if (!geometry) return null;
-    const build = order => {
-      const found = slotSequence(width, top, obstacles, lineHeight, minWidth, slotsForBand, 'ltr', order);
-      if (!found?.multiple) return null;
-      const sequence = found.slots, y = found.end;
-      const prepared = fitter.prepare(geometry);
-      let slots = sequence, plan = null;
-      for (let pass = 0; prepared && pass < 8; pass++) {
-        const measures = slots.map(slot => Math.floor(slot.width * 64) / 64);
-        if (!measures.length) return null;
-        plan = words.fit(paragraph, geometry, known => fitter.solveSteps(prepared, width, {widths: measures, shrink: justify ? undefined : 0}, known));
-        if (!plan) return null;
-        const wide = new Set();
-        plan.lines.forEach((line, index) => {
-          if (index >= slots.length || line.firstWord !== line.lastWord || line.kind === 'soft' || line.kind === 'auto') return;
-          const word = geometry.segments[line.segment].words[line.firstWord];
-          if (line.start === word.start && line.end === word.end && word.width > measures[index] + .5) wide.add(slots[index]);
-        });
-        if (!wide.size) break;
-        slots = slots.filter(slot => !wide.has(slot)); plan = null;
-      }
-      const perRow = new Map();
-      for (const slot of slots) perRow.set(slot.y, (perRow.get(slot.y) || 0) + 1);
-      if (!plan || ![...perRow.values()].some(count => count > 1)) return null;
-      const lines = [], text = geometry.text, offsets = geometry.offsets, space = /^[\t\n\f\r ]*$/;
-      for (let index = 0; index < plan.lines.length; index++) {
-        const line = plan.lines[index], slot = sequence[index] || {x: 0, y: y + (index - sequence.length) * lineHeight, width};
-        const spacing = justify ? line.wordSpacing : 0, fragments = [];
-        const segment = geometry.segments[line.segment].words.slice(line.firstWord, line.lastWord + 1);
-        let at = 0, previous = null;
-        while (at < source.length - 1 && offsets[at + 1] <= line.start) at++;
-        for (; at < source.length && offsets[at] < line.end; at++) {
-          let from = Math.max(line.start, offsets[at]), to = Math.min(line.end, offsets[at + 1]);
-          if (previous) while (from < to && /[\t\n\f\r ]/.test(text[from])) from++;
-          if (offsets[at + 1] < line.end) while (to > from && /[\t\n\f\r ]/.test(text[to - 1])) to--;
-          if (to <= from) continue;
-          const fragment = {itemIndex: at, sourceStart: from - offsets[at], sourceEnd: to - offsets[at], derive: true, occupiedWidth: 0, gapItemIndex: at, gapBefore: 0};
-          if (previous) {
-            fragment.gapItemIndex = previous.itemIndex;
-            if (previous.end < from) {
-              if (!space.test(text.slice(previous.end, from))) return null;
-              const before = segment.find(word => word.end === previous.end);
-              if (!before?.gap) return null;
-              fragment.gapBefore = before.gap.width + spacing;
-            } else fragment.gapBefore = 0;
-          }
-          fragments.push(fragment); previous = {itemIndex: at, end: to};
-        }
-        if (!fragments.length) return null;
-        if (line.kind === 'soft' || line.kind === 'auto') fragments.at(-1).glyph = line.glyph || '-';
-        lines.push({x: slot.x, y: slot.y, width: slot.width, fragments, wordSpacing: spacing});
-      }
-      return {plan: {lines, height: Math.max(lineHeight, ...lines.map(line => line.y + lineHeight))}, filled: columnsFilled(slots, slots.slice(0, plan.lines.length))};
-    };
-    const columns = build('columns');
-    if (!columns || columns.filled) return columns?.plan || null;
-    return build('rows')?.plan || columns.plan;
-  }
+  function leaveRows(paragraph) { if (rowsOf.delete(paragraph)) clear(paragraph); }
 
   function retire(root, {documentChanged=false}={}) {
     clear(root);
@@ -773,7 +737,7 @@ export function createTypography() {
     scope(root?.ownerDocument || root || globalThis.document).retire({documentChanged});
   }
   const invalidateFonts = document => scope(document || globalThis.document).invalidateFonts();
-  return {apply,clear,clearSelection,firstLineEnd,initialRange,protectInitial,invalidateFonts,retire,slotPlan};
+  return {apply,clear,clearSelection,firstLineEnd,initialRange,protectInitial,invalidateFonts,retire,fitRows,leaveRows};
 }
 
 const typography = createTypography();
@@ -785,4 +749,5 @@ export {initialRange};
 export const protectInitial = typography.protectInitial;
 export const invalidateFonts = typography.invalidateFonts;
 export const retire = typography.retire;
-export const slotPlan = typography.slotPlan;
+export const fitRows = typography.fitRows;
+export const leaveRows = typography.leaveRows;

@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 export const LANGUAGES = Object.freeze({
 	ko: {folder: 'korean', css: 'korean.css', page: {lang: 'ko', family: 'Rapier Korean', weight: '400 600', range: 'U+AC00-D7A3'}},
 	ja: {folder: 'japanese', css: 'japanese.css', page: {lang: 'ja', family: 'Rapier Japanese', weight: '400 600', range: 'U+2E80-9FFF,U+F900-FAFF,U+FF00-FFEF'}},
+	zh: {folder: 'chinese', css: 'chinese.css', page: {lang: 'zh', family: 'Rapier Chinese', weight: '400 600', range: 'U+2E80-9FFF'}},
+	ru: {folder: 'russian', css: 'russian.css', page: {lang: 'ru', family: 'Rapier Russian', weight: '400 600', range: 'U+400-45F'}},
 });
 const read = (name, language = 'ko') => readFileSync(new URL('../jxl/' + LANGUAGES[language].folder + '/' + name, import.meta.url), 'utf8');
 export const koreanWords = (language = 'ko') => JSON.parse(read('words.json', language));

@@ -81,7 +81,7 @@ function validLanguage(value) {
   try { return Intl.getCanonicalLocales(value).length === 1; } catch (_) { return false; }
 }
 
-function supportedDocument(document) {
+export function laysAsMeasured(document) {
   if (!document) return true;
   const agent = document.defaultView?.navigator?.userAgent ?? globalThis.navigator?.userAgent ?? '';
   return /(?:^|\s)(?:HeadlessChrome|Chrome|Chromium)\/\d+/.test(agent) && !/\bCriOS\//.test(agent);
@@ -91,7 +91,7 @@ export function supportsRichStyle(style, contentLanguage = '') {
   if (!style || !validLanguage(contentLanguage)) return false;
   const oneOf = (key, values) => style[key] == null || style[key] === '' || values.includes(style[key]);
   if (!oneOf('writingMode', ['horizontal-tb']) || !oneOf('direction', ['ltr']) ||
-      !oneOf('unicodeBidi', ['normal', 'isolate']) || !oneOf('textTransform', ['none']) ||
+      !oneOf('unicodeBidi', ['normal', 'isolate', 'plaintext']) || !oneOf('textTransform', ['none']) ||
       !oneOf('fontKerning', ['auto']) || !oneOf('fontOpticalSizing', ['auto']) ||
       !oneOf('fontStretch', ['normal', '100%']) || !oneOf('fontSizeAdjust', ['none']) ||
       !oneOf('textRendering', ['auto']) || !oneOf('verticalAlign', ['baseline']) ||
@@ -103,7 +103,7 @@ export function supportsRichStyle(style, contentLanguage = '') {
     'fontVariantCaps', 'fontVariantNumeric', 'fontVariantEastAsian', 'fontVariantPosition', 'fontVariantAlternates']) {
     if (!oneOf(name, ['normal'])) return false;
   }
-  if (!oneOf('fontSynthesis', ['auto', 'weight style small-caps']) ||
+  if (!oneOf('fontSynthesis', ['auto', 'weight style small-caps', 'weight style small-caps position']) ||
       !oneOf('fontSynthesisWeight', ['auto']) || !oneOf('fontSynthesisStyle', ['auto']) ||
       !oneOf('fontSynthesisSmallCaps', ['auto'])) return false;
   const spacing = value => value == null || value === '' || value === 'normal' || /^[-+]?(?:\d*\.)?\d+px$/.test(value);
@@ -182,27 +182,18 @@ function* prepareSteps(items, options, document) {
   } catch (_) { return null; }
 }
 
-export function prepareRichParagraph(items, options = {}) {
-  const document = globalThis.document;
-  if (!supportedDocument(document)) return null;
-  captureFontAuthority(document);
-  const source = copyItems(items), settings = optionsFor(options, document);
-  return source && settings ? finish(prepareSteps(source, settings, document)) : null;
-}
-
 export function paragraphItems(handle) { return paragraphs.get(handle)?.items ?? null; }
 
 export function createPreparationScope(document = globalThis.document) {
   let owners = new WeakMap(), tickets = new WeakMap();
   const handles = new WeakMap();
   const current = handle => {
-    if (!supportedDocument(document)) return false;
     captureFontAuthority(document);
     const owner = handles.get(handle);
     return !!owner && owners.get(owner) === handle && paragraphs.get(handle)?.generation === generation;
   };
   function* steps(owner, items, options = {}) {
-      if (!supportedDocument(document) || !owner || typeof owner !== 'object' && typeof owner !== 'function') return null;
+      if (!owner || typeof owner !== 'object' && typeof owner !== 'function') return null;
       captureFontAuthority(document);
       tickets.delete(owner);
       const source = copyItems(items), settings = optionsFor(options, document);
@@ -234,7 +225,7 @@ export function createPreparationScope(document = globalThis.document) {
     let ticket = null, work = null, observe = null, facts = null;
     let slotFor = null, readKnown = null, staged = false, active = false;
     try {
-      if (!supportedDocument(document) || !owner || typeof owner !== 'object' && typeof owner !== 'function') return null;
+      if (!owner || typeof owner !== 'object' && typeof owner !== 'function') return null;
       tickets.delete(owner);
       const birth = captureFontAuthority(document), source = paragraphs.get(handle);
       if (owners.get(owner) !== handle || !source || source.generation !== birth ||

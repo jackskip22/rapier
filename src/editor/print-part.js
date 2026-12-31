@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-async function _rapierBuildPrintArtifact(capturedDocument = null, progress = null) {
+async function _rapierBuildPrintArtifact(capturedDocument = null) {
 	if (!globalThis.RapierDocxFonts && typeof RapierParts !== 'undefined') await RapierParts.need('word').catch(() => {});
 	const given = capturedDocument ? String(capturedDocument.canonical || '') : _rapierGetCanonicalText();
 	const metadata = capturedDocument?.metadata || _rapierGetDocumentMetadata(), canonical = await _rapierSourceWithoutPlace(given, metadata, capturedDocument?.work?.signal);
 	const plan = _rapierRenderModule('render-print')._rapierWillSentinelPlan(canonical, metadata.docKind);
 	if (plan) _rapierRenderModule('render-print')._rapierPrintWillAdmit(canonical, plan);
 	const captured = plan || canonical !== given ? { ...(capturedDocument || { metadata, plain: _rapierPlainLayout() }), canonical: plan ? plan.canonical : canonical } : capturedDocument;
-	const context = await _rapierPrepareInterchangeContext({ print: true }, captured, progress);
-	progress?.(null);
+	const context = await _rapierPrepareInterchangeContext({ print: true }, captured);
 	const willFont = plan ? _rapierRenderModule('render-print')._rapierPrintWillFont(plan.markers) : null;
 	const artifact = await _rapierRenderModule('render')._rapierBuildArtifact({ print: true, skipHtml: !!capturedDocument?.work, willFont, extraCss: plan ? _rapierRenderModule('render-print')._rapierPrintWillPageCss() : '', afterRoot: plan ? root => _rapierRenderModule('render-print')._rapierPrintWillPlace(root, plan) : null }, context);
 	return { ...artifact, canonical, filename: context.baseName + '.pdf', willFont };

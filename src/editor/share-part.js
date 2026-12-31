@@ -520,7 +520,7 @@ const _RAPIER_QUOTE_SHAPES = [{height: 540, smallest: 17}, {height: 675, smalles
 async function _rapierShareQuoteCard() {
 	const held = _rapierQuoteCurrent();
 	if (!held) return false;
-	const task = _rapierProgressTask({label: 'Making quote card', size: held.markdown.length, current: () => _rapierQuoteCurrent() === held});
+	const task = _rapierProgressTask({still: true, label: 'Making quote card', size: held.markdown.length, current: () => _rapierQuoteCurrent() === held});
 	let frame;
 	try {
 		await task.yield(0);
@@ -542,7 +542,7 @@ async function _rapierShareQuoteCard() {
 			'.card{position:relative;display:flex;flex-direction:column;justify-content:center;width:540px;padding:64px 60px;overflow:hidden}' +
 			'.card figure{display:flex;justify-content:center;margin:0 0 32px}.card figure img{width:100%;height:220px;object-fit:contain}' +
 			'.card .rapier-page{width:auto;margin:0;padding:0;text-wrap:pretty}.card .footnotes,.card .footnotes-sep{display:none}' +
-			'.card .mark{position:absolute;right:60px;bottom:30px;margin:0;font:500 10px/1 var(--md-font-sans);letter-spacing:.16em;color:var(--md-color-text-subtle)}' +
+			'.card .mark{position:absolute;right:60px;bottom:30px;margin:0;font:500 10px/1 var(--md-font-sans);color:var(--md-color-text-subtle)}' +
 			'</style></head><body class="light"><div class="card">' +
 			(held.picture ? '<figure><img alt="" src="' + escape(held.picture) + '"></figure>' : '') +
 			'<main class="' + artifact.docClass + '" data-md-theme="light">' + artifact.bodyHtml + '</main><p class="mark">rapier</p></div></body></html>';
@@ -686,7 +686,7 @@ async function _rapierPortableMarkdownForCopy(canonical, work = null) {
 async function rapierCopy(kind, suppliedCapture = null) {
 	let captured = suppliedCapture;
 	const requestedDocument = captured ? null : _rapierMutationStamp();
-	const task = _rapierProgressTask({label: 'Copying', size: kind === 'formatted' ? (captured ? captured.canonical.length : rapier.document.source.length) : 0,
+	const task = _rapierProgressTask({still: true, label: 'Copying', size: kind === 'formatted' ? (captured ? captured.canonical.length : rapier.document.source.length) : 0,
 		current: () => captured ? !captured.stamp || _rapierMutationStampIsCurrent(captured.stamp)
 			: _rapierMutationStampSharesDocument(requestedDocument) && requestedDocument.loadToken === Number(rapier.identity.loadToken || 0)});
 	const work = task;

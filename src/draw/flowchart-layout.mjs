@@ -10,7 +10,6 @@ const FLOWCHART_LAYOUT_LIMITS = Object.freeze({
 });
 
 export const ROUTE_PRICE = Object.freeze({crossing: 10000, outside: 30});
-const OUTSIDE_WEIGHT = ROUTE_PRICE.outside, CROSS_WEIGHT = ROUTE_PRICE.crossing;
 export function outsideHullLength(path, hull) {
 	let total = 0;
 	for (let i = 1; i < path.length; i++) {
@@ -25,7 +24,7 @@ export function outsideHullLength(path, hull) {
 }
 export function planFlowchartPorts(nodes, edges, boxes, across = false, corridors = null, options = null) {
 	const byId = new Map(nodes.map((node, i) => [node.id, {node, box: boxes[i]}]));
-	const placed = options?.occupied || [], alternatives = new Map();
+	const placed = options?.occupied || [];
 	const hull = boxes.length ? {x0: Math.min(...boxes.map(b => b.minX)), y0: Math.min(...boxes.map(b => b.minY)), x1: Math.max(...boxes.map(b => b.maxX)), y1: Math.max(...boxes.map(b => b.maxY))} : null;
 	const point = (box, bind) => [box.minX + bind.ax * box.w, box.minY + bind.ay * box.h];
 	const blockers = ids => {
@@ -85,7 +84,7 @@ export function planFlowchartPorts(nodes, edges, boxes, across = false, corridor
 			const bend = corners.length * 1000 + length / 100;
 			if (bend >= bestCost) return;
 			if (hits(path, obstacles)) return;
-			const cost = crosses(path, ids) * CROSS_WEIGHT + bend + outside * OUTSIDE_WEIGHT;
+			const cost = crosses(path, ids) * ROUTE_PRICE.crossing + bend + outside * ROUTE_PRICE.outside;
 			if (cost < bestCost) bestCost = cost;
 			candidates.push({start, end, path, cost});
 		};
@@ -95,7 +94,6 @@ export function planFlowchartPorts(nodes, edges, boxes, across = false, corridor
 				const first = point(a, start), last = point(a, end), axis = vertical ? 0 : 1, at = first[axis] + (side ? 32 : -32);
 				add(start, end, vertical ? [[at, first[1]], [at, last[1]]] : [[first[0], at], [last[0], at]]);
 			}
-			alternatives.set(edge, candidates.sort((a, b) => a.cost - b.cost));
 			continue;
 		}
 		const parallel = edges.filter(other => other.bind?.start?.to === ids[0] && other.bind?.end?.to === ids[1] || other.bind?.start?.to === ids[1] && other.bind?.end?.to === ids[0]);
@@ -184,19 +182,12 @@ export function planFlowchartPorts(nodes, edges, boxes, across = false, corridor
 			}
 		}
 		candidates.sort((a, b) => a.cost - b.cost);
-		const distinct = new Map();
-		for (const candidate of candidates) {
-			const key = [candidate.start.ax, candidate.start.ay, candidate.end.ax, candidate.end.ay].map(value => value.toFixed(6)).join(':');
-			if (!distinct.has(key)) distinct.set(key, candidate);
-		}
-		alternatives.set(edge, [...distinct.values()]);
 		const best = candidates[0];
 		if (best && best.cost < 40000 && !options?.keepPorts) {
 			Object.assign(edge.bind.start, best.start); Object.assign(edge.bind.end, best.end);
 			placed.push({ids, path: best.path});
 		}
 	}
-	return alternatives;
 }
 
 

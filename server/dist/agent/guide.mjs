@@ -271,7 +271,9 @@ a human comment, returned through read like other discussions.
 
 Previews render HTML, CSS and SVG with no network or document access. Author scripts,
 event handlers, forms and navigation are inert. Use self-contained styles and data
-images. This is a visual block, not an executable application: script, canvas,
+images. The ground is the page's own and follows its light or dark: leave text its
+color (canvastext), choose others with light-dark(#036,#9cf), and set a background
+only where the design has one. This is a visual block, not an executable application: script, canvas,
 output, iframe and form submission are removed and clicks do not reach it.
 read {block} and the edit that wrote it list removed elements in removed. For a
 calculator, game, timer or live form, tell the person it cannot run here and offer

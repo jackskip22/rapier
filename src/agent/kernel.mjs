@@ -4845,7 +4845,7 @@ export function createKernel({ state: supplied, host = {}, clock, mintId, invoca
         omitted: Math.max(0, images.total - images.entries.length), ...(images.reason ? {reason: images.reason} : {})};
       if (layout && (facets.has('layout') || facets.has('structure'))) result.layout = {standard: 'md-layout:v1', annotatedBlocks: layout.total,
         alignments: [...new Set(layout.entries.map(row => row.align).filter(Boolean))],
-        wrappedImages: layout.entries.filter(row => row.kind === 'image' && ['around', 'beside', 'box', 'behind', 'front'].includes(row.wrap)).length,
+        wrappedImages: layout.entries.filter(row => row.kind === 'image' && !!row.wrap).length,
         malformed: (layout.faults || []).length, ...(layout.faults?.length ? {faults: layout.faults.slice(0, 8)} : {}),
         complete: layout.complete, omitted: Math.max(0, layout.total - layout.entries.length), ...(layout.reason ? {reason: layout.reason} : {})};
     }

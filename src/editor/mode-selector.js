@@ -58,6 +58,7 @@
 			const proceed = await row._rapierBeforeSwitch(mode);
 			if (proceed === false) return;
 		}
+		if (typeof _rapierFeelWhen === 'function' && currentMode() !== mode) _rapierFeelWhen(() => currentMode() === mode, 'press');
 		const docsOverlay = typeof _rapierUi === 'object' ? _rapierUi?.refs?.settingsOverlay : document.getElementById('settings-overlay');
 		if (docsOverlay?.classList.contains('open')) closeDialog(docsOverlay);
 		const notesOverlay = document.getElementById('rapier-notes-settings-overlay');

@@ -14,6 +14,10 @@ function _rapierImportProgress(run, words, fraction = null) {
   run.banner.set(fraction, words);
 }
 
+async function _rapierImportPictureTools() {
+  if (typeof RapierParts !== 'undefined') for (const part of ['partshared', 'imagetools']) if (RapierParts.has(part)) await RapierParts.need(part);
+}
+
 async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet = false, original = false, plain = false} = {}) {
   const kind = _rapierImportKind(name, file?.type);
   if (!kind) throw new Error('Choose a DOCX, PDF or TextPack document.');
@@ -142,7 +146,7 @@ async function _rapierReadImportedDocument(file, name = file?.name || '', {quiet
       if (!bytes.length || bytes.length > RapierImageAssets.PICTURE_BYTES) throw new Error('Images must be smaller than 16 MiB.');
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       checkCurrent();
-      if (typeof _rapierPictureWithoutPlace !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
+      await _rapierImportPictureTools();
       const transform = _rapierCanonicalImportedTransform(image.transform);
       const key = RapierBundleIO.toBase64(new Uint8Array(digest)) + ':' + JSON.stringify(transform);
       if (!converted.has(key)) converted.set(key, (async () => {
@@ -430,7 +434,7 @@ async function _rapierReadTextPackDocument(file, options = {}) {
         const input = {...record, bytes: await bundle.readAsset(path)};
         const conversion = {input, title, signal: work.signal,
           progress: fraction => { work.check(); work.onProgress?.({fraction: .2 + .6 * (completed + fraction) / destinations.length}); }};
-        if ((mime === 'image/svg+xml' ? typeof _rapierNormaliseVector : typeof _rapierNormaliseRaster) !== 'function' && typeof RapierParts !== 'undefined' && RapierParts.has('imagetools')) await RapierParts.need('imagetools');
+        await _rapierImportPictureTools();
         const normalized = mime === 'image/svg+xml' ? await _rapierNormaliseVector(null, conversion) :
           await _rapierNormaliseRaster(null, profile, null, {...conversion, input: {...input, bytes: await _rapierPictureWithoutPlace(input.bytes, work.signal)}});
         const {id, label, url, title: assetTitle} = normalized.asset;

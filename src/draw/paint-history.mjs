@@ -126,3 +126,11 @@ export function admitPaintReplay(raw, validRaster = value => typeof value === 's
   }
   return {baseRaster: raw.baseRaster, px: raw.px.slice(), scale: raw.scale, entries, ...(raw.mode === 'water' ? {mode: 'water', paper: raw.paper, session: raw.session} : {}), ...(views.length ? {views} : {})};
 }
+
+export function paintReplayAsSaved(replay) {
+  if (!replay.entries.some(entry => entry.removed)) return replay;
+  return {...replay, entries: replay.entries.map(entry => !entry.removed ? entry
+    : entry.actions ? {...entry, actions: entry.actions.filter(action => action.kind === 'tip')}
+    : entry.strokes ? {...entry, strokes: [{brush: entry.strokes[0].brush, colour: '#000000', size: 0, points: [[0, 0]]}]}
+    : {...entry, commands: entry.commands.filter(command => command.target === 'brush' || command.target === 'surface' && ['set', 'grow'].includes(command.method))})};
+}

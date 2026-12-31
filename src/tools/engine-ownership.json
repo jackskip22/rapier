@@ -1,10 +1,10 @@
 {
   "version": 1,
   "limits": {
-    "mutableRoots": 68,
+    "mutableRoots": 67,
     "domSinks": 31,
     "storageKeys": 6,
-    "remainderBytes": 54763
+    "remainderBytes": 54650
   },
   "engineRoots": {
     "_pendingLeaves@module/iife1": {
@@ -186,10 +186,6 @@
     "_rapierStatsRuntime@module/iife1": {
       "name": "_rapierStatsRuntime",
       "reason": "The document statistics projection owns its scheduled update and idle generation."
-    },
-    "_rapierToastLiftFrame@module/iife1": {
-      "name": "_rapierToastLiftFrame",
-      "reason": "The engine owns the toast position's coalesced layout frame."
     },
     "_rapierTransactionRuntime@module/iife1": {
       "name": "_rapierTransactionRuntime",

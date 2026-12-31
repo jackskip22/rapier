@@ -102,11 +102,20 @@ function canonicalRow(row, depth) {
   rowText.set(row, {depth, json});
   return json;
 }
+function ownedText(value, depth) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (depth > 64) throw fault('not plain JSON data');
+  if (Array.isArray(value)) return '[' + value.map(item => ownedText(item, depth + 1)).join(',') + ']';
+  return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + ownedText(value[key], depth + 1)).join(',') + '}';
+}
 function keyedRow(row, depth) {
-  const id = typeof row.transaction?.id === 'string' ? row.transaction.id : null, seen = JSON.stringify(row);
+  const id = typeof row.transaction?.id === 'string' ? row.transaction.id : null;
   const hit = id === null ? null : rowCanonical.get(id);
+  const long = hit ? null : ownedText(row, depth);
+  if (long && 3 * long.length > ROW_CANONICAL_LIMIT / 4) return long;
+  const seen = JSON.stringify(row);
   if (hit && hit.depth === depth && hit.seen.includes(seen)) return hit.json;
-  const json = canonicalJSON(row, depth);
+  const json = long ?? ownedText(row, depth);
   if (id !== null && 2 * seen.length + json.length <= ROW_CANONICAL_LIMIT / 4) {
     const size = entry => entry.seen.reduce((sum, text) => sum + text.length, entry.json.length);
     const seenAlso = hit && hit.depth === depth && hit.json === json ? [hit.seen.at(-1), seen] : [seen];

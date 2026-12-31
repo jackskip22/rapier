@@ -129,51 +129,74 @@ function _rapierRecoveryStamp(meta) {
 	return meta && meta.encoding === 'windows-1252' ? base + ':' + String(meta.encodingIntegrity?.fnv || '') : base;
 }
 
-function _rapierTypedKeeper(storage, root, epochNow, unsaved, read, aside) {
+function _rapierTypedKeeper(storage, root, epochNow, unsaved, read, aside, refused) {
 	const prefix = 'rapier:recovery:typed:', own = prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + ':';
-	let typed = null, timer = 0;
-	const keep = () => {
+	let typed = null, timer = 0, refusedAt = 0;
+	const keep = again => {
 		clearTimeout(timer);
 		if (typed !== epochNow() || !unsaved()) return;
 		let row;
-		try { row = {...read(), at: Date.now()}; storage().setItem(own + typed, JSON.stringify(row)); }
-		catch (error) { console.warn('[rapier] the typed words could not be kept', error); }
-		if (row) aside?.(own + typed, row);
+		try { row = {...read(), at: Date.now()}; storage().setItem(own + typed, JSON.stringify(row)); refusedAt = 0; }
+		catch (error) {
+			console.warn('[rapier] the typed words could not be kept', error);
+			refusedAt ||= performance.now();
+			if (performance.now() - refusedAt >= 1000) refused?.(); else timer = setTimeout(keep, 1000, true);
+		}
+		if (row && again !== true) aside?.(own + typed, row);
 	};
 	root?.addEventListener('input', event => {
 		if (!event.isTrusted || !event.target?.closest?.('#editor-blocks, #editor-source')) return;
 		typed = epochNow(); clearTimeout(timer); timer = setTimeout(keep, 250);
 	}, true);
-	const tailKey = authority => 'rapier:recovery:tail:' + authority;
-	let whole = null, soon = 0;
-	const tailKeep = (read, integrityOf) => {
+	const tailKey = authority => 'rapier:recovery:tail:' + authority, most = 65536;
+	let whole = null, soon = 0, ways = null, refuses = false;
+	const change = (from, to) => {
+		let start = 0, end = 0;
+		const least = Math.min(from.length, to.length);
+		while (start < least && from.charCodeAt(start) === to.charCodeAt(start)) start++;
+		while (end < least - start && from.charCodeAt(from.length - 1 - end) === to.charCodeAt(to.length - 1 - end)) end++;
+		return {start, removed: from.length - start - end, inserted: to.slice(start, to.length - end)};
+	};
+	const small = changes => changes.reduce((sum, {inserted}) => sum + inserted.length, 0) <= most;
+	const wholeNow = writeNow => { if (writeNow && whole && !whole.asked) { whole.asked = true; writeNow(); } };
+	const tailKeep = (read, integrityOf, writeNow) => {
 		soon = 0;
 		try {
 			const {authority, text} = read(), base = whole?.text;
 			if (whole?.authority !== authority) return;
-			if (text === base) { storage().removeItem(tailKey(authority)); return; }
-			let start = 0, end = 0;
-			const most = Math.min(base.length, text.length);
-			while (start < most && base.charCodeAt(start) === text.charCodeAt(start)) start++;
-			while (end < most - start && base.charCodeAt(base.length - 1 - end) === text.charCodeAt(text.length - 1 - end)) end++;
-			const inserted = text.slice(start, text.length - end);
-			if (inserted.length > 65536) return;
+			if (text === base) { storage().removeItem(tailKey(authority)); whole.changes = []; whole.last = base; return; }
+			let changes = [change(base, text)];
+			if (!small(changes)) changes = [...whole.changes, change(whole.last, text)];
+			if (!small(changes)) { wholeNow(writeNow); return; }
 			whole.integrity ||= integrityOf(base);
-			storage().setItem(tailKey(authority), JSON.stringify({base: whole.integrity, start, removed: base.length - start - end, inserted}));
-		} catch (error) { console.warn('[rapier] the newest words could not be kept', error); }
+			const [first, ...later] = changes;
+			storage().setItem(tailKey(authority), JSON.stringify({base: whole.integrity, ...first, ...(later.length ? {later} : {})}));
+			whole.changes = changes; whole.last = text; refuses = false;
+		} catch (error) {
+			console.warn('[rapier] the newest words could not be kept', error);
+			refuses = true; wholeNow(writeNow);
+		}
 	};
 	return {
 		written(authority, text) {
-			whole = {authority, text};
-			try { storage().removeItem(tailKey(authority)); }
+			const before = whole?.authority ?? authority, moved = whole?.authority === authority && (whole.asked || whole.last !== text);
+			whole = {authority, text, last: text, changes: [], asked: false};
+			try { for (const key of [before, authority]) storage().removeItem(tailKey(key)); }
 			catch (error) { console.warn('[rapier] the newest words kept aside could not be cleared', error); }
+			if (moved && ways) { clearTimeout(soon); soon = setTimeout(tailKeep, refuses ? 1000 : 0, ...ways); }
 		},
-		soon(read, integrityOf) { if (!soon && whole) soon = setTimeout(tailKeep, 1000, read, integrityOf); },
+		stands(authority, text, newer) {
+			let changes = [];
+			if (newer != null) { const {base, later = [], ...first} = JSON.parse(storage().getItem(tailKey(authority))); changes = [first, ...later]; }
+			whole = {authority, text, last: newer ?? text, changes, asked: false};
+		},
+		soon(...given) { ways = given; if (!soon && whole) soon = setTimeout(tailKeep, 1000, ...ways); },
 		now(read, integrityOf) { clearTimeout(soon); if (whole) tailKeep(read, integrityOf); },
 		tail(authority, base, matches) {
 			try {
 				const kept = JSON.parse(storage().getItem(tailKey(authority)));
-				return kept && matches(kept.base, base) ? base.slice(0, kept.start) + kept.inserted + base.slice(kept.start + kept.removed) : null;
+				return kept && matches(kept.base, base) ? [kept, ...(kept.later || [])].reduce((text, {start, removed, inserted}) =>
+					text.slice(0, start) + inserted + text.slice(start + removed), base) : null;
 			} catch (error) { console.warn('[rapier] the newest words could not be read', error); return null; }
 		},
 		keep,
@@ -181,7 +204,7 @@ function _rapierTypedKeeper(storage, root, epochNow, unsaved, read, aside) {
 			if (typed !== epochNow()) return;
 			clearTimeout(timer);
 			const key = own + typed;
-			typed = null;
+			typed = null; refusedAt = 0;
 			try { storage().removeItem(key); }
 			catch (error) { console.warn('[rapier] the typed words kept aside could not be cleared', error); }
 			aside?.(key, null);

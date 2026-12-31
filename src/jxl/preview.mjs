@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {crc32} from '../images/crc32.mjs';
+import {pngChunk, writePng} from '../images/png-write.mjs';
 import {previewOf} from './dng.mjs';
 
 const videoFile = file => /^video\//.test(file.type) || /\.(?:mp4|m4v|mov|webm|ogv|mkv|avi)$/i.test(file.name || '');
@@ -33,23 +33,11 @@ function firstFrame(url, signal) {
 }
 
 async function hdrPicture(images, bytes, signal) {
-	const {width, height, data} = await images.codec('decode', bytes, {format: 'uint16', unpremultiplyAlpha: true, maxPixels: 268435456,
+	const picture = await images.codec('decode', bytes, {format: 'uint16', unpremultiplyAlpha: true, maxPixels: 268435456,
 		colorSpace: {space: 'rgb', primaries: 'rec2020', transferFunction: 'pq'}}, {signal});
-	const row = width * 8 + 1, raw = new Uint8Array(row * height);
-	for (let y = 0; y < height; y++) for (let x = 0, at = y * row + 1, from = y * width * 4; x < width * 4; x++, at += 2) {
-		const value = data[from + x]; raw[at] = value >> 8; raw[at + 1] = value & 255;
-	}
-	const idat = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
+	const png = await writePng(picture, [pngChunk('cICP', Uint8Array.of(9, 16, 0, 1))]);
 	signal.throwIfAborted();
-	const chunk = (name, body) => {
-		const out = new Uint8Array(body.length + 12), view = new DataView(out.buffer);
-		view.setUint32(0, body.length); for (let i = 0; i < 4; i++) out[4 + i] = name.charCodeAt(i); out.set(body, 8);
-		view.setUint32(8 + body.length, crc32(out.subarray(4, 8 + body.length)));
-		return out;
-	};
-	const ihdr = new Uint8Array(13), head = new DataView(ihdr.buffer);
-	head.setUint32(0, width); head.setUint32(4, height); ihdr[8] = 16; ihdr[9] = 6;
-	return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('cICP', new Uint8Array([9, 16, 0, 1])), chunk('IDAT', idat), chunk('IEND', new Uint8Array(0))], {type: 'image/png'});
+	return new Blob([png], {type: 'image/png'});
 }
 
 export function createPicture(update) {

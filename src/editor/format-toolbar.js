@@ -215,7 +215,6 @@ function _rapierPositionTouchFormatToolbar(stack, toolbar) {
 	const flag = panelScroll ? 'true' : 'false';
 	if (stack.dataset.panelScroll !== flag) stack.dataset.panelScroll = flag;
 	renderFormatToolbarVisibility(toolbar, true, toolbar.dataset.excerptOnly === 'true');
-	if (moved) _rapierScheduleToastLift();
 }
 function _rapierPositionFormatToolbar() {
 	_rapierToolbarRuntime.positionFrame = 0;
@@ -223,7 +222,7 @@ function _rapierPositionFormatToolbar() {
 	const toolbar = FT.get();
 	if (!stack || !toolbar) return;
 	if (!toolbar.classList.contains('visible')) {
-		if (stack.querySelector('#code-strip.visible') && _rapierPinFormatStack(stack).moved) _rapierScheduleToastLift();
+		if (stack.querySelector('#code-strip.visible')) _rapierPinFormatStack(stack);
 		return;
 	}
 	_rapierPositionTouchFormatToolbar(stack, toolbar);

@@ -233,7 +233,7 @@ export function backgroundSVG(input, rect, idPrefix = 'rapier-bg', dark = false,
 			+ '<feDisplacementMap in="SourceGraphic" in2="n" scale="' + fmt(amount) + '" xChannelSelector="R" yChannelSelector="G"/></filter></defs>'
 			+ '<g clip-path="url(#' + id + '-c)"><rect x="' + fmt(x - pad) + '" y="' + fmt(y - pad) + '" width="' + fmt(w + 2 * pad) + '" height="' + fmt(h + 2 * pad) + '" fill="url(#' + id + ')" filter="url(#' + id + '-f)"/></g></g>';
 	}
-	if (bg.kind === 'rails') return railsSVG(bg, rect, id, dark, stops => stops);
+	if (bg.kind === 'rails') return railsSVG(bg, rect, id, dark);
 	if (bg.kind === 'bloom' || bg.kind === 'ribbon' || bg.kind === 'echo' || bg.kind === 'rays' || bg.kind === 'glyphs' || bg.kind === 'grid' || bg.kind === 'flow' || bg.kind === 'topo' || bg.kind === 'aurora') return shapesSVG(bg, rect, id, dark);
 	const half = Math.hypot(w, h) / 2;
 	if (bg.kind === 'radial') {
@@ -253,12 +253,12 @@ export function backgroundSVG(input, rect, idPrefix = 'rapier-bg', dark = false,
 	return '<g data-rapier-background="freeform"><defs>' + defs + '</defs>' + box + ' fill="' + c(base) + '"/>' + glows + '</g>';
 }
 
-function railsSVG(bg, rect, id, dark, flip) {
+function railsSVG(bg, rect, id, dark) {
 	const {x, y, w, h} = rect, n = bg.count, cx = x + bg.cx * w, cy = y + bg.cy * h, diag = Math.hypot(w, h);
 	const paths = [];
 	const poly = pts => 'M' + pts.map(([px, py]) => fmg(px) + ' ' + fmg(py)).join('L');
 	for (let i = 0; i < n; i++) {
-		const t = n === 1 ? 0.5 : i / (n - 1), pts = [];
+		const t = i / (n - 1), pts = [];
 		if (bg.form === 'lines') {
 			const px = x + (i + 0.5) / n * w;
 			for (let k = 0; k <= 48; k++) { const v = k / 48, py = y + v * h; pts.push([px + Math.sin(v * Math.PI * 2 + t * 3) * bg.bend * w / n * 2.5 * Math.exp(-(((py - cy) / h) ** 2) * 3), py]); }
@@ -279,7 +279,7 @@ function railsSVG(bg, rect, id, dark, flip) {
 	const width = Math.max(w, h) / n, core = width * (0.12 + 0.3 * bg.glow), halo = width * (0.5 + 1.0 * bg.glow);
 	const d = paths.join('');
 	const axis = bg.form === 'lines' ? [x, cy, x + w, cy] : [cx, cy, cx + diag * 0.7071, cy + diag * 0.7071];
-	return '<g data-rapier-background="rails"><defs><linearGradient id="' + id + '" gradientUnits="userSpaceOnUse" x1="' + fmg(axis[0]) + '" y1="' + fmg(axis[1]) + '" x2="' + fmg(axis[2]) + '" y2="' + fmg(axis[3]) + '">' + curveStops(flip(bg.stops)) + '</linearGradient>'
+	return '<g data-rapier-background="rails"><defs><linearGradient id="' + id + '" gradientUnits="userSpaceOnUse" x1="' + fmg(axis[0]) + '" y1="' + fmg(axis[1]) + '" x2="' + fmg(axis[2]) + '" y2="' + fmg(axis[3]) + '">' + curveStops(bg.stops) + '</linearGradient>'
 		+ '<filter id="' + id + '-g" filterUnits="userSpaceOnUse" x="' + fmg(x) + '" y="' + fmg(y) + '" width="' + fmg(w) + '" height="' + fmg(h) + '"><feGaussianBlur stdDeviation="' + fmg(halo / 2.5) + '"/></filter>'
 		+ '<clipPath id="' + id + '-c"><rect x="' + fmg(x) + '" y="' + fmg(y) + '" width="' + fmg(w) + '" height="' + fmg(h) + '"/></clipPath></defs>'
 		+ '<g clip-path="url(#' + id + '-c)"><rect x="' + fmg(x) + '" y="' + fmg(y) + '" width="' + fmg(w) + '" height="' + fmg(h) + '" fill="' + ground + '"/>'
@@ -316,7 +316,7 @@ function shapesSVG(bg, rect, id, dark) {
 			}
 			return path(pts);
 		};
-		for (let i = 0; i < n; i++) body += '<path d="' + layer(i) + '" fill="' + curveAt(bg.stops, n === 1 ? 0 : i / (n - 1)) + '"/>';
+		for (let i = 0; i < n; i++) body += '<path d="' + layer(i) + '" fill="' + curveAt(bg.stops, i / (n - 1)) + '"/>';
 		if (bg.glow > 0) body = '<path d="' + layer(0) + '" fill="' + curveAt(bg.stops, 0) + '" filter="url(#' + id + '-g)" opacity="' + fmg(0.3 + 0.7 * bg.glow) + '"/>' + body;
 		glowSD = R * (0.03 + 0.1 * bg.glow);
 	} else if (bg.kind === 'ribbon') {
@@ -332,7 +332,7 @@ function shapesSVG(bg, rect, id, dark) {
 		const W = (0.08 + 0.6 * bg.width) * m, n = bg.bands;
 		const offset = o => pts.map((p, i) => [p[0] + normals[i][0] * o, p[1] + normals[i][1] * o]);
 		const strip = (a, b) => { const A = offset(a), B = offset(b).reverse(); return path(A.concat(B)); };
-		for (let i = 0; i < n; i++) body += '<path d="' + strip(-W / 2 + i * W / n, -W / 2 + (i + 1.04) * W / n) + '" fill="' + curveAt(bg.stops, n === 1 ? 0 : i / (n - 1)) + '"/>';
+		for (let i = 0; i < n; i++) body += '<path d="' + strip(-W / 2 + i * W / n, -W / 2 + (i + 1.04) * W / n) + '" fill="' + curveAt(bg.stops, i / (n - 1)) + '"/>';
 		if (bg.glow > 0) body = '<path d="' + strip(-W / 2, W / 2) + '" fill="' + curveAt(bg.stops, 0.5) + '" filter="url(#' + id + '-g)" opacity="' + fmg(0.25 + 0.65 * bg.glow) + '"/>' + body;
 		glowSD = W * (0.05 + 0.25 * bg.glow);
 	} else if (bg.kind === 'rays') {
@@ -341,7 +341,7 @@ function shapesSVG(bg, rect, id, dark) {
 		const ray = (a, dir) => { const pts = []; for (let k = 0; k <= 24; k++) { const t = k / 24, bend = a * (1 + bg.curve * 2.2 * t * t); pts.push([cx + a / open * waist + Math.sin(bend) * L * t, cy + dir * Math.cos(bend) * L * t]); } return pts; };
 		const fan = dir => { let out = ''; for (let i = 0; i < n; i++) { const a0 = -open / 2 + open * i / n, a1 = -open / 2 + open * (i + 1) / n; out += '<path d="' + path(ray(a0, dir).concat(ray(a1, dir).reverse())) + '" fill="' + curveAt(bg.stops, Math.abs((i + 0.5) / n * 2 - 1)) + '"/>'; } return out; };
 		const half = bg.form === 'perspective' ? fan(1) : bg.form === 'hourglass' ? fan(1) + fan(-1) : fan(-1);
-		body = ((bg.glow ?? 0.5) > 0 ? '<use href="#' + id + '-k" filter="url(#' + id + '-g)" opacity="' + fmg(1.2 * (bg.glow ?? 0.5)) + '"/>' : '') + '<g id="' + id + '-k">' + half + '</g>';
+		body = (bg.glow > 0 ? '<use href="#' + id + '-k" filter="url(#' + id + '-g)" opacity="' + fmg(1.2 * bg.glow) + '"/>' : '') + '<g id="' + id + '-k">' + half + '</g>';
 		glowSD = m * 0.012;
 	} else if (bg.kind === 'flow') {
 		const N = noise2(bg.seed), sc = 1.2 + 5 * bg.scale, n = bg.lines, step = m * 0.012, len = 40 + Math.round(60 * bg.scale);
@@ -465,24 +465,21 @@ function shapesSVG(bg, rect, id, dark) {
 				: 'M' + fmg(px - 0.01) + ' ' + fmg(py) + 'H' + fmg(px + 0.01);
 			groups.set(colour, (groups.get(colour) || '') + mark);
 		}
-		let halo = '';
 		for (const [key, d] of groups) {
 			const [colour, extra = ''] = key.split('|');
-			let core, wide;
-			if (extra === 'fill') { core = '<path d="' + d + '" fill="' + colour + '"/>'; wide = core; }
-			else if (extra[0] === 'a') { const a = extra.slice(1); core = '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(sw * 1.4) + '" stroke-linecap="round" opacity="' + a + '"/>'; wide = core.replace('stroke-width="' + fmg(sw * 1.4) + '"', 'stroke-width="' + fmg(sw * 4) + '"'); }
-			else if (extra) { core = '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(Number(extra) * 2) + '" stroke-linecap="round"/>'; wide = core; }
-			else { core = '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(sw) + '" stroke-linecap="round" stroke-linejoin="round"/>'; wide = '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(sw * 3) + '" stroke-linecap="round"/>'; }
-			body += core;
+			body += extra === 'fill' ? '<path d="' + d + '" fill="' + colour + '"/>'
+				: extra[0] === 'a' ? '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(sw * 1.4) + '" stroke-linecap="round" opacity="' + extra.slice(1) + '"/>'
+				: extra ? '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(Number(extra) * 2) + '" stroke-linecap="round"/>'
+				: '<path d="' + d + '" fill="none" stroke="' + colour + '" stroke-width="' + fmg(sw) + '" stroke-linecap="round" stroke-linejoin="round"/>';
 		}
 		const scan = '<pattern id="' + id + '-s" patternUnits="userSpaceOnUse" width="' + fmg(cell) + '" height="' + fmg(cell / 3) + '"><rect width="' + fmg(cell) + '" height="' + fmg(cell / 6) + '" fill="' + (dark ? '#ffffff' : '#000000') + '" opacity="0.05"/></pattern>';
 		return '<g data-rapier-background="glyphs"><defs>' + clip + blur(cell * 0.35) + scan + '</defs><g clip-path="url(#' + id + '-c)">' + ground
-			+ ((bg.glow ?? 0.7) > 0 ? '<use href="#' + id + '-k" filter="url(#' + id + '-g)" opacity="' + fmg((dark ? 1.25 : 0.65) * (bg.glow ?? 0.7)) + '"/>' : '') + '<g id="' + id + '-k">' + body + '</g>'
-			+ ((bg.glow ?? 0.7) > 0 ? '<rect x="' + fmg(x) + '" y="' + fmg(y) + '" width="' + fmg(w) + '" height="' + fmg(h) + '" fill="url(#' + id + '-s)"/>' : '') + '</g></g>';
+			+ (bg.glow > 0 ? '<use href="#' + id + '-k" filter="url(#' + id + '-g)" opacity="' + fmg((dark ? 1.25 : 0.65) * bg.glow) + '"/>' : '') + '<g id="' + id + '-k">' + body + '</g>'
+			+ (bg.glow > 0 ? '<rect x="' + fmg(x) + '" y="' + fmg(y) + '" width="' + fmg(w) + '" height="' + fmg(h) + '" fill="url(#' + id + '-s)"/>' : '') + '</g></g>';
 	} else {
 		const n = bg.count, size = (0.15 + 0.7 * bg.size) * m;
 		for (let i = 0; i < n; i++) {
-			const t = n === 1 ? 0 : i / (n - 1), px = x + (bg.x1 + (bg.x2 - bg.x1) * t) * w, py = y + (bg.y1 + (bg.y2 - bg.y1) * t) * h;
+			const t = i / (n - 1), px = x + (bg.x1 + (bg.x2 - bg.x1) * t) * w, py = y + (bg.y1 + (bg.y2 - bg.y1) * t) * h;
 			const s = size * (1 - 0.35 * t), r = s * 0.5 * bg.round, a = bg.turn * 90 * t;
 			body += '<rect x="' + fmg(px - s / 2) + '" y="' + fmg(py - s / 2) + '" width="' + fmg(s) + '" height="' + fmg(s) + '" rx="' + fmg(r) + '" fill="none" stroke="' + curveAt(bg.stops, t) + '" stroke-width="' + fmg(m * 0.004) + '" transform="rotate(' + fmg(a) + ' ' + fmg(px) + ' ' + fmg(py) + ')"/>';
 		}

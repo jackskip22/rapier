@@ -85,7 +85,7 @@ const _rapierPictureFind = (() => {
 		if (!_rapierOcrLive() && (!rapier.find.open || !rapier.find.query)) return;
 		timer = setTimeout(() => {
 			timer = 0;
-			if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(() => { idle = 0; void step(); });
+			if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(() => { idle = 0; void step(); }, {timeout: 300});
 			else void step();
 		}, wait);
 	}

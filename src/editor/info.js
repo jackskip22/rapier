@@ -51,7 +51,7 @@ function _rapierOpenInfoSheet(kind) {
       'AGENT ACCESS — Lets your agent read and edit your notes.',
       'Syncs notes and settings in Rapier.'])],
     'notes-folder': ['folder',
-      'TIDY HISTORY — Permanently removes older versions; keeps your notes.'],
+      'Tidy history keeps only your latest version and permanently deletes anything older.'],
     /* RAPIER_NOTES_END */
   }[kind];
   if (!content) return;

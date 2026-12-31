@@ -13,7 +13,7 @@ import {isNoteFile, isMarkdownNote, isBuiltinSectionName, cleanAgent, cleanRemin
 import {recordingStem} from './recording-files.mjs';
 import {markTrashed, reviveTrashed} from './trash.mjs';
 import {sha256} from './integrity.mjs';
-import {manifestName, materialize, parseCanonical} from './history.mjs';
+import {manifestName, materialize, parseCanonical, renameMark} from './history.mjs';
 import {getIndexSingleNoteStep} from './owner.mjs';
 import {mapImportBatch} from './import-concurrency.mjs';
 import {decodePersonalSettings, encodePersonalSettingsWithAssets, PERSONAL_SETTINGS_INLINE_CAP} from './personal.mjs';
@@ -556,14 +556,14 @@ export function createReplicaSession({folder, store: given, record, connectionId
 		}
 		return encoded;
 	}
-	const nameAndWords = (file, hash) => file + '\0' + hash;
 	async function renamedFrom(to, entry) {
 		const out = new Set();
 		if (!entry?.canonicalHistory) return out;
 		const {ledger, manifest} = parseCanonical(await folder.store.read('history/' + manifestName(entry.id)), {noteId: entry.id, now: now()});
 		if (ledger.sha256 !== entry.canonicalHistory || manifest.file !== to) throw fail('changed', to);
 		const versions = manifest.versions;
-		if (versions.at(-1)?.file === to) for (let i = versions.length - 2; i >= 0 && (versions[i].file === versions[i + 1].file || versions[i + 1].reason === 'rename'); i--) out.add(nameAndWords(versions[i].file, versions[i].hash));
+		if (versions.at(-1)?.file === to) for (let i = versions.length - 2; i >= 0 && (versions[i].file === versions[i + 1].file || versions[i + 1].reason === 'rename'); i--) out.add(await renameMark(versions[i].file, versions[i].hash));
+		for (const mark of manifest.renamedFrom || []) out.add(mark);
 		return out;
 	}
 	let scanning = false, observingSettings = false;
@@ -687,7 +687,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				catch (error) { if (goneNotes.some(from => fold(from) === fold(name))) throw error; }
 			}
 			for (const from of goneNotes) {
-				let to = origins.get(nameAndWords(from, prior[from]));
+				let to = origins.get(await renameMark(from, prior[from]));
 				if (!added.includes(to)) {
 					const matches = added.filter(name => isNoteFile(name) && here.files[name].hash === prior[from]);
 					if (matches.length !== 1 || gone.filter(name => prior[name] === prior[from]).length !== 1) continue;
@@ -699,7 +699,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 				gone.splice(gone.indexOf(from), 1); added.splice(added.indexOf(to), 1);
 			}
 			for (const from of taken) {
-				const to = origins.get(nameAndWords(from, prior[from]));
+				const to = origins.get(await renameMark(from, prior[from]));
 				if (added.includes(to) && journaled[from]) renamedCards.set(to, {file: from, hash: journaled[from].hash, at: now()});
 			}
 			if (typeof r.recoverPulled === 'function' && saved?.connectionId) {
@@ -746,8 +746,8 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					if (raw) {
 						const {ledger, manifest} = parseCanonical(raw, {noteId: entry.id, now: now()});
 						const pf = entry.pulledFrom, origin = pf.file || name;
-						if (ledger.sha256 === entry.canonicalHistory && ledger.records[0]?.transaction?.operation === 'notes.sync.pull' && manifest.versions[0]?.hash) {
-							const pulledHash = manifest.versions[0].hash;
+						const pulledHash = ledger.records[0]?.transaction?.operation === 'notes.sync.pull' ? manifest.versions[0]?.hash : ledger.start.text !== '' ? pf.hash : null;
+						if (ledger.sha256 === entry.canonicalHistory && pulledHash) {
 							let recovered = origin === name;
 							if (origin !== name && !Object.hasOwn(here.files, origin)) {
 								await r.recoverPulled(origin, pulledHash, pf.hash === pulledHash ? pf : null, {to: name});
@@ -1117,7 +1117,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 					const receipt = await folder.rename({file: from, id: source.id, expectedDigest: digest, wanted: to, ...(next.files[to] !== before.files[from] ? {text: td.decode(await bytesOf(next.files[to]))} : {})}, {guard});
 					if (receipt.file !== to) throw fail('taken', to);
 					baseline.set(to, fields(receipt.index.notes[to]));
-				} else if (!target || target.trashed || await sha256(await folder.store.read(to)) !== next.files[to] && (next.files[to] !== before.files[from] || !(await renamedFrom(to, target)).has(nameAndWords(from, before.files[from])))) throw fail('changed', from);
+				} else if (!target || target.trashed || await sha256(await folder.store.read(to)) !== next.files[to] && (next.files[to] !== before.files[from] || !(await renamedFrom(to, target)).has(await renameMark(from, before.files[from])))) throw fail('changed', from);
 				handled.add(from); handled.add(to);
 			}
 			const changed = Object.keys(next.files).filter(name => name !== CARDS && !cardPart(name) && name !== SETTINGS && !settingsAsset(name) && !handled.has(name) && (next.files[name] !== before.files[name] || !equal(next.merges?.[name], before.merges?.[name])));
@@ -1400,7 +1400,7 @@ export function createReplicaSession({folder, store: given, record, connectionId
 			const expired = Object.values(index.tombstones || {}).flat().some(row =>
 				row && !row.pending && !row.revivedAt && Number.isSafeInteger(row.deletedAt) && row.file === name && row.digest === hash);
 			let moved = false;
-			if (!expired) for (const [file, entry] of Object.entries(notes)) if ((await renamedFrom(file, entry)).has(nameAndWords(name, hash))) { moved = true; break; }
+			if (!expired) for (const [file, entry] of Object.entries(notes)) if ((await renamedFrom(file, entry)).has(await renameMark(name, hash))) { moved = true; break; }
 			if (!expired && !moved || await folder.store.read(name) !== null) return false;
 			await guard();
 			return !(await folder.read()).index.notes[name] && await folder.store.read(name) === null;

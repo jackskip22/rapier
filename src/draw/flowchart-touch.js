@@ -41,7 +41,7 @@
   const editor = () => globalThis.RapierFlowchartEditor;
   const edits = () => globalThis.RapierFlowchart.flowchartEdits;
   const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  const tick = () => { try { navigator.vibrate?.(TICK_MS); } catch (_) {} };
+  const tick = () => _rapierFeel('tick', true, TICK_MS);
 
   function blockOf(from) {
     const wrapper = from?.matches?.('.block-wrapper') ? from : from?.closest?.('.block-wrapper');
@@ -285,7 +285,7 @@
 
   function showBar(diagram) {
     if (!sel || !diagram) {
-      if (bar && !bar.hidden) { bar.hidden = true; row.hidden = true; _rapierScrollRuntime.place?.(); _rapierScheduleToastLift(); }
+      if (bar && !bar.hidden) { bar.hidden = true; row.hidden = true; _rapierScrollRuntime.place?.(); }
       return;
     }
     ensureBar();
@@ -303,7 +303,6 @@
     _rapierCloseImageTools?.();
     bar.hidden = false;
     _rapierScrollRuntime.place?.();
-    _rapierScheduleToastLift();
   }
 
   function fillRow(info, current) {

@@ -2,7 +2,7 @@
 import {isNoteFile} from './model.mjs';
 import {numberJSON, inheritJSONField} from './json-custody.mjs';
 
-export const IMPORT_LANDING_DEFAULTS = Object.freeze({batchBytes: 64 * 1024, batchCount: 8});
+export const IMPORT_LANDING_DEFAULTS = Object.freeze({batchBytes: 256 * 1024, batchCount: 32});
 export function importBatchCount(existing, planned) {
 	need(integer(existing) && existing >= 0 && integer(planned) && planned >= 0, 'import batch count needs the folder\'s and the import\'s note counts');
 	return Math.max(IMPORT_LANDING_DEFAULTS.batchCount, Math.min(256, Math.ceil((existing + planned) / 64)));

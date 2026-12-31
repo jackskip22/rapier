@@ -1230,8 +1230,7 @@
 			try { document.documentElement.classList.remove('rapier-signature-start'); } catch (_) {}
 			if (typeof _rapierPageBehind === 'function') self.inert = _rapierPageBehind(self.root, 'confirm-overlay', 'notes-sync-overlay');
 			const notices = document.getElementById('toast-root');
-			if (notices) { self.notices = {root: notices, home: notices.parentElement}; self.root.append(notices); if (typeof _rapierScheduleToastLift === 'function') _rapierScheduleToastLift(); }
-			self.roomTimer ||= setInterval(leaveRoom, 200);
+			if (notices) { self.notices = {root: notices, home: notices.parentElement}; self.root.append(notices); }
 		}
 		if (typeof _rapierRenderModeSelector === 'function') _rapierRenderModeSelector();
 		if (self.themeEl && typeof renderSwitch === 'function' && typeof RapierPreferences !== 'undefined') renderSwitch(self.themeEl, RapierPreferences.look('theme'));
@@ -1290,8 +1289,7 @@
 		closePad(false);
 		closePdfSession();
 		clearInterval(view.followTimer);
-		clearInterval(view.roomTimer);
-		view.followTimer = view.roomTimer = 0;
+		view.followTimer = 0;
 		view.stage.style.marginBottom = '';
 		view.words = view.heldFor = null;
 		view.held = 0;
@@ -2589,6 +2587,7 @@
 			redrawBoxSvg(box);
 			return true;
 		}
+		const before = JSON.stringify([box.strokes, box.existingPaths]);
 		if (strokes.length) {
 			box.rawPadStrokes = cloneStrokes(strokes);
 			keepOffTyped(box);
@@ -2602,6 +2601,7 @@
 		box.signedAt = todayIso();
 		redrawBoxSvg(box);
 		announce('Signature placed');
+		if (typeof _rapierFeel === 'function' && JSON.stringify([box.strokes, box.existingPaths]) !== before) _rapierFeel('press');
 		if (view.flow === 'sign-own' || view.flow === 'client-link' || view.flow === 'none' && view.mode === 'markdown') {
 			closePad();
 			return true;
@@ -3471,17 +3471,6 @@
 		lookedAt();
 	}
 
-	function leaveRoom() {
-		if (!view?.open || view.stage.hidden) return;
-		const {stage, notices} = view, wasRoom = parseFloat(stage.style.marginBottom) || 0, end = stage.getBoundingClientRect().bottom + wasRoom;
-		const waits = !notices || notices.root.dataset.rapierTransientState === 'waiting' || notices.root.hasAttribute('data-rapier-centered') || !view.padWrap.hidden;
-		const tops = waits ? [] : [...notices.root.children].map(row => row.getBoundingClientRect()).filter(row => row.height && row.top < end).map(row => row.top);
-		const room = tops.length ? Math.ceil(end - Math.min(...tops)) + 6 : 0;
-		if (room === wasRoom) return;
-		stage.style.marginBottom = room ? room + 'px' : '';
-		if (view.sought?.unseen && view.words?.includes(view.sought)) bring(view.sought);
-	}
-
 	const SEEN_AFTER = 700;
 	function lookedAt() {
 		const open = view.words?.filter(word => word.unseen) || [];
@@ -3687,6 +3676,11 @@
 				const xPt = ((event.clientX - rect.left) / Math.max(1, rect.width)) * baseVp.width;
 				const yPt = ((event.clientY - rect.top) / Math.max(1, rect.height)) * baseVp.height;
 				if (self.signOwnTool === 'sign') {
+					const off = box => Math.max(box.yPt - yPt, yPt - box.yPt - box.hPt);
+					const meant = self.boxes.filter(box => box.pageIndex === p - 1 && !box.strokes.length && xPt > box.xPt && xPt < box.xPt + box.wPt && off(box) < 6).sort((a, b) => off(a) - off(b))[0];
+					if (meant) { openPad(meant, {scroll: true}); return; }
+					const room = rt.roomToSign(primitives, xPt, yPt);
+					if (room) { addPdfBox(p - 1, {...room, freeSpot: true}, {open: true}); return; }
 					const w = Math.min(180, baseVp.width - 24);
 					const h = 46;
 					addPdfBox(p - 1, {
@@ -4569,6 +4563,7 @@
 				optionsIsReopen = false;
 			}
 			announce('Document signed');
+			if (typeof _rapierFeel === 'function') _rapierFeel('done');
 			return true;
 		}
 
@@ -4624,7 +4619,7 @@
 				try { await openPdf(signedBytes, outName, {flow: savedFlow === 'sign-own' ? 'sign-own' : 'none'}); }
 				finally { optionsIsReopen = false; }
 			}
-			if (placements.length) announce('Document signed');
+			if (placements.length) { announce('Document signed'); if (typeof _rapierFeel === 'function') _rapierFeel('done'); }
 			return true;
 		}
 
@@ -4674,6 +4669,7 @@
 				if (saved?.saved !== true) { globalThis.RapierKeptSave.failed(saved); return true; }
 			}
 			announce('Document signed');
+			if (next !== before && typeof _rapierFeel === 'function') _rapierFeel('done');
 			return true;
 		}
 		closeView();

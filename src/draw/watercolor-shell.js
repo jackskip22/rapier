@@ -46,7 +46,8 @@ function showToast(message, type = 'success', action = null, cause = undefined) 
 	root.append(toast);
 	if (!action) timer = setTimeout(dismiss, type === 'error' ? 8000 : 4000);
 }
-function _rapierScheduleToastLift() {}
+
+function _rapierProgressFollowModal() {}
 
 function _rapierShellUnfold(overlay) {
 	for (const later of overlay?.querySelectorAll?.('template[data-rapier-later]') || []) later.replaceWith(later.content);

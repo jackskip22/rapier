@@ -89,7 +89,7 @@ export function createParagraphObserver(items, geometry) {
 
 export function* prepareParagraphCandidateSteps(items, options) {
   const profile = getEngineProfile();
-  if (profile.lineBreakScan !== 'blink' || options.whiteSpace !== 'normal' || items.some(item => item.text === undefined)) return null;
+  if (options.whiteSpace !== 'normal' || items.some(item => item.text === undefined)) return null;
   const language = getPreparationLanguage(profile), offsets = [0], chunks = [];
   let cutCount = 0;
   for (const item of items) offsets.push(offsets.at(-1) + item.text.length);

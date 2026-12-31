@@ -13,11 +13,6 @@ const NAMED_RGB = Object.freeze({
   grey: [128, 128, 128, 1],
 });
 
-const INHERITED_SVG_PROPS = new Set([
-  'fill', 'stroke', 'color', 'stroke-width', 'stroke-dasharray',
-  'font-family', 'font-size', 'font-weight', 'font-style',
-]);
-
 const SVG_ATTR_PROPS = [
   'fill', 'stroke', 'color', 'stop-color', 'stroke-width', 'stroke-dasharray',
   'font-family', 'font-size', 'font-weight', 'font-style', 'rx', 'ry',
@@ -34,11 +29,6 @@ function clamp01(n) {
 function srgbToLinear(c) {
   const v = c / 255;
   return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-}
-
-function linearToSrgbByte(v) {
-  const c = v <= 0 ? 0 : v >= 1 ? 1 : v <= 0.0031308 ? 12.92 * v : 1.055 * (v ** (1 / 2.4)) - 0.055;
-  return clampByte(c * 255);
 }
 
 function rgbToOklch([r, g, b, a = 1]) {
@@ -78,54 +68,26 @@ function oklchToRgba(L, C, H, alpha = 1) {
   return Object.assign([linearToSrgbFloat255(lr), linearToSrgbFloat255(lg), linearToSrgbFloat255(lb), clamp01(alpha)], {modern: true});
 }
 
-function splitTopLevelArgs(str, sep = ',') {
-  const out = [];
-  let depth = 0, quote = '', start = 0;
+function splitTopLevel(str, bySpace, sep = ',') {
+  const out = []; let depth = 0, quote = '', start = 0;
   for (let i = 0; i < str.length; i++) {
     const ch = str[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = '';
-    } else if (ch === '"' || ch === "'") quote = ch;
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; }
+    else if (ch === '"' || ch === "'") quote = ch;
     else if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && ch === sep) {
-      out.push(str.slice(start, i).trim());
+    else if (!depth && (bySpace ? /\s/.test(ch) : ch === sep)) {
+      const part = str.slice(start, i).trim();
+      if (!bySpace || part) out.push(part);
       start = i + 1;
     }
   }
   const tail = str.slice(start).trim();
-  if (tail || out.length) out.push(tail);
+  if (tail || (!bySpace && out.length)) out.push(tail);
   return out;
 }
-
-function splitTopLevelSpace(str) {
-  const out = [];
-  let depth = 0, quote = '', cur = '';
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (quote) {
-      cur += ch;
-      if (ch === '\\' && i + 1 < str.length) cur += str[++i];
-      else if (ch === quote) quote = '';
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-      cur += ch;
-    } else if (ch === '(') {
-      depth++;
-      cur += ch;
-    } else if (ch === ')') {
-      depth = Math.max(0, depth - 1);
-      cur += ch;
-    } else if (depth === 0 && /\s/.test(ch)) {
-      if (cur) { out.push(cur); cur = ''; }
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur) out.push(cur);
-  return out;
-}
+const splitTopLevelArgs = (str, sep = ',') => splitTopLevel(str, false, sep);
+const splitTopLevelSpace = str => splitTopLevel(str, true);
 
 function evalNumericExpr(expr, vars = {}) {
   const s = String(expr || '').trim();
@@ -151,58 +113,46 @@ function evalNumericExpr(expr, vars = {}) {
   }
   replaced = replaced.replace(/deg\b/gi, '').replace(/%$/g, '');
   if (/^[0-9.+\-*/()\s]+$/.test(replaced)) {
-    try {
-      const val = Function('"use strict"; return (' + replaced + ');')();
-      if (Number.isFinite(val)) return val;
-    } catch (_) {}
+    let i = 0; const skip = () => { while (i < replaced.length && replaced.charCodeAt(i) <= 32) i++; };
+    const add = () => { let v = mul(); for (;;) { skip(); const c = replaced[i]; if (c !== '+' && c !== '-') return v; i++; v = c === '+' ? v + mul() : v - mul(); } };
+    const mul = () => { let v = una(); for (;;) { skip(); const c = replaced[i]; if (c !== '*' && c !== '/') return v; i++; v = c === '*' ? v * una() : v / una(); } };
+    const una = () => {
+      skip(); if (replaced[i] === '+' || replaced[i] === '-') return replaced[i++] === '-' ? -una() : una();
+      if (replaced[i] === '(') { i++; const v = add(); skip(); return replaced[i] === ')' ? (i++, v) : NaN; }
+      const m = /^(?:\d+\.?\d*|\.\d+)/.exec(replaced.slice(i)); return m ? (i += m[0].length, Number(m[0])) : NaN;
+    };
+    const val = add(); skip(); if (i === replaced.length && Number.isFinite(val)) return val;
   }
   const n = Number.parseFloat(replaced);
   return Number.isFinite(n) ? n : 0;
 }
 
+function replaceCalls(s, fn, mapArgs) {
+  let idx = 0;
+  while ((idx = (fn === 'var' ? s : s.toLowerCase()).indexOf(fn + '(', idx)) !== -1) {
+    let d = 0, end = -1;
+    for (let i = idx + fn.length; i < s.length; i++) {
+      if (s[i] === '(') d++;
+      else if (s[i] === ')' && --d === 0) { end = i; break; }
+    }
+    if (end < 0) break;
+    const rep = mapArgs(splitTopLevelArgs(s.slice(idx + fn.length + 1, end)));
+    if (rep === null) return null;
+    s = s.slice(0, idx) + rep + s.slice(end + 1);
+  }
+  return s;
+}
 function resolveVarsAndLightDark(raw, getVar, depth = 0) {
   if (!raw || depth > 16) return String(raw || '').trim();
   let s = String(raw).trim();
   for (let pass = 0; pass < 16; pass++) {
-    let changed = false;
-    let idx = 0;
-    while ((idx = s.indexOf('var(', idx)) !== -1) {
-      let d = 0, end = -1;
-      for (let i = idx + 3; i < s.length; i++) {
-        if (s[i] === '(') d++;
-        else if (s[i] === ')') {
-          d--;
-          if (d === 0) { end = i; break; }
-        }
-      }
-      if (end < 0) break;
-      const inner = s.slice(idx + 4, end);
-      const args = splitTopLevelArgs(inner);
-      const name = args[0]?.trim() || '';
-      const fallback = args.slice(1).join(',').trim();
-      const val = getVar(name);
-      const rep = val !== undefined && val !== '' ? resolveVarsAndLightDark(val, getVar, depth + 1)
-        : fallback ? resolveVarsAndLightDark(fallback, getVar, depth + 1) : '';
-      s = s.slice(0, idx) + rep + s.slice(end + 1);
-      changed = true;
-    }
-    let ldIdx = 0;
-    while ((ldIdx = s.toLowerCase().indexOf('light-dark(', ldIdx)) !== -1) {
-      let d = 0, end = -1;
-      for (let i = ldIdx + 10; i < s.length; i++) {
-        if (s[i] === '(') d++;
-        else if (s[i] === ')') {
-          d--;
-          if (d === 0) { end = i; break; }
-        }
-      }
-      if (end < 0) break;
-      const inner = s.slice(ldIdx + 11, end);
-      const args = splitTopLevelArgs(inner);
-      s = s.slice(0, ldIdx) + (args[0] ?? '') + s.slice(end + 1);
-      changed = true;
-    }
-    if (!changed) break;
+    const prev = s;
+    s = replaceCalls(s, 'var', a => {
+      const v = getVar(a[0]?.trim() || ''), fb = a.slice(1).join(',').trim();
+      return v !== undefined && v !== '' ? resolveVarsAndLightDark(v, getVar, depth + 1) : fb ? resolveVarsAndLightDark(fb, getVar, depth + 1) : '';
+    });
+    s = replaceCalls(s, 'light-dark', a => a[0] ?? '');
+    if (s === prev) break;
   }
   return s.trim();
 }
@@ -214,23 +164,8 @@ function parseColorToRgba(raw, currentColor = [18, 18, 18, 1]) {
   const named = NAMED_RGB[s.toLowerCase()];
   if (named) return [...named];
   if (s[0] === '#') {
-    const h = s.slice(1);
-    if (h.length === 3 || h.length === 4) {
-      return [
-        parseInt(h[0] + h[0], 16),
-        parseInt(h[1] + h[1], 16),
-        parseInt(h[2] + h[2], 16),
-        h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1,
-      ];
-    }
-    if (h.length === 6 || h.length === 8) {
-      return [
-        parseInt(h.slice(0, 2), 16),
-        parseInt(h.slice(2, 4), 16),
-        parseInt(h.slice(4, 6), 16),
-        h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
-      ];
-    }
+    const h = s.slice(1), sh = h.length <= 4, b = i => parseInt(sh ? h[i] + h[i] : h.slice(i * 2, i * 2 + 2), 16);
+    if ([3, 4, 6, 8].includes(h.length)) return [b(0), b(1), b(2), h.length % 3 ? b(3) / 255 : 1];
   }
   if (/^rgba?\(/i.test(s) && s.endsWith(')')) {
     const body = s.slice(s.indexOf('(') + 1, -1).trim();
@@ -299,27 +234,13 @@ function parseColorToRgba(raw, currentColor = [18, 18, 18, 1]) {
     return contrastWhite > contrastBlack ? [255, 255, 255, 1] : [0, 0, 0, 1];
   }
   if (/^oklch\(/i.test(s) && s.endsWith(')')) {
-    const inner = s.slice(6, -1).trim();
-    const [coordPart, alphaPart] = splitTopLevelArgs(inner, '/');
-    const toks = splitTopLevelSpace(coordPart);
-    if (toks[0]?.toLowerCase() === 'from' && toks.length >= 5) {
-      const baseRgba = parseColorToRgba(toks[1], currentColor) || [0, 0, 0, 1];
-      const [bl, bc, bh, ba] = rgbToOklch(baseRgba);
-      const vars = {l: bl, c: bc, h: bh, alpha: ba};
-      const L = toks[2].endsWith('%') ? evalNumericExpr(toks[2], vars) / 100 : evalNumericExpr(toks[2], vars);
-      const C = evalNumericExpr(toks[3], vars);
-      const H = evalNumericExpr(toks[4], vars);
-      const A = alphaPart != null
-        ? (alphaPart.endsWith('%') ? evalNumericExpr(alphaPart, vars) / 100 : evalNumericExpr(alphaPart, vars))
-        : ba;
-      return oklchToRgba(L, C, H, A);
-    }
-    if (toks.length >= 3) {
-      const L = toks[0].endsWith('%') ? Number.parseFloat(toks[0]) / 100 : Number.parseFloat(toks[0]);
-      const C = Number.parseFloat(toks[1]);
-      const H = Number.parseFloat(toks[2]);
-      const A = alphaPart != null ? (alphaPart.endsWith('%') ? Number.parseFloat(alphaPart) / 100 : Number.parseFloat(alphaPart)) : 1;
-      return oklchToRgba(L, C, H, A);
+    const [coordPart, alphaPart] = splitTopLevelArgs(s.slice(6, -1).trim(), '/'), toks = splitTopLevelSpace(coordPart);
+    const rel = toks[0]?.toLowerCase() === 'from';
+    if (toks.length >= (rel ? 5 : 3)) {
+      const [bl, bc, bh, ba] = rel ? rgbToOklch(parseColorToRgba(toks[1], currentColor) || [0, 0, 0, 1]) : [0, 0, 0, 1];
+      const vars = rel ? {l: bl, c: bc, h: bh, alpha: ba} : null, o = rel ? 2 : 0;
+      const ev = (t, pct) => { const v = vars ? evalNumericExpr(t, vars) : Number.parseFloat(t); return pct && t.endsWith('%') ? v / 100 : v; };
+      return oklchToRgba(ev(toks[o], true), ev(toks[o + 1]), ev(toks[o + 2]), alphaPart != null ? ev(alphaPart, true) : ba);
     }
   }
   return null;
@@ -347,15 +268,9 @@ function formatComputedColor(rgba) {
 
 function compositeHexOverWhite(rgba) {
   if (!rgba) return '#ffffff';
-  const a = clamp01(rgba[3] ?? 1);
-  if (a >= 1) {
-    return '#' + [clampByte(rgba[0]), clampByte(rgba[1]), clampByte(rgba[2])]
-      .map(v => v.toString(16).padStart(2, '0')).join('');
-  }
-  const sa = clampByte(a * 255);
-  const comp = ch => clampByte(Math.floor((clampByte(ch) * sa + 127) / 255) + (255 - sa));
-  return '#' + [comp(rgba[0]), comp(rgba[1]), comp(rgba[2])]
-    .map(v => v.toString(16).padStart(2, '0')).join('');
+  const sa = clampByte(clamp01(rgba[3] ?? 1) * 255);
+  const comp = ch => sa >= 255 ? clampByte(ch) : clampByte(Math.floor((clampByte(ch) * sa + 127) / 255) + 255 - sa);
+  return '#' + [0, 1, 2].map(i => comp(rgba[i]).toString(16).padStart(2, '0')).join('');
 }
 
 function parseInlineDecls(styleText) {
@@ -459,41 +374,21 @@ function normalizeFontWeight(raw, inherited = '400') {
 }
 
 function resolveScopedVarMap(rawMap, parentResolved = null) {
-  const out = new Map(parentResolved ? parentResolved.entries() : []);
-  const getRaw = name => rawMap.has(name) ? rawMap.get(name) : (parentResolved?.get(name));
+  const out = new Map(parentResolved || []), getRaw = n => rawMap.has(n) ? rawMap.get(n) : parentResolved?.get(n);
   for (const [k, rawVal] of rawMap) {
     let invalid = false;
     const resolveOne = (expr, depth = 0) => {
       if (depth > 16) { invalid = true; return ''; }
-      let s = String(expr || '').trim();
-      let idx = 0;
-      while ((idx = s.indexOf('var(', idx)) !== -1) {
-        let d = 0, end = -1;
-        for (let i = idx + 3; i < s.length; i++) {
-          if (s[i] === '(') d++;
-          else if (s[i] === ')') { d--; if (d === 0) { end = i; break; } }
-        }
-        if (end < 0) break;
-        const args = splitTopLevelArgs(s.slice(idx + 4, end));
-        const varName = args[0]?.trim() || '';
-        const fb = args.slice(1).join(',').trim();
-        const found = getRaw(varName);
-        if (found !== undefined && found !== '') {
-          const inner = resolveOne(found, depth + 1);
-          if (invalid) return '';
-          s = s.slice(0, idx) + inner + s.slice(end + 1);
-        } else if (fb) {
-          s = s.slice(0, idx) + resolveOne(fb, depth + 1) + s.slice(end + 1);
-        } else {
-          invalid = true;
-          return '';
-        }
-      }
-      return resolveVarsAndLightDark(s, () => undefined);
+      const s = replaceCalls(String(expr || '').trim(), 'var', a => {
+        const found = getRaw(a[0]?.trim() || ''), fb = a.slice(1).join(',').trim();
+        if (found !== undefined && found !== '') { const inner = resolveOne(found, depth + 1); return invalid ? null : inner; }
+        if (fb) { const inner = resolveOne(fb, depth + 1); return invalid ? null : inner; }
+        invalid = true; return null;
+      });
+      return invalid || s === null ? '' : resolveVarsAndLightDark(s, () => undefined);
     };
-    const resolved = resolveOne(rawVal, 0);
-    if (!invalid && resolved !== '') out.set(k, resolved);
-    else out.delete(k);
+    const resolved = resolveOne(rawVal);
+    if (!invalid && resolved !== '') out.set(k, resolved); else out.delete(k);
   }
   return out;
 }
@@ -602,7 +497,7 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
     const resolveExpr = (expr, varScopes = []) =>
       resolveVarsAndLightDark(expr, name => resolveVarFrom(varScopes, name));
 
-    const semiboldWeight = resolveExpr('var(--md-fw-semibold)') || '560';
+    const semiboldWeight = resolveExpr('var(--md-fw-semibold)') || '700';
     const defaultTextRgba = parseColorToRgba(resolveExpr('var(--md-color-text)')) || [18, 18, 18, 1];
     const defaultSansFamily = normalizeFontFamily(resolveExpr('var(--md-font-sans)') || 'Rapier Sans, system-ui, sans-serif');
     const bodyFontSizePx = 17.6;
@@ -629,20 +524,10 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
                 (el.classList?.contains('radarTitle') || el.classList?.contains('radarAxisLabel'))) {
               return 'currentColor';
             }
-            if (roleDesc === 'c4' && tag === 'text' && !el.closest?.('.c4-shape, .pele-node')) {
-              if (prop === 'stroke') return 'var(--md-color-bg)';
-              if (prop === 'stroke-width') return '2.5px';
-            }
-            if (roleDesc === 'architecture' && tag === 'text' && el.closest?.('.architecture-service')) {
-              if (prop === 'stroke') return 'var(--md-color-bg)';
-              if (prop === 'stroke-width') return '2.5px';
-            }
-            if (roleDesc === 'wardley' && el.classList?.contains('wardley-node-label')) {
-              if (prop === 'stroke') return 'var(--md-color-bg)';
-              if (prop === 'stroke-width') return '2.5px';
-            }
-            if (roleDesc === 'cynefin' && tag === 'text' &&
-                (el.classList?.contains('cynefinSubtitle') || el.classList?.contains('cynefinArrowLabel') || el.classList?.contains('cynefinDomainLabel'))) {
+            if ((roleDesc === 'c4' && tag === 'text' && !el.closest?.('.c4-shape, .pele-node')) ||
+                (roleDesc === 'architecture' && tag === 'text' && el.closest?.('.architecture-service')) ||
+                (roleDesc === 'wardley' && el.classList?.contains('wardley-node-label')) ||
+                (roleDesc === 'cynefin' && tag === 'text' && ['cynefinSubtitle', 'cynefinArrowLabel', 'cynefinDomainLabel'].some(c => el.classList?.contains(c)))) {
               if (prop === 'stroke') return 'var(--md-color-bg)';
               if (prop === 'stroke-width') return '2.5px';
             }
@@ -768,42 +653,23 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
       }, []);
     }
 
-    const tokenRules = new Map();
+    const exprHex = (expr, fb) => compositeHexOverWhite(parseColorToRgba(resolveExpr(expr)) || fb);
+    const tokenRules = new Map(), setTok = (k, color, weight = '400', style = 'normal') => tokenRules.set('tok-' + k, {color, weight, style});
+    const plain = compositeHexOverWhite(defaultTextRgba);
     if (highlights === 'standard') {
-      const cmt = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--tok-comment)')) || [108, 108, 108, 1]);
-      const name = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--tok-name)')) || [148, 13, 255, 1]);
-      const str = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--tok-string)')) || [52, 113, 110, 1]);
-      const val = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--tok-value)')) || [193, 34, 117, 1]);
-      const plain = compositeHexOverWhite(defaultTextRgba);
-      tokenRules.set('tok-comment', {color: cmt, weight: '400', style: 'italic'});
-      tokenRules.set('tok-operator', {color: cmt, weight: '400', style: 'normal'});
-      tokenRules.set('tok-keyword', {color: plain, weight: semiboldWeight, style: 'normal'});
-      tokenRules.set('tok-string', {color: str, weight: '400', style: 'normal'});
-      tokenRules.set('tok-number', {color: val, weight: '400', style: 'normal'});
-      tokenRules.set('tok-constant', {color: val, weight: '400', style: 'normal'});
-      tokenRules.set('tok-type', {color: name, weight: '600', style: 'normal'});
-      tokenRules.set('tok-function', {color: name, weight: '600', style: 'normal'});
+      const cmt = exprHex('var(--tok-comment)', [108, 108, 108, 1]), name = exprHex('var(--tok-name)', [148, 13, 255, 1]);
+      const str = exprHex('var(--tok-string)', [52, 113, 110, 1]), val = exprHex('var(--tok-value)', [193, 34, 117, 1]);
+      setTok('comment', cmt, '400', 'italic'); setTok('operator', cmt); setTok('keyword', plain, semiboldWeight);
+      setTok('string', str); setTok('number', val); setTok('constant', val); setTok('type', name, '600'); setTok('function', name, '600');
     } else {
-      const baseExpr = resolveExpr('var(--tok-accent-base)');
-      const cmtExpr = resolveExpr('var(--tok-accent-comment)');
-      const baseParsed = baseExpr ? parseColorToRgba(baseExpr) : null;
-      const cmtRgba = (cmtExpr ? parseColorToRgba(cmtExpr) : null) || defaultTextRgba;
-      const baseRgba = baseParsed || defaultTextRgba;
-      const shiftHue = delta => baseParsed
-        ? compositeHexOverWhite(
-            parseColorToRgba(`oklch(from ${formatComputedColor(baseParsed)} l c calc(h ${delta >= 0 ? '+ ' + delta : '- ' + Math.abs(delta)}))`) || baseRgba
-          )
-        : compositeHexOverWhite(defaultTextRgba);
-      const baseHex = compositeHexOverWhite(baseRgba);
-      const plain = compositeHexOverWhite(defaultTextRgba);
-      tokenRules.set('tok-keyword', {color: baseHex, weight: semiboldWeight, style: 'normal'});
-      tokenRules.set('tok-constant', {color: shiftHue(-90), weight: semiboldWeight, style: 'normal'});
-      tokenRules.set('tok-type', {color: shiftHue(-45), weight: semiboldWeight, style: 'normal'});
-      tokenRules.set('tok-function', {color: shiftHue(30), weight: semiboldWeight, style: 'normal'});
-      tokenRules.set('tok-string', {color: shiftHue(65), weight: '400', style: 'normal'});
-      tokenRules.set('tok-number', {color: shiftHue(135), weight: '400', style: 'normal'});
-      tokenRules.set('tok-comment', {color: compositeHexOverWhite(cmtRgba), weight: '400', style: 'italic'});
-      tokenRules.set('tok-operator', {color: plain, weight: '400', style: 'normal'});
+      const baseExpr = resolveExpr('var(--tok-accent-base)'), cmtExpr = resolveExpr('var(--tok-accent-comment)');
+      const baseParsed = baseExpr ? parseColorToRgba(baseExpr) : null, baseRgba = baseParsed || defaultTextRgba;
+      const shiftHue = d => baseParsed ? compositeHexOverWhite(parseColorToRgba(`oklch(from ${formatComputedColor(baseParsed)} l c calc(h ${d >= 0 ? '+ ' + d : '- ' + -d}))`) || baseRgba) : plain;
+      setTok('keyword', compositeHexOverWhite(baseRgba), semiboldWeight); setTok('constant', shiftHue(-90), semiboldWeight);
+      setTok('type', shiftHue(-45), semiboldWeight); setTok('function', shiftHue(30), semiboldWeight);
+      setTok('string', shiftHue(65)); setTok('number', shiftHue(135));
+      setTok('comment', compositeHexOverWhite((cmtExpr ? parseColorToRgba(cmtExpr) : null) || defaultTextRgba), '400', 'italic');
+      setTok('operator', plain);
     }
     const defaultCodeColor = compositeHexOverWhite(defaultTextRgba);
 
@@ -859,18 +725,16 @@ export function __rapierCreateDocxStyleRenderer(runtime) {
       }
     }
 
-    const outerQuoteHex = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-color-border-focus)')) || [196, 194, 188, 1]);
-    const nestedQuoteHex = compositeHexOverWhite(
-      parseColorToRgba(resolveExpr('color-mix(in srgb, var(--md-color-border-focus) 70%, var(--md-color-text-muted))')) || [166, 165, 160, 1]
-    );
+    const outerQuoteHex = exprHex('var(--md-color-border-focus)', [196, 194, 188, 1]);
+    const nestedQuoteHex = exprHex('color-mix(in srgb, var(--md-color-border-focus) 70%, var(--md-color-text-muted))', [166, 165, 160, 1]);
+    const errHex = exprHex('var(--md-color-error)', [204, 0, 0, 1]);
     const calloutHexByClass = new Map([
-      ['callout-tip', compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-color-success)')) || [24, 136, 68, 1])],
-      ['callout-important', compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-callout-important)')) || [130, 80, 223, 1])],
-      ['callout-warning', compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-color-warning)')) || [178, 97, 5, 1])],
-      ['callout-caution', compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-color-error)')) || [204, 0, 0, 1])],
-      ['callout-danger', compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-color-error)')) || [204, 0, 0, 1])],
+      ['callout-tip', exprHex('var(--md-color-success)', [24, 136, 68, 1])],
+      ['callout-important', exprHex('var(--md-callout-important)', [130, 80, 223, 1])],
+      ['callout-warning', exprHex('var(--md-color-warning)', [178, 97, 5, 1])],
+      ['callout-caution', errHex], ['callout-danger', errHex],
     ]);
-    const defaultCalloutHex = compositeHexOverWhite(parseColorToRgba(resolveExpr('var(--md-callout-note)')) || [9, 105, 218, 1]);
+    const defaultCalloutHex = exprHex('var(--md-callout-note)', [9, 105, 218, 1]);
 
     for (const quote of quotes) {
       yield;

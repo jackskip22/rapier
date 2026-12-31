@@ -51,7 +51,6 @@
 	font-family: var(--font-mono);
 	font-size: 12px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	cursor: pointer;
 }
@@ -83,8 +82,6 @@
 	font-weight: var(--fw-semibold);
 	font-size: 28px;
 	line-height: 1;
-	letter-spacing: 0.2em;
-	text-indent: 0.2em;
 	text-transform: uppercase;
 	color: var(--color-text-muted);
 }
@@ -143,7 +140,6 @@
 	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 }
 .rapier-signature-choice--primary {
@@ -230,7 +226,6 @@
 	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	cursor: pointer;
 }
@@ -255,7 +250,6 @@
 	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	cursor: pointer;
 }
@@ -296,7 +290,6 @@
 	font-family: var(--font-mono);
 	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 }
 .rapier-signature-link-url {
@@ -350,7 +343,6 @@
 	margin: 0;
 	font-family: var(--font-mono);
 	font-size: 13px;
-	letter-spacing: 0.04em;
 }
 .rapier-signature-status-time[hidden] {
 	display: none;
@@ -374,19 +366,19 @@
 	font-size: 2.2rem;
 	line-height: 1.2;
 	margin: 0.2em 0 0.1em;
-	font-weight: 600;
+	font-weight: 700;
 }
 .rapier-signature-doc h2 {
 	font-size: 1.75rem;
 	line-height: 1.25;
 	margin: 0.25em 0 0.1em;
-	font-weight: 600;
+	font-weight: 700;
 }
 .rapier-signature-doc h3 {
 	font-size: 1.25rem;
 	line-height: 1.3;
 	margin: 0.2em 0 0.1em;
-	font-weight: 600;
+	font-weight: 700;
 }
 .rapier-signature-doc p,
 .rapier-signature-doc ul,
@@ -532,7 +524,6 @@
 	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	pointer-events: none;
 }
@@ -562,7 +553,6 @@
 	white-space: nowrap;
 	font-family: var(--font-mono);
 	font-size: 11px;
-	letter-spacing: 0.06em;
 	text-transform: uppercase;
 	opacity: 0.62;
 	pointer-events: none;
@@ -830,7 +820,6 @@
 	color: var(--color-text);
 	font-family: var(--font-mono);
 	font-size: 16px;
-	letter-spacing: 0.02em;
 }
 .rapier-signature-bar input.rapier-signature-name::placeholder,
 .rapier-signature-controls input.rapier-signature-name::placeholder {
@@ -880,7 +869,6 @@
 	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	cursor: pointer;
 }
@@ -970,7 +958,6 @@
 	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	cursor: pointer;
 }
@@ -1007,7 +994,6 @@
 	color: var(--color-text);
 	font-family: var(--font-mono);
 	font-size: 12px;
-	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	text-align: center;
 }
@@ -1048,8 +1034,7 @@
 @media (max-width: 440px) {
 	.rapier-signature-topbar {
 		gap: 4px;
-		padding-left: max(4px, var(--edge-left));
-		padding-right: max(4px, var(--edge-right));
+		padding-inline: 4px;
 	}
 	.rapier-signature-topbar-group {
 		flex-shrink: 0;
@@ -1059,7 +1044,6 @@
 	.rapier-signature-nav-btn {
 		padding: 0 9px;
 		font-size: 11px;
-		letter-spacing: 0.03em;
 		white-space: nowrap;
 	}
 }
@@ -1080,3 +1064,4 @@
 	background: var(--color-text);
 	color: var(--color-bg);
 }
+.rapier-signature-view>#toast-root{--notice-side:max(var(--space-4),(100vw - 720px)/2);--notice-end:calc(var(--notice-side) - 8px)}

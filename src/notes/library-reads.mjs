@@ -19,10 +19,6 @@ export function cardReadWindow(state, files) {
 	if (state.epoch === Number.MAX_SAFE_INTEGER) throw new RangeError('card read epoch exhausted');
 	return freeze({...state, epoch:state.epoch+1, wanted:freeze(wanted), settled:freeze([])});
 }
-export function cardReadUsage(state) {
-	const readBytes = state.active.reduce((sum,r)=>sum+r.bytes,0);
-	return {reads:state.active.length, readBytes, reservedWorkingBytes:readBytes*3};
-}
 export function planCardReads(state) {
 	const active = state.active.slice(), settled = state.settled.slice(), start = []; let serial = state.serial;
 	let held = active.reduce((sum,r)=>sum+r.bytes,0);

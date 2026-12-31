@@ -19,6 +19,7 @@ function showToast(msg, type = 'success', action = null, cause = undefined) {
 	if (cause?.code === 'font_unavailable') msg = cause.message;
 	msg = globalThis.RapierWords?.say(msg) ?? msg;
 	try { _rapierDirtyMarkOwner.spoke(); } catch (_) {}
+	if (type === 'success' && String(msg).startsWith('Saved')) _rapierFeel('done');
 	if (cause !== undefined) try { console.error(cause); } catch (_) {}
 	const nativeHandled = globalThis.RapierPlatform?.environment?.chrome === 'native' &&
 		(!action || !action.label) &&
@@ -26,7 +27,6 @@ function showToast(msg, type = 'success', action = null, cause = undefined) {
 		_rapierDrawNativeNoticeShow(String(msg || ''));
 	if (!nativeHandled) {
 		try { renderToast(msg, type, action); } catch (_) {}
-		try { _rapierScheduleToastLift(); } catch (_) {}
 	}
 	try { srAnnounce(type === 'error' ? 'Error: ' + msg : msg); } catch (_) {}
 }
@@ -257,6 +257,8 @@ function _rapierCheckpointEdit(editDiv, command = false) {
 		_rapierKeepUnplacedWords(block, before, after, editDiv);
 		return false;
 	} else if (!command) {
+		const {keyed} = _rapierEnsureTypingModel(), made = rapier.undo.branch[rapier.undo.cursor - 1];
+		if (made && editDiv._rapierHistoryLastInputAt != null) keyed.add(made);
 		const beforeOffset = editDiv._rapierHistoryCaretBefore;
 		const afterOffset = editDiv._rapierHistoryCaretAfter ?? _rapierExactEditCaretOffset(editDiv);
 		_rapierRememberHistoryCaret(beforeOffset != null ? {blockId: block.id, offset: beforeOffset} : null,
@@ -280,27 +282,15 @@ function _rapierCheckpointEdit(editDiv, command = false) {
 			_updateBlockInteractiveState(wrapper, readDiv);
 		}
 		if (referencesChanged) _rapierRefreshReferenceConsumers(new Set([block.id]));
-		else assignHeadingSlugs();
+		else assignHeadingSlugs(pending ? null : {blocks: [block], inserted: [wrapper], edges: [_rapierAdjacentBlockWrapper(wrapper, -1)].filter(Boolean), removedIds: [String(block.id)], ranges: [{startIndex: rapier.document.blocks.indexOf(block), oldCount: 1, blocks: [block], removedIds: [String(block.id)]}]});
 	}
 	_notifyHistoryState();
 	_scheduleStatsUpdate();
 	return true;
 }
-function _rapierEnterWhenBound(block, wrapper, activation) {
-	const epoch = rapier.identity.epoch, token = rapier.identity.loadToken;
-	let tries = 0;
-	const poll = () => {
-		_rapierPressHeld.opening--;
-		if (rapier.identity.epoch !== epoch || rapier.identity.loadToken !== token || !wrapper.isConnected || _activeBlockEditContext()) return;
-		if (rapier.bindingTransition.busy && ++tries < 200) { again(); return; }
-		if (!rapier.bindingTransition.busy) enterBlockEdit(block, wrapper, activation);
-	};
-	const again = () => { _rapierPressHeld.opening++; setTimeout(poll, 30); };
-	again();
-}
 function enterBlockEdit(block, wrapper, activation = null) {
 	if (block && wrapper && rapier.bindingTransition.busy && !rapier.access.readOnly && !rapier.sourceTransition.busy && !rapier.undo.applying) {
-		_rapierEnterWhenBound(block, wrapper, activation);
+		_rapierEarlyKeyList().push({kind: 'press', open: () => enterBlockEdit(block, wrapper, activation), wrapper, token: rapier.identity.loadToken, authority: String(rapier.identity?.authority || '')});
 		return null;
 	}
 	if (_rapierReadOnlyBlocked(false) || !block || !wrapper) return null;
@@ -369,18 +359,6 @@ function enterBlockEdit(block, wrapper, activation = null) {
 				liveRange.setStart(node, Math.max(0, Math.min(Number(options.caretOffset) || 0, limit)));
 				liveRange.collapse(true);
 			} catch (_) { liveRange = options.liveRange; }
-		}
-
-		if (!(liveRange && _nodeInside(editDiv, liveRange.startContainer) && _nodeInside(editDiv, liveRange.endContainer)) &&
-				options.caretNode && !options.caretNode.isConnected) {
-			const live = globalThis.RapierImageFlow?.livePoint?.(wrapper, options.caretNode, options.caretOffset);
-			if (live?.node?.isConnected && _nodeInside(editDiv, live.node)) {
-				try {
-					liveRange = document.createRange();
-					liveRange.setStart(live.node, live.offset);
-					liveRange.collapse(true);
-				} catch (_) {}
-			}
 		}
 
 		const tapY = Number(options.clientY);
@@ -830,53 +808,30 @@ function updateStats(options = null) {
 	_rapierSyncStartersButton();
 	const preparing = _rapierPendingSource();
 	if (preparing) { if (preparing.stats !== true) preparing.stats = options?.deferCount ? 'later' : true; return; }
-	if (rapier.document.docKind !== 'markdown') {
-		const source = rapier.document.source;
-		rapier.stats.words = source.wordCount;
-		rapier.stats.chars = source.length;
-		rapier.stats.lines = source.lineCount;
-		renderStats();
-		_notifyHistoryState();
-		return;
-	}
-	if (rapier.document.projection?.wysiwyg === 'unavailable' || (rapier.view.mode === 'source' && _rapierSourceRuntime.flatDirty)) {
-		_rapierStatsRuntime.pending = false;
-		const source = rapier.document.source;
-		rapier.stats.words = _rapierCountWords(_rapierSplitOpeningFrontmatter(source.read()).body);
-		rapier.stats.chars = source.length;
-		rapier.stats.lines = source.lineCount;
-		renderStats();
-		_notifyHistoryState();
-		return;
-	}
+	if (_rapierCountSourceStats()) { _notifyHistoryState(); return; }
 	const sheet = _rapierUi.refs?.settingsOverlay;
 	if (options?.deferCount || !(sheet && _rapierUiDialogIsOpen(sheet))) {
 		const settle = () => { const quiet = 400 - (performance.now() - _rapierStatsRuntime.edited); if (quiet > 0) setTimeout(later, quiet); else _rapierStatsCurrent(); };
 		const later = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback : fn => setTimeout(fn, 400))(settle, {timeout: 3000});
 		if (!_rapierStatsRuntime.pending) { if (_rapierBootstrapRuntime.complete) later(); else _rapierBootFactsPublished.then(later, later); }
 		_rapierStatsRuntime.pending = true;
-	} else _rapierCountStats();
+	} else if (!_rapierCountSourceStats(true)) _rapierCountStats();
 	_notifyHistoryState();
 }
 
+function _rapierCountSourceStats(asked = false) {
+	const source = rapier.document.source, flat = rapier.document.docKind !== 'markdown';
+	if (!flat && rapier.document.projection?.wysiwyg !== 'unavailable' && !(rapier.view.mode === 'source' && (asked || _rapierSourceRuntime.flatDirty))) return false;
+	_rapierStatsRuntime.pending = false;
+	rapier.stats.words = flat ? source.wordCount : _rapierCountWords(_rapierSplitOpeningFrontmatter(source.read()).body);
+	rapier.stats.chars = source.length;
+	rapier.stats.lines = source.lineCount;
+	renderStats();
+	return true;
+}
+
 function _rapierStatsCurrent() {
-	if (_rapierStatsRuntime.pending && !_rapierPendingSource()) {
-		if (rapier.document.docKind !== 'markdown') {
-			_rapierStatsRuntime.pending = false;
-			const source = rapier.document.source;
-			rapier.stats.words = source.wordCount;
-			rapier.stats.chars = source.length;
-			rapier.stats.lines = source.lineCount;
-			renderStats();
-		} else if (rapier.document.projection?.wysiwyg === 'unavailable' || (rapier.view.mode === 'source' && _rapierSourceRuntime.flatDirty)) {
-			_rapierStatsRuntime.pending = false;
-			const source = rapier.document.source;
-			rapier.stats.words = _rapierCountWords(_rapierSplitOpeningFrontmatter(source.read()).body);
-			rapier.stats.chars = source.length;
-			rapier.stats.lines = source.lineCount;
-			renderStats();
-		} else _rapierCountStats();
-	}
+	if (_rapierStatsRuntime.pending && !_rapierPendingSource() && !_rapierCountSourceStats(true)) _rapierCountStats();
 	return rapier.stats;
 }
 
@@ -1362,7 +1317,7 @@ function rapierFlushDirty(opts) {
 			}
 			if (seenRecord) _rapierPersistenceRuntime.seenWritten = seenBaseline.view || seenBaseline.text;
 			if (_rapierPersistenceRuntime.bootSettled && !_rapierWordsRefused()) _rapierPersistenceRuntime.typed?.saved();
-			if (typeof sourceText === 'string' && sourceText.length > 102400) _rapierPersistenceRuntime.typed?.written(persistence.documentAuthority, sourceText);
+			if (typeof sourceText === 'string') _rapierPersistenceRuntime.typed?.written(persistence.documentAuthority, sourceText);
 			if (opts.durable || opts.snapshot || (window.RapierPlatform && window.RapierPlatform.recovery.ownsStore === true)) {
 				_rapierPersistenceRuntime.durable = Object.freeze({
 					stateId: capture.historyStateId,
@@ -1375,8 +1330,8 @@ function rapierFlushDirty(opts) {
 			}
 			return true;
 		} catch (error) {
-			_rapierRequeuePersistenceCapture(capture);
-			_rapierWarnPersistenceFailure();
+			_rapierRequeuePersistenceCapture(capture, error?.name === 'QuotaExceededError');
+			if (documentRecord.dirty) _rapierWarnPersistenceFailure();
 			throw error;
 		} finally {
 			releasePreparation();
@@ -1535,7 +1490,7 @@ function rapierResolveConfirm(requestId, accepted) {
 async function _rapierSetAsideOutgoing(guard) {
 	if (window.RapierPlatform?.files?.keptNote?.(String(rapier.identity.authority || '')) && _rapierMutationStampIsCurrent(guard) &&
 		(await rapierSave({quiet: true, returnReceipt: true}).catch(() => null))?.saved === true && _rapierMutationStampIsCurrent(guard) && !_rapierIsDirty()) return guard;
-	const popup = await _rapierProgressAhead(rapier.document.source.length, {label: 'Keeping unsaved work'});
+	const popup = await _rapierProgressAhead(rapier.document.source.length, {still: true, label: 'Keeping unsaved work'});
 	try { return await _rapierSetAsideOutgoingWork(guard); } finally { popup.end(); }
 }
 async function _rapierSetAsideOutgoingWork(guard) {
@@ -1695,13 +1650,6 @@ function _rapierAnnouncementTarget() {
 		.find(el => !el.closest('[inert],[aria-hidden="true"],[hidden]')) || document.getElementById('sr-live');
 }
 
-function _rapierTransientModel() {
-	const occlusion = globalThis.RapierOcclusion;
-	const viewport = globalThis.RapierOcclusionViewport;
-	const life = globalThis.RapierTransientLifecycle;
-	const surfaces = globalThis.RapierBottomSurfaces;
-	return {occlusion, viewport, life, surfaces};
-}
 
 function _rapierErrorWords(error, fallback) {
 	const said = String(error?.message ?? '');
@@ -1715,36 +1663,32 @@ function _rapierErrorWords(error, fallback) {
 
 function _rapierNoticeExit(element, direction, finish) {
 	element._rapierNoticeSwipe?.stop();
-	const sideways = direction?.x, lift = element._rapierNoticeSwipe?.lift || '0px', duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
-	const stacked = element.parentElement?.id === 'toast-root';
-	if (stacked) element._rapierNoticeExposure = null;
+	const sideways = direction?.x, up = element.offsetHeight, duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
 	element.style.animation = 'none'; element.style.pointerEvents = 'none';
-	element.style.transition = 'transform ' + duration + 'ms var(--ease-out),opacity ' + duration + 'ms var(--ease-out)' + (stacked ? ',clip-path ' + duration + 'ms var(--ease-out)' : '');
-	element.style.transform = sideways ? 'translate3d(' + (Math.sign(sideways) * (element.offsetWidth + 28)) + 'px,calc(0px - ' + lift + '),0)' : 'translate3d(0,' + (element.offsetHeight + 28) + 'px,0)';
-	if (stacked) element.style.clipPath = sideways ? 'inset(0)' : 'inset(0 0 ' + (element.offsetHeight + 28) + 'px)';
+	element.style.transition = 'transform ' + duration + 'ms var(--ease-out),opacity ' + duration + 'ms var(--ease-out),clip-path ' + duration + 'ms var(--ease-out)';
+	element.style.transform = sideways ? 'translate3d(' + (Math.sign(sideways) * (element.offsetWidth + 28)) + 'px,0,0)' : 'translate3d(0,' + -up + 'px,0)';
+	element.style.clipPath = sideways ? 'inset(0)' : 'inset(' + up + 'px 0 0)';
 	element.style.opacity = '0';
 	return setTimeout(finish, duration ? duration + 12 : 0);
 }
 function _rapierNoticeSwipe(element, options) {
-	let drag = null, scrollPointer = null, suppressUntil = 0, resetTimer = 0;
+	let drag = null, suppressUntil = 0, resetTimer = 0;
 	const stop = () => {
 		clearTimeout(resetTimer);
 		if (drag) { try { element.releasePointerCapture(drag.id); } catch (_) {} }
-		drag = null; scrollPointer = null;
+		drag = null;
 	};
 	const reset = () => {
 		stop();
 		for (const key of ['transform', 'opacity', 'transition', 'pointer-events', 'clip-path']) element.style.removeProperty(key);
-		if (element.parentElement?.id === 'toast-root') _rapierScheduleToastLift();
 	};
-	element._rapierNoticeSwipe = { reset, stop, lift: options.lift, get holding() { return !!drag; } };
+	element._rapierNoticeSwipe = { reset, stop, get holding() { return !!drag; } };
 	element.addEventListener('click', event => {
 		if (_rapierNow() < suppressUntil) { event.preventDefault(); event.stopImmediatePropagation(); }
 	}, true);
 	element.addEventListener('pointerdown', event => {
 		if (drag || event.isPrimary === false || event.button !== 0 || !options.ready()) return;
 		clearTimeout(resetTimer);
-		scrollPointer = null;
 		drag = {id:event.pointerId, x:event.clientX, y:event.clientY, time:_rapierNow(), axis:'', offset:0, button:!!event.target.closest('button,a,input,select,textarea,[role="button"]')};
 		options.hold?.(event);
 	});
@@ -1752,44 +1696,31 @@ function _rapierNoticeSwipe(element, options) {
 		if (!drag || event.pointerId !== drag.id) return;
 		const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
 		if (!drag.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= 7) {
-			drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : dy > 0 ? 'y' : 'up';
-			if (drag.axis !== 'x' && element.parentElement?.hasAttribute('data-rapier-notice-scroll')) {
-				scrollPointer = event.pointerId;
-				suppressUntil = _rapierNow() + 350;
-				drag = null;
-				options.release?.(false);
-				return;
-			}
+			drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : dy < 0 ? 'y' : 'down';
 			try { element.setPointerCapture(event.pointerId); } catch (_) {}
 		}
 		if (!drag.axis) return;
 		event.preventDefault(); event.stopPropagation();
-		if (drag.axis === 'up') return;
-		drag.offset = drag.axis === 'x' ? dx : Math.max(0, dy);
+		if (drag.axis === 'down') return;
+		drag.offset = drag.axis === 'x' ? dx : Math.min(0, dy);
 		element.style.animation = 'none'; element.style.transition = 'none';
-		element.style.transform = 'translate3d(' + (drag.axis === 'x' ? drag.offset : 0) + 'px,calc(' + (drag.axis === 'y' ? drag.offset : 0) + 'px - ' + (options.lift || '0px') + '),0)';
-		if (element.parentElement?.id === 'toast-root') {
-			element._rapierNoticeExposure = null;
-			element.style.clipPath = 'inset(0 0 ' + (drag.axis === 'y' ? drag.offset : 0) + 'px)';
-		}
+		element.style.transform = 'translate3d(' + (drag.axis === 'x' ? drag.offset : 0) + 'px,' + (drag.axis === 'y' ? drag.offset : 0) + 'px,0)';
+		element.style.clipPath = 'inset(' + (drag.axis === 'y' ? -drag.offset : 0) + 'px 0 0)';
 		element.style.opacity = String(Math.max(0, 1 - Math.abs(drag.offset) / Math.max(116, element.offsetHeight)));
 	});
 	const end = event => {
-		if (event.pointerId === scrollPointer) { scrollPointer = null; suppressUntil = _rapierNow() + 350; return; }
 		if (!drag || event.pointerId !== drag.id) return;
 		const d = drag; drag = null;
 		try { element.releasePointerCapture(event.pointerId); } catch (_) {}
 		const distance = Math.abs(d.offset), elapsed = Math.max(1, _rapierNow() - d.time);
 		const tapped = options.tap && !d.axis && !d.button && elapsed < 450;
 		if (d.axis || tapped) { suppressUntil = _rapierNow() + 350; event.preventDefault(); event.stopPropagation(); }
-		const close = event.type === 'pointerup' && options.ready() && (tapped || (d.axis !== 'up' && (distance >= 42 || (distance >= 18 && distance / elapsed >= .58))));
-		if (close && options.dismiss(d.axis === 'x' ? {x:d.offset} : {y:d.offset || 1}) !== false) { options.release?.(true); return; }
+		const close = event.type === 'pointerup' && options.ready() && (tapped || (d.axis !== 'down' && (distance >= 42 || (distance >= 18 && distance / elapsed >= .58))));
+		if (close && options.dismiss(d.axis === 'x' ? {x:d.offset} : {y:d.offset || -1}) !== false) { options.release?.(true); return; }
 		if (d.axis) {
 			const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
-			const stacked = element.parentElement?.id === 'toast-root';
-			element.style.transition = 'transform ' + duration + 'ms var(--ease-out),opacity ' + duration + 'ms var(--ease-out)' + (stacked ? ',clip-path ' + duration + 'ms var(--ease-out)' : '');
-			element.style.transform = 'translate3d(0,calc(0px - ' + (options.lift || '0px') + '),0)'; element.style.opacity = '1';
-			if (stacked) element.style.clipPath = 'inset(0)';
+			element.style.transition = 'transform ' + duration + 'ms var(--ease-out),opacity ' + duration + 'ms var(--ease-out),clip-path ' + duration + 'ms var(--ease-out)';
+			element.style.transform = 'none'; element.style.opacity = '1'; element.style.clipPath = 'inset(0)';
 			resetTimer = setTimeout(reset, duration ? duration + 12 : 0);
 		}
 		options.release?.(false);
@@ -1804,11 +1735,10 @@ function _rapierShowWaitingOffer() {
 	const waiting = [...root.querySelectorAll('.toast')].filter(toast => toast.hidden).at(-1);
 	if (!waiting) return;
 	waiting.hidden = false;
-	try { _rapierScheduleToastLift(); } catch (_) {}
 }
 
 function _rapierMountToast(toast, lifetimeMs) {
-	const model = _rapierTransientModel();
+	const model = {life: globalThis.RapierTransientLifecycle};
 	const actionBtn = toast.querySelector('.toast__action');
 	const durationMs = actionBtn || !(lifetimeMs > 0) ? null : lifetimeMs;
 	let removed = false, returnFocus = document.activeElement;
@@ -1861,7 +1791,7 @@ function _rapierMountToast(toast, lifetimeMs) {
 			const target = available ? returnFocus : _rapierModalFocusables(document)[0];
 			target?.focus({preventScroll: true});
 		}
-		try { _rapierScheduleToastLift(); } catch (_) {}
+		_rapierProgressFollowModal();
 	};
 	const dismiss = direction => {
 		if (removed) return;
@@ -1886,6 +1816,8 @@ function _rapierMountToast(toast, lifetimeMs) {
 	toast._rapierArm = arm;
 	toast._rapierStep = step;
 	toast._rapierDismiss = dismiss;
+	step({type: 'measure', status: 'placed', epoch: 0, measuredEpoch: 0, reachable: true});
+	_rapierProgressFollowModal();
 	arm();
 	return {
 		dismiss,
@@ -1893,27 +1825,10 @@ function _rapierMountToast(toast, lifetimeMs) {
 		async activate(action, btn) {
 			if (globalThis._rapierCanvasFirst === true) {
 				await globalThis._rapierNeedEditorRest().catch(() => globalThis._rapierEditorRestReady);
-				_rapierUpdateToastLift();
 			}
 			if (removed || !life.state || !action || typeof action.fn !== 'function') return;
-			_rapierScheduleToastLift();
-			const view = document.getElementById('toast-root')?._rapierViewport;
-			const box = btn.getBoundingClientRect();
-			const clip = toast.parentElement.getBoundingClientRect();
-			const left = Math.max(box.left, clip.left), right = Math.min(box.right, clip.right);
-			const top = Math.max(box.top, clip.top), bottom = Math.min(box.bottom, clip.bottom);
-			const x = (left + right) / 2, y = (top + bottom) / 2;
-			const hit = document.elementFromPoint(x, y);
-			const reachable = right > left && bottom > top && !!(hit && (hit === btn || btn.contains(hit) || toast.contains(hit)));
-			const started = step({
-				type: 'activate',
-				epoch: view && Number.isSafeInteger(view.epoch) ? view.epoch : 0,
-				reachable,
-			});
-			if (!started || !started.effect) {
-				if (life.state && life.state.visibility === 'waiting') _rapierScheduleToastLift();
-				return;
-			}
+			const started = step({type: 'activate', epoch: 0, reachable: true});
+			if (!started?.effect) return;
 			let ok = false, error = null;
 			try {
 				await Promise.resolve(action.fn());
@@ -2000,14 +1915,18 @@ function renderToast(msg, type = 'success', action = null) {
 	close.addEventListener('click', () => controller && controller.dismiss());
 	toast.appendChild(close);
 
+	const stays = type === 'error' || action?.stay === true || hasAction;
+	if (stays) toast.dataset.stays = '';
+	root.appendChild(toast);
 	for (const standing of root.querySelectorAll('.toast')) {
-		if (standing._rapierLife?.state?.phase === 'running' || standing.hidden) continue;
+		if (standing === toast || standing._rapierLife?.state?.phase === 'running' || standing.hidden) continue;
+		if ('stays' in standing.dataset && !stays) continue;
 		if (standing.querySelector('.toast__action')) { standing.hidden = true; continue; }
 		if (typeof standing._rapierDismiss === 'function') standing._rapierDismiss({immediate: true});
 		else standing.remove();
 	}
-	root.appendChild(toast);
-	controller = _rapierMountToast(toast, type === 'error' || action?.stay === true ? 0 : hasAction ? 8000 : 4500);
+	const typing = hasAction || type === 'error' || typeof _rapierProgressOpen !== 'function' ? 0 : _rapierProgressOpen.result?.(span) || 0;
+	controller = _rapierMountToast(toast, type === 'error' || action?.stay === true ? 0 : hasAction ? 8000 : 4500 + typing);
 }
 
 function _rapierSystemThemeIsLight() {
@@ -2112,11 +2031,12 @@ function _rapierDialTurn(button, redo, act) {
 		button._rapierDialAnimation = arrow.animate(frames, {duration: did === false ? 180 : 420, easing: 'cubic-bezier(.2,0,0,1)'});
 	};
 	button._rapierDialDid = undefined;
+	const took = did => { if (did === true || did?.outcome === 'applied' && !did.unchanged) _rapierFeel('tick'); };
 	let done;
 	try { done = typeof act === 'function' ? act() : act; } catch (_) { done = false; }
-	if (!done || typeof done.then !== 'function') { say(done !== false); return; }
+	if (!done || typeof done.then !== 'function') { say(done !== false); took(done); return; }
 	say(guess);
-	done.then(did => say(did !== false), () => say(false));
+	done.then(did => { say(did !== false); took(did); }, () => say(false));
 }
 function _rapierDialSay(button, label, nothing) {
 	button.setAttribute('aria-label', label);
@@ -2614,7 +2534,8 @@ function _rapierCssDeclarationIsRemote(property, value) {
 		if (value.split(/[\s,'"()]+/).some(token => _rapierRenderModule('render-sanitize')._rapierRemoteSubresourceOrigin(token))) return true;
 	}
 	const urls = _rapierRenderModule('render')._rapierCssValueUrls(value);
-	return !urls || urls.some(url => _rapierRenderModule('render-sanitize')._rapierRemoteSubresourceOrigin(url));
+	const {_rapierRemoteSubresourceOrigin: origin, _rapierPathOnly: path} = _rapierRenderModule('render-sanitize');
+	return !urls || urls.some(url => origin(url) || path(url));
 }
 
 function _rapierDropRemoteDeclarations(declaration) {
@@ -3054,6 +2975,7 @@ function _rapierRetireReadProjection(root) {
 	if (root._rapierMathCleanup) root._rapierMathCleanup();
 	root._rapierMathCleanup = null;
 	root._rapierProjectionObserved = false;
+	for (const shell of root.querySelectorAll('.rapier-hscroll')) _rapierOverflowRuntime.set.delete(shell);
 	root.querySelectorAll('.diagram-block[data-diagram-src]').forEach(node => {
 		node._rapierDiagramGen = (node._rapierDiagramGen || 0) + 1;
 		_rapierReadProjectionRuntime.diagramObserver?.unobserve(node);
@@ -4029,13 +3951,8 @@ function _rapierCurrentBodyBlockSpans(blockIds = null) {
 			if (at < filled) {
 				if (at + beforeCount <= filled) {
 					const oldFilled = filled, nextFilled = oldFilled + delta;
-					if (delta > 0) {
-						lead.copyWithin(at + afterCount, at + beforeCount, oldFilled);
-						rawLen.copyWithin(at + afterCount, at + beforeCount, oldFilled);
-					} else {
-						lead.copyWithin(at + afterCount, at + beforeCount, oldFilled);
-						rawLen.copyWithin(at + afterCount, at + beforeCount, oldFilled);
-					}
+					lead.copyWithin(at + afterCount, at + beforeCount, oldFilled);
+					rawLen.copyWithin(at + afterCount, at + beforeCount, oldFilled);
 					refs.splice(at, beforeCount, ...new Array(afterCount));
 					filled = nextFilled;
 					refs.length = filled;
@@ -4803,6 +4720,7 @@ function _rapierReadOnlyBlocked(announce = true) {
 	if (_rapierNativeCloseSealed()) return true;
 	if (!rapier.access.readOnly && !rapier.sourceTransition.busy &&
 			!rapier.bindingTransition.busy && !rapier.undo.applying) return false;
+	if (announce && rapier.access.readOnly && navigator.userActivation?.isActive) _rapierFeel('stop');
 	if (announce) srAnnounce(rapier.sourceTransition.busy ||
 			rapier.bindingTransition.busy || rapier.undo.applying
 		? 'The current document update is still finishing.'
@@ -5746,8 +5664,6 @@ function rapierWelcomeMarkdown() {
 		"",
 		"A small, fast Markdown editor and note-taking app with a canvas. Rapier works completely offline on your device. It puts you in control of your data and stores it in formats which stand the test of time. Everything is plain Markdown in a single file with pictures, paintings and SVGs embedded inside the file. Free and open source, no ads or tracking.",
 		"",
-		"Free fonts: **[Gothic Web](https://rapier.website/gothic-web)** and **[Rapier Sans](https://rapier.website/rapier-sans)**",
-		"",
 		'# ' + _rapierFormatColorRun('#04917a', 'get rapier'),
 		"",
 		"- **[The Rapier app for Android.](https://play.google.com/store/apps/details?id=app.rapier)** The best way to use Rapier. It has no internet permission and is under 5 MB.",
@@ -5758,6 +5674,159 @@ function rapierWelcomeMarkdown() {
 		"",
 		"> [!TIP]",
 		"> **Drag the circle** at the right edge to fly through a long document, or **tap it** to see the headings. You can create callouts like this Tip box from the **+** button in the formatting toolbar.",
+		"",
+		"```html {#rapier-sans height=18}",
+		"<style>",
+		"@property --clock{syntax:\"<number>\";inherits:true;initial-value:0}",
+		"@property --t{syntax:\"<angle>\";inherits:true;initial-value:0deg}",
+		"@property --e{syntax:\"<number>\";inherits:true;initial-value:0}",
+		"@property --z{syntax:\"<number>\";inherits:true;initial-value:1}",
+		"@property --d{syntax:\"<length>\";inherits:true;initial-value:1px}",
+		"@keyframes clock{to{--clock:1}}",
+		"svg{display:block;width:100vw;max-width:none;height:100vh;overflow:visible;animation:clock 180s steps(5400) infinite;",
+		"--t:calc(360deg*var(--clock) + 48deg*sin(360deg*var(--clock)));--e:calc(.5 - .5*cos(360deg*var(--clock)));--z:pow(9,var(--e));--d:calc(1px*sqrt(var(--z)))}",
+		".ball{transform:rotate(-14deg)}",
+		".p{--c:cos(var(--l) + var(--t));--s:sin(var(--l) + var(--t));--q:sin(var(--p));--r:cos(var(--p));--k:calc(var(--z)*0.04051);",
+		"opacity:clamp(0,calc((var(--q)*.34 + var(--r)*var(--c)*.94)*999),1);",
+		"transform:matrix(calc(var(--c)*var(--k)),calc(var(--s)*var(--k)*-.34),calc(var(--q)*var(--s)*var(--k)*-1),calc((var(--r)*.94 + var(--q)*var(--c)*.34)*var(--k)*-1),calc(var(--r)*var(--s)*var(--k)*4000),calc((var(--q)*.94 - var(--r)*var(--c)*.34)*var(--k)*-4000)) rotate(var(--w))}",
+		".a,.b,.c,.d{fill:none;stroke-linecap:round;vector-effect:non-scaling-stroke}",
+		".a{stroke:#f2fffc;stroke-width:calc(2.4*var(--d))}",
+		".b{stroke:#b9f7ee;stroke-width:calc(1.6*var(--d))}",
+		".c{stroke:#62e6d8;stroke-width:calc(1.05*var(--d))}",
+		".d{stroke:#2fc9ba;stroke-width:calc(.6*var(--d))}",
+		".name{fill:light-dark(#000,#f4f2ec)}",
+		".in{fill:#f4f2ec;clip-path:url(#ball)}",
+		".l{transform:translateY(calc(var(--i)*var(--e)*var(--e)*300px)) scale(.1)}",
+		"</style>",
+		"<svg viewBox=\"-180 -240 360 480\">",
+		"<defs>",
+		"<radialGradient id=\"glow\"><stop offset=\".3\" stop-color=\"#05171b\"/><stop offset=\".86\" stop-color=\"#083a39\"/><stop offset=\".97\" stop-color=\"#0c6d66\"/><stop offset=\"1\" stop-color=\"#17a396\"/></radialGradient>",
+		"<g id=\"u\"><path class=a d=\"M0 0z\"/><path class=c d=\"M-667-667zm96 96zm71 71zm0 500zm-71 0zm-96 0zm-133 0zm300 500zm-71 71zm-96 96zm667 0zm0-96zm0-71zm0 300zm500-300zm71 71zm96 96zm0-667zm-96 0zm-71 0zm300 0zm-300-500zm71-71zm96-96zm-667 0zm0 96zm0 71zm0-300z\"/><path class=d d=\"M-800-533zm50 33zm44 29zm39 27zm35 23zm32 21zm-15 92zm44 22zm38 19zm33 17zm29 15zm27 13zm23 11zm21 11zm92-108zm22 22zm19 19zm17 17zm15 15zm13 13zm11 11zm11 11zm-133-133zm-31-31zm-36-36zm-21-21zm-23-23zm-27-27zm-62-62zm-67-67zm-15-15zm-17-17zm132-118zm29 44zm27 39zm23 35zm21 32zm92-15zm22 44zm19 38zm17 33zm15 29zm13 27zm11 23zm11 21zm0-200zm-11-32zm-11-35zm-13-39zm-15-44zm-17-50zm-19-57zm75 15zm11 42zm-164 73zm31 60zm-67-133zm-21-42zm-112 42zm-194 436zm60 31zm-39 98zm39 13zm35 11zm32 11zm-150-50zm-50-17zm-57-19zm15 75zm42 11zm0-200zm-42-21zm0 421zm-15 0zm107 0zm23 0zm21 0zm74 0zm17 0zm15 0zm67 0zm62 0zm27 0zm23 0zm21 0zm36 0zm31 0zm25 0zm22 0zm19 0zm17 0zm15 0zm13 0zm11 0zm11 0zm0 200zm-11 11zm-11 11zm-13 13zm-15 15zm-17 17zm-19 19zm-22 22zm-25 25zm-31 31zm-36 36zm-21 21zm-23 23zm-27 27zm-62 62zm-67 67zm-15 15zm-17 17zm-118-132zm44-29zm39-27zm35-23zm32-21zm-15-92zm44-22zm38-19zm33-17zm29-15zm27-13zm23-11zm21-11zm-200 0zm-32 11zm-35 11zm-39 13zm-44 15zm-50 17zm-57 19zm15-75zm42-11zm73 164zm60-31zm-133 67zm-42 21zm42 112zm300 217zm29-44zm27-39zm23-35zm21-32zm92 15zm22-44zm19-38zm17-33zm15-29zm13-27zm11-23zm11-21zm0 200zm-11 32zm-11 35zm-13 39zm-15 44zm-17 50zm-19 57zm75-15zm11-42zm-164-73zm31-60zm-67 133zm-21 42zm-112-42zm533 42zm0 15zm0-107zm0-23zm0-21zm0-74zm0-17zm0-15zm0-67zm0-62zm0-27zm0-23zm0-21zm0-36zm0-31zm0-25zm0-22zm0-19zm0-17zm0-15zm0-13zm0-11zm0-11zm200 0zm11 11zm11 11zm13 13zm15 15zm17 17zm19 19zm22 22zm25 25zm31 31zm36 36zm21 21zm23 23zm27 27zm62 62zm67 67zm15 15zm17 17zm-132 118zm-29-44zm-27-39zm-23-35zm-21-32zm-92 15zm-22-44zm-19-38zm-17-33zm-15-29zm-13-27zm-11-23zm-11-21zm0 200zm11 32zm11 35zm13 39zm15 44zm17 50zm19 57zm-75-15zm-11-42zm164-73zm-31-60zm67 133zm21 42zm112-42zm217-300zm-44-29zm-39-27zm-35-23zm-32-21zm15-92zm-44-22zm-38-19zm-33-17zm-29-15zm-27-13zm-23-11zm-21-11zm0-200zm21 0zm23 0zm27 0zm62 0zm67 0zm15 0zm17 0zm74 0zm21 0zm23 0zm92 0zm15 0zm-57-200zm42-11zm-42-56zm-50 17zm-44 15zm-39 13zm-35 11zm-32 11zm-29-86zm-38 19zm-33 17zm-29 15zm-27 13zm-23 11zm-21 11zm-92-108zm-22 22zm-19 19zm-17 17zm-15 15zm-13 13zm-11 11zm-11 11zm133-133zm31-31zm36-36zm21-21zm23-23zm27-27zm62-62zm67-67zm15-15zm17-17zm-132-118zm-29 44zm-27 39zm-23 35zm-21 32zm-92-15zm-22 44zm-19 38zm-17 33zm-15 29zm-13 27zm-11 23zm-11 21zm-200 0zm0-21zm0-23zm0-27zm0-62zm0-67zm0-15zm0-17zm0-74zm0-21zm0-23zm0-92zm0-15zm200 57zm11-42zm56 42zm-17 50zm-15 44zm-13 39zm-11 35zm-11 32zm133-67zm31-60zm36-73zm21-42zm112 42zm-247-57zm314 457zm32-21zm35-23zm39-27zm44-29zm50-33zm42 112zm-42 21zm-73 36zm-60 31zm-52 25zm242 22zm-57 486zm42 11zm-42 56zm-50-17zm-44-15zm-39-13zm-35-11zm-32-11zm67 133zm60 31zm73 36zm42 21zm-42 112zm57-247zm-493-286zm-31 0zm-25 0zm-22 0zm-19 0zm-17 0zm-15 0zm-13 0zm-11 0zm-11 0zm-200-200zm0-11zm0-11zm0-13zm0-15zm0-17zm0-19zm0-22zm0-25zm0-31z\"/></g>",
+		"<g id=\"v\"><path class=a d=\"M0 0z\"/><path class=c d=\"M-700-404zm210 121zm113 65zm377-186zm0-110zm377 296zm113-65zm210-121zm-350 606zm95 55zm-445 178zm0 131zm0 242zm-350-606zm-95 55z\"/><path class=d d=\"M-845-488zm29 17zm32 18zm19 11zm45-140zm67 16zm59 52zm29-30zm58 56zm48 46zm39 38zm28-49zm42 49zm34 39zm28 32zm84-21zm23 40zm18 31zm15 26zm12 21zm136-10zm0 28zm0 23zm0 18zm0 15zm0-121zm0-50zm0-32zm0-88zm0-18zm0-95zm-144-16zm-44 38zm19 56zm16 46zm13 38zm-93 0zm-39-67zm-25-43zm-30-52zm-105-16zm-13 68zm-99 200zm-32-19zm-36-21zm-20-11zm-110 108zm-12 39zm78 23zm8 66zm-52 46zm67 83zm59 0zm50 0zm77 0zm59 0zm45 0zm36 0zm30 0zm25 0zm76-113zm21 12zm17 10zm14 8zm-79-46zm-35-20zm-22-13zm-26-15zm-32-18zm-70-41zm-18-10zm-19-11zm-115 95zm-52-15zm24 64zm63 12zm51 10zm42 8zm12 164zm-39 7zm-48 10zm-58 11zm-11 57zm86 117zm82-47zm16-10zm76-44zm28-16zm43-25zm32-18zm25-14zm19-11zm16-10zm13-7zm4 155zm-12 21zm-15 26zm-18 31zm-23 40zm-29 50zm-39 67zm-25 43zm-30 52zm39 100zm65-23zm54 40zm16-64zm13-53zm-56 0zm21-61zm17-49zm14-40zm144-26zm0-36zm0-31zm0-25zm0-41zm0-31zm0-24zm0-20zm0-16zm136 70zm12 21zm15 26zm18 31zm23 40zm29 50zm39 67zm25 43zm30 52zm-39 100zm-65-23zm-54 40zm-16-64zm-13-53zm56 0zm-21-61zm-17-49zm-14-40zm-144 55zm0 21zm0 22zm0 115zm0 37zm0 41zm0 23zm-148 41zm-40-10zm25 88zm19 66zm144-10zm0-21zm0 59zm0 32zm144-60zm19-66zm-15-78zm40-10zm189-326zm55-19zm-94-26zm-32-36zm-26-31zm36-141zm-28-16zm-43-25zm-32-18zm-25-14zm-19-11zm-16-10zm-13-7zm132-81zm25 0zm30 0zm36 0zm45 0zm59 0zm77 0zm50 0zm59 0zm67-83zm-52-46zm8-66zm-64 18zm-52 15zm28 49zm-63 12zm-51 10zm-42 8zm-94-112zm-32 18zm-26 15zm-22 13zm-35 20zm-27 16zm-21 12zm-17 10zm-14 8zm-8-153zm12-21zm15-26zm18-31zm23-40zm29-50zm39-67zm25-43zm30-52zm105-16zm13 68zm62 26zm-48 46zm-39 38zm-28-49zm-42 49zm-34 39zm-28 32zm120 97zm18-10zm19-11zm99-57zm32-19zm36-21zm20-11zm133-77zm19-11zm32-18zm29-17zm20 155zm-49 50zm-74 26zm12 39zm-160-296zm-29-30zm88-22zm67-16zm-532 38zm-44-38zm25 94zm-16 46zm-13 38zm280 485zm39 7zm48 10zm58 11zm11 57zm-86 117zm-82-47zm-16-10zm-672 97zm-26 31zm-32 36zm-39 45zm-55-19zm-384-699zm-49-50z\"/></g>",
+		"<g id=\"w\"><path class=a d=\"M0 0z\"/><path class=c d=\"M-444-629zm80 115zm364-52zm364 52zm80-115zm0 629zm-80 0zm207 0zm-207 514zm80 115zm-444-63zm-364-52zm-80 115zm0-629zm80 0zm-207 0z\"/><path class=d d=\"M-632-595zm61-11zm0 67zm49 47zm42 39zm36 34zm30 29zm-30 76zm44 31zm36 26zm31 21zm25 18zm22 16zm96-67zm16 23zm14 20zm12 16zm10 15zm-73-103zm-24-35zm-32-44zm-19-27zm-22-31zm-25-36zm-67-95zm-14-19zm128-21zm75 11zm21 56zm16 47zm14 39zm12 34zm10 29zm138-14zm0-31zm0-36zm0-43zm0-92zm0-23zm-138 44zm-10-44zm286 44zm10-44zm63 34zm-21 56zm-16 47zm-14 39zm-12 34zm-10 29zm97 57zm-24 35zm-21 29zm-16 23zm-14 20zm-12 16zm-10 15zm-138-7zm0-16zm0-18zm0-21zm0-26zm0-31zm0-40zm267-23zm19-27zm22-31zm25-36zm81 81zm30-29zm36-34zm42-39zm49-47zm0-67zm61 11zm35 124zm-52 36zm-44 31zm-71 50zm-56 40zm-44 31zm-36 26zm-31 21zm-25 18zm-22 16zm128 7zm30-15zm36-16zm42-20zm49-23zm0 67zm44-16zm52-18zm23 41zm-58-103zm74-35zm-16-57zm-276-195zm-14 19zm-114-40zm0 606zm-19 0zm-32 0zm-24 0zm-21 0zm-16 0zm-14 0zm-12 0zm-10 0zm170 0zm25 0zm67 0zm14 0zm66 0zm20 0zm22 0zm93 0zm17 0zm35 0zm23 0zm16 0zm-16 195zm-23 41zm-52-18zm-44-16zm-49 44zm-42-20zm-36-16zm-30-15zm-50 62zm-31-21zm-25-18zm-22-16zm-96 67zm-16-23zm-14-20zm-12-16zm-10-15zm73 103zm24 35zm32 44zm19 27zm22 31zm25 36zm81-81zm30 29zm36 34zm42 39zm49 47zm0 67zm61-11zm35-124zm-52-36zm-44-31zm-71-50zm-56-40zm-44-31zm171-14zm61 29zm74 35zm-16 57zm-276 195zm-14-19zm-114 40zm-75-11zm-21-56zm-16-47zm-14-39zm-12-34zm-10-29zm-138 14zm0 31zm0 36zm0 43zm0 92zm0 23zm-138-44zm-10 44zm-63-34zm21-56zm16-47zm14-39zm12-34zm10-29zm-97-57zm24-35zm21-29zm16-23zm14-20zm12-16zm10-15zm138 7zm0 16zm0 18zm0 21zm0 26zm0 31zm0 40zm-267 23zm-19 27zm-22 31zm-25 36zm-81-81zm-30 29zm-36 34zm-42 39zm-49 47zm0 67zm-61-11zm-35-124zm52-36zm44-31zm71-50zm56-40zm44-31zm36-26zm31-21zm25-18zm22-16zm-128-7zm-30 15zm-36 16zm-42 20zm-49 23zm0-67zm-44 16zm-52 18zm-23-41zm58 103zm-74 35zm16 57zm276 195zm14-19zm114 40zm424-21zm10 44zm-286-629zm-10 0zm-12 0zm-14 0zm-16 0zm-21 0zm-24 0zm-32 0zm-19 0zm-22 0zm-25 0zm-67 0zm-14 0zm-66 0zm-20 0zm-22 0zm-93 0zm-17 0zm-35 0zm-23 0zm-16 0zm16-195zm23-41zm52 18zm44 16zm49-44zm42 20zm36 16zm30 15zm-157-74zm-61-29zm-74-35zm16-57zm23-81zm52 36zm44 31zm71 50z\"/></g>",
+		"<g id=\"x\"><path class=b d=\"M-421 0zm569 0zm503 0z\"/><path class=c d=\"M-735-493zm137-63zm511 31zm235-72zm223 99zm86-192zm194 128zm-194 562zm-86 0zm-458 0zm-98 0zm-413 0zm-137 0zm0 493zm137 63zm511-31zm235 72zm223-99zm86 192zm194-128z\"/><path class=d d=\"M-844-443zm52-24zm57 72zm51-18zm56-20zm62-23zm22 69zm59-17zm64-20zm71-21zm55 49zm-17 53zm-23 73zm-15 47zm55 25zm23-37zm49 28zm38-41zm41 30zm32 24zm55-35zm23 26zm-53-60zm-40-45zm15-80zm-32-47zm-41-61zm-38 81zm38 43zm-53 84zm-34-181zm-63-71zm40-54zm57 19zm15-47zm79-31zm17 37zm15 34zm78-27zm34-53zm53 23zm-30 80zm17 76zm13 57zm-87 20zm-23-52zm57 127zm23 52zm17 37zm13 29zm95-11zm0 25zm0-57zm0-42zm0-60zm0-40zm0-50zm0-63zm106 39zm-13 55zm82 27zm21-47zm78 29zm35-52zm74 32zm64 29zm56 24zm59-43zm-59-32zm-68-36zm-80-42zm-96-51zm15-33zm-78-44zm-53 16zm-50 15zm13-82zm-106-9zm0 45zm122 128zm53-42zm48-162zm132-45zm80 63zm68 55zm59 46zm13 114zm-128-85zm-31-21zm-33-22zm-74 297zm-50 56zm-36 40zm-27 30zm-21 24zm-69-41zm-13 28zm29-64zm21-48zm131 116zm35-26zm46-34zm28 50zm52-29zm12 43zm56-25zm0-56zm72 24zm-13 48zm-146-101zm0 310zm19 0zm12 0zm-64 0zm-28 0zm-81 0zm-15 0zm-63 0zm-21 0zm-32 0zm-21 0zm-16 0zm-13 0zm-188 0zm-13 0zm-17 0zm-23 0zm-34 0zm-23 0zm-55 0zm-15 0zm-17 0zm-79 0zm-15 0zm-34 0zm-23 0zm-17 0zm-23 0zm-15 0zm-135 0zm-12 0zm-18 0zm-29 0zm-22 0zm-62 0zm-19 0zm-23 0zm-14 0zm-108 0zm-18 0zm-34 0zm0-222zm52-11zm57-14zm0 50zm51-10zm14-54zm42 44zm62-11zm22 35zm59-9zm-12-38zm-18-57zm-83 19zm-49-77zm-88 26zm-75 23zm140-217zm173 42zm76-28zm0 191zm0 64zm0 42zm-64 414zm-12 38zm-18 57zm-83-19zm32-50zm22-35zm-84 24zm-56-10zm-51-10zm0 50zm-57-14zm-52-11zm34 84zm75 23zm0 66zm51 18zm56 20zm62 23zm22-69zm59 17zm64 20zm71 21zm55-49zm-17-53zm-23-73zm-15-47zm55-25zm23 37zm49-28zm38 41zm41-30zm32-24zm55 35zm23-26zm-53 60zm-40 45zm15 80zm-32 47zm-41 61zm-38-81zm38-43zm-53-84zm-34 181zm-63 71zm40 54zm57-19zm15 47zm79 31zm17-37zm15-34zm78 27zm34 53zm53-23zm-30-80zm17-76zm13-57zm-87-20zm-23 52zm57-127zm23-52zm17-37zm13-29zm95 11zm0-25zm0 57zm0 42zm0 60zm0 40zm0 50zm0 63zm106-39zm-13-55zm82-27zm21 47zm78-29zm35 52zm74-32zm64-29zm56-24zm59 43zm-59 32zm-68 36zm-80 42zm-96 51zm15 33zm-78 44zm-53-16zm-50-15zm13 82zm-106 9zm0-45zm122-128zm53 42zm48 162zm132 45zm80-63zm68-55zm59-46zm13-114zm-128 85zm-31 21zm-33 22zm-74-297zm-50-56zm-36-40zm-27-30zm-21-24zm-69 41zm-13-28zm29 64zm21 48zm131-116zm35 26zm46 34zm28-50zm52 29zm12-43zm56 25zm0 56zm72-24zm-13-48zm-146 101zm146-310zm13 0zm-1144 212zm0 42zm0 64zm-76 163zm76 28zm-249 14zm-122-56zm-52-24zm197-88zm-23-94z\"/></g>",
+		"<g id=\"y\"><path class=b d=\"M-102-90zm526 467z\"/><path class=c d=\"M-602-536zm197 176zm134 119zm164-454zm235 110zm91 297zm225 138zm10-282zm217 102zm63 359zm-523 158zm-91-80zm-380 144zm163 207zm-279 44zm126 203zm364 21zm583-106zm-1263-425zm-137-220z\"/><path class=d d=\"M-612-733zm43 29zm47 32zm31-52zm73-19zm51 28zm-49 37zm-54 42zm57 39zm2 48zm62-4zm-12 41zm55 40zm29-32zm51-57zm58 35zm63 39zm69 43zm15-78zm39-17zm71 38zm-15 32zm-33 72zm-23 49zm-17 35zm-22 48zm-14 31zm-68-51zm-1-40zm0-60zm-74 6zm12 47zm-30-116zm-49 20zm-110 112zm13 12zm23 20zm19 17zm59 53zm22 19zm27 24zm17 16zm12 10zm-133 76zm-39 4zm-60 6zm-2-74zm48 7zm-119-17zm15-50zm-51-56zm-29 32zm-51 58zm-45 50zm-45-63zm-41-57zm57-24zm68-29zm39-17zm-42-46zm-48 4zm-46-52zm-41-47zm-37-43zm-35-39zm-24 58zm48 61zm-11 75zm34 47zm31-53zm-36 221zm18 28zm78 126zm22 36zm23 37zm84-33zm12-41zm75-24zm-50-64zm-46-58zm-36 67zm120 167zm-30 19zm50 72zm53 9zm2 70zm80 45zm17-36zm-36 78zm93-1zm46-35zm15-81zm70 13zm0 72zm65 3zm34-57zm68 13zm49 9zm37 7zm14 89zm38-6zm27-4zm-117 18zm-79 12zm-58 9zm-13 93zm34 44zm36 45zm-56 37zm-13 52zm-63-3zm1 50zm-82 60zm16 26zm-41-67zm-20-32zm-89 52zm-57-41zm-49 24zm47-88zm-69-64zm15-31zm-49-86zm-28 4zm-55-101zm-50-91zm80-67zm15 23zm30 50zm33 52zm17 27zm148 73zm27-4zm48-8zm41-6zm70 93zm1 68zm-68 33zm-17-71zm-45-21zm-70 61zm-21-34zm-149 95zm102 195zm400-75zm29-34zm85-94zm15-17zm37-42zm27-31zm22-24zm31-35zm22-25zm16-18zm12-13zm84 83zm-1 26zm-1 35zm-2 48zm-3 71zm-95-54zm-16 47zm-23 64zm-49-23zm-111-250zm37-18zm-85 42zm15-295zm-45-16zm-58-21zm-14-53zm-65 24zm-1-55zm0-37zm-72-38zm-16 35zm-25 55zm-19 42zm-59-70zm-38 43zm-61-78zm46-29zm33-20zm45-28zm30-18zm201-23zm15 13zm21 19zm38 34zm32 28zm14 12zm73 65zm15 14zm65 58zm22 19zm30 27zm21 19zm16 13zm11 11zm93-116zm1-28zm2-37zm2-53zm3-80zm2-58zm-92-4zm-10-63zm-71 7zm-21-68zm78-24zm30-49zm-50-68zm-33 20zm73-45zm-94-50zm-69 6zm-16-51zm33-92zm25 12zm52 25zm56 26zm29 13zm97-53zm1-28zm91 66zm29-18zm55-33zm16 94zm64-6zm18-51zm29 103zm79-62zm-86 173zm-34-16zm78 36zm27 13zm-78 75zm-49 6zm11 61zm-51 19zm-30 61zm-49-31zm-47-29zm15-65zm68-7zm24-71zm-72-8zm-26-43zm-91-19zm1-27zm-3 75zm-2 42zm111-165zm37 17zm-242-234zm-96-38zm-215 13zm-40-19zm-37-17zm-70 93zm-75-43zm-68-37zm-62-35zm-17 60zm127-116zm30 15zm-386-40zm-143 143zm23 20zm23 21zm94 83zm15 13zm32 29zm34 30zm17 15zm502 234zm32-20zm52-32zm39-24zm-76-50zm38-42zm-2 230zm-37 4zm92-10zm-17 68zm54 8zm27 55zm22 43zm54-21zm15 48zm11 36zm-46-150zm239 88zm-14 39zm32-90zm127 84zm16-17zm-52 58zm-28 31zm-22 25zm-31 35zm-22 24zm-16 18zm-12 14zm93 74zm26-4zm34-6zm47-7zm70-11zm-64-88zm45-22zm61-30zm-29-47zm-16-159zm30-33zm-61 495zm-42-7zm64 72zm35-54zm-155 133zm-31-28zm-24-21zm-19-17zm-27-24zm-20-17zm-14-13zm-9 193zm13 41zm17 55zm49-41z\"/></g>",
+		"<g id=\"z\"><path class=b d=\"M-412-678zm478 657zm-12 812z\"/><path class=c d=\"M-643-388zm265 137zm181-131zm268 3zm3-201zm3-219zm252 270zm122 386zm-151 48zm-24 364zm119 163zm129 177zm50-366zm-515 183zm-223-3zm-138 265zm-265-508zm218-69zm170-54z\"/><path class=d d=\"M-728-657zm55 44zm53-13zm-45 71zm-60 29zm-38-65zm-57 111zm52 27zm-37 63zm110 67zm-23 28zm-21 27zm117 36zm6 49zm-52 47zm-44 39zm34 65zm36 68zm52-30zm50 22zm51-26zm-40-32zm73-42zm26 44zm67-35zm-5-61zm-4-50zm64-40zm51 26zm66-38zm-44-35zm-61-49zm-23-74zm-70-1zm5 55zm-81-56zm9-52zm62-17zm-4-43zm67-68zm21 29zm36 50zm30 41zm40-103zm49 30zm35 80zm43-31zm46-34zm15 71zm-32 53zm19 60zm99-4zm-1 40zm0 55zm-1 36zm0 26zm-96 17zm-18-25zm-27-36zm-43-59zm-33-46zm-39 164zm45 23zm31 16zm-114 23zm-57-14zm-14 48zm55 133zm24-8zm-53 17zm-17 5zm-127 41zm-20 6zm-38 12zm-34 11zm-112 35zm73 145zm60-6zm29-47zm56-8zm-15 49zm84-7zm-4-51zm76-11zm31 53zm25 43zm76-3zm26-51zm76-7zm-15 54zm-22 75zm23 74zm-56 40zm-28-47zm-34 92zm38 38zm60-22zm22 37zm94-18zm0 36zm88 42zm21-22zm32-34zm59-62zm51-54zm24-25zm-66-69zm-57-1zm-53-1zm17 86zm-23 52zm-92-10zm1-51zm2-161zm1-56zm1-73zm1-46zm0-30zm-89 18zm-17 31zm-23 45zm-67-29zm-39 44zm-39-31zm73-173zm30-10zm39-12zm25-8zm17-5zm184-59zm16-5zm24-8zm37-11zm28-9zm74-23zm21-7zm26-9zm126-39zm17-6zm31-10zm-89-137zm6-59zm-50-54zm-64-6zm18 58zm21 66zm-52 45zm-33-38zm-42 48zm-30 34zm-61-23zm-18 35zm44-86zm-38-83zm20-70zm-30-35zm16-78zm44 9zm40 8zm35-96zm46-54zm61 25zm-28 54zm43 102zm-133 73zm-33 63zm-178-81zm0-35zm-89-106zm-34-7zm-73-15zm23-78zm19-62zm64-16zm-14 74zm108-7zm0-34zm-1 71zm89 26zm33-24zm71-52zm-86-35zm-12-66zm61-15zm76-19zm-29-57zm68 135zm-268-87zm-207 51zm-33 75zm-50 12zm4 91zm-46-9zm-29-6zm-61-111zm18-24zm-213 84zm-28-6zm-44-9zm140 114zm-13 17zm-22 27zm-40 49zm-35 45zm-17 21zm73 118zm45 23zm-74 67zm-23-39zm71 119zm-52 38zm-45 33zm156-114zm4 618zm56 1zm63 1zm74 1zm33 104zm-24 45zm-71-12zm-4-45zm-59 36zm-23-45zm-69-8zm-59-7zm-10-73zm87 229zm32 9zm35 11zm-51 118zm66 30zm-27 51zm105-17zm65-10zm27 52zm51-20zm60 70zm31-33zm19-20zm-1-121zm-21-6zm-33-10zm-61-17zm-55-16zm-25-8zm-51 214zm66 35zm375-135zm29 8zm59-113zm48-19zm26-70zm51 40zm62-24zm-54-52zm92-56zm19 27zm-41-57zm58-72zm41 0zm87 2zm42-66zm36-55zm-54-28zm-50 66zm-85-58zm-28 29zm-30 33zm-59-55zm5-45zm-57-46zm66-47zm63 32zm59-50zm-18-58zm-21-66zm-68-6zm-5 50zm-62-15zm-44-10zm-37 53zm-35-18zm-86 42zm-15-20zm36 50zm32 44zm24 33zm-83 54zm19 60zm56 24zm86-31zm21 28zm-4-239zm254-16zm10-73zm-39-45zm71 191zm96 259zm13 86zm10 64zm-82-36zm-59 23zm-28-60zm-22 148zm-199 79z\"/></g>",
+		"<clipPath id=\"ball\"><circle r=\"165\" style=\"transform:scale(var(--z))\"/></clipPath>",
+		"<g id=\"word\">",
+		"<path class=\"l\" style=\"--i:-5\" d=\"M-879-1893v175q0 24-5 45q-4 21-12 39q-8 17-20 32q-11 14-25 24q-14 9-31 14q-16 6-35 6q-20 0-38-6q-18-5-33-14q-15-10-28-24q-12-15-20-32q-8-18-13-39q-3-14-4-29l-225 148v-18l225-148v-158h-225v-15zM-1128-1718q0 26 6 48q5 22 16 40q10 18 25 30q15 13 33 20q19 7 41 7q20 0 37-7q17-7 31-20q14-12 24-30q10-18 15-40q5-22 5-48v-160h-233z\"/>",
+		"<path class=\"l\" style=\"--i:-4\" d=\"M-992-1319q0 20-5 38q-5 18-14 33q-9 16-22 28q-13 12-29 20q-16 9-35 14q-19 4-41 4h-98q-3 0-5 0h-112v12h-15v-27h68q-5-3-10-6q-16-11-28-27q-13-15-22-34q-9-19-14-42q-5-22-5-47q0-17 3-33q3-15 8-28q6-13 14-23q8-10 18-17q9-8 21-12q12-4 25-4q16 0 30 6q15 5 28 14q13 10 24 24q10 14 18 31q7 17 10 36l28 162h14q23 0 43-6q20-6 37-17q16-10 28-25q11-15 17-33q6-19 6-41q0-23-4-43q-4-20-11-36q-8-16-18-28q-11-11-24-17q-13-6-28-6v-15q18 0 33 7q15 7 27 19q13 13 22 31q8 18 13 40q5 22 5 48zM-1196-1361q-3-16-9-30q-6-14-15-25q-9-12-20-20q-11-9-24-14q-12-5-26-5q-17 0-30 8q-14 8-24 21q-10 14-15 32q-5 19-5 41q0 27 6 51q6 23 17 42q11 20 26 34q15 14 34 21q19 7 40 7h75z\"/>",
+		"<path class=\"l\" style=\"--i:-3\" d=\"M-998-1073v15h-99q6 3 12 6q22 10 39 24q17 13 29 31q12 18 19 39q6 20 6 43q0 23-6 44q-7 21-19 39q-12 17-29 31q-17 14-38 24q-22 10-48 15q-25 5-54 5q-28 0-54-5q-25-5-46-15q-22-10-39-24q-17-14-29-31q-12-18-18-39q-7-21-7-44q0-23 7-43q6-21 18-39q12-18 29-31q17-14 39-24q6-3 12-6h-215v-15zM-1186-1058q-31 0-58 7q-28 7-50 19q-21 13-37 30q-16 18-25 40q-8 22-8 47q0 25 8 47q9 22 24 40q16 18 38 30q22 13 50 20q27 6 58 6q32 0 59-6q27-7 49-20q22-12 38-30q16-18 24-40q9-22 9-47q0-25-9-47q-8-22-24-40q-16-17-38-30q-22-12-49-19q-27-7-59-7z\"/>",
+		"<path class=\"l\" style=\"--i:-2\" d=\"M-998-650v15h-370v-15z\"/>",
+		"<path class=\"l\" style=\"--i:-1\" d=\"M-1178-512q-34-1-62 6q-29 7-52 20q-22 13-38 32q-17 18-26 41q-8 23-8 49q0 22 6 42q5 19 16 36q11 17 26 30q16 13 37 21v17q-18-7-33-18q-16-10-28-24q-13-13-22-30q-8-16-12-34q-5-19-5-40q0-24 7-46q6-21 18-39q12-18 30-33q17-14 38-24q22-11 48-16q25-5 53-5q28 0 53 5q26 5 48 16q21 10 38 24q17 15 29 33q12 18 19 39q6 22 6 46q0 24-6 45q-7 21-18 39q-12 18-28 32q-17 14-38 24q-20 11-44 17q-25 6-52 6zM-1163-217q28-2 53-11q24-8 43-22q19-13 32-30q13-18 21-39q7-21 7-45q0-24-7-45q-8-21-21-39q-13-17-32-30q-19-14-43-22q-25-9-53-11z\"/>",
+		"<path class=\"l\" style=\"--i:0\" d=\"M-999-131v37h-69q9 4 18 9q11 8 20 17q10 10 17 22q7 12 11 25q3 13 3 28v109h-15v-109q0-18-6-33q-7-16-18-28q-11-13-26-22q-16-9-34-14q-19-4-40-4h-230v-16h354v-21z\"/>",
+		"<path class=\"l\" style=\"--i:2\" d=\"M-884 525q0-15-3-31q-3-15-9-28q-6-14-15-26q-9-11-21-20q-11-8-24-13q-14-5-29-5q-14 0-27 4q-12 5-22 12q-10 8-18 18q-9 11-16 23q-7 12-12 25q-6 13-10 26q-5 13-9 25q-4 13-9 27q-5 15-12 29q-6 14-13 28q-7 14-16 26q-9 12-19 23q-11 10-24 18q-13 7-28 11q-14 4-32 4q-15 0-28-3q-14-4-26-10q-11-7-21-16q-10-9-19-20q-8-12-14-24q-6-13-10-27q-5-14-7-28q-2-14-2-29q0-19 3-38q3-20 9-38q6-18 15-34q9-16 22-29q12-13 26-22q15-9 33-14l3 16q-19 4-34 15q-16 12-27 28q-11 15-19 34q-8 19-12 40q-4 21-4 42q0 14 2 28q3 15 8 29q4 14 11 27q7 12 17 23q9 11 20 19q12 7 26 12q13 4 29 4q15 0 29-4q13-4 24-11q12-7 22-17q9-10 17-22q8-11 15-24q7-13 12-26q6-14 10-27q5-13 9-25q4-14 9-28q5-14 12-28q6-14 14-27q8-13 18-24q9-11 20-19q12-8 26-12q13-5 29-5q15 0 29 4q13 4 24 11q12 7 22 17q10 10 18 22q7 12 12 25q6 14 9 29q3 15 3 30q0 21-4 41q-4 20-12 38q-8 18-20 33q-11 15-26 25q-14 10-32 15l-3-15q16-4 29-14q12-9 22-22q10-14 17-30q7-16 10-34q3-18 3-37z\"/>",
+		"<path class=\"l\" style=\"--i:3\" d=\"M-992 938q0 20-5 38q-5 18-14 33q-9 15-22 27q-13 12-29 20q-16 9-35 14q-19 5-41 5h-98q-3 0-5 0h-112v11h-15v-26h68q-5-3-10-7q-16-11-28-26q-13-15-22-34q-9-19-14-41q-5-23-5-49q0-17 3-32q3-15 8-28q6-13 14-23q8-11 18-18q9-8 21-12q12-3 25-3q16 0 30 5q15 5 28 15q13 10 24 23q10 14 18 31q7 17 10 37l28 162h14q23 0 43-6q20-6 37-16q16-11 28-26q11-16 17-34q6-19 6-41q0-22-4-42q-4-20-11-36q-8-16-18-27q-11-12-24-18q-13-6-28-6v-15q18 0 33 7q15 6 27 19q13 13 22 31q8 18 13 40q5 22 5 48zM-1196 895q-3-15-9-29q-6-14-15-26q-9-12-20-20q-11-9-24-14q-12-4-26-4q-17 0-30 8q-14 7-24 21q-10 14-15 32q-5 18-5 40q0 27 6 51q6 24 17 43q11 19 26 33q15 14 34 22q19 7 40 7h75z\"/>",
+		"<path class=\"l\" style=\"--i:4\" d=\"M-998 1184v15h-63q3 2 6 4q15 9 27 23q11 13 19 30q8 17 13 36q4 20 4 42q0 19-5 36q-5 17-14 32q-9 14-22 26q-13 11-29 20q-17 8-36 12q-19 4-40 4h-230v-15h229q24 0 44-5q20-6 36-16q16-10 27-24q12-14 18-32q7-18 7-38q0-24-5-44q-6-21-16-38q-10-17-24-28q-15-12-32-18q-18-7-38-7h-246v-15z\"/>",
+		"<path class=\"l\" style=\"--i:5\" d=\"M-1009 1705q0-15-3-30q-4-15-11-28q-7-13-17-23q-10-11-23-17q-13-6-29-6q-14 0-26 5q-11 4-20 12q-9 9-16 20q-7 10-12 22q-6 12-10 24q-3 12-6 22q-2 10-5 21q-3 11-7 22q-3 11-8 21q-4 11-10 20q-5 10-12 18q-7 8-16 14q-9 6-20 10q-11 3-24 3q-11 0-22-3q-10-3-18-8q-9-6-16-13q-8-7-14-17q-6-9-11-19q-5-10-8-21q-3-11-5-22q-1-12-1-23q0-16 2-31q2-16 7-30q4-15 11-28q7-13 16-24q9-10 21-18q11-7 26-11l2 15q-14 4-26 13q-11 9-20 22q-8 13-14 28q-5 15-8 31q-2 17-2 33q0 12 2 25q3 13 7 26q4 12 11 23q7 11 16 19q9 8 20 13q11 5 25 5q12 0 23-4q10-4 18-11q8-7 14-17q6-9 11-20q5-10 9-22q3-11 6-22q3-11 6-21q2-10 6-21q3-10 7-20q4-10 9-20q5-9 11-18q6-8 13-16q7-7 16-12q9-5 20-8q10-3 22-3q12 0 22 3q10 3 19 8q9 5 17 12q7 6 14 14q6 9 11 19q5 10 9 21q3 10 4 21q2 11 2 22q0 17-4 33q-3 17-10 32q-6 14-16 26q-10 11-22 19q-13 8-27 12l-3-15q16-4 28-14q12-10 21-24q9-15 13-32q5-18 5-37z\"/>",
+		"</g>",
+		"</defs>",
+		"<use class=\"name\" href=\"#word\"/>",
+		"<g class=\"ball\"><circle r=\"165\" fill=\"url(#glow)\" style=\"transform:scale(var(--z))\"/>",
+		"<use class=\"p\" href=\"#u\" style=\"--l:-16.9deg;--p:-33.1deg;--w:7.6deg\"/>",
+		"<use class=\"p\" href=\"#u\" style=\"--l:163.1deg;--p:33.1deg;--w:172.4deg\"/>",
+		"<use class=\"p\" href=\"#u\" style=\"--l:-30.7deg;--p:56.1deg;--w:11.5deg\"/>",
+		"<use class=\"p\" href=\"#u\" style=\"--l:149.3deg;--p:-56.1deg;--w:168.5deg\"/>",
+		"<use class=\"p\" href=\"#u\" style=\"--l:68.9deg;--p:6.4deg;--w:123.3deg\"/>",
+		"<use class=\"p\" href=\"#u\" style=\"--l:-111.1deg;--p:-6.4deg;--w:56.7deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:13.7deg;--p:13.2deg;--w:28.5deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:122.4deg;--p:-5.7deg;--w:-162.0deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:-125.1deg;--p:46.9deg;--w:-42.9deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:-92.3deg;--p:-59.2deg;--w:143.1deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:87.7deg;--p:59.2deg;--w:-83.1deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:54.9deg;--p:-46.9deg;--w:102.9deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:-57.6deg;--p:5.7deg;--w:-138.0deg\"/>",
+		"<use class=\"p\" href=\"#v\" style=\"--l:-166.3deg;--p:-13.2deg;--w:31.5deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:30.5deg;--p:-17.9deg;--w:29.2deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:110.7deg;--p:27.7deg;--w:-159.7deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:-149.5deg;--p:17.9deg;--w:-29.2deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:-69.3deg;--p:-27.7deg;--w:159.7deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:37.5deg;--p:41.7deg;--w:-43.0deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:95.7deg;--p:-30.6deg;--w:129.4deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:-84.3deg;--p:30.6deg;--w:-129.4deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:-142.5deg;--p:-41.7deg;--w:43.0deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:-172.8deg;--p:76.7deg;--w:61.1deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:7.2deg;--p:-76.7deg;--w:-61.1deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:-22.4deg;--p:11.6deg;--w:96.5deg\"/>",
+		"<use class=\"p\" href=\"#w\" style=\"--l:157.6deg;--p:-11.6deg;--w:-96.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:10.4deg;--p:-26.8deg;--w:21.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:133.8deg;--p:32.9deg;--w:-171.4deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-169.6deg;--p:26.8deg;--w:-21.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-46.2deg;--p:-32.9deg;--w:171.4deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:12.0deg;--p:53.3deg;--w:-23.9deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:114.2deg;--p:-45.2deg;--w:140.9deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-65.8deg;--p:45.2deg;--w:-140.9deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-168.0deg;--p:-53.3deg;--w:23.9deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:168.9deg;--p:57.2deg;--w:78.2deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-11.1deg;--p:-57.2deg;--w:-78.2deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-20.1deg;--p:-8.8deg;--w:96.4deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:159.9deg;--p:8.8deg;--w:-96.4deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-25.1deg;--p:32.0deg;--w:-82.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:154.9deg;--p:-32.0deg;--w:82.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-56.4deg;--p:79.1deg;--w:125.8deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:123.6deg;--p:-79.1deg;--w:-125.8deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:54.2deg;--p:26.4deg;--w:127.6deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:82.5deg;--p:-14.0deg;--w:-55.7deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-97.5deg;--p:14.0deg;--w:55.7deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-125.8deg;--p:-26.4deg;--w:-127.6deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:90.4deg;--p:19.1deg;--w:28.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:48.5deg;--p:-7.2deg;--w:-146.8deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-89.6deg;--p:-19.1deg;--w:-28.5deg\"/>",
+		"<use class=\"p\" href=\"#x\" style=\"--l:-131.5deg;--p:7.2deg;--w:146.8deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-.5deg;--p:-10.5deg;--w:17.2deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:141.0deg;--p:14.7deg;--w:-175.1deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-165.5deg;--p:45.9deg;--w:-24.7deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-43.8deg;--p:-52.2deg;--w:172.3deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:23.9deg;--p:72.0deg;--w:-35.3deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:96.3deg;--p:-61.5deg;--w:125.6deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-47.9deg;--p:31.7deg;--w:-152.9deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:177.7deg;--p:-36.7deg;--w:12.9deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:136.2deg;--p:52.2deg;--w:104.4deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:14.5deg;--p:-45.9deg;--w:-58.6deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-39.0deg;--p:-14.7deg;--w:91.8deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:179.5deg;--p:10.5deg;--w:-100.5deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-2.3deg;--p:36.7deg;--w:-96.2deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:132.1deg;--p:-31.7deg;--w:69.6deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-83.7deg;--p:61.5deg;--w:151.1deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-156.1deg;--p:-72.0deg;--w:-48.0deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:41.8deg;--p:11.0deg;--w:130.9deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:95.5deg;--p:.4deg;--w:-54.9deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-116.8deg;--p:20.2deg;--w:60.7deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-104.8deg;--p:-32.9deg;--w:-117.8deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:75.2deg;--p:32.9deg;--w:34.5deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:63.2deg;--p:-20.2deg;--w:-144.0deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-84.5deg;--p:-.4deg;--w:-28.4deg\"/>",
+		"<use class=\"p\" href=\"#y\" style=\"--l:-138.2deg;--p:-11.0deg;--w:145.8deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-3.5deg;--p:13.0deg;--w:20.0deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:139.0deg;--p:-8.9deg;--w:-172.3deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-135.7deg;--p:62.6deg;--w:-46.5deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-69.0deg;--p:-73.4deg;--w:152.2deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:111.0deg;--p:73.4deg;--w:-117.0deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:44.3deg;--p:-62.6deg;--w:81.7deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-41.0deg;--p:8.9deg;--w:-152.6deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:176.5deg;--p:-13.0deg;--w:15.1deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:101.8deg;--p:44.7deg;--w:133.3deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:41.2deg;--p:-33.7deg;--w:-38.4deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-62.8deg;--p:-10.2deg;--w:89.4deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-158.4deg;--p:1.6deg;--w:-100.1deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:23.4deg;--p:27.3deg;--w:-107.3deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:110.7deg;--p:-18.0deg;--w:63.2deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-103.2deg;--p:41.0deg;--w:169.4deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-121.2deg;--p:-53.6deg;--w:-13.5deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:21.6deg;--p:-1.6deg;--w:135.3deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:117.2deg;--p:10.2deg;--w:-54.2deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-138.8deg;--p:33.7deg;--w:73.6deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-78.2deg;--p:-44.7deg;--w:-98.1deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:58.8deg;--p:53.6deg;--w:48.7deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:76.8deg;--p:-41.0deg;--w:-134.2deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-69.3deg;--p:18.0deg;--w:-28.0deg\"/>",
+		"<use class=\"p\" href=\"#z\" style=\"--l:-156.6deg;--p:-27.3deg;--w:142.5deg\"/>",
+		"</g>",
+		"<g class=\"in\"><use class=\"word\" href=\"#word\"/></g>",
+		"</svg>",
+		"```",
+		"",
+		"Free fonts: **[Gothic Web](https://rapier.website/gothic-web)** and **[Rapier Sans](https://rapier.website/rapier-sans)** <!--md-layout:v1 align=center-->",
 		"",
 		"**Contents (tap these to jump to the section)**",
 		"",
@@ -5805,7 +5874,7 @@ function rapierWelcomeMarkdown() {
 		"",
 		"</details>",
 		"",
-		"**+** adds footnotes, dividers, a table of contents, expanding sections and page breaks.",
+		"**+** adds footnotes, dividers, a table of contents, expanding sections, page breaks and **HTML blocks** like the ball at the top.",
 		"",
 		"## Lists",
 		"",
@@ -5829,15 +5898,13 @@ function rapierWelcomeMarkdown() {
 		"",
 		"## Drawing",
 		"",
-		"To add a drawing or other SVG element to your document, use the paint brush icon in the formatting toolbar. The default Pen is great for quick sketches. Draw mode keeps SVG and raster elements separate and editable.",
+		"![A section sign of two thin lines, drawn in Draw][section-sign] <!--md-layout:v1 wrap=inside x=50% y=0.2em-->",
 		"",
-		"![An aurora over dark hills: a canvas background made in Draw, with a moon drawn on it][aurora] <!--md-layout:v1 width=100%-->",
+		'<span style="font-size:12.7pt">To add a drawing or other SVG element to your document, use the paint brush icon in the formatting toolbar. The default Pen is great for quick sketches. Draw mode keeps SVG and raster elements separate and editable.</span>',
 		"",
-		"![A rapier with a red tassel, drawn in Draw][rapier-sword] <!--md-layout:v1 width=36% wrap=around x=70.84% y=4.138em-->",
+		'<span style="font-size:12.7pt">This § is a drawing too. Tap it, then the brush. **Select** a line, then **Style → Look** for a spring.</span>',
 		"",
-		"The aurora is a **Background**: in Draw, tap the canvas icon, then **Background**.",
-		"",
-		"This rapier is a drawing too. Tap it, then the brush, to edit it. Its grip is a line drawn as a tube and a rope: **Select** a line, then **Style → Look** for a spring, rope or tube.",
+		"For a **Background**, tap the canvas icon in Draw.",
 		"",
 		"## Paint",
 		"",
@@ -5973,10 +6040,9 @@ function rapierWelcomeMarkdown() {
 		"![Clouds in a blue sky][clouds] <!--md-layout:v1 align=center width=95.9861%-->",
 		"",
 		"[rapier-logo]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 192 192\" width=\"192\" height=\"192\"><style>@media (prefers-color-scheme:dark){rect{fill:#fff}path{fill:#000}}</style><rect width=\"192\" height=\"192\"/><path fill=\"#fff\" d=\"M55.3 143V129.4H88L80.4 136.7V52.3L88 59.9H55.3V46.2H93.3L94.8 72.2L93.3 71.1Q94.8 58.5 101 52.3Q107.2 46.2 117.6 46.2H137.6V60.2H117.9Q110.7 60.2 105.9 63.1Q101.1 65.9 98.5 71.2Q96 76.6 96 84.6V136.7L88.6 129.4H126.6V143Z\"/></svg>"),
-		"[rapier-sword]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"15 10 493 1056\" width=\"493\" height=\"1056\" color=\"#121212\"><metadata id=\"rapier-draw\">{\"version\":1,\"canvas\":{\"w\":525,\"h\":1180},\"strokes\":[{\"pts\":[[429.7536887240051,998.6423246576531,0,0.95],[417.68147413252973,1003.4299790789092,20,0.95],[405.60925954105437,1008.2176335001653,40,0.95]]},{\"pts\":[[388.2227900015889,894.647784169662,0,0.95],[376.1505754101137,899.435438590918,20,0.95],[364.07836081863843,904.2230930121743,40,0.95]]},{\"pts\":[[481.65678445396384,845.386758188938,0,0.8],[459.6822208624578,854.1735980624567,20,0.86],[437.8042498535806,862.934556031465,40,0.92],[415.9262788447036,871.6955140004735,60,0.96],[393.95171525319756,880.4823538739922,80,0.99],[372.0737442443203,889.2433118430005,100,1],[350.1957732354432,898.0042698120088,120,0.99],[328.19532773942694,906.6945171028987,140,0.96],[306.3173567305498,915.455475071907,160,0.92],[284.4393857216727,924.2164330409155,180,0.86],[266.0905121944619,931.5534894912819,196.7001027809292,0.8098996916572124]]},{\"pts\":[[481.65678445396384,845.386758188938,0,0.8],[487.23834914020404,842.6488510222658,20,0.76],[491.3312731116764,839.3780753705666,40,0.73],[493.987320177401,835.7676163990985,60,0.69],[495.32896482451736,831.8881847859799,80,0.65],[495.3113782794168,827.9588476009789,100,0.61],[494.08291693374895,824.146908104843,120,0.58],[491.4503956222559,820.504130106593,140,0.54],[487.56217073658695,817.1978168669763,160,0.5]]},{\"pts\":[[400.63740856082836,879.9332591678623,0,0.55],[417.42978545657684,884.6477133452972,20,0.64],[432.1109956053135,890.7560738920096,40,0.72],[444.7258677806469,898.0392737382309,60,0.8],[455.2485200780667,906.4007203013325,80,0.86],[463.697899366671,915.5247539289178,100,0.91],[469.977413063831,925.4372565254965,120,0.94],[474.2284825257839,935.8932791167905,140,0.95],[476.2061587782516,946.7514003465626,160,0.94],[476.02598127296073,957.6700786579053,180,0.91],[473.7138319144219,968.7459066334477,200,0.86],[469.09547240647566,979.7149884298135,220,0.8],[462.28644220084834,990.2357824900951,240,0.72],[453.216030619422,1000.4307633014319,260,0.64],[441.87730262678417,1009.8876786287979,280,0.55]]},{\"pts\":[[460.49099702454726,851.7828071641062,0,0.45],[461.66669873491355,843.806735105239,20,0.55],[460.42065084414514,836.0654584241023,40,0.65],[457.11334177824733,828.3588569200259,60,0.73],[451.91900983337973,820.9508264363866,80,0.8],[445.0567220793105,813.8861957467929,100,0.86],[436.57824232506016,807.3581500165022,120,0.89],[426.99241538828346,801.3338723055923,140,0.9],[416.2285305908616,795.9358371012024,160,0.89],[404.65401139421226,791.3761764376885,180,0.86],[392.46204296359326,787.6031265060301,200,0.8],[379.80098169065377,784.7839905669747,220,0.73],[366.98648722779103,782.9377154896205,240,0.65],[354.09620528853566,782.354079021854,260,0.55],[341.4199136207744,782.955435450145,280,0.45]]},{\"pts\":[[282.1382523705389,922.9695227392899,0,0.45],[275.96784100283435,918.1006395456507,20,0.55],[271.41869843358495,911.5550072702595,40,0.65],[268.4977596982028,903.7448781481422,60,0.73],[267.13431411856925,894.792726666438,80,0.8],[267.2835329210757,884.9176198949152,100,0.86],[268.900587332114,874.3386249033414,120,0.89],[271.74746341281786,863.3265725705055,140,0.9],[275.7793323895787,852.1005299661755,160,0.89],[281.022076166907,840.7570896729802,180,0.86],[287.23768080593663,829.5670825697085,200,0.8],[294.50379202019803,818.8202864042466,220,0.73],[302.5565139663149,808.6909394727546,240,0.65],[311.4476104533078,799.3722269404902,260,0.55],[321.03566012493934,791.1090977817314,280,0.45]]},{\"pts\":[[432.61227405899183,862.876355100173,0,0.4],[432.58403600420286,855.4299329651969,20,0.51],[430.9516177829188,847.7921839021012,40,0.62],[427.67019062153133,840.1821749806539,60,0.71],[423.1261248505557,832.4963785828138,80,0.79],[417.3970661835233,825.0245724564683,100,0.85],[410.6761997856913,817.7149927925959,120,0.89],[403.13776395321975,810.8315354345738,140,0.9],[394.9042331732477,804.4449110605206,160,0.89],[386.2205564200535,798.6965410266731,180,0.85],[377.20920818077616,793.6571360111504,200,0.79],[368.0185448470653,789.4939992747001,220,0.71],[358.86763348868897,786.2519595909304,240,0.62],[349.97554117541506,783.9758457334498,260,0.51],[341.4199136207744,782.955435450145,280,0.4]]},{\"pts\":[[310.01697533609433,911.8759748032231,0,0.4],[304.95391115091627,906.5033235902031,20,0.51],[300.8877314948113,899.8282817922606,40,0.62],[297.96679275942915,892.0181526701433,60,0.71],[295.9530810059034,883.3437671026397,80,0.79],[294.9690707213733,873.8758357678687,100,0.85],[294.80262987148285,863.9817821272476,120,0.89],[295.60211484788147,853.828909441524,140,0.9],[297.20022238982165,843.5655741023473,160,0.89],[299.42964923655575,833.3401325013668,180,0.85],[302.5871081713824,823.4871911600778,200,0.79],[306.2862288637865,814.1102776965213,220,0.71],[310.60465702729834,805.4991698585837,240,0.62],[315.5682745664285,797.7504602288944,260,0.51],[321.03566012493934,791.1090977817314,280,0.4]]},{\"pts\":[[406.613638936994,873.259079780777,0,0.35],[405.57464628230764,866.2905437606715,20,0.47],[403.36267256525014,858.8080861246374,40,0.59],[400.27443056912034,851.1463133941695,60,0.69],[396.2840383894081,843.2086329866391,80,0.78],[391.662326904902,835.2330588409125,100,0.85],[386.4610599246223,827.4127761222475,120,0.89],[380.87342261382696,819.6960210216233,140,0.9],[375.00294259055704,812.4691638695557,160,0.89],[368.9203305329313,805.6097301789057,180,0.85],[362.896417319738,799.3557338885394,200,0.78],[356.9829667599978,793.9003601637146,220,0.69],[351.3731640189686,789.1918451954108,240,0.59],[346.144654810181,785.5199667315146,260,0.47],[341.4199136207744,782.955435450145,280,0.35]]},{\"pts\":[[336.01561045809206,901.4932501226191,0,0.35],[332.0598934554404,895.616830890218,20,0.47],[328.47667671248007,888.8123795697244,40,0.59],[325.4591453944688,881.0281323521174,60,0.69],[322.86587814516975,872.5090382116754,80,0.78],[320.6779280954844,863.5707568007955,100,0.85],[319.0436516370621,854.380591380225,120,0.89],[317.86645618727414,844.9644238544746,140,0.9],[317.1015129725122,835.541321293312,160,0.89],[316.72987512367797,826.4269433491343,180,0.85],[316.80330644979176,817.8144751871992,200,0.78],[317.2252143682251,809.7297987120172,220,0.69],[318.16983717513733,802.4368097669644,240,0.59],[319.3991609316622,796.2063392308295,260,0.47],[321.03566012493934,791.1090977817314,280,0.35]]},{\"pts\":[[476.0747576031382,923.0787846539276,0,0.3],[481.7038717109822,911.6318167426915,20,0.41],[485.6580949742123,900.1159963904748,40,0.52],[488.1116656889884,888.795219440654,60,0.61],[488.9679912726815,877.6953677977396,80,0.69],[488.5427313776885,866.8353883308293,100,0.75],[486.79105723040107,856.4343481096915,120,0.79],[483.76473263983985,846.6854322995841,140,0.8],[479.6828246757725,837.6334696741153,160,0.79],[474.59709714722,829.4716453985429,180,0.75],[468.6041426368108,822.1740775683567,200,0.69],[461.85231753619473,815.9080694443044,220,0.61],[454.2967930717632,810.8926880961538,240,0.52],[446.15663631328425,807.1727622975135,260,0.41],[437.4836110697785,804.9414772136413,280,0.3]]}],\"shapes\":[{\"id\":\"blade\",\"stroke\":null,\"recognized\":\"triangle\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"p\":[[24.818401825604923,20.207945956398106],[342.8055246306419,788.8993467995286],[324.20476639573553,796.3680677801625]]}},{\"id\":\"ricasso\",\"stroke\":null,\"recognized\":\"rect\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":350.9528832553808,\"cy\":836.3059976772262,\"w\":20,\"h\":106,\"rot\":2.761430210185123}},{\"id\":\"pommel\",\"stroke\":null,\"recognized\":\"circle\",\"asDrawn\":false,\"brush\":\"sphere\",\"style\":\"outline\",\"geom\":{\"cx\":428.5162030234942,\"cy\":1030.3427762181755,\"r\":26.000000000000004,\"rot\":2.879793265790643}},{\"id\":\"grip\",\"stroke\":null,\"recognized\":\"line\",\"asDrawn\":false,\"brush\":\"tube\",\"style\":\"plain\",\"geom\":{\"x1\":416.61523924933545,\"y1\":1000.6098473135727,\"x2\":377.31340287593684,\"y2\":902.2296884517443},\"nib\":22},{\"id\":\"wire\",\"stroke\":null,\"recognized\":\"line\",\"asDrawn\":false,\"brush\":\"rope\",\"style\":\"plain\",\"geom\":{\"x1\":416.61523924933545,\"y1\":1000.6098473135727,\"x2\":377.31340287593684,\"y2\":902.2296884517443},\"nib\":14},{\"id\":\"k1\",\"stroke\":0,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":8},{\"id\":\"k2\",\"stroke\":1,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":8},{\"id\":\"s9\",\"stroke\":2,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"smooth\":0,\"nib\":6},{\"id\":\"k4\",\"stroke\":3,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":5},{\"id\":\"knob6\",\"stroke\":null,\"recognized\":\"circle\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":482.4062304430562,\"cy\":814.9558802734156,\"r\":7,\"rot\":2.879793265790643}},{\"id\":\"k8\",\"stroke\":4,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":5},{\"id\":\"k9\",\"stroke\":5,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":4},{\"id\":\"k10\",\"stroke\":6,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":4},{\"id\":\"k11\",\"stroke\":7,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":3},{\"id\":\"k12\",\"stroke\":8,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":3},{\"id\":\"k13\",\"stroke\":9,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":3},{\"id\":\"k14\",\"stroke\":10,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":3},{\"id\":\"k15\",\"stroke\":11,\"recognized\":\"ink\",\"asDrawn\":true,\"brush\":\"brush\",\"style\":null,\"geom\":null,\"nib\":3}],\"smooth\":25,\"nib\":9,\"tool\":\"select\",\"angle\":165,\"view\":{\"x\":15,\"y\":10,\"w\":493,\"h\":1056}}</metadata><style>@media (prefers-color-scheme:dark){[fill=\"#121212\"]{fill:#fafafa}[stroke=\"#121212\"]{stroke:#fafafa}}</style><g data-shape-id=\"blade\" data-brush=\"ink\"><polygon points=\"24.82,20.21 342.81,788.9 324.2,796.37\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"ricasso\" data-brush=\"ink\"><rect x=\"340.95\" y=\"783.31\" width=\"20\" height=\"106\" transform=\"rotate(158.22 350.95 836.31)\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"pommel\" data-brush=\"sphere\"><ellipse cx=\"428.52\" cy=\"1030.34\" rx=\"26\" ry=\"26\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2.6\"/><path d=\"M430.57 1023.72A9.05 9.05 0 0 1 421.9 1032.4\" fill=\"none\" stroke=\"#121212\" stroke-width=\"0.69\" stroke-linecap=\"round\"/><path d=\"M433.24 1021.53A11.86 11.86 0 0 1 419.7 1035.07\" fill=\"none\" stroke=\"#121212\" stroke-width=\"0.88\" stroke-linecap=\"round\"/><path d=\"M435.31 1018.33A14.66 14.66 0 0 1 416.51 1037.13\" fill=\"none\" stroke=\"#121212\" stroke-width=\"1.07\" stroke-linecap=\"round\"/><path d=\"M436.47 1014.3A17.47 17.47 0 0 1 412.48 1038.3\" fill=\"none\" stroke=\"#121212\" stroke-width=\"1.26\" stroke-linecap=\"round\"/><path d=\"M436.51 1009.69A20.28 20.28 0 0 1 407.86 1038.34\" fill=\"none\" stroke=\"#121212\" stroke-width=\"1.45\" stroke-linecap=\"round\"/><path d=\"M437.37 1006.56A23.09 23.09 0 1 1 404.73 1039.19\" fill=\"none\" stroke=\"#121212\" stroke-width=\"1.64\" stroke-linecap=\"round\"/><path d=\"M443.82 1010.17A25.9 25.9 0 0 1 408.35 1045.64\" fill=\"none\" stroke=\"#121212\" stroke-width=\"1.83\" stroke-linecap=\"round\"/><path d=\"M449.21 1015.76A28.7 28.7 0 0 1 413.94 1051.04\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2.02\" stroke-linecap=\"round\"/><path d=\"M453.04 1023.77A31.51 31.51 0 0 1 421.95 1054.87\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2.21\" stroke-linecap=\"round\"/><path d=\"M453.54 1035.73A34.32 34.32 0 0 1 433.91 1055.37\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2.4\" stroke-linecap=\"round\"/><path d=\"M446.99 1039.18L449.84 1040.55\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M446.29 1023.59L448.84 1022.62\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M432.52 1052.28L433.17 1055.81\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M446.81 1041.76L449.24 1043.27\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M446.85 1029.12L450.35 1028.89\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M434.61 1046.15L435.5 1048.48\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M449.16 1027.87L451.57 1027.58\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M441.14 1047.08L442.64 1049.07\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/><path d=\"M448.85 1026.01L452 1025.34\" stroke=\"#121212\" stroke-width=\"1.1\" stroke-linecap=\"round\" opacity=\"0.85\"/></g><g data-shape-id=\"grip\" data-brush=\"tube\"><path d=\"M425.47 997.07 L424.35 994.26 L423.22 991.45 L422.1 988.64 L420.98 985.83 L419.85 983.02 L418.73 980.21 L417.61 977.4 L416.49 974.59 L415.36 971.77 L414.24 968.96 L413.12 966.15 L411.99 963.34 L410.87 960.53 L409.75 957.72 L408.63 954.91 L407.5 952.1 L406.38 949.29 L405.26 946.48 L404.13 943.67 L403.01 940.86 L401.89 938.04 L400.77 935.23 L399.64 932.42 L398.52 929.61 L397.4 926.8 L396.27 923.99 L395.15 921.18 L394.03 918.37 L392.91 915.56 L391.78 912.75 L390.66 909.94 L389.54 907.13 L388.41 904.31 L387.29 901.5 L386.17 898.69 L368.46 905.77 L369.58 908.58 L370.71 911.39 L371.83 914.2 L372.95 917.01 L374.07 919.82 L375.2 922.63 L376.32 925.44 L377.44 928.25 L378.57 931.06 L379.69 933.88 L380.81 936.69 L381.93 939.5 L383.06 942.31 L384.18 945.12 L385.3 947.93 L386.43 950.74 L387.55 953.55 L388.67 956.36 L389.79 959.17 L390.92 961.98 L392.04 964.79 L393.16 967.61 L394.29 970.42 L395.41 973.23 L396.53 976.04 L397.65 978.85 L398.78 981.66 L399.9 984.47 L401.02 987.28 L402.15 990.09 L403.27 992.9 L404.39 995.71 L405.52 998.53 L406.64 1001.34 L407.76 1004.15 Z\" fill=\"none\" stroke=\"#121212\" stroke-width=\"4.89\"/><ellipse cx=\"416.62\" cy=\"1000.61\" rx=\"3.24\" ry=\"9.53\" transform=\"rotate(-111.78 416.62 1000.61)\" fill=\"none\" stroke=\"#121212\" stroke-width=\"3.18\"/><ellipse cx=\"377.31\" cy=\"902.23\" rx=\"3.24\" ry=\"9.53\" transform=\"rotate(-111.78 377.31 902.23)\" fill=\"none\" stroke=\"#121212\" stroke-width=\"3.18\"/></g><g data-shape-id=\"wire\" data-brush=\"rope\"><path d=\"M416.62 1000.61 L418.14 997.85 L417.77 995.84 L415.2 994.72 L411.96 993.86 L410.12 992.44 L410.61 990.09 L412.39 987.23 L413.37 984.69 L412.1 983.04 L409.03 982.11 L406.1 981.13 L405.14 979.37 L406.32 976.74 L408.05 973.9 L408.27 971.66 L406.17 970.34 L402.89 969.5 L400.54 968.29 L400.47 966.16 L402.11 963.35 L403.48 960.65 L402.82 958.77 L400.05 957.72 L396.88 956.84 L395.32 955.3 L396.06 952.86 L397.87 949.98 L398.61 947.53 L397.05 946 L393.88 945.12 L391.11 944.07 L390.45 942.19 L391.81 939.49 L393.46 936.68 L393.39 934.55 L391.04 933.34 L387.76 932.5 L385.66 931.18 L385.88 928.94 L387.61 926.1 L388.79 923.47 L387.83 921.71 L384.89 920.73 L381.82 919.8 L380.56 918.15 L381.53 915.61 L383.32 912.75 L383.81 910.4 L381.97 908.98 L378.72 908.12 L376.16 907 L375.79 904.99 L377.31 902.23 \" fill=\"none\" stroke=\"#121212\" stroke-width=\"2.33\" stroke-linecap=\"round\"/><path d=\"M416.62 1000.61 L413.61 999.66 L412.49 997.95 L413.58 995.37 L415.34 992.51 L415.69 990.22 L413.72 988.85 L410.45 988 L408 986.83 L407.78 984.77 L409.36 981.98 L410.81 979.25 L410.3 977.3 L407.63 976.22 L404.41 975.35 L402.72 973.87 L403.33 971.48 L405.13 968.61 L405.99 966.11 L404.58 964.52 L401.45 963.62 L398.6 962.6 L397.79 960.78 L399.07 958.11 L400.76 955.29 L400.83 953.1 L398.61 951.84 L395.32 951 L393.1 949.74 L393.17 947.55 L394.86 944.73 L396.14 942.06 L395.33 940.24 L392.47 939.22 L389.35 938.32 L387.94 936.73 L388.8 934.23 L390.59 931.36 L391.21 928.96 L389.51 927.49 L386.3 926.62 L383.63 925.54 L383.11 923.59 L384.56 920.86 L386.15 918.07 L385.93 916.01 L383.47 914.84 L380.21 913.99 L378.24 912.62 L378.59 910.33 L380.35 907.47 L381.44 904.89 L380.32 903.18 L377.31 902.23 \" fill=\"none\" stroke=\"#121212\" stroke-width=\"2.33\" stroke-linecap=\"round\"/></g><g data-shape-id=\"k1\" data-brush=\"brush\"><path d=\"M429.76,998.65 Q405.61,1008.23 405.61,1008.22 T405.61,1008.21 417.68,1003.42 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k2\" data-brush=\"brush\"><path d=\"M388.23,894.66 Q364.08,904.23 364.08,904.23 T364.08,904.22 376.15,899.43 Z\" fill=\"#121212\"/></g><g data-shape-id=\"s9\" data-brush=\"brush\"><path d=\"M481.66,845.4 Q470.62,854.43 461.68,858.12 T442.67,865.93 422,874.33 400.62,882.97 378.94,891.65 357.07,900.29 335.13,908.89 313.19,917.46 284.15,926.65 266.09,931.56 266.09,931.55 282.55,922.65 309.92,909.28 331.74,900.37 353.59,891.54 375.38,882.77 397.06,874.09 418.5,865.59 439.26,857.41 458.41,849.94 474.54,845.91 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k4\" data-brush=\"brush\"><path d=\"M481.65,845.38 Q485.53,839.23 487.28,837.68 T490.04,834.61 491.43,831.61 491.69,828.67 490.93,825.77 488.92,820.76 487.56,817.2 487.57,817.19 491.29,819.69 496.01,824.46 497.15,829.1 496.66,833.85 494.61,838.43 491.05,842.64 485.29,845.02 Z\" fill=\"#121212\"/></g><g data-shape-id=\"knob6\" data-brush=\"ink\"><circle cx=\"482.41\" cy=\"814.96\" r=\"7\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"k8\" data-brush=\"brush\"><path d=\"M400.64,879.92 Q411.08,879.83 417.51,882.09 T430.43,887.39 442.85,894.17 453.88,902.21 463.09,911.32 470.27,921.39 475.26,932.21 477.93,943.53 478.25,955.09 476.19,966.72 471.76,978.11 465.01,989.07 451.48,1002.16 441.88,1009.89 441.87,1009.88 449.1,1000.46 459.8,985.99 465.64,975.83 469.35,965.57 470.98,955.31 470.61,945.22 468.3,935.34 463.99,925.73 457.7,916.58 449.47,908.02 439.39,900.22 427.83,893.4 415.62,887.86 405.07,882.7 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k9\" data-brush=\"brush\"><path d=\"M460.48,851.78 Q459.44,846.95 458.91,843.96 T457.3,837.67 454.3,831 449.66,824.29 443.43,817.74 435.76,811.47 426.8,805.58 416.73,800.24 405.77,795.54 394.12,791.58 381.97,788.46 369.55,786.31 352.35,784.24 341.42,782.96 341.42,782.95 352.59,782.12 370.24,781.89 383.13,783.69 395.76,786.57 407.94,790.4 419.44,795.12 430.05,800.67 439.52,806.94 447.69,813.83 454.31,821.24 459.14,828.99 462.1,836.77 462.99,844.03 461.7,849.61 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k10\" data-brush=\"brush\"><path d=\"M282.13,922.98 Q277.52,921.51 275.08,919.12 T270.71,913.25 267.47,905.59 265.62,896.64 265.31,886.7 266.5,876.06 269.05,864.99 272.9,853.68 277.97,842.31 284.15,831.12 291.34,820.33 299.45,810.16 312.38,798.18 321.03,791.11 321.04,791.11 314.01,799.55 303,812.89 295.47,823 288.79,833.61 283.08,844.54 278.39,855.52 274.79,866.32 272.35,876.75 271.1,886.6 271.09,895.64 272.36,903.7 274.79,910.58 277.97,916.27 280.9,920.89 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k11\" data-brush=\"brush\"><path d=\"M432.6,862.88 Q431.2,858.6 430.58,855.62 T428.77,849.3 425.77,842.4 421.56,835.27 416.25,828.11 409.97,821.08 402.85,814.33 395.07,808 386.79,802.19 378.16,797.05 369.34,792.68 360.52,789.15 348.77,785.28 341.42,782.96 341.42,782.95 349.25,783.83 361.66,786.13 370.89,789.44 380.12,793.68 389.15,798.78 397.79,804.63 405.9,811.13 413.28,818.15 419.75,825.57 425.17,833.22 429.37,840.93 432.25,848.45 433.67,855.35 433.31,860.73 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k12\" data-brush=\"brush\"><path d=\"M310.01,911.88 Q306.09,909.74 304.11,907.17 T300.38,901.19 297.26,893.76 294.99,885.25 293.64,875.94 293.24,866.1 293.79,855.94 295.18,845.65 297.41,835.44 300.44,825.5 304.16,816.08 308.55,807.34 315.97,797.13 321.03,791.11 321.04,791.11 317.31,797.86 311.46,808.73 307.52,817.34 304.19,826.6 301.48,836.29 299.48,846.22 298.2,856.18 297.66,865.94 297.93,875.36 299.01,884.24 300.88,892.33 303.48,899.4 306.53,905.25 309.07,909.85 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k13\" data-brush=\"brush\"><path d=\"M406.6,873.26 Q404.74,869.44 403.81,866.55 T401.6,860.28 398.62,853.24 394.85,845.78 390.42,838.15 385.48,830.49 380.13,822.98 374.5,815.76 368.72,808.91 362.94,802.59 357.28,796.94 351.89,792.07 345.34,786.41 341.42,782.96 341.42,782.95 346.25,785.27 353.91,789.71 359.71,794.42 365.73,799.95 371.85,806.21 377.9,813.08 383.74,820.42 389.2,828.11 394.2,836.02 398.57,843.98 402.19,851.82 404.95,859.26 406.7,865.95 406.96,871.16 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k14\" data-brush=\"brush\"><path d=\"M336.01,901.5 Q332.67,898.84 330.97,896.21 T327.64,890.18 324.52,882.85 321.73,874.66 319.39,865.91 317.58,856.77 316.26,847.4 315.41,838.04 315.04,828.9 315.13,820.17 315.67,811.99 316.66,804.57 319.14,796.1 321.03,791.11 321.04,791.11 320.58,796.3 319.75,804.9 319.17,812.14 318.98,820.15 319.17,828.69 319.72,837.63 320.63,846.78 321.92,855.93 323.59,864.84 325.67,873.4 328.09,881.42 330.77,888.61 333.49,894.67 335.42,899.44 Z\" fill=\"#121212\"/></g><g data-shape-id=\"k15\" data-brush=\"brush\"><path d=\"M476.07,923.07 Q478.11,915.91 479.82,911.22 T482.91,901.31 485.07,890.76 486.04,880.1 485.79,869.59 484.33,859.49 481.73,849.94 478.09,841.05 473.5,832.91 468.04,825.61 461.77,819.28 454.78,814.06 444.29,808.34 437.48,804.95 437.49,804.94 444.99,807.19 456.45,811.74 464.03,816.98 470.84,823.46 476.78,831.03 481.75,839.53 485.64,848.87 488.35,858.93 489.76,869.53 489.81,880.48 488.52,891.52 485.98,902.33 482.45,912.36 478.3,920.09 Z\" fill=\"#121212\"/></g></svg>") + " \"A rapier with a red tassel, drawn in Draw\"",
+		"[section-sign]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"159 81 382 798\" width=\"366\" height=\"765\" color=\"#121212\" role=\"img\"><title>Drawing</title><metadata id=\"rapier-draw\">{\"version\":1,\"canvas\":{\"w\":700,\"h\":960},\"strokes\":[{\"pts\":[[489,238.4,0,0.5],[488.6,230.2,4,0.5],[488,222,8,0.5],[486.9,213.9,12,0.5],[485.3,205.9,16,0.5],[483.2,198,20,0.5],[480.6,190.2,24,0.5],[477.7,182.6,28,0.5],[474.3,175.1,32,0.5],[470.5,167.8,36,0.5],[466.2,160.8,40,0.5],[461.6,154,44,0.5],[456.6,147.5,48,0.5],[451.2,141.3,52,0.5],[445.5,135.5,56,0.5],[439.5,130,60,0.5],[433.1,124.8,64,0.5],[426.4,120.1,68,0.5],[419.5,115.7,72,0.5],[412.4,111.7,76,0.5],[405,108.1,80,0.5],[397.4,105.1,84,0.5],[389.6,102.5,88,0.5],[381.7,100.4,92,0.5],[373.6,98.7,96,0.5],[365.5,97.6,100,0.5],[357.4,96.9,104,0.5],[349.2,96.7,108,0.5],[341,96.9,112,0.5],[332.8,97.6,116,0.5],[324.7,98.7,120,0.5],[316.6,100.1,124,0.5],[308.6,101.9,128,0.5],[300.7,104.1,132,0.5],[293,106.8,136,0.5],[285.4,109.9,140,0.5],[278,113.3,144,0.5],[270.7,117.1,148,0.5],[263.7,121.4,152,0.5],[256.9,126,156,0.5],[250.5,131.1,160,0.5],[244.4,136.6,164,0.5],[238.8,142.6,168,0.5],[233.6,148.9,172,0.5],[228.9,155.6,176,0.5],[224.7,162.6,180,0.5],[221.1,170,184,0.5],[218.2,177.6,188,0.5],[216,185.5,192,0.5],[214.4,193.5,196,0.5],[213.4,201.7,200,0.5],[213.1,209.9,204,0.5],[213.4,218.1,208,0.5],[214.4,226.2,212,0.5],[216.1,234.2,216,0.5],[218.5,242.1,220,0.5],[221.6,249.7,224,0.5],[225.2,257,228,0.5],[229.3,264.1,232,0.5],[233.9,270.8,236,0.5],[239,277.3,240,0.5],[244.4,283.5,244,0.5],[250,289.4,248,0.5],[255.9,295.1,252,0.5],[262.1,300.5,256,0.5],[268.4,305.7,260,0.5],[274.9,310.7,264,0.5],[281.5,315.5,268,0.5],[288.3,320.2,272,0.5],[295.1,324.8,276,0.5],[301.9,329.3,280,0.5],[308.8,333.7,284,0.5],[315.8,338,288,0.5],[322.7,342.4,292,0.5],[329.7,346.7,296,0.5],[336.7,351,300,0.5],[343.7,355.3,304,0.5],[350.7,359.6,308,0.5],[357.6,363.9,312,0.5],[364.6,368.2,316,0.5],[371.6,372.5,320,0.5],[378.6,376.8,324,0.5],[385.5,381.1,328,0.5],[392.5,385.4,332,0.5],[399.5,389.8,336,0.5],[406.4,394.1,340,0.5],[413.4,398.4,344,0.5],[420.4,402.7,348,0.5],[427.4,407,352,0.5],[434.3,411.3,356,0.5],[441.2,415.7,360,0.5],[448.1,420.2,364,0.5],[454.9,424.8,368,0.5],[461.6,429.5,372,0.5],[468.2,434.4,376,0.5],[474.6,439.4,380,0.5],[480.9,444.7,384,0.5],[487,450.2,388,0.5],[492.8,455.9,392,0.5],[498.4,461.9,396,0.5],[503.6,468.3,400,0.5],[508.4,474.9,404,0.5],[512.7,481.9,408,0.5],[516.4,489.2,412,0.5],[519.5,496.8,416,0.5],[521.9,504.6,420,0.5],[523.7,512.6,424,0.5],[524.7,520.7,428,0.5],[525,528.9,432,0.5],[524.4,537.1,436,0.5],[523,545.2,440,0.5],[520.8,553.1,444,0.5],[517.9,560.7,448,0.5],[514.3,568.1,452,0.5],[510.1,575.2,456,0.5],[505.4,581.9,460,0.5],[500.3,588.3,464,0.5],[494.8,594.4,468,0.5],[489,600.2,472,0.5],[482.9,605.6,476,0.5],[476.6,610.8,480,0.5],[470.1,615.8,484,0.5],[463.4,620.5,488,0.5],[456.6,625,492,0.5],[449.6,629.4,496,0.5],[442.6,633.7,500,0.5],[435.6,637.9,504,0.5],[428.6,642.1,508,0.5],[421.5,646.3,512,0.5]]},{\"pts\":[[211,721.6,0,0.5],[211.4,729.8,4,0.5],[212,738,8,0.5],[213.1,746.1,12,0.5],[214.7,754.1,16,0.5],[216.8,762,20,0.5],[219.4,769.8,24,0.5],[222.3,777.4,28,0.5],[225.7,784.9,32,0.5],[229.5,792.2,36,0.5],[233.8,799.2,40,0.5],[238.4,806,44,0.5],[243.4,812.5,48,0.5],[248.8,818.7,52,0.5],[254.5,824.5,56,0.5],[260.5,830,60,0.5],[266.9,835.2,64,0.5],[273.6,839.9,68,0.5],[280.5,844.3,72,0.5],[287.6,848.3,76,0.5],[295,851.9,80,0.5],[302.6,854.9,84,0.5],[310.4,857.5,88,0.5],[318.3,859.6,92,0.5],[326.4,861.3,96,0.5],[334.5,862.4,100,0.5],[342.6,863.1,104,0.5],[350.8,863.3,108,0.5],[359,863.1,112,0.5],[367.2,862.4,116,0.5],[375.3,861.3,120,0.5],[383.4,859.9,124,0.5],[391.4,858.1,128,0.5],[399.3,855.9,132,0.5],[407,853.2,136,0.5],[414.6,850.1,140,0.5],[422,846.7,144,0.5],[429.3,842.9,148,0.5],[436.3,838.6,152,0.5],[443.1,834,156,0.5],[449.5,828.9,160,0.5],[455.6,823.4,164,0.5],[461.2,817.4,168,0.5],[466.4,811.1,172,0.5],[471.1,804.4,176,0.5],[475.3,797.4,180,0.5],[478.9,790,184,0.5],[481.8,782.4,188,0.5],[484,774.5,192,0.5],[485.6,766.5,196,0.5],[486.6,758.3,200,0.5],[486.9,750.1,204,0.5],[486.6,741.9,208,0.5],[485.6,733.8,212,0.5],[483.9,725.8,216,0.5],[481.5,717.9,220,0.5],[478.4,710.3,224,0.5],[474.8,703,228,0.5],[470.7,695.9,232,0.5],[466.1,689.2,236,0.5],[461,682.7,240,0.5],[455.6,676.5,244,0.5],[450,670.6,248,0.5],[444.1,664.9,252,0.5],[437.9,659.5,256,0.5],[431.6,654.3,260,0.5],[425.1,649.3,264,0.5],[418.5,644.5,268,0.5],[411.7,639.8,272,0.5],[404.9,635.2,276,0.5],[398.1,630.7,280,0.5],[391.2,626.3,284,0.5],[384.2,622,288,0.5],[377.3,617.6,292,0.5],[370.3,613.3,296,0.5],[363.3,609,300,0.5],[356.3,604.7,304,0.5],[349.4,600.4,308,0.5],[342.4,596.1,312,0.5],[335.4,591.8,316,0.5],[328.4,587.5,320,0.5],[321.4,583.2,324,0.5],[314.5,578.9,328,0.5],[307.5,574.5,332,0.5],[300.5,570.2,336,0.5],[293.6,565.9,340,0.5],[286.6,561.6,344,0.5],[279.6,557.3,348,0.5],[272.6,553,352,0.5],[265.7,548.7,356,0.5],[258.8,544.3,360,0.5],[251.9,539.8,364,0.5],[245.1,535.2,368,0.5],[238.4,530.5,372,0.5],[231.8,525.6,376,0.5],[225.4,520.6,380,0.5],[219.1,515.3,384,0.5],[213,509.8,388,0.5],[207.2,504.1,392,0.5],[201.6,498.1,396,0.5],[196.4,491.7,400,0.5],[191.6,485.1,404,0.5],[187.3,478.1,408,0.5],[183.6,470.8,412,0.5],[180.5,463.2,416,0.5],[178.1,455.4,420,0.5],[176.3,447.4,424,0.5],[175.3,439.3,428,0.5],[175,431.1,432,0.5],[175.6,422.9,436,0.5],[177,414.8,440,0.5],[179.2,406.9,444,0.5],[182.1,399.3,448,0.5],[185.7,391.9,452,0.5],[189.9,384.8,456,0.5],[194.6,378.1,460,0.5],[199.7,371.7,464,0.5],[205.2,365.6,468,0.5],[211,359.8,472,0.5],[217.1,354.4,476,0.5],[223.4,349.2,480,0.5],[229.9,344.2,484,0.5],[236.6,339.5,488,0.5],[243.4,335,492,0.5],[250.4,330.6,496,0.5],[257.4,326.3,500,0.5],[264.4,322.1,504,0.5],[271.4,317.9,508,0.5],[278.5,313.7,512,0.5]]}],\"shapes\":[{\"stroke\":0,\"asDrawn\":true,\"id\":\"l0\",\"recognized\":\"ink\",\"geom\":null,\"ink\":\"#b3261e\",\"smooth\":0,\"nib\":10},{\"stroke\":1,\"asDrawn\":true,\"id\":\"l1\",\"recognized\":\"ink\",\"geom\":null,\"ink\":\"#b3261e\",\"smooth\":0,\"nib\":10}],\"smooth\":25,\"nib\":9,\"view\":{\"x\":159,\"y\":81,\"w\":382,\"h\":798}}</metadata><style>@media (prefers-color-scheme:dark){[stroke=\"#b3261e\"]{stroke:#ff8676}}</style><g data-shape-id=\"l0\" data-brush=\"ink\"><path d=\"M489 238.4 L488.6 230.2 L488 222 L486.9 213.9 L485.3 205.9 L483.2 198 L480.6 190.2 L477.7 182.6 L474.3 175.1 L470.5 167.8 L466.2 160.8 L461.6 154 L456.6 147.5 L451.2 141.3 L445.5 135.5 L439.5 130 L433.1 124.8 L426.4 120.1 L419.5 115.7 L412.4 111.7 L405 108.1 L397.4 105.1 L389.6 102.5 L381.7 100.4 L373.6 98.7 L365.5 97.6 L357.4 96.9 L349.2 96.7 L341 96.9 L332.8 97.6 L324.7 98.7 L316.6 100.1 L308.6 101.9 L300.7 104.1 L293 106.8 L285.4 109.9 L278 113.3 L270.7 117.1 L263.7 121.4 L256.9 126 L250.5 131.1 L244.4 136.6 L238.8 142.6 L233.6 148.9 L228.9 155.6 L224.7 162.6 L221.1 170 L218.2 177.6 L216 185.5 L214.4 193.5 L213.4 201.7 L213.1 209.9 L213.4 218.1 L214.4 226.2 L216.1 234.2 L218.5 242.1 L221.6 249.7 L225.2 257 L229.3 264.1 L233.9 270.8 L239 277.3 L244.4 283.5 L250 289.4 L255.9 295.1 L262.1 300.5 L268.4 305.7 L274.9 310.7 L281.5 315.5 L288.3 320.2 L295.1 324.8 L301.9 329.3 L308.8 333.7 L315.8 338 L322.7 342.4 L329.7 346.7 L336.7 351 L343.7 355.3 L350.7 359.6 L357.6 363.9 L364.6 368.2 L371.6 372.5 L378.6 376.8 L385.5 381.1 L392.5 385.4 L399.5 389.8 L406.4 394.1 L413.4 398.4 L420.4 402.7 L427.4 407 L434.3 411.3 L441.2 415.7 L448.1 420.2 L454.9 424.8 L461.6 429.5 L468.2 434.4 L474.6 439.4 L480.9 444.7 L487 450.2 L492.8 455.9 L498.4 461.9 L503.6 468.3 L508.4 474.9 L512.7 481.9 L516.4 489.2 L519.5 496.8 L521.9 504.6 L523.7 512.6 L524.7 520.7 L525 528.9 L524.4 537.1 L523 545.2 L520.8 553.1 L517.9 560.7 L514.3 568.1 L510.1 575.2 L505.4 581.9 L500.3 588.3 L494.8 594.4 L489 600.2 L482.9 605.6 L476.6 610.8 L470.1 615.8 L463.4 620.5 L456.6 625 L449.6 629.4 L442.6 633.7 L435.6 637.9 L428.6 642.1 L421.5 646.3 \" fill=\"none\" stroke=\"#b3261e\" stroke-width=\"7.11\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></g><g data-shape-id=\"l1\" data-brush=\"ink\"><path d=\"M211 721.6 L211.4 729.8 L212 738 L213.1 746.1 L214.7 754.1 L216.8 762 L219.4 769.8 L222.3 777.4 L225.7 784.9 L229.5 792.2 L233.8 799.2 L238.4 806 L243.4 812.5 L248.8 818.7 L254.5 824.5 L260.5 830 L266.9 835.2 L273.6 839.9 L280.5 844.3 L287.6 848.3 L295 851.9 L302.6 854.9 L310.4 857.5 L318.3 859.6 L326.4 861.3 L334.5 862.4 L342.6 863.1 L350.8 863.3 L359 863.1 L367.2 862.4 L375.3 861.3 L383.4 859.9 L391.4 858.1 L399.3 855.9 L407 853.2 L414.6 850.1 L422 846.7 L429.3 842.9 L436.3 838.6 L443.1 834 L449.5 828.9 L455.6 823.4 L461.2 817.4 L466.4 811.1 L471.1 804.4 L475.3 797.4 L478.9 790 L481.8 782.4 L484 774.5 L485.6 766.5 L486.6 758.3 L486.9 750.1 L486.6 741.9 L485.6 733.8 L483.9 725.8 L481.5 717.9 L478.4 710.3 L474.8 703 L470.7 695.9 L466.1 689.2 L461 682.7 L455.6 676.5 L450 670.6 L444.1 664.9 L437.9 659.5 L431.6 654.3 L425.1 649.3 L418.5 644.5 L411.7 639.8 L404.9 635.2 L398.1 630.7 L391.2 626.3 L384.2 622 L377.3 617.6 L370.3 613.3 L363.3 609 L356.3 604.7 L349.4 600.4 L342.4 596.1 L335.4 591.8 L328.4 587.5 L321.4 583.2 L314.5 578.9 L307.5 574.5 L300.5 570.2 L293.6 565.9 L286.6 561.6 L279.6 557.3 L272.6 553 L265.7 548.7 L258.8 544.3 L251.9 539.8 L245.1 535.2 L238.4 530.5 L231.8 525.6 L225.4 520.6 L219.1 515.3 L213 509.8 L207.2 504.1 L201.6 498.1 L196.4 491.7 L191.6 485.1 L187.3 478.1 L183.6 470.8 L180.5 463.2 L178.1 455.4 L176.3 447.4 L175.3 439.3 L175 431.1 L175.6 422.9 L177 414.8 L179.2 406.9 L182.1 399.3 L185.7 391.9 L189.9 384.8 L194.6 378.1 L199.7 371.7 L205.2 365.6 L211 359.8 L217.1 354.4 L223.4 349.2 L229.9 344.2 L236.6 339.5 L243.4 335 L250.4 330.6 L257.4 326.3 L264.4 322.1 L271.4 317.9 L278.5 313.7 \" fill=\"none\" stroke=\"#b3261e\" stroke-width=\"7.11\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></g></svg>") + " \"A section sign of two thin lines, drawn in Draw\"",
 		"[agent-diagram]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"30 30 611 1194\" width=\"611\" height=\"1194\" color=\"#121212\"><metadata id=\"rapier-draw\">{\"version\":1,\"canvas\":{\"w\":673,\"h\":1256},\"strokes\":[],\"shapes\":[{\"id\":\"file\",\"stroke\":null,\"recognized\":\"ellipse\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":354.5,\"cy\":120,\"rx\":86.5,\"ry\":80},\"seed\":3991095841,\"ink\":\"#4f3626\",\"textWrap\":\"balance\",\"label\":\"Your Markdown file\",\"textSize\":14,\"labelWidth\":85,\"textBold\":true,\"labelIn\":true,\"step\":1},{\"id\":\"kernel\",\"stroke\":null,\"recognized\":\"rect\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":354.5,\"cy\":336.5,\"w\":124,\"h\":113},\"seed\":2949389063,\"ink\":\"#011f67\",\"textWrap\":\"balance\",\"label\":\"The kernel keeps the exact text\",\"textSize\":14,\"labelWidth\":108,\"labelAlign\":\"start\",\"textBold\":true,\"labelIn\":true,\"step\":2},{\"id\":\"parse\",\"stroke\":null,\"recognized\":\"rect\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":354.5,\"cy\":529.5,\"w\":126,\"h\":113},\"seed\":3871035242,\"ink\":\"#a72906\",\"textWrap\":\"balance\",\"label\":\"The parser splits it into blocks\",\"textSize\":14,\"labelWidth\":107,\"labelAlign\":\"start\",\"textBold\":true,\"labelIn\":true,\"step\":3},{\"id\":\"pic\",\"stroke\":null,\"recognized\":\"diamond\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":354.5,\"cy\":756,\"w\":241,\"h\":180},\"seed\":86166141,\"ink\":\"#f0f0f0\",\"textWrap\":\"balance\",\"label\":\"A picture beside the words?\",\"textSize\":14,\"labelWidth\":102,\"textBold\":true,\"labelIn\":true},{\"id\":\"wrap\",\"stroke\":null,\"recognized\":\"rect\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":121,\"cy\":982.5,\"w\":162,\"h\":113},\"seed\":876952489,\"ink\":\"#330033\",\"textWrap\":\"balance\",\"label\":\"Pretext lays each line around its outline\",\"textSize\":14,\"labelWidth\":121,\"labelAlign\":\"start\",\"textBold\":true,\"labelIn\":true,\"step\":4},{\"id\":\"flow\",\"stroke\":null,\"recognized\":\"rect\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":569,\"cy\":982.5,\"w\":124,\"h\":113},\"seed\":2669248453,\"ink\":\"#0c534d\",\"textWrap\":\"balance\",\"label\":\"The words flow in plain lines\",\"textSize\":14,\"labelWidth\":103,\"labelAlign\":\"start\",\"textBold\":true,\"labelIn\":true,\"step\":5},{\"id\":\"screen\",\"stroke\":null,\"recognized\":\"rect\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":345,\"cy\":1166.5,\"w\":161,\"h\":95},\"seed\":3774703130,\"ink\":\"#002104\",\"textWrap\":\"balance\",\"label\":\"Only what is on screen is drawn\",\"textSize\":14,\"labelWidth\":109,\"labelAlign\":\"start\",\"textBold\":true,\"labelIn\":true,\"step\":6},{\"id\":\"g1\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":354.5,\"y1\":200,\"x2\":354.5,\"y2\":280},\"seed\":2425233558,\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"file\",\"ax\":0.5,\"ay\":1},\"end\":{\"to\":\"kernel\",\"ax\":0.5,\"ay\":0}}},{\"id\":\"g2\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":354.5,\"y1\":393,\"x2\":354.5,\"y2\":473},\"seed\":582082137,\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"kernel\",\"ax\":0.5,\"ay\":1},\"end\":{\"to\":\"parse\",\"ax\":0.5,\"ay\":0}}},{\"id\":\"g3\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":354.5,\"y1\":586,\"x2\":354.5,\"y2\":666},\"seed\":2523451694,\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"parse\",\"ax\":0.5,\"ay\":1},\"end\":{\"to\":\"pic\",\"ax\":0.5,\"ay\":0}}},{\"id\":\"g4\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":234,\"y1\":756,\"x2\":121,\"y2\":926},\"seed\":797829853,\"textWrap\":\"balance\",\"label\":\"Yes\",\"textSize\":10,\"letterSpacing\":0.12,\"labelWidth\":160,\"labelPos\":0.677208480565371,\"textFont\":\"mono\",\"textCase\":\"upper\",\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"pic\",\"ax\":0,\"ay\":0.5},\"end\":{\"to\":\"wrap\",\"ax\":0.5,\"ay\":0}}},{\"id\":\"g5\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":475,\"y1\":756,\"x2\":569,\"y2\":926},\"seed\":2676621353,\"textWrap\":\"balance\",\"label\":\"No\",\"textSize\":10,\"letterSpacing\":0.12,\"labelWidth\":160,\"labelPos\":0.6539772727272727,\"textFont\":\"mono\",\"textCase\":\"upper\",\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"pic\",\"ax\":1,\"ay\":0.5},\"end\":{\"to\":\"flow\",\"ax\":0.5,\"ay\":0}}},{\"id\":\"g6\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":121,\"y1\":1039,\"x2\":318.1666666666667,\"y2\":1119},\"seed\":2181184763,\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"wrap\",\"ax\":0.5,\"ay\":1},\"end\":{\"to\":\"screen\",\"ax\":0.3333333333333333,\"ay\":0}}},{\"id\":\"g7\",\"stroke\":null,\"recognized\":\"arrow\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"arrow\",\"geom\":{\"x1\":569,\"y1\":1039,\"x2\":371.8333333333333,\"y2\":1119},\"seed\":3294377080,\"route\":\"auto\",\"bind\":{\"start\":{\"to\":\"flow\",\"ax\":0.5,\"ay\":1},\"end\":{\"to\":\"screen\",\"ax\":0.6666666666666666,\"ay\":0}}}],\"view\":{\"x\":30,\"y\":30,\"w\":611,\"h\":1194}}</metadata><style>@media (prefers-color-scheme:dark){[fill=\"#121212\"]{fill:#fafafa}[stroke=\"#121212\"]{stroke:#fafafa}[fill=\"#f0f0f0\"]{fill:#333333}[fill=\"#4f3626\"]{fill:#af917f}[fill=\"#011f67\"]{fill:#608adb}[fill=\"#a72906\"]{fill:#ff8163}[fill=\"#330033\"]{fill:#a66da3}[fill=\"#0c534d\"]{fill:#6daca4}[fill=\"#002104\"]{fill:#698e6a}[data-shape-id=\"file\"] [fill=\"#ffffff\"]{fill:#121212}[data-shape-id=\"kernel\"] [fill=\"#ffffff\"]{fill:#121212}[data-shape-id=\"parse\"] [fill=\"#ffffff\"]{fill:#121212}[data-shape-id=\"wrap\"] [fill=\"#ffffff\"]{fill:#121212}[data-shape-id=\"flow\"] [fill=\"#ffffff\"]{fill:#121212}[data-shape-id=\"screen\"] [fill=\"#ffffff\"]{fill:#121212}}</style><g data-shape-id=\"file\" data-brush=\"ink\"><ellipse cx=\"354.5\" cy=\"120\" rx=\"86.5\" ry=\"80\" fill=\"#4f3626\" stroke=\"none\"/><path d=\"M343.94 90.207L350.1 78.987L351.86 79.075L345.7 90.295ZM347.9 92.803Q346.206 92.803 344.952 91.813Q343.72 90.823 343.06 88.997Q342.4 87.171 342.4 84.663Q342.4 82.133 343.06 80.307Q343.72 78.481 344.952 77.491Q346.206 76.479 347.9 76.479Q349.616 76.479 350.848 77.491Q352.08 78.481 352.74 80.307Q353.4 82.133 353.4 84.663Q353.4 87.171 352.74 88.997Q352.08 90.823 350.848 91.813Q349.616 92.803 347.9 92.803ZM347.9 90.955Q349 90.955 349.792 90.185Q350.562 89.415 350.98 88.007Q351.42 86.577 351.42 84.663Q351.42 82.705 350.98 81.275Q350.562 79.867 349.792 79.097Q349 78.327 347.9 78.327Q346.822 78.327 346.03 79.097Q345.238 79.867 344.82 81.275Q344.38 82.705 344.38 84.663Q344.38 86.577 344.82 88.007Q345.238 89.415 346.03 90.185Q346.822 90.955 347.9 90.955ZM360.748 92.451L360.748 80.879L356.656 80.879L356.656 79.251L358.768 79.251Q359.604 79.251 360.132 79.009Q360.638 78.767 360.88 78.239Q361.1 77.711 361.1 76.831L362.64 76.831L362.64 92.451ZM355.82 92.451L355.82 90.603L366.38 90.603L366.38 92.451Z\" fill=\"#ffffff\"/><text x=\"338.921\" y=\"117.7\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"31.158\" lengthAdjust=\"spacingAndGlyphs\">Your</text><text x=\"319.41\" y=\"135.7\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"70.179\" lengthAdjust=\"spacingAndGlyphs\">Markdown</text><text x=\"343.58\" y=\"153.7\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"21.84\" lengthAdjust=\"spacingAndGlyphs\">file</text></g><g data-shape-id=\"kernel\" data-brush=\"ink\"><rect x=\"292.5\" y=\"280\" width=\"124\" height=\"113\" fill=\"#011f67\" stroke=\"none\"/><path d=\"M308.82 306.776L314.98 295.556L316.74 295.644L310.58 306.864ZM312.78 309.372Q311.086 309.372 309.832 308.382Q308.6 307.392 307.94 305.566Q307.28 303.74 307.28 301.232Q307.28 298.702 307.94 296.876Q308.6 295.05 309.832 294.06Q311.086 293.048 312.78 293.048Q314.496 293.048 315.728 294.06Q316.96 295.05 317.62 296.876Q318.28 298.702 318.28 301.232Q318.28 303.74 317.62 305.566Q316.96 307.392 315.728 308.382Q314.496 309.372 312.78 309.372ZM312.78 307.524Q313.88 307.524 314.672 306.754Q315.442 305.984 315.86 304.576Q316.3 303.146 316.3 301.232Q316.3 299.274 315.86 297.844Q315.442 296.436 314.672 295.666Q313.88 294.896 312.78 294.896Q311.702 294.896 310.91 295.666Q310.118 296.436 309.7 297.844Q309.26 299.274 309.26 301.232Q309.26 303.146 309.7 304.576Q310.118 305.984 310.91 306.754Q311.702 307.524 312.78 307.524ZM320.48 309.02Q320.48 307.37 321.008 306.028Q321.514 304.708 322.812 303.498Q324.132 302.288 326.464 301.056Q327.542 300.484 328.202 300Q328.862 299.516 329.17 298.966Q329.478 298.416 329.478 297.624Q329.478 296.81 329.126 296.216Q328.774 295.6 328.092 295.248Q327.388 294.896 326.354 294.896Q324.704 294.896 323.736 295.754Q322.79 296.612 322.548 298.196L320.568 298.064Q320.832 295.776 322.328 294.412Q323.824 293.048 326.354 293.048Q327.96 293.048 329.104 293.62Q330.248 294.192 330.864 295.204Q331.458 296.238 331.458 297.58Q331.458 298.768 331.062 299.648Q330.666 300.506 329.72 301.254Q328.796 302.002 327.168 302.86Q325.76 303.608 324.792 304.378Q323.846 305.148 323.34 305.852Q322.856 306.578 322.812 307.172L331.48 307.172L331.48 309.02Z\" fill=\"#ffffff\"/><text x=\"306.18\" y=\"334.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"71.344\" lengthAdjust=\"spacingAndGlyphs\">The kernel</text><text x=\"306.18\" y=\"352.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"65.52\" lengthAdjust=\"spacingAndGlyphs\">keeps the</text><text x=\"306.18\" y=\"370.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"69.306\" lengthAdjust=\"spacingAndGlyphs\">exact text</text></g><g data-shape-id=\"parse\" data-brush=\"ink\"><rect x=\"291.5\" y=\"473\" width=\"126\" height=\"113\" fill=\"#a72906\" stroke=\"none\"/><path d=\"M307.82 499.776L313.98 488.556L315.74 488.644L309.58 499.864ZM311.78 502.372Q310.086 502.372 308.832 501.382Q307.6 500.392 306.94 498.566Q306.28 496.74 306.28 494.232Q306.28 491.702 306.94 489.876Q307.6 488.05 308.832 487.06Q310.086 486.048 311.78 486.048Q313.496 486.048 314.728 487.06Q315.96 488.05 316.62 489.876Q317.28 491.702 317.28 494.232Q317.28 496.74 316.62 498.566Q315.96 500.392 314.728 501.382Q313.496 502.372 311.78 502.372ZM311.78 500.524Q312.88 500.524 313.672 499.754Q314.442 498.984 314.86 497.576Q315.3 496.146 315.3 494.232Q315.3 492.274 314.86 490.844Q314.442 489.436 313.672 488.666Q312.88 487.896 311.78 487.896Q310.702 487.896 309.91 488.666Q309.118 489.436 308.7 490.844Q308.26 492.274 308.26 494.232Q308.26 496.146 308.7 497.576Q309.118 498.984 309.91 499.754Q310.702 500.524 311.78 500.524ZM324.848 502.372Q322.318 502.372 320.954 501.14Q319.59 499.93 319.48 497.994L321.438 497.862Q321.57 499.292 322.516 499.908Q323.44 500.524 324.848 500.524Q325.794 500.524 326.63 500.26Q327.466 499.974 327.972 499.336Q328.5 498.72 328.5 497.664Q328.5 496.63 328.038 495.948Q327.576 495.288 326.784 494.98Q325.97 494.65 324.958 494.65L323.726 494.65L323.726 492.802L324.958 492.802Q325.772 492.802 326.454 492.56Q327.136 492.318 327.532 491.768Q327.95 491.24 327.95 490.36Q327.95 489.15 327.18 488.512Q326.41 487.896 324.958 487.896Q323.484 487.896 322.736 488.49Q321.966 489.084 321.812 490.118L319.832 489.986Q320.052 488.226 321.372 487.148Q322.692 486.048 324.958 486.048Q326.476 486.048 327.598 486.576Q328.72 487.082 329.336 488.028Q329.93 488.974 329.93 490.272Q329.93 491.724 329.028 492.604Q328.104 493.506 326.322 493.836L326.322 493.44Q328.236 493.66 329.358 494.804Q330.48 495.948 330.48 497.664Q330.48 499.16 329.754 500.216Q329.028 501.272 327.752 501.822Q326.476 502.372 324.848 502.372Z\" fill=\"#ffffff\"/><text x=\"305.18\" y=\"527.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"73.091\" lengthAdjust=\"spacingAndGlyphs\">The parser</text><text x=\"305.18\" y=\"545.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"52.125\" lengthAdjust=\"spacingAndGlyphs\">splits it</text><text x=\"305.18\" y=\"563.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"73.674\" lengthAdjust=\"spacingAndGlyphs\">into blocks</text></g><g data-shape-id=\"pic\" data-brush=\"ink\"><polygon points=\"354.5,666 475,756 354.5,846 234,756\" fill=\"#f0f0f0\" stroke=\"none\"/><text x=\"323.778\" y=\"742.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#121212\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"61.443\" lengthAdjust=\"spacingAndGlyphs\">A picture</text><text x=\"332.806\" y=\"760.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#121212\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"43.389\" lengthAdjust=\"spacingAndGlyphs\">beside</text><text x=\"316.498\" y=\"778.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#121212\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"76.003\" lengthAdjust=\"spacingAndGlyphs\">the words?</text></g><g data-shape-id=\"wrap\" data-brush=\"ink\"><rect x=\"40\" y=\"926\" width=\"162\" height=\"113\" fill=\"#330033\" stroke=\"none\"/><path d=\"M56.32 952.776L62.48 941.556L64.24 941.644L58.08 952.864ZM60.28 955.372Q58.586 955.372 57.332 954.382Q56.1 953.392 55.44 951.566Q54.78 949.74 54.78 947.232Q54.78 944.702 55.44 942.876Q56.1 941.05 57.332 940.06Q58.586 939.048 60.28 939.048Q61.996 939.048 63.228 940.06Q64.46 941.05 65.12 942.876Q65.78 944.702 65.78 947.232Q65.78 949.74 65.12 951.566Q64.46 953.392 63.228 954.382Q61.996 955.372 60.28 955.372ZM60.28 953.524Q61.38 953.524 62.172 952.754Q62.942 951.984 63.36 950.576Q63.8 949.146 63.8 947.232Q63.8 945.274 63.36 943.844Q62.942 942.436 62.172 941.666Q61.38 940.896 60.28 940.896Q59.202 940.896 58.41 941.666Q57.618 942.436 57.2 943.844Q56.76 945.274 56.76 947.232Q56.76 949.146 57.2 950.576Q57.618 951.984 58.41 952.754Q59.202 953.524 60.28 953.524ZM75.416 955.02L75.416 951.632L67.76 951.632L67.76 949.916L75.284 939.4L77.308 939.4L77.308 949.784L79.2 949.784L79.2 951.632L77.308 951.632L77.308 955.02ZM69.696 949.784L75.416 949.784L75.416 942.04Z\" fill=\"#ffffff\"/><text x=\"53.68\" y=\"980.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"82.992\" lengthAdjust=\"spacingAndGlyphs\">Pretext lays</text><text x=\"53.68\" y=\"998.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"109.782\" lengthAdjust=\"spacingAndGlyphs\">each line around</text><text x=\"53.68\" y=\"1016.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"67.85\" lengthAdjust=\"spacingAndGlyphs\">its outline</text></g><g data-shape-id=\"flow\" data-brush=\"ink\"><rect x=\"507\" y=\"926\" width=\"124\" height=\"113\" fill=\"#0c534d\" stroke=\"none\"/><path d=\"M523.32 952.776L529.48 941.556L531.24 941.644L525.08 952.864ZM527.28 955.372Q525.586 955.372 524.332 954.382Q523.1 953.392 522.44 951.566Q521.78 949.74 521.78 947.232Q521.78 944.702 522.44 942.876Q523.1 941.05 524.332 940.06Q525.586 939.048 527.28 939.048Q528.996 939.048 530.228 940.06Q531.46 941.05 532.12 942.876Q532.78 944.702 532.78 947.232Q532.78 949.74 532.12 951.566Q531.46 953.392 530.228 954.382Q528.996 955.372 527.28 955.372ZM527.28 953.524Q528.38 953.524 529.172 952.754Q529.942 951.984 530.36 950.576Q530.8 949.146 530.8 947.232Q530.8 945.274 530.36 943.844Q529.942 942.436 529.172 941.666Q528.38 940.896 527.28 940.896Q526.202 940.896 525.41 941.666Q524.618 942.436 524.2 943.844Q523.76 945.274 523.76 947.232Q523.76 949.146 524.2 950.576Q524.618 951.984 525.41 952.754Q526.202 953.524 527.28 953.524ZM540.436 955.372Q538.918 955.372 537.796 954.822Q536.652 954.272 535.992 953.282Q535.31 952.292 535.2 950.994L537.18 950.862Q537.356 952.182 538.236 952.864Q539.094 953.524 540.436 953.524Q541.954 953.524 542.856 952.6Q543.78 951.654 543.78 950.004Q543.78 948.904 543.384 948.112Q542.988 947.298 542.24 946.88Q541.514 946.44 540.48 946.44Q539.556 946.44 538.72 946.88Q537.862 947.342 537.488 948.178L535.464 948.178L536.498 939.4L544.814 939.4L544.814 941.248L538.236 941.248L537.532 947.012L537.18 946.66Q537.532 945.978 538.104 945.538Q538.676 945.098 539.38 944.856Q540.062 944.636 540.744 944.636Q542.24 944.636 543.384 945.34Q544.506 946.022 545.144 947.232Q545.76 948.442 545.76 950.004Q545.76 951.566 545.078 952.776Q544.396 954.008 543.208 954.69Q541.998 955.372 540.436 955.372Z\" fill=\"#ffffff\"/><text x=\"520.68\" y=\"980.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"71.926\" lengthAdjust=\"spacingAndGlyphs\">The words</text><text x=\"520.68\" y=\"998.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"46.883\" lengthAdjust=\"spacingAndGlyphs\">flow in</text><text x=\"520.68\" y=\"1016.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"68.141\" lengthAdjust=\"spacingAndGlyphs\">plain lines</text></g><g data-shape-id=\"screen\" data-brush=\"ink\"><rect x=\"264.5\" y=\"1119\" width=\"161\" height=\"95\" fill=\"#002104\" stroke=\"none\"/><path d=\"M280.82 1145.776L286.98 1134.556L288.74 1134.644L282.58 1145.864ZM284.78 1148.372Q283.086 1148.372 281.832 1147.382Q280.6 1146.392 279.94 1144.566Q279.28 1142.74 279.28 1140.232Q279.28 1137.702 279.94 1135.876Q280.6 1134.05 281.832 1133.06Q283.086 1132.048 284.78 1132.048Q286.496 1132.048 287.728 1133.06Q288.96 1134.05 289.62 1135.876Q290.28 1137.702 290.28 1140.232Q290.28 1142.74 289.62 1144.566Q288.96 1146.392 287.728 1147.382Q286.496 1148.372 284.78 1148.372ZM284.78 1146.524Q285.88 1146.524 286.672 1145.754Q287.442 1144.984 287.86 1143.576Q288.3 1142.146 288.3 1140.232Q288.3 1138.274 287.86 1136.844Q287.442 1135.436 286.672 1134.666Q285.88 1133.896 284.78 1133.896Q283.702 1133.896 282.91 1134.666Q282.118 1135.436 281.7 1136.844Q281.26 1138.274 281.26 1140.232Q281.26 1142.146 281.7 1143.576Q282.118 1144.984 282.91 1145.754Q283.702 1146.524 284.78 1146.524ZM298.024 1148.372Q296.264 1148.372 295.032 1147.58Q293.778 1146.766 293.14 1145.204Q292.48 1143.642 292.48 1141.42Q292.48 1139.484 292.788 1137.79Q293.118 1136.096 293.844 1134.82Q294.548 1133.522 295.736 1132.796Q296.902 1132.048 298.64 1132.048Q300.026 1132.048 300.994 1132.51Q301.962 1132.972 302.556 1133.808Q303.172 1134.644 303.48 1135.744L301.5 1135.92Q301.236 1134.996 300.576 1134.446Q299.938 1133.896 298.64 1133.896Q297.342 1133.896 296.418 1134.644Q295.494 1135.37 294.988 1136.844Q294.46 1138.318 294.416 1140.54L294.02 1140.452Q294.262 1139.66 294.856 1139Q295.472 1138.318 296.352 1137.9Q297.254 1137.504 298.376 1137.504Q299.916 1137.504 301.06 1138.164Q302.204 1138.824 302.842 1140.012Q303.48 1141.222 303.48 1142.828Q303.48 1144.544 302.776 1145.776Q302.094 1147.03 300.884 1147.712Q299.652 1148.372 298.024 1148.372ZM298.068 1146.524Q299.608 1146.524 300.554 1145.556Q301.5 1144.566 301.5 1142.828Q301.5 1141.2 300.62 1140.254Q299.718 1139.308 298.244 1139.308Q297.188 1139.308 296.352 1139.748Q295.516 1140.166 295.032 1140.958Q294.548 1141.75 294.548 1142.828Q294.548 1143.906 294.988 1144.742Q295.406 1145.578 296.198 1146.04Q296.99 1146.524 298.068 1146.524Z\" fill=\"#ffffff\"/><text x=\"278.18\" y=\"1173.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"105.123\" lengthAdjust=\"spacingAndGlyphs\">Only what is on</text><text x=\"278.18\" y=\"1191.2\" font-family=\"system-ui,sans-serif\" font-size=\"14\" fill=\"#ffffff\" xml:space=\"preserve\" font-weight=\"700\" textLength=\"108.326\" lengthAdjust=\"spacingAndGlyphs\">screen is drawn</text></g><g data-shape-id=\"g1\" data-brush=\"ink\"><path d=\"M354.5 200L354.5 266\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"66\"/><polygon points=\"349.5,266 354.5,280 359.5,266\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"g2\" data-brush=\"ink\"><path d=\"M354.5 393L354.5 459\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"66\"/><polygon points=\"349.5,459 354.5,473 359.5,459\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"g3\" data-brush=\"ink\"><path d=\"M354.5 586L354.5 652\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"66\"/><polygon points=\"349.5,652 354.5,666 359.5,652\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"g4\" data-brush=\"ink\"><path d=\"M234 756L142.3 756L121 756L121 817.85\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"174.85\"/><path d=\"M121 851.45L121 912\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"60.55\"/><polygon points=\"116,912 121,926 126,912\" fill=\"#121212\" stroke=\"none\"/><text x=\"110.2\" y=\"837.65\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#121212\" xml:space=\"preserve\" letter-spacing=\"0.12em\" textLength=\"21.6\" lengthAdjust=\"spacingAndGlyphs\">YES</text></g><g data-shape-id=\"g5\" data-brush=\"ink\"><path d=\"M475 756L551.3 756L569 756L569 817.85\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"155.85\"/><path d=\"M569 851.45L569 912\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"60.55\"/><polygon points=\"564,912 569,926 574,912\" fill=\"#121212\" stroke=\"none\"/><text x=\"561.8\" y=\"837.65\" font-family=\"ui-monospace,monospace\" font-size=\"10\" fill=\"#121212\" xml:space=\"preserve\" letter-spacing=\"0.12em\" textLength=\"14.4\" lengthAdjust=\"spacingAndGlyphs\">NO</text></g><g data-shape-id=\"g6\" data-brush=\"ink\"><path d=\"M121 1039L121 1092.4L318.17 1092.4L318.17 1105\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"263.17\"/><polygon points=\"313.17,1105 318.17,1119 323.17,1105\" fill=\"#121212\" stroke=\"none\"/></g><g data-shape-id=\"g7\" data-brush=\"ink\"><path d=\"M569 1039L569 1092.4L371.83 1092.4L371.83 1105\" fill=\"none\" stroke=\"#121212\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"263.17\"/><polygon points=\"366.83,1105 371.83,1119 376.83,1105\" fill=\"#121212\" stroke=\"none\"/></g></svg>") + " \"How Rapier lays out a page: your Markdown file, the kernel, the parser, then words around a picture or in plain lines, and only what is on screen drawn\"",
 		"[clouds]: data:image/jxl;base64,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 \"Clouds in a blue sky\"",
-		"[aurora]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 360\" width=\"640\" height=\"360\" color=\"#121212\"><metadata id=\"rapier-draw\">{\"version\":1,\"canvas\":{\"w\":640,\"h\":360},\"strokes\":[],\"shapes\":[{\"id\":\"moon\",\"stroke\":null,\"recognized\":\"circle\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":548,\"cy\":72,\"r\":22},\"ink\":\"#f3f0e6\"},{\"id\":\"hill\",\"stroke\":null,\"recognized\":\"ellipse\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":\"solid\",\"geom\":{\"cx\":320,\"cy\":400,\"rx\":420,\"ry\":90},\"ink\":\"#0a0f1a\"}],\"paper\":\"black\",\"background\":{\"kind\":\"aurora\",\"seed\":5,\"curtains\":3,\"height\":0.6,\"sway\":0.4,\"rays\":0.2,\"stars\":0.25,\"glow\":0.45,\"stops\":[{\"at\":0,\"color\":\"#12204a\"},{\"at\":0.6,\"color\":\"#2bbf9a\"},{\"at\":1,\"color\":\"#d4f5c5\"}]},\"frame\":{\"x\":0,\"y\":0,\"w\":640,\"h\":360},\"view\":{\"x\":0,\"y\":0,\"w\":640,\"h\":360}}</metadata><style>@media (prefers-color-scheme:dark){[fill=\"#f3f0e6\"]{fill:#fbf8ed}[fill=\"#0a0f1a\"]{fill:#757c8b}}</style><g data-rapier-background=\"aurora\"><defs><clipPath id=\"rapier-bg-22nibf-c\"><rect x=\"0\" y=\"0\" width=\"640\" height=\"360\"/></clipPath><filter id=\"rapier-bg-22nibf-g\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"640\" height=\"360\"><feGaussianBlur stdDeviation=\"8.5\"/></filter><linearGradient id=\"rapier-bg-22nibf-a2\" x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\"><stop offset=\"0\" stop-color=\"#e4ffd8\" stop-opacity=\"0.95\"/><stop offset=\"0.06\" stop-color=\"#d4f5c5\" stop-opacity=\"0.85\"/><stop offset=\"0.3\" stop-color=\"#d4f5c5\" stop-opacity=\"0.35\"/><stop offset=\"1\" stop-color=\"#d4f5c5\" stop-opacity=\"0\"/></linearGradient><linearGradient id=\"rapier-bg-22nibf-a1\" x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\"><stop offset=\"0\" stop-color=\"#84d9c5\" stop-opacity=\"0.95\"/><stop offset=\"0.06\" stop-color=\"#27a38d\" stop-opacity=\"0.85\"/><stop offset=\"0.3\" stop-color=\"#27a38d\" stop-opacity=\"0.35\"/><stop offset=\"1\" stop-color=\"#27a38d\" stop-opacity=\"0\"/></linearGradient><linearGradient id=\"rapier-bg-22nibf-a0\" x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\"><stop offset=\"0\" stop-color=\"#425176\" stop-opacity=\"0.95\"/><stop offset=\"0.06\" stop-color=\"#12204a\" stop-opacity=\"0.85\"/><stop offset=\"0.3\" stop-color=\"#12204a\" stop-opacity=\"0.35\"/><stop offset=\"1\" stop-color=\"#12204a\" stop-opacity=\"0\"/></linearGradient><linearGradient id=\"rapier-bg-22nibf-y\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#040712\"/><stop offset=\"1\" stop-color=\"#060b1b\"/></linearGradient></defs><g clip-path=\"url(#rapier-bg-22nibf-c)\"><rect x=\"0\" y=\"0\" width=\"640\" height=\"360\" fill=\"url(#rapier-bg-22nibf-y)\"/><path d=\"M438.4 239.3h0M193.9 219.2h0M589.5 124.6h0M345 14h0M100.6 79.9h0M496.1 85.3h0M251.7 80.5h0M7.2 64.6h0M402.7 138.8h0M158.3 16.9h0M553.8 134.7h0M309.4 79.1h0M64.9 108h0M460.4 54.7h0M216 10.4h0M611.5 185.9h0M367.1 83.2h0M122.6 49.3h0M518.2 91.4h0M273.7 114h0M29.2 109.4h0M424.8 103.8h0M180.3 68.2h0M575.9 141.5h0M331.4 14.9h0M86.9 14h0M482.5 195.9h0M238 199.5h0M633.6 223.5h0M389.1 236h0M144.7 219.8h0M540.2 105.3h0M295.7 116.9h0M51.3 93.5h0M446.8 128.6h0M202.4 69.1h0M597.9 123.8h0M353.4 118.8h0M109 88.2h0M504.5 45h0M260.1 146.8h0M15.6 59.5h0M411.2 18h0M166.7 45.6h0M562.2 158.4h0M317.8 142h0M73.3 80.3h0M468.9 193h0M224.4 64.8h0M619.9 7.8h0M375.5 62.6h0M131 151.4h0M526.6 46.3h0M282.1 53.1h0M37.7 68h0M433.2 28.5h0M188.7 123.6h0M584.3 218.5h0M339.8 85.7h0M95.4 90.3h0M490.9 97.1h0M246.4 147h0M2 49.9h0M397.5 72.2h0M153.1 51.5h0M548.6 135.6h0M304.2 126.9h0M59.7 59.5h0M455.2 59.3h0M210.8 95.3h0M606.3 100.6h0M361.9 18.9h0M117.4 88.6h0M512.9 145.3h0M268.5 93.3h0M24 84.3h0M419.6 60.8h0M175.1 45h0M570.7 21.9h0M326.2 57.6h0M81.7 72.9h0M477.3 136.8h0M232.8 38.8h0M628.4 133.4h0M383.9 96h0M139.4 119.5h0M535 93.5h0M290.5 59.1h0M46.1 68h0M441.6 63.7h0M197.2 104.5h0M592.7 124.8h0M348.2 60.9h0M103.8 81.7h0M499.3 127.5h0M254.9 200.3h0M10.4 188.7h0M406 125.4h0M161.5 25.8h0M557 33.9h0M312.6 28.3h0M68.1 105.1h0M463.7 96h0M219.2 72.6h0M614.7 171.3h0M370.3 184.2h0M125.8 84.9h0M521.4 144.2h0M276.9 90h0M32.5 18.2h0M428 33.4h0M183.5 139.2h0M579.1 86.8h0M334.6 84.1h0M90.2 86.2h0\" stroke=\"#ffffff\" stroke-width=\"1.6\" stroke-linecap=\"round\" opacity=\"0.8\"/><use href=\"#rapier-bg-22nibf-k\" filter=\"url(#rapier-bg-22nibf-g)\" opacity=\"0.7\"/><g id=\"rapier-bg-22nibf-k\"><g fill=\"url(#rapier-bg-22nibf-a2)\" opacity=\"0.5\"><path d=\"M0 135L10 133L10 1.6L0 3.4Z\"/><path d=\"M10 133L20 130.9L20 -2L10 1.6Z\"/><path d=\"M20 130.9L30 129L30 -7.5L20 -2Z\"/><path d=\"M30 129L40 127.2L40 -11.5L30 -7.5Z\"/><path d=\"M40 127.2L50 125.7L50 -14.1L40 -11.5Z\"/><path d=\"M50 125.7L60 124.7L60 -16.6L50 -14.1Z\"/><path d=\"M60 124.7L70 124.2L70 -20L60 -16.6Z\"/><path d=\"M70 124.2L80 124L80 -26.3L70 -20Z\"/><path d=\"M80 124L90 123.7L90 -34.1L80 -26.3Z\"/><path d=\"M90 123.7L100 123.1L100 -41.8L90 -34.1Z\"/><path d=\"M100 123.1L110 122.4L110 -48.9L100 -41.8Z\"/><path d=\"M110 122.4L120 121.9L120 -55.4L110 -48.9Z\"/><path d=\"M120 121.9L130 121.4L130 -61.8L120 -55.4Z\"/><path d=\"M130 121.4L140 121.1L140 -67.6L130 -61.8Z\"/><path d=\"M140 121.1L150 120.7L150 -70.9L140 -67.6Z\"/><path d=\"M150 120.7L160 120.4L160 -71.9L150 -70.9Z\"/><path d=\"M160 120.4L170 119.9L170 -70.4L160 -71.9Z\"/><path d=\"M170 119.9L180 119.3L180 -68.5L170 -70.4Z\"/><path d=\"M180 119.3L190 118.4L190 -68.6L180 -68.5Z\"/><path d=\"M190 118.4L200 117.4L200 -68L190 -68.6Z\"/><path d=\"M200 117.4L210 116.7L210 -64.8L200 -68Z\"/><path d=\"M210 116.7L220 116.5L220 -58.8L210 -64.8Z\"/><path d=\"M220 116.5L230 116.7L230 -50.9L220 -58.8Z\"/><path d=\"M230 116.7L240 117.2L240 -44.2L230 -50.9Z\"/><path d=\"M240 117.2L250 118.1L250 -39.2L240 -44.2Z\"/><path d=\"M250 118.1L260 119.3L260 -33.6L250 -39.2Z\"/><path d=\"M260 119.3L270 120.5L270 -26.8L260 -33.6Z\"/><path d=\"M270 120.5L280 121.6L280 -17.6L270 -26.8Z\"/><path d=\"M280 121.6L290 122.6L290 -9.2L280 -17.6Z\"/><path d=\"M290 122.6L300 123.6L300 -4.5L290 -9.2Z\"/><path d=\"M300 123.6L310 124.6L310 -2.7L300 -4.5Z\"/><path d=\"M310 124.6L320 125.7L320 -4L310 -2.7Z\"/><path d=\"M320 125.7L330 126.7L330 -4.8L320 -4Z\"/><path d=\"M330 126.7L340 127.6L340 -4.3L330 -4.8Z\"/><path d=\"M340 127.6L350 128.2L350 -5.7L340 -4.3Z\"/><path d=\"M350 128.2L360 128.6L360 -9.2L350 -5.7Z\"/><path d=\"M360 128.6L370 129.1L370 -13.2L360 -9.2Z\"/><path d=\"M370 129.1L380 129.6L380 -15.8L370 -13.2Z\"/><path d=\"M380 129.6L390 130.2L390 -14.7L380 -15.8Z\"/><path d=\"M390 130.2L400 130.8L400 -11.4L390 -14.7Z\"/><path d=\"M400 130.8L410 131.6L410 -8.4L400 -11.4Z\"/><path d=\"M410 131.6L420 132.4L420 -5.9L410 -8.4Z\"/><path d=\"M420 132.4L430 133.3L430 -3.5L420 -5.9Z\"/><path d=\"M430 133.3L440 133.9L440 0.1L430 -3.5Z\"/><path d=\"M440 133.9L450 134.2L450 4.5L440 0.1Z\"/><path d=\"M450 134.2L460 134.5L460 10.1L450 4.5Z\"/><path d=\"M460 134.5L470 134.8L470 14.9L460 10.1Z\"/><path d=\"M470 134.8L480 135.2L480 16.4L470 14.9Z\"/><path d=\"M480 135.2L490 135.3L490 15.1L480 16.4Z\"/><path d=\"M490 135.3L500 135.3L500 10.5L490 15.1Z\"/><path d=\"M500 135.3L510 135.2L510 6.5L500 10.5Z\"/><path d=\"M510 135.2L520 135L520 5.2L510 6.5Z\"/><path d=\"M520 135L530 134.5L530 4.6L520 5.2Z\"/><path d=\"M530 134.5L540 133.7L540 4L530 4.6Z\"/><path d=\"M540 133.7L550 132.6L550 2.1L540 4Z\"/><path d=\"M550 132.6L560 131.2L560 -1.1L550 2.1Z\"/><path d=\"M560 131.2L570 129.6L570 -5.5L560 -1.1Z\"/><path d=\"M570 129.6L580 128L580 -9.9L570 -5.5Z\"/><path d=\"M580 128L590 126.7L590 -13L580 -9.9Z\"/><path d=\"M590 126.7L600 125.8L600 -14.6L590 -13Z\"/><path d=\"M600 125.8L610 125.4L610 -14.3L600 -14.6Z\"/><path d=\"M610 125.4L620 125.1L620 -13.8L610 -14.3Z\"/><path d=\"M620 125.1L630 124.8L630 -14.1L620 -13.8Z\"/><path d=\"M630 124.8L640 124.6L640 -15.8L630 -14.1Z\"/></g><g fill=\"url(#rapier-bg-22nibf-a1)\" opacity=\"0.8\"><path d=\"M0 184.1L10 181.8L10 27.5L0 30.8Z\"/><path d=\"M10 181.8L20 179.8L20 25.3L10 27.5Z\"/><path d=\"M20 179.8L30 178.2L30 23.8L20 25.3Z\"/><path d=\"M30 178.2L40 177.1L40 23.2L30 23.8Z\"/><path d=\"M40 177.1L50 176.5L50 23.4L40 23.2Z\"/><path d=\"M50 176.5L60 176.4L60 23.7L50 23.4Z\"/><path d=\"M60 176.4L70 176.6L70 22L60 23.7Z\"/><path d=\"M70 176.6L80 177.2L80 17.4L70 22Z\"/><path d=\"M80 177.2L90 178.3L90 13.8L80 17.4Z\"/><path d=\"M90 178.3L100 179.6L100 12.7L90 13.8Z\"/><path d=\"M100 179.6L110 181.3L110 12.2L100 12.7Z\"/><path d=\"M110 181.3L120 183.3L120 11.5L110 12.2Z\"/><path d=\"M120 183.3L130 185.5L130 9.7L120 11.5Z\"/><path d=\"M130 185.5L140 187.7L140 8.2L130 9.7Z\"/><path d=\"M140 187.7L150 189.8L150 9.2L140 8.2Z\"/><path d=\"M150 189.8L160 192.2L160 11.9L150 9.2Z\"/><path d=\"M160 192.2L170 194.7L170 14.6L160 11.9Z\"/><path d=\"M170 194.7L180 197.5L180 18.9L170 14.6Z\"/><path d=\"M180 197.5L190 200.5L190 25.9L180 18.9Z\"/><path d=\"M190 200.5L200 203.9L200 34.8L190 25.9Z\"/><path d=\"M200 203.9L210 207.4L210 44.1L200 34.8Z\"/><path d=\"M210 207.4L220 210.7L220 52.2L210 44.1Z\"/><path d=\"M220 210.7L230 213.3L230 57.9L220 52.2Z\"/><path d=\"M230 213.3L240 215.3L240 61.5L230 57.9Z\"/><path d=\"M240 215.3L250 216.8L250 62.5L240 61.5Z\"/><path d=\"M250 216.8L260 217.9L260 57.5L250 62.5Z\"/><path d=\"M260 217.9L270 218.7L270 49.5L260 57.5Z\"/><path d=\"M270 218.7L280 219.2L280 42.1L270 49.5Z\"/><path d=\"M280 219.2L290 219.7L290 35.7L280 42.1Z\"/><path d=\"M290 219.7L300 220.2L300 32L290 35.7Z\"/><path d=\"M300 220.2L310 220.5L310 31.2L300 32Z\"/><path d=\"M310 220.5L320 220.3L320 31.2L310 31.2Z\"/><path d=\"M320 220.3L330 219.8L330 32.4L320 31.2Z\"/><path d=\"M330 219.8L340 219.4L340 35.8L330 32.4Z\"/><path d=\"M340 219.4L350 219.7L350 41.1L340 35.8Z\"/><path d=\"M350 219.7L360 220.6L360 48.9L350 41.1Z\"/><path d=\"M360 220.6L370 221.8L370 58.7L360 48.9Z\"/><path d=\"M370 221.8L380 222.9L380 67.8L370 58.7Z\"/><path d=\"M380 222.9L390 223.5L390 74.9L380 67.8Z\"/><path d=\"M390 223.5L400 223.5L400 78.5L390 74.9Z\"/><path d=\"M400 223.5L410 223L410 79.6L400 78.5Z\"/><path d=\"M410 223L420 222.1L420 82.3L410 79.6Z\"/><path d=\"M420 222.1L430 220.7L430 86.1L420 82.3Z\"/><path d=\"M430 220.7L440 219L440 92.2L430 86.1Z\"/><path d=\"M440 219L450 217.1L450 96.5L440 92.2Z\"/><path d=\"M450 217.1L460 214.8L460 95.3L450 96.5Z\"/><path d=\"M460 214.8L470 212.1L470 90.9L460 95.3Z\"/><path d=\"M470 212.1L480 208.9L480 84.1L470 90.9Z\"/><path d=\"M480 208.9L490 205.4L490 78.6L480 84.1Z\"/><path d=\"M490 205.4L500 201.7L500 74.9L490 78.6Z\"/><path d=\"M500 201.7L510 197.8L510 72.4L500 74.9Z\"/><path d=\"M510 197.8L520 194.1L520 69.6L510 72.4Z\"/><path d=\"M520 194.1L530 191L530 63.8L520 69.6Z\"/><path d=\"M530 191L540 188.7L540 57L530 63.8Z\"/><path d=\"M540 188.7L550 187.3L550 49.5L540 57Z\"/><path d=\"M550 187.3L560 186.8L560 42.7L550 49.5Z\"/><path d=\"M560 186.8L570 187L570 37.8L560 42.7Z\"/><path d=\"M570 187L580 187.9L580 33.8L570 37.8Z\"/><path d=\"M580 187.9L590 189.2L590 30.8L580 33.8Z\"/><path d=\"M590 189.2L600 190.8L600 30.4L590 30.8Z\"/><path d=\"M600 190.8L610 192.2L610 31.9L600 30.4Z\"/><path d=\"M610 192.2L620 193.9L620 34.1L610 31.9Z\"/><path d=\"M620 193.9L630 195.5L630 35.4L620 34.1Z\"/><path d=\"M630 195.5L640 196.9L640 34.5L630 35.4Z\"/></g><g fill=\"url(#rapier-bg-22nibf-a0)\" opacity=\"1\"><path d=\"M0 277.4L10 277.3L10 119L0 119Z\"/><path d=\"M10 277.3L20 276.9L20 118.9L10 119Z\"/><path d=\"M20 276.9L30 276.1L30 119L20 118.9Z\"/><path d=\"M30 276.1L40 275L40 119.2L30 119Z\"/><path d=\"M40 275L50 273.8L50 118.6L40 119.2Z\"/><path d=\"M50 273.8L60 272.5L60 117.5L50 118.6Z\"/><path d=\"M60 272.5L70 271.3L70 117.8L60 117.5Z\"/><path d=\"M70 271.3L80 270.4L80 119.9L70 117.8Z\"/><path d=\"M80 270.4L90 269.9L90 125.1L80 119.9Z\"/><path d=\"M90 269.9L100 269.8L100 131.7L90 125.1Z\"/><path d=\"M100 269.8L110 270.1L110 136.5L100 131.7Z\"/><path d=\"M110 270.1L120 270.8L120 138.9L110 136.5Z\"/><path d=\"M120 270.8L130 271.7L130 137.5L120 138.9Z\"/><path d=\"M130 271.7L140 272.8L140 136.5L130 137.5Z\"/><path d=\"M140 272.8L150 274.1L150 137.7L140 136.5Z\"/><path d=\"M150 274.1L160 275.6L160 138.6L150 137.7Z\"/><path d=\"M160 275.6L170 277.1L170 138.5L160 138.6Z\"/><path d=\"M170 277.1L180 278.6L180 137.1L170 138.5Z\"/><path d=\"M180 278.6L190 279.9L190 135.6L180 137.1Z\"/><path d=\"M190 279.9L200 281.1L200 136L190 135.6Z\"/><path d=\"M200 281.1L210 282.1L210 137L200 136Z\"/><path d=\"M210 282.1L220 282.9L220 136.5L210 137Z\"/><path d=\"M220 282.9L230 283.3L230 137.5L220 136.5Z\"/><path d=\"M230 283.3L240 283.6L240 141.5L230 137.5Z\"/><path d=\"M240 283.6L250 283.6L250 144.6L240 141.5Z\"/><path d=\"M250 283.6L260 283.5L260 145.7L250 144.6Z\"/><path d=\"M260 283.5L270 282.7L270 143.8L260 145.7Z\"/><path d=\"M270 282.7L280 281.1L280 139.8L270 143.8Z\"/><path d=\"M280 281.1L290 278.9L290 136.8L280 139.8Z\"/><path d=\"M290 278.9L300 276.3L300 134L290 136.8Z\"/><path d=\"M300 276.3L310 273.7L310 130.8L300 134Z\"/><path d=\"M310 273.7L320 270.9L320 128.4L310 130.8Z\"/><path d=\"M320 270.9L330 268.2L330 127.4L320 128.4Z\"/><path d=\"M330 268.2L340 265.9L340 127.5L330 127.4Z\"/><path d=\"M340 265.9L350 263.8L350 127.7L340 127.5Z\"/><path d=\"M350 263.8L360 261.4L360 125.1L350 127.7Z\"/><path d=\"M360 261.4L370 258.7L370 119.8L360 125.1Z\"/><path d=\"M370 258.7L380 255.6L380 111.9L370 119.8Z\"/><path d=\"M380 255.6L390 252.7L390 102.6L380 111.9Z\"/><path d=\"M390 252.7L400 249.8L400 94.4L390 102.6Z\"/><path d=\"M400 249.8L410 247.2L410 88.5L400 94.4Z\"/><path d=\"M410 247.2L420 244.6L420 86.8L410 88.5Z\"/><path d=\"M420 244.6L430 242.3L430 85.8L420 86.8Z\"/><path d=\"M430 242.3L440 240.1L440 83.3L430 85.8Z\"/><path d=\"M440 240.1L450 238.1L450 79.7L440 83.3Z\"/><path d=\"M450 238.1L460 236L460 74.3L450 79.7Z\"/><path d=\"M460 236L470 234L470 69.8L460 74.3Z\"/><path d=\"M470 234L480 232.5L480 66.2L470 69.8Z\"/><path d=\"M480 232.5L490 231.6L490 61.2L480 66.2Z\"/><path d=\"M490 231.6L500 231.3L500 58.1L490 61.2Z\"/><path d=\"M500 231.3L510 231.3L510 59.1L500 58.1Z\"/><path d=\"M510 231.3L520 231.5L520 64.2L510 59.1Z\"/><path d=\"M520 231.5L530 232L530 74.4L520 64.2Z\"/><path d=\"M530 232L540 232.6L540 83.2L530 74.4Z\"/><path d=\"M540 232.6L550 233.3L550 88.7L540 83.2Z\"/><path d=\"M550 233.3L560 234L560 92.1L550 88.7Z\"/><path d=\"M560 234L570 234.7L570 93.6L560 92.1Z\"/><path d=\"M570 234.7L580 235L580 94.6L570 93.6Z\"/><path d=\"M580 235L590 234.8L590 94L580 94.6Z\"/><path d=\"M590 234.8L600 234.5L600 91L590 94Z\"/><path d=\"M600 234.5L610 234.5L610 88L600 91Z\"/><path d=\"M610 234.5L620 234.9L620 86.7L610 88Z\"/><path d=\"M620 234.9L630 235.6L630 85.6L620 86.7Z\"/><path d=\"M630 235.6L640 236.2L640 84.4L630 85.6Z\"/></g><path d=\"M5.7 133.9v-98.4M11.6 132.6v-84.5M20 130.9v-69.3M27.6 129.4v-57.9M40.8 127.1v-95M44.3 126.5v-74.5M54.3 125.2v-99.2M64.9 124.4v-87.2M69.1 124.3v-65.3M80.1 124v-107.4M89.4 123.7v-92.9M98.2 123.2v-123.6M104.9 122.8v-95.6M112 122.3v-131.2M120.4 121.9v-100.1M130 121.4v-145.9M137.4 121.2v-151M145.9 120.9v-104.8M154.3 120.6v-114.6M164.5 120.2v-150.5M173.2 119.8v-129.1M181.4 119.2v-119.6M190.4 118.4v-151.9M195.2 117.9v-85.2M205.8 117v-108.4M216 116.5v-142.6M224.5 116.5v-126.3M233.3 116.8v-97.7M242.1 117.4v-106.3M250.4 118.2v-90.9M258.3 119.1v-93.5M266.3 120v-96.4M275.3 121.1v-95.3M282.7 121.9v-105.3M290.5 122.6v-82.8M301.3 123.7v-77M309.4 124.6v-88.9M317.4 125.4v-87.8M322.1 125.9v-60.7M331.9 126.9v-107.6M340 127.6v-99.4M350.5 128.2v-80.6M360.4 128.6v-105.5M367.5 128.9v-68.1M374.4 129.3v-81.6M382.6 129.7v-109.8M391.1 130.2v-84.6M401.1 130.9v-119.3M408.4 131.5v-108.5M416 132.1v-106.7M426.3 133v-72.9M433.7 133.5v-114.4M440.9 133.9v-98.4M450.2 134.2v-64.9M457.9 134.4v-86.3M466.1 134.7v-54.8M478 135.1v-65.8M484 135.2v-57.1M491.6 135.3v-96.2M503.1 135.2v-80.3M506.2 135.2v-81.3M518.2 135v-54.5M527.5 134.6v-80.7M534.8 134.1v-68.3M543.3 133.4v-76.8M550.3 132.6v-98.9M558.1 131.5v-106.8M569.3 129.7v-77.5M577.6 128.3v-68.2M584.9 127.3v-81.6M595.5 126.2v-85M601.9 125.7v-80.2M609.6 125.4v-74.5M616.8 125.1v-78M625.7 124.9v-92.1M637.7 124.6v-99.6\" fill=\"none\" stroke=\"#e4ffd8\" stroke-width=\"2.1\" opacity=\"0.1\"/><path d=\"M4.4 183.1v-120.1M10.2 181.8v-109.3M18.3 180.1v-106.4M27.1 178.6v-80.5M37.6 177.3v-63.7M47.4 176.6v-87.6M55.4 176.4v-98.2M61.7 176.4v-95.9M69.3 176.6v-86.8M78.5 177.1v-81.5M86.8 177.9v-131.5M94.3 178.8v-104.4M105.6 180.5v-140.2M114.6 182.2v-96.3M121.8 183.7v-126.7M131.3 185.8v-119.3M139 187.4v-143.3M147.3 189.2v-141M156.8 191.4v-81.6M165 193.4v-127.8M173.3 195.6v-142.9M180.3 197.6v-122M189.5 200.3v-91.6M197.7 203.1v-133.2M205.3 205.8v-89.6M213.3 208.6v-88.7M225.4 212.2v-131.8M230.9 213.5v-105.1M240 215.3v-98.1M250.6 216.9v-98.7M255.7 217.5v-82.9M265.4 218.4v-108.4M273 218.9v-100.4M278.9 219.2v-103.3M291.4 219.8v-128.9M299.4 220.2v-111.9M306.4 220.5v-128M313.8 220.5v-134.3M325 220v-102.2M332 219.7v-96.5M340.4 219.4v-141.7M350 219.7v-149.8M357.7 220.3v-85.2M365.7 221.3v-119.8M372.5 222.1v-69.1M382.2 223v-91.8M390.5 223.5v-101.6M399.9 223.5v-97.7M409.8 223.1v-127.3M418.5 222.3v-103.3M426.8 221.2v-94M435.6 219.8v-77.3M439.9 219v-105.1M448.9 217.3v-81.5M458.2 215.2v-84.2M470.1 212v-80.3M475 210.5v-63.9M484.8 207.2v-66.7M493.2 204.2v-59.4M500.2 201.6v-104M510.2 197.7v-86.9M519.6 194.3v-72.9M528 191.6v-59.8M536.4 189.4v-72.5M541.3 188.4v-68.3M550.9 187.3v-75.7M559.7 186.8v-115.8M566.3 186.8v-123.5M577.9 187.6v-85M585.9 188.7v-73.5M592.1 189.6v-95.6M601.4 191v-95.9M608.7 192.1v-88.5M617.5 193.4v-90M627.5 195.1v-92.9M637.7 196.6v-108.2\" fill=\"none\" stroke=\"#84d9c5\" stroke-width=\"2.1\" opacity=\"0.2\"/><path d=\"M6.1 277.4v-82.7M14.8 277.2v-110.2M20.9 276.9v-103.8M26.8 276.4v-119.6M36.2 275.5v-78.4M45.7 274.3v-80.3M53.4 273.3v-75.7M61.9 272.3v-99.5M71.3 271.2v-96M80.2 270.4v-81.1M86.4 270v-68.9M95.2 269.8v-113.9M107.3 270v-79.1M115 270.5v-110.2M122.6 271.1v-78.9M133.6 272.1v-83M139.9 272.8v-92M149 273.9v-106M153.9 274.7v-82.1M165.9 276.5v-62.1M173.6 277.7v-104.1M181.6 278.8v-101.6M192.5 280.2v-107.6M197.9 280.9v-77.7M204.7 281.6v-95.5M215.1 282.5v-97.2M222.6 283v-78.8M232.4 283.4v-121.2M239.8 283.6v-91.5M246.5 283.6v-100.8M258.1 283.5v-79.3M268.4 282.9v-81.4M274.9 282v-98M283.6 280.3v-72.9M287.1 279.5v-88.1M297.7 276.9v-91.9M307.5 274.4v-83.3M316.5 271.8v-98.2M322.9 270v-104.2M331.9 267.7v-74.9M342.7 265.3v-84.9M350 263.8v-96.9M356.1 262.4v-117.4M365.4 260v-78.6M375.1 257.1v-72M384 254.4v-70.1M392 252.1v-97.9M401.2 249.5v-99.6M408.2 247.6v-113.6M418.7 245v-137.7M425.6 243.3v-124.5M434.6 241.2v-88.2M443.7 239.3v-99.2M451.5 237.7v-120.4M459.7 236.1v-92.3M469.1 234.2v-115.1M476.1 233v-101.2M483.9 232.1v-82.8M493.7 231.4v-85.7M503.5 231.3v-93.1M510.5 231.3v-128.2M518.2 231.5v-121.9M527.5 231.9v-89.4M536.7 232.4v-86.9M544.5 232.9v-78.9M553.3 233.5v-76.8M562 234.1v-92.6M566.5 234.4v-114.4M577.3 235v-119.8M585.8 235v-78.8M593.5 234.7v-61.4M604.7 234.5v-71.1M610.6 234.5v-90.1M618.5 234.8v-76.5M628.5 235.5v-69.4M633.8 235.8v-83.1\" fill=\"none\" stroke=\"#425176\" stroke-width=\"2.1\" opacity=\"0.3\"/></g></g></g><g data-shape-id=\"moon\" data-brush=\"ink\"><circle cx=\"548\" cy=\"72\" r=\"22\" fill=\"#f3f0e6\" stroke=\"none\"/></g><g data-shape-id=\"hill\" data-brush=\"ink\"><ellipse cx=\"320\" cy=\"400\" rx=\"420\" ry=\"90\" fill=\"#0a0f1a\" stroke=\"none\"/></g></svg>"),
 		"[letter-a]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"48 55 208 207\" width=\"208\" height=\"207\" color=\"#121212\"><metadata id=\"rapier-draw\">{\"version\":1,\"canvas\":{\"w\":304,\"h\":338},\"strokes\":[],\"shapes\":[{\"id\":\"c1\",\"stroke\":null,\"recognized\":\"text\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":null,\"geom\":{\"cx\":152,\"cy\":169},\"ink\":\"#b3261e\",\"label\":\"A\",\"textSize\":200,\"textFont\":\"letters:arabesque\"}],\"smooth\":25,\"nib\":9,\"tool\":\"select\",\"frame\":{\"x\":48,\"y\":55,\"w\":208,\"h\":207},\"view\":{\"x\":48,\"y\":55,\"w\":208,\"h\":207}}</metadata><style>@media (prefers-color-scheme:dark){[fill=\"#b3261e\"]{fill:#ff8676}}</style><g data-shape-id=\"c1\" data-brush=\"ink\"><g fill=\"#b3261e\" fill-rule=\"evenodd\"><path transform=\"matrix(0.2 0 0 0.2 52.7 59)\" d=\"M988 978l5 5c-2 8-124 9-144 9-152-3-306 7-458 3-84-2-168-3-252-3-24 1-125 6-124 0 3-15 181-8 229-8 44 0 90-8 133-8 40 1 82 7 122 8 81 2 162-5 244-3 43 1 206 10 237-4 7-3 6-178 5-206-8-138-5-276-3-414 1-53-4-106-1-159 3-57 10-126 2-182 0-3-1-5-3-6-15-8-151 1-179 0-123-4-249-2-372 2-21 1-43 9-64 8-28-1-58-7-87-8-25-1-57 8-81 1 12-16 167-15 175-2 88-28 356-5 467-9 16 0 144-3 148 2 7 10 2 207 2 235 0 179 6 358 2 537-1 46 11 167-3 202zM140 12c-27 12-107-8-126 5l0 83c0 88 1 175 3 262 3 75 6 151 4 225 0 7 0 12-7 13-13-20-4-110-5-138-2-105-3-211-5-316 0-26-13-115-3-135 4-8 126-10 139 1zM544 18c36 31 25 60 14 99-4-7 1-15-1-21-3-6-13-4-16-13-2-12 8-23 8-35 0-11-10-19-9-30l4 0zM431 19c0 8-8 13-8 21 1 18 36 37 4 50 6 32-11 26-12 41-1 11 20 53 28 57 29-27 35-86 58-119 30 9 30 84 58 97 19-16 5-29 3-44 6 1 13 5 18 3 28-13 44-83 118-101 26-7 68-9 93 0 11 4 25 19 36 19 13-1 13-25 34-21 21 4 26 36 48 33-18-51 52 24 45-28 29-3 6 46-29 45-28-1-52-58-80-37-4 3 10 76 2 96-11 29-63 61-86 27 11-3 26 9 40 5 48-15 60-80 19-110-77-56-133 118-173 38-4-8-1-18-4-27-16 0-78 98-79 117 0 4 45 98 48 101 3 2 8 0 11-2 28-17 38-61 80-60-17 28-79 35-84 76-1 13 62 136 73 157 54 117 99 244 164 355 16 28 70 70 77 88-13 16-81 5-103 6-10 0-106-1-108-3-2-2 5-43 0-57-7-22-115-269-118-271-7-4-21-2-29-1-9 1-21-2-29 3-12 8-4 91 22 94 12-18-28-27-2-51 16-15 53-3 54 19-52-7-36 42-43 77-3 14-12 24-15 36-64-26-24-29-20-67 5 12 8 24 16 36 24-17-12-79-18-38-35-96-24 106-5 137 78-5-9 82 64 84 6 33-53 18-64-42-7-38-18-75-21-113-3-27 2-60-5-86-1-4-7-6-11-5-15 3-3 52-2 61 4 32 3 213 50 198 1 25-23 5-31 12-7 5-10 32-17 42-19-8-19-37-23-54-13 5-48 25-44-9 62 23 64-215 53-246-2-6-10-4-14-3-14 62 8 127-24 198-8 20-46 96-75 62-5-5-3-10 0-15 48 2 34-133 70-73 14-11 27-93 17-107-8 12-27 13-31 20-51 89-80 189-185 230-64 25-78-18-124-37-13-6-56-6-46 17 25-8 30 21 9 22-38 3-26-55 29-47 23 3 33 32 56 32-3-23-7-23 5-44-15-5-109 6-112-3-4-10 34-26 40-33 24-28 41-60 58-93 61-117 118-237 172-358 10-24 53-95 51-117-1-16-19-36-28-49-15-22-35-33-55-48-4-4-18-13-21-4-20 56 49 135 11 218-23 49-147 93-170 33 19 5 42 22 61 13-1-12-13-19-13-34 0-57 95-36 86-98-5-29-57-48-70-15-2 6 2 33 15 23 5-4-17-39 15-21 6 4 13 15 10 22-10 32-56 17-53-14 10-83 94-10 119 1 3-10-6-59-16-63-18-9-37 9-48-20-5-13 5-58-3-64-6-6-55 4-64 8-15 6 21 54 19 66-4 25-41 13-49 36-11 32 23 1 27 14 3 12-13 23-24 20-9-2-12-10-16-17-25-40 62-110 28-113-14-1-34 21-42 31-27 31-59 79-43 125 3 8 15 7 18 15 5 12-1 23 1 35 4 20 28 33 39 48l-13-3c-8 21 103 55 110 142 10 124-127 132-134 187-5 41 57 44 46 10-3-8-13-8-18-3 7 24-19 21-15 3 5-21 41-24 44 0 5 42-36 25-45 35-11 13-4 56-39 42-26-11-3-41 11-24l-3 9c15 7 25-15 22-28-9-41-47-72-11-117 28-36 46 23 58 21 18-3 76-71 67-85-20 16-110 70-119 13 27 10 39 24 69 5 77-45-31-92-38-123-6-26 8-30 23-41-4-16-85-95-87-119-1-8 5-14 5-22 0-124 79-132 84-168-23-12-50 8-65-26-23-54 27-59 26-36-57 27 25 1 25 50 23 9 96 10 120-4 35-20 25-53 91-43 94 15 17 106 0 64 10-1 21 4 29-5-19 3-15-2-24-14-7 3-5 9-7 16-30-20 37-54 31-2 27-24-12-53-38-42-84 36 10 66 34 92 15 15 18 44 35 56 5-4 46-89 46-96-2-28-67-133-95-135 2 16 7 32-10 43-55 37-91-135-171-37-34 43 20 104 67 74 67-43-57-81-30-25 9 0 5-15 18-12 26 6 0 47-21 28-26-23 3-72 36-54 43 22 14 77-25 81-99 11-37-121-48-131-15-15-57 50-86 50-65 0-24-66-6-36-8 2-14-1-21 3 8 39 37-41 73-13 11-6 29-24 44-18 8 4 5 21 14 22 13 0 28-8 42-10 42-7 89 2 126 21 15 7 64 66 69 66 42-3-61-89 21-99zM794 117c0-6-2-8-8-11-33-14-30 22-34 40-28-11 5-64 34-54 77 28-25 81-10 34 2-9 12-6 18-9zM90 896c4 3 119 2 124-2-3-14-11-24-11-39 3-62 71-160 97-219 7-14 36-85 47-90 11-6 240 0 259 6 9 4 37 79 43 92 26 64 64 132 88 194 4 11 0 37 8 45l3 2c17 3 135 4 145-3-12-25-39-44-52-69-35-66-61-135-93-202-51-106-103-213-151-321-12-25-87-188-94-188-4 0-9 5-11 8-30 58-54 119-85 177-62 111-117 232-168 348-19 45-36 95-59 136-14 25-30 56-48 79-12 15-32 30-42 46zM934 153c25-14 18 34-9 45-16 7-68-24-67-2 0 12 65 68 76 93 8 17 4 36 7 55 1 10 11 15 8 25-4 13-14 9-21 17-14 18-95 114-95 126 105 37-25 73 22 142 8 11 18 22 32 25 74 13 105-120-8-94 21-19 34-7 56-12-11-26-54-46-36-86 19-42 85-29 62 1-10-3-5-16-17-18-11-3-21 1-28 9-42 45 62 101 42 165-14 45-47 29-77 44 23 37 78 7 92 55 13 45-76 104-33 124 16 8 17-5 23-15 19 1 5 31-11 31-37-3-21-49-28-56-14-14-43 2-47-32-3-25 35-40 46-16 7 16-25 40-16-1-4-3-8-4-13-2-41 21 53 77 50-2-2-63-75-70-110-110-70-79-22-124 16-193-10-6-34 2-47 2-48-1-90-50-104-92-14-42 33-154 8-162 39-36-35-92-76-71-22 11-12 50 11 53 20 2 22-25 1-12-33-20 59-27 23 9-48 45-90-67-5-71 67-2 81 68 101 77 13 5 35-3 50-1 10 1 29 9 39 7 4-1 4-6 3-9-5-14 12-40 25-46 15-7 68 47 55-2zM703 345c27-33 56-74 105-48 11 6 22 17 25 29 8 35-43 58-53 21-1-5 0-11 3-15 19-30 25 36 39 10 2-4 1-13 0-18-9-31-57-24-67 2-26 74 83 56 62 114-4 9-15 9-20 17 31 23 92-19 108-47 25-41 4-27 9-49 3-9 15-9 18-17 10-30-17-77-38-97-10-9-19-15-30-22-20-13-27-2-17 17 10 17 72 65 26 84-20 9-12-29-20-39-10-13-38-8-41-28-2-12 38-41 10-48-12-2-43-6-53 0-7 3 1 46-7 57-15 21-32-5-43 2-13 7-21 63-16 75zM482 266c38 47 64 160 95 218 3 5 15 19 14 24-1 9-18 4-23 4-33 1-195 3-199 0-7-5 20-50 24-57 14-25 74-185 89-189zM469 476c-12-36 0-84-16-119-12 5-23 45-22 59-17 5-40 63-42 80 62 31 46-25 50-39 7 16-2 45 21 45 7-1 8-5 10-10 5 13 29 13 40 4 9 10 54 11 65 4-2-13-20-55-32-52-4-21 2-44-18-62-19 9-4 74-14 95-10-38 13-80 5-119-3-14-16-31-22-45-2-6-5-20-14-18-36 9-3 148-11 177zM81 487c-13-15-63-39-43-1 2-2 3-2 5-5 6 0 11 2 11 10-3 26-42-3-19-31 16-17 50 9 46 27zM750 500c24-4 29 31 7 35-23 5-31-31-7-35zM219 508c30-7 41 39 14 44-30 7-42-37-14-44zM489 587c6 0 11 1 17-1 8 17 16 7 32 15 12-23-6-34-27-31l-5-6c-13 5-18 9-17 23zM253 908c-13 12-47 0-65 3 12 13 16 15 11 34-6-2-10-4-16-3-11 29 57 20 71 13 51-25 98-75 125-124 14-25 35-67 37-96 0-10-14-17-18-26-9-19 6-52-13-67-19-16-27-4-38 10-23-26 34-52 56-36 33 24-8 40 2 59 15-8 29-22 44-30-1-7-4-7-11-6-3-7-15-20-15-26 1-9 29-31 13-43-8-6-71-8-79-2-16 12-132 255-136 282-6 34 24 35 32 58zM444 599c22 5 34-35 7-32-4 0-10 1-10 6 0 8 1 19 3 26zM67 648c-13-8-13-35-7-47 20-1 29-27 54-14 29 15 28 69-11 57-8-2-13-9-13-17 1-34 43 17 35-19-1-4-2-9-5-11-42-26-57 19-53 51zM873 595c4 14 5 34 26 33 7-1 9-4 9-10-5-1-12 0-14-5-17-33 65-11 24 20-26 20-60-10-45-38zM535 612c-41 6 5 56 6 27 0-11 1-18-6-27zM12 619c16 2 11 53 10 68-3 71-1 143 1 214 1 14 9 76-6 76-4-7-10-347-5-358zM434 671c-15-14-34 37-10 45 7-10 5-29 10-41 5 17 10 24 26 33 12-22 1-73-26-37zM318 740c54-13 52 119-9 124-10 0-18-3-22-12-16-35 24-44 42-61l1 0c5-5 10-14 11-22 3-57-42 26-37-12 1-7 6-15 14-17zM667 772c-3-3-3-7-5-12-5 0-8 0-12 4-45 39 112 59 18 118 4 27 41 37 51 57-46-13-95-94-95-139 0-88 64-42 43-28zM643 889c18 14 88 93 110 69-7-4-14-3-16-11 11 1 26 8 37 6 6-2 10-5 12-11 18-46-37 20-30-20 5-28 43-20 42 29 29-4 56-47 89-28 37 22 2 69-19 40-11-15 18-20 26-13 7-24-26-26-42-20-75 28-109 69-182-7-9-9-27-20-27-34z\"/></g></g></svg>") + " \"A\"",
 		"[letter-p]: data:image/svg+xml;base64," + btoa("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"51 55 204 206\" width=\"204\" height=\"206\" color=\"#121212\"><metadata id=\"rapier-draw\">{\"version\":1,\"canvas\":{\"w\":304,\"h\":338},\"strokes\":[],\"shapes\":[{\"id\":\"c1\",\"stroke\":null,\"recognized\":\"text\",\"asDrawn\":false,\"brush\":\"ink\",\"style\":null,\"geom\":{\"cx\":152,\"cy\":169},\"ink\":\"#b3261e\",\"label\":\"P\",\"textSize\":200,\"textFont\":\"letters:field\"}],\"smooth\":25,\"nib\":9,\"tool\":\"select\",\"frame\":{\"x\":51,\"y\":55,\"w\":204,\"h\":206},\"view\":{\"x\":51,\"y\":55,\"w\":204,\"h\":206}}</metadata><style>@media (prefers-color-scheme:dark){[fill=\"#b3261e\"]{fill:#ff8676}}</style><g data-shape-id=\"c1\" data-brush=\"ink\"><g fill=\"#b3261e\" fill-rule=\"evenodd\"><path transform=\"matrix(0.2 0 0 0.2 54.8 59)\" d=\"M36 1c20-4 32 9 50 11 43 3 89 3 132 3 175-3 348 4 522 4 28 0 216-7 225 3 16 19 5 170 5 201-4 183-7 369 0 552 1 31 8 212-12 217-28 9-183-2-224-3-138-2-275 1-413 0-40 0-84 9-123 0l-142-1c-14 2-26 12-39 12-7 0-10-3-14-7-9-13 0-178 0-205 7-190-3-379 4-569 1-34-7-181 3-201 6-11 15-14 26-17zM70 41c18 7 45 7 60-7-14-10-49-6-60 7zM183 38c19 21 79 12 108 13 49 0 321 8 347-3 0-7 2-12-7-17-9-5-20 6-30 7-21 2-46-7-69-6-56 2-321-7-349 6zM645 44c26 26 152 2 191 4 8 1 15 6 23 6 14 0 65-6 73 4 13 17 7 162 6 191-6 169 2 338-2 506-1 23 3 192-7 199-26 15-77 2-106 3-74 2-148-4-222-9-26-1-55 8-82 7-41-1-98-19-132 8-18-13-204-15-223 0 18 15 202 17 223 0 12 20 56 14 79 13 76-1 152-1 228-3 34-1 236 15 252-3 21-26 8-178 9-218 0-163 4-326 5-490 0-45 9-182-8-218-9-17-54-11-70-10-16 1-31 7-46 8-5 1-11-5-16-5-19-2-150-4-162-2-7 1-9 5-13 9zM33 78c-11 25-12 187-3 212 16-14 16-189 3-212zM879 193c-15-34-38-49 10-76 0-25-54-31-73-13-48 44 6 123 63 89zM125 124c18 11 50 21 61 43 26 50 13 120 12 175-1 108 0 216 1 324 0 54 7 123-8 175-13 45-60 32-81 63 8 10 46 3 62 2 34-3 196 10 210-6-24-13-53-10-75-31-36-35-19-160-20-210 0-21-7-101 10-112 13-8 106 0 126 0 125 2 290 29 366-99 16-27 30-61 29-93-12-279-252-234-458-235-37 0-215-8-235 4zM729 130c8 17 34 17 48 4-13-12-31-7-48-4zM397 140c81-3 216-15 276 50 68 73 69 235-11 300-31 25-79 33-117 34-27 1-246-3-254-10-8-10-4-104-4-123-1-41-10-214 20-234 23-16 62-16 90-17zM473 183c-8 5-27 3-31 7-9 9-19 89-14 102 1 3 17 21 25 37 22-5 14-18 26-29 7-6 15-4 23-7 21-9 40-53 42-74-22-12-55-18-71-36zM585 208c9 5 41-9 40-25-18-2-28 14-40 25zM96 186c0 19 18 118 33 128 6-16 14-36 15-52 3-26-16-81-48-76zM367 205c-10 14-42 18-47 34-11 39 56 109 83 127 9-19 1-23 1-41 1-7 10-9 10-16 0-28-4-87-24-106-9 8-13 7-23 2zM529 338l-4 10c15 13 104 2 114-16 12-20-10-62-24-74-34-32-55 5-79 31-4 5-15 7-17 13-4 10 3 30 10 36zM33 440c1-28 13-104 0-124-11 12-8 113 0 124zM321 339c-7 30 28 77 58 75l-5-16c4-5 5-8 9-13-12-19-40-47-62-46zM116 343c-4 28 17 62 20 91 3 23-1 88 29 93 5-16-36-172-49-184zM413 422c13-1 107-47 66-65-27-13-75 40-66 65zM529 401c-13 0-19-2-23 10 14 4 31-4 40 10-19 7-38-6-56 3 4 12 142 45 159 37-4-27 16-61-1-83-11-15-112 0-119 23zM89 418c-8 17 7 24 24 20 0-16-9-19-24-20zM33 451c-9 16-9 59 0 73 4-24 3-49 0-73zM380 493c18-3 28-28 17-42-18 6-25 26-17 42zM436 450c-19 24 83 47 101 34-3-12-34-35-48-35-19-1-8 13-53 1zM796 477c7 17 23 31 33 46 29-4-4-66-33-46zM874 490c15 7 30 2 29-16-10 4-23 6-29 16zM83 540c18 6 36-7 56-3-1-24-49-17-56 3zM783 623c11-5 11-14 20-22 32-26 53 16 60 37 16-8 24-26 23-45-3-109-160-42-103 30zM340 686c-10-6-14-12-25-10 5 18 17 27 25 43 9 17 1 47 20 56 6-8 9-193 4-208-32-3-8 97-24 119zM416 579c-10 13 9 116 5 146-6 40-75 55-61 110 44 7 84-8 119 29 12 12 18 31 30 41 14-44-17-96-66-100-20-1-41 10-60 13 1-18 16-31 27-45 34-43 60-65 115-82 23-7 64 2 76-19-19-16-42 1-65-3 7-25 44-41 29-75-51 8-22 101-112 100-8-35 16-102-37-115zM84 606c9 6 13 6 24 3-4-14-16-15-24-3zM151 652c11 9 18 6 25-6-12-7-19-5-25 6zM30 654c-11 28-19 269-10 299 9 29 89 27 105 10-16-17-81 1-88-20-4-10 2-22 1-33-2-40-1-242-8-256zM659 669c18 5 40 5 56 16-26 0-159-12-90 51 13 13 2 30 16 40l-2 15c7 3 10 3 19 2l3 15c8-2 12-2 19 0-1 7-1 9-6 16 6 0 15-1 23 0l0 15c14-8 27-16 40-25 9 7 12 8 24 7 5-16 13-27 19-45l11 2c19-61-91-160-132-109zM122 769c2-15 7-16 18-24-6-13 5-20-6-33l9-13-8-10c5-7 4-9 4-17-70-23-84 92-56 103 13 5 27-2 39-6zM459 741c5 13 17 12 30 20 19 14 74 68 86 73 19-61-63-111-116-93zM807 801c36 29 59 5 64-36-23-8-51 18-64 36zM793 838c-11 28 49 75 73 66 5-46-31-73-73-66zM730 915c34-5 48-29 54-61-9-6-11-3-21 3-32 22-22 23-33 58z\"/></g></g></svg>") + " \"P\"",
 	].join('\n');
@@ -6288,6 +6354,8 @@ function _rapierCommitDocumentIdentity(options) {
 	}
 	const previousAuthority = String(rapier.identity.authority || '');
 	rapier.identity.epoch = (rapier.identity.epoch || 0) + 1;
+	const page = typeof _rapierNoticeRoom === 'function' ? document.getElementById?.('editor-blocks') : null;
+	if (page?.getClientRects) { _rapierNoticeStripIs(page, 0); _rapierNoticeRoom(true); }
 	rapier.identity.authority = nextAuthority;
 	if (keep) for (const surface of _rapierHeldKeySurfaces()) for (const step of surface._rapierHeld) step.epoch = rapier.identity.epoch;
 	_rapierReleaseOutgoingBinding(previousAuthority);
@@ -6588,6 +6656,7 @@ async function _rapierPrepareMarkdownProjection(blocks, sourceLength, loadToken,
 	const early = _rapierTakeEarlyBlocks(host, blocks);
 	if (!early && !_rapierEarlyActs.coming && !document.body.classList.contains('rapier-first-ready') && typeof _rapierHoldEarlyTap === 'function') _rapierHoldEarlyTap();
 	fragment._rapierEarly = early ? {adopted: [], replace: [], order: []} : null;
+	const shown = index => index < head || !!early?.[index];
 	const reusable = !fresh && !early && options?.reuse === true && state === priorState ? _rapierReusableWrappers() : null;
 	const retained = reusable ? new Set() : null, order = reusable ? [] : null;
 	const reusing = (block, index) => {
@@ -6596,9 +6665,9 @@ async function _rapierPrepareMarkdownProjection(blocks, sourceLength, loadToken,
 	};
 	for (let start = 0; start < blocks.length; start += _RAPIER_RENDER_BATCH) {
 		const slice = blocks.slice(start, start + _RAPIER_RENDER_BATCH);
-		const drawn = render(() => slice.map((block, index) => start + index < head && !_rapierWysiwygRenderHidden(block) && early?.[start + index]
+		const drawn = render(() => slice.map((block, index) => shown(start + index) && !_rapierWysiwygRenderHidden(block) && early?.[start + index]
 			? _rapierEarlyProjection(early[start + index], block, referenceIndex) : null));
-		const demanded = slice.filter((block, index) => start + index < head && !_rapierWysiwygRenderHidden(block) && !reusing(block, start + index) && !drawn[index]);
+		const demanded = slice.filter((block, index) => shown(start + index) && !_rapierWysiwygRenderHidden(block) && !reusing(block, start + index) && !drawn[index]);
 		const prepared = render(() => _rapierRenderBlocksBatched(demanded, referenceIndex, null, true));
 		let at = 0;
 		for (let index = 0; index < slice.length; index++) {
@@ -6693,7 +6762,14 @@ function _rapierPlaceAllWrappers(container, order) {
 	for (const node of order) container.insertBefore(node, rest);
 }
 
+function _rapierReleaseSleptRender(wrapper) {
+	if (!wrapper?._rapierSleptRender) return;
+	_rapierWysiwygLedger.sleptChars = Math.max(0, _rapierWysiwygLedger.sleptChars - wrapper._rapierSleptRender.html.length);
+	wrapper._rapierSleptRender = null;
+}
+
 function _rapierRemoveBlockWrapper(wrapper) {
+	_rapierReleaseSleptRender(wrapper);
 	_rapierWysiwygLedgerUnobserve(wrapper);
 	const parent = wrapper.parentElement;
 	wrapper.remove();
@@ -7031,7 +7107,7 @@ async function _loadMarkdownDoc(markdown, filename, loadToken, options) {
 	{
 		const store = rapier.document.source;
 		const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : fn => setTimeout(fn, 400);
-		idle(() => { if (rapier.document.source === store) void store.warmAsync({yield: _rapierYieldUserVisibleWork}); });
+		idle(() => { if (rapier.document.source === store) void store.warmAsync({yield: _rapierYieldUserVisibleWork}); }, {timeout: 3000});
 	}
 	if (rapier.view.mode === 'source' && !sourceCommitGuard) {
 		const sourceSurface = document.getElementById('source-textarea');
@@ -7706,16 +7782,6 @@ function _rapierAttachDiagramPreview(wrapper, editDiv) {
 		preview.setAttribute('aria-hidden', 'true');
 		wrapper.appendChild(preview);
 	}
-	const run = () => {
-		clearTimeout(editDiv._rapierDiagramPreviewTimer);
-		editDiv._rapierDiagramPreviewTimer = setTimeout(() => {
-			_rapierUpdateDiagramPreview(preview, editDiv.textContent);
-		}, 400);
-	};
-	if (!editDiv._rapierDiagramPreviewBound) {
-		editDiv._rapierDiagramPreviewBound = true;
-		editDiv.addEventListener('input', run);
-	}
 	_rapierUpdateDiagramPreview(preview, editDiv.textContent);
 }
 
@@ -7781,6 +7847,7 @@ function _rapierUpdateDiagramPreview(preview, raw) {
 
 function _rapierDetachDiagramPreview(wrapper) {
 	if (!wrapper) return;
+	clearTimeout(wrapper.querySelector(':scope > .block-edit')?._rapierDiagramPreviewTimer);
 	wrapper.classList.remove('block-wrapper--diagram-source');
 	wrapper.querySelectorAll(':scope > .diagram-live-preview').forEach(node => {
 		node._rapierPreviewGen = (node._rapierPreviewGen || 0) + 1;
@@ -9063,6 +9130,13 @@ function _rapierHandleEditInput(editDiv, event) {
 	if (!rapier.composition.block) block.dirty = true;
 	if (becameDirty || _rapierEdgeStands(block._rapierEdge)) _notifyHistoryState();
 	const rawEditor = wrapper.classList.contains('block-wrapper--source-edit');
+	if (rawEditor && wrapper.classList.contains('block-wrapper--diagram-source')) {
+		clearTimeout(editDiv._rapierDiagramPreviewTimer);
+		editDiv._rapierDiagramPreviewTimer = setTimeout(() => {
+			const preview = editDiv.parentElement === wrapper && wrapper.querySelector(':scope > .diagram-live-preview');
+			if (preview) _rapierUpdateDiagramPreview(preview, editDiv.textContent);
+		}, 400);
+	}
 	if (!rawEditor) _rapierRenderModule('render-markdown')._rapierApplyBlockDirection(editDiv);
 	rapierDirty(block.id);
 	_syncEmptyClass(wrapper, editDiv);
@@ -9296,7 +9370,6 @@ function _rapierShowBreakTools(marker) {
 	_rapierBreakRuntime.marker = marker;
 	marker.classList.add('rapier-page-break--selected');
 	_rapierBreakRuntime.bar.hidden = false; _rapierScrollRuntime.place?.();
-	_rapierScheduleToastLift();
 }
 function _rapierCloseBreakTools(clearSelection) {
 	const marker = _rapierBreakRuntime.marker;
@@ -9304,7 +9377,6 @@ function _rapierCloseBreakTools(clearSelection) {
 	_rapierBreakRuntime.marker = null;
 	if (_rapierBreakRuntime.bar) { _rapierBreakRuntime.bar.hidden = true; _rapierScrollRuntime.place?.(); }
 	if (clearSelection && marker && _rapierSelectedBreakMarker() === marker) window.getSelection().removeAllRanges();
-	_rapierScheduleToastLift();
 }
 document.addEventListener('selectionchange', () => {
 	const marker = _rapierBreakRuntime.marker;
@@ -10282,7 +10354,7 @@ function _rapierAdoptEarlyBlock(early, block, unrendered, projection = null) {
 		kept = {root: read, raw: block.raw, html, state: projection?.state || null};
 	}
 	early.removeAttribute('data-rapier-early');
-	for (const child of Array.from(early.children)) if (child !== kept?.root && !child.matches('.section-fold-btn, .section-link-btn')) child.remove();
+	for (const child of Array.from(early.children)) if (child !== kept?.root && !child.matches('.section-fold-btn, .section-link-btn, .rapier-flow-float')) child.remove();
 	return {wrapper: early, projection: kept};
 }
 
@@ -10326,8 +10398,7 @@ function _rapierHydrateBlockEl(wrapper, projection = null) {
 	_rapierUnpackSleepGroup(wrapper.parentElement, wrapper);
 	if (projection && (projection.raw !== block.raw || projection.state && !_rapierReadRenderStateIsCurrent(projection.state))) projection = null;
 	projection ||= _rapierSleptProjection(wrapper);
-	if (wrapper._rapierSleptRender) _rapierWysiwygLedger.sleptChars = Math.max(0, _rapierWysiwygLedger.sleptChars - wrapper._rapierSleptRender.html.length);
-	wrapper._rapierSleptRender = null;
+	_rapierReleaseSleptRender(wrapper);
 	block.rendered = projection ? projection.html : null;
 	try { _rapierFillBlockEl(wrapper, block, projection); }
 	catch (error) {
@@ -10559,6 +10630,11 @@ function _rapierEdgeStands(edge) {
 function _rapierUntouchedEdge() {
 	const open = _activeBlockEditContext(), edge = open && open.block._rapierEdge;
 	return _rapierEdgeStands(edge) && open.wrapper.querySelectorAll(':scope > .block-edit').length === 1 && !_rapierLiveEditRaw(open.editDiv, open.wrapper) ? edge : null;
+}
+
+function _rapierEmptyLineOpen() {
+	const open = _activeBlockEditContext();
+	return !!open && open.wrapper.querySelectorAll(':scope > .block-edit').length === 1 && !_rapierLiveEditRaw(open.editDiv, open.wrapper);
 }
 
 function _rapierUntouchedEdgeMark() {
@@ -11007,6 +11083,12 @@ function _rapierApplyLook(editDiv) {
 	selection.collapse(text, text.length);
 }
 
+function _rapierTypingPaused(editDiv) {
+	const now = _rapierNow(), last = editDiv._rapierHistoryLastInputAt;
+	editDiv._rapierHistoryLastInputAt = now;
+	return last != null && now - last >= 1000;
+}
+
 function _rapierPrepareEditInput(editDiv, event) {
 	if (!editDiv) return;
 	if (editDiv._rapierTypedLinesPending?.beforeInput !== event) editDiv._rapierTypedLinesPending = null;
@@ -11016,6 +11098,7 @@ function _rapierPrepareEditInput(editDiv, event) {
 			began.start = Math.min(began.start, _charOffsetForRangePoint(editDiv, taken.startContainer, taken.startOffset));
 			began.end = Math.max(began.end, _charOffsetForRangePoint(editDiv, taken.endContainer, taken.endOffset));
 		}
+		if (_rapierTypingPaused(editDiv)) { const typing = _rapierEnsureTypingModel(); typing.session++; typing.breakAt = Date.now(); }
 		_rapierPrepareNbspInput(editDiv, event);
 		return;
 	}
@@ -11036,9 +11119,7 @@ function _rapierPrepareEditInput(editDiv, event) {
 	}
 	const inputType = String(event?.inputType || ''), atomic = _rapierAtomicHistoryBoundary(inputType) && !/^insert(?:Paragraph|LineBreak)$/.test(inputType);
 	if (atomic || replacesSelection || editDiv._rapierHistoryAtomic) _rapierEnsureTypingModel().session++;
-	const now = _rapierNow(), last = editDiv._rapierHistoryLastInputAt;
-	editDiv._rapierHistoryLastInputAt = now;
-	if (last != null && now - last >= 1000) _rapierCloseTypingStep(editDiv);
+	if (_rapierTypingPaused(editDiv)) _rapierCloseTypingStep(editDiv);
 	editDiv._rapierHistoryAtomic = atomic;
 	if (!editDiv._rapierHistoryBurstStartedAt) {
 		editDiv._rapierHistoryBurstStartedAt = _rapierNow();
@@ -11461,7 +11542,10 @@ function leaveBlockEdit(block, wrapper, readDiv, editDiv, options = null) {
 		}
 
 		if (before !== after) {
-			_rapierCommitBlockEdit(block.id, before, after);
+			if (!_rapierCommitTyped(() => _rapierCommitBlockEdit(block.id, before, after))) {
+				_rapierKeepUnplacedWords(block, before, after, editDiv);
+				return false;
+			}
 			_notifyHistoryState();
 			block.raw = after;
 			rapier.document.bodySpans?.invalidateBlock(block.id);
@@ -11896,20 +11980,12 @@ function _rapierProjectBlockRangeInPlace(record, redo) {
 		const live = current[startIndex + i], expect = fromRows[i];
 		if (!live || live.id !== expect.id || String(live.raw || '') !== String(expect.raw || '')) return false;
 	}
-	const newBlocks = toRows.map(row => {
-		const raw = String(row.raw == null ? '' : row.raw);
-		return {
-			id: row.id, raw, rendered: null, dirty: false,
-			type: row.type, order: row.order,
-			leading: typeof row.leading === 'string' ? row.leading : undefined,
-		};
-	});
+	const keptIds = new Set(), newBlocks = _rapierRenderHistoryRows(toRows, keptIds);
 	const removedIds = current.slice(startIndex, startIndex + fromRows.length).map(block => block.id);
 	current.splice(startIndex, fromRows.length, ...newBlocks);
 	_reassignOrderForRange(startIndex, newBlocks.length);
 	_rapierSeatBlocks(startIndex + newBlocks.length, startIndex + newBlocks.length);
 	const referenceIndexChanged = rebuildReferenceIndex(current, fromRows, toRows);
-	const keptIds = new Set(newBlocks.map(block => block.id));
 	newBlocks.forEach(block => rapier.autosave.dirty.add(block.id));
 	removedIds.forEach(id => { if (!keptIds.has(id)) rapier.autosave.dirty.delete(id); });
 	const spliced = _spliceBlockDOM(startIndex, fromRows.length, newBlocks);
@@ -12100,6 +12176,52 @@ function _rapierHistoryFailure() {
 	try { showToast('Can’t undo that edit.', 'error'); } catch (_) {}
 }
 
+function _rapierOwnStep({transaction: tx}) {
+	return !_rapierEnsureTypingModel().others.has(tx.id) && !/^(?:notes\.sync\.(?:merge|pull|media)|document\.remote_edit)$/.test(tx.operation) &&
+		!(tx.operation === 'notes.admit' && tx.baseRevision > 0);
+}
+function _rapierOthersSteps(records, own) {
+	for (const {transaction: tx} of records) if (!own.has(tx.id) && tx.actor?.kind !== 'agent' && !/^notes\.(?!(?:input|write)$)/.test(tx.operation)) _rapierEnsureTypingModel().others.add(tx.id);
+	Object.assign(rapier.undo, _rapierLedgerSteps(rapier.undo.ledger, true));
+}
+function _rapierLedgerSteps(ledger, own = false) {
+	let branch = [], cursor = 0;
+	const undone = new Map();
+	for (const record of ledger) {
+		const tx = record.transaction;
+		if (tx.operation === 'document.finish-picture' && tx.sourceTransactionId || own && !_rapierOwnStep(record)) continue;
+		let undo = tx.reverts, redo = tx.reapplies;
+		if (own && !undo && !redo && tx.sourceTransactionId) {
+			if (tx.operation === 'history.undo') undo = tx.sourceTransactionId;
+			else redo = undone.get(tx.sourceTransactionId);
+		}
+		if (undo || redo) {
+			const at = branch.findLastIndex(row => row.transaction.id === (undo || redo));
+			if (undo) undone.set(tx.id, undo);
+			if (at >= 0) cursor = undo ? at : at + 1;
+		} else { branch.length = cursor; branch.push(record); cursor = branch.length; }
+	}
+	return {branch, cursor};
+}
+function _rapierStepUnder(target, redo) {
+	const {ledger} = rapier.undo, all = _rapierLedgerSteps(ledger), id = target.transaction.id;
+	if (all.branch[redo ? all.cursor : all.cursor - 1] === target) return null;
+	const subject = redo ? ledger.findLast(({transaction: tx}) => tx.reverts === id || tx.operation === 'history.undo' && tx.sourceTransactionId === id)?.transaction.id : id;
+	const source = _rapierSourceText(), plan = subject && RapierLedger.selectiveUndo({source, records: ledger, revision: rapier.revision.settled,
+		earliestRevision: rapier.undo.earliestRevision, earliestRoot: _rapierUndoEarliestHash(), metadata: _rapierDocumentMetadata()}, [subject]);
+	const past = () => _rapierJournalTextAt(ledger.find(row => row.transaction.id === subject).transaction.baseRevision) || '';
+	const apart = (one, two, mark) => mark.test(one.at(-1) || '') && mark.test(two[0] || '') && !past().includes(/\S{0,3}$/.exec(one)[0] + /^\S{0,3}/.exec(two)[0]);
+	const splices = (plan?.ok ? plan.splices : []).map(row => {
+		const {pos, removed, inserted} = row, left = source.slice(Math.max(0, pos - 3), pos), right = source.slice(pos + removed.length, pos + removed.length + 3), word = /[\p{L}\p{N}]/u;
+		if (inserted) return {...row, inserted: (apart(left, inserted, word) ? ' ' : '') + inserted + (apart(inserted, right, word) ? ' ' : '')};
+		const [gap] = /^\s+/.exec(removed) || /\s+$/.exec(removed) || [];
+		if (!gap || !apart(left, right, /\S/)) return row;
+		return removed.startsWith(gap) ? {...row, pos: pos + gap.length, removed: removed.slice(gap.length)} : {...row, removed: removed.slice(0, -gap.length)};
+	}).filter(row => row.removed || row.inserted);
+	return {subject, splices, metadata: plan?.metadata || null};
+}
+
+function _rapierNoteCame(record) { return record?.transaction.baseRevision === 0 && record.beforeHash.startsWith('0:') && /^notes\.(?!input$)/.test(record.transaction.operation); }
 async function _rapierTraverseHistory(redo, context = null, burst = null) {
 	if (!burst && rapier.view.pendingHistoryReopen) _rapierRunPendingReopen();
 	const editingBefore = _activeBlockEditContext()?.block?.id ?? null;
@@ -12127,7 +12249,7 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 	if (!_rapierCommitPendingHistory({ preserveEmptyBlock: true })) return false;
 	const documentAuthority = String(rapier.identity.authority || '');
 	const index = redo ? rapier.undo.cursor : rapier.undo.cursor - 1;
-	const target = rapier.undo.branch[index];
+	const target = !redo && _rapierNoteCame(rapier.undo.branch[index]) ? null : rapier.undo.branch[index];
 	if (!target) {
 		_notifyHistoryState();
 		if (editingBefore != null && caretBefore) {
@@ -12135,14 +12257,21 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 		}
 		return false;
 	}
+	const under = _rapierStepUnder(target, redo);
+	if (under && !under.splices.length && !under.metadata) {
+		rapier.undo.cursor = index + (redo ? 1 : 0);
+		_notifyHistoryState();
+		if (editingBefore != null && caretBefore) _rapierReopenAfterHistory({ transaction: { affectedBlockIds: [caretBefore.blockId] } }, [], caretBefore);
+		return 'gone';
+	}
 	rapier.undo.applying = true;
 	_notifyHistoryState();
-	const finished = globalThis.RapierEmbeddedImages?.historySplices?.(target, redo) || null;
-	const subject = (finished && globalThis.RapierEmbeddedImages?.historySubject?.(target)) || target.transaction.id;
+	const finished = !under && globalThis.RapierEmbeddedImages?.historySplices?.(target, redo) || null;
+	const subject = under ? under.subject : (finished && globalThis.RapierEmbeddedImages?.historySubject?.(target)) || target.transaction.id;
 	const targetSplices = _rapierRecordSplices(target, rapier.undo.ledger);
 	const targetMetadata = RapierLedger._rapierRecordMetadata(target, rapier.undo.ledger);
-	const metadata = targetMetadata && (redo ? targetMetadata : Object.fromEntries(Object.entries(targetMetadata).map(([key, row]) => [key, {before: row.after, after: row.before}])));
-	let splices = finished || (redo ? targetSplices : targetSplices.toReversed().map(row => ({
+	const metadata = under ? under.metadata : targetMetadata && (redo ? targetMetadata : Object.fromEntries(Object.entries(targetMetadata).map(([key, row]) => [key, {before: row.after, after: row.before}])));
+	let splices = under ? under.splices : finished || (redo ? targetSplices : targetSplices.toReversed().map(row => ({
 		pos: row.pos, removed: row.inserted, inserted: row.removed,
 	})));
 
@@ -12153,7 +12282,7 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 		_rapierApplyReadOnlyDom();
 		const stamp = _rapierMutationStamp();
 		if (_rapierNotesPart?.currentFile()) {
-			const admitted = await _rapierNotesPart.admitInverse({splices, subject, redo});
+			const admitted = await _rapierNotesPart.admitInverse({splices, subject, redo: redo && !under});
 			if (!admitted) return false;
 			if (admitted.splices) { splices = admitted.splices; preparedInverse = true; }
 		}
@@ -12164,10 +12293,10 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 			metadata,
 			sourceTransactionId: subject,
 			context: context || undefined,
-			affectedBlockIds: target.transaction.affectedBlockIds,
+			affectedBlockIds: under ? [] : target.transaction.affectedBlockIds,
 			navigation: false,
 			...(finished || preparedInverse ? { compact: false } : {}),
-			...(redo ? { reapplies: subject } : { reverts: subject }),
+			...(under ? {} : redo ? { reapplies: subject } : { reverts: subject }),
 		});
 		if (!committed || String(rapier.identity.authority || '') !== documentAuthority) {
 			_rapierHistoryFailure();
@@ -12179,7 +12308,8 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 		historyLanded = true;
 		const landing = pictureTop != null ? _rapierHistoryPictureLanding(splices) : null;
 		if (landing) globalThis.RapierImageFlow?.armSettle?.(pictureTop, landing.position, landing.index);
-		if (!await _rapierProjectHistoryCommit(target, redo)) {
+		const step = under ? committed.record : target;
+		if (!await _rapierProjectHistoryCommit(step, redo || !!under)) {
 			rapierSetMode('source', { mutationOwner: rapier.undo });
 		} else {
 
@@ -12188,7 +12318,7 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 			if (image && globalThis.RapierImageFlow?.settleNow) globalThis.RapierImageFlow.settleNow(image, pictureTop);
 			else if (!_rapierRestorePictureViewport(viewport, splices, pictureTop)) _rapierRestoreEditorViewport(viewport, splices);
 		}
-		const affectedIds = target.transaction.affectedBlockIds || [];
+		const affectedIds = step.transaction.affectedBlockIds || [];
 		for (const id of affectedIds) {
 			const wrapper = _rapierBlockWrapperById(id);
 			if (wrapper) {
@@ -12198,7 +12328,7 @@ async function _rapierTraverseHistory(redo, context = null, burst = null) {
 		}
 		if (writingBefore) {
 
-			const pendingReopen = { target, splices, caretBefore, redo };
+			const pendingReopen = { target: step, splices, caretBefore, redo };
 			rapier.view.pendingHistoryReopen = pendingReopen;
 			setTimeout(() => { if (rapier.view.pendingHistoryReopen === pendingReopen) _rapierRunPendingReopen(); }, 0);
 		}
@@ -12646,11 +12776,21 @@ function _rapierPageOwnsTheKeys(target) {
 }
 
 function _rapierStrayStep(key, shift) {
+	if (_rapierIsCaretKey(key)) return _rapierReplayCaretKey(_activeBlockEditContext()?.editDiv, key, shift) || true;
 	if (key === 'Enter') return _rapierHandleEnter({ softBreak: shift });
 	const backward = key === 'Backspace';
 	return _rapierHandleBlockBoundaryDelete(backward ? 'backward' : 'forward') || document.execCommand(backward ? 'delete' : 'forwardDelete');
 }
 
+function _rapierIsCaretKey(key) { return /^(?:Arrow(?:Left|Right|Up|Down)|Home|End)$/.test(key); }
+function _rapierReplayCaretKey(editDiv, key, shift) {
+	if (!editDiv) return false;
+	const line = key === 'Home' || key === 'End';
+	if (!line && !shift) return _rapierReplayCaretArrow(editDiv, key);
+	window.getSelection().modify(shift ? 'extend' : 'move', line ? key === 'Home' ? 'backward' : 'forward' : key.slice(5).toLowerCase().replace('up', 'backward').replace('down', 'forward'),
+		line ? 'lineboundary' : key === 'ArrowUp' || key === 'ArrowDown' ? 'line' : 'character');
+	return true;
+}
 function _rapierReplayCaretOffset(text, at, key) {
 	const value = String(text || '');
 	const cursor = Math.max(0, Math.min(value.length, Math.trunc(Number(at)) || 0));
@@ -12788,7 +12928,7 @@ function _rapierEarlyKeyList() {
 	return globalThis._rapierEarlyKeys;
 }
 function _rapierEditorCanTakeKeys() {
-	return !_rapierEarlyActs.pasting && !_rapierEarlyActs.linked && !!_rapierBootstrapRuntime.complete && !_rapierBootstrapRuntime.failed &&
+	return !_rapierEarlyActs.pasting && !_rapierEarlyActs.linked && !_rapierEarlyActs.next && !!_rapierBootstrapRuntime.complete && !_rapierBootstrapRuntime.failed &&
 		!rapier.bindingTransition.busy && !rapier.sourceTransition.busy;
 }
 function _rapierEarlyTargetIsField(target) {
@@ -12816,7 +12956,7 @@ function _rapierCaptureEarlyInput(row, event) {
 	}
 	event?.preventDefault?.();
 	const seq = globalThis._rapierEarlyKeySeq = (Number(globalThis._rapierEarlyKeySeq) || 0) + 1;
-	queued.push({...row, seq, authority: _rapierEarlyActs.linked ? '' : String(rapier.identity?.authority || '')});
+	queued.push({...row, seq, authority: _rapierEarlyActs.linked || _rapierEarlyActs.next ? '' : String(rapier.identity?.authority || '')});
 	return true;
 }
 function _rapierHoldEarlyKey(event) {
@@ -12825,9 +12965,27 @@ function _rapierHoldEarlyKey(event) {
 	const key = event.key || '', code = Number(event.keyCode) || 0;
 	if (code === 229 || key === 'Unidentified' || event.isComposing) return false;
 	const typing = key.length === 1 || key === 'Enter' || key === 'Backspace' || key === 'Delete' ||
-		key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown';
+		key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown' ||
+		(key === 'Home' || key === 'End') && _rapierEarlyKeyList().length > 0;
 	if (!typing) return false;
 	return _rapierCaptureEarlyInput({kind: 'key', key, shiftKey: event.shiftKey === true, keyCode: code}, event);
+}
+async function _rapierKeysForNext(open) {
+	const mine = _rapierEarlyActs.next = {};
+	try { return await open(); } finally { if (_rapierEarlyActs.next === mine) _rapierNextIsHere(); }
+}
+function _rapierNextIsHere() {
+	if (!_rapierEarlyActs.next) return;
+	_rapierEarlyActs.next = null;
+	for (const row of _rapierEarlyKeyList()) if (row && !row.authority) row.authority = String(rapier.identity?.authority || '');
+	_rapierFlushEarlyKeys();
+}
+function _rapierHoldWhileBound(event, rows) {
+	if (!rapier.bindingTransition.busy && !_rapierEarlyActs.next || !rows.length) return false;
+	const target = _nodeInside(_editorHostEl(), event.target) ? null : event.target;
+	if (target && !_rapierPageOwnsTheKeys(target)) return false;
+	const start = !_rapierBootstrapRuntime.complete || _rapierEarlyActs.linked;
+	return rows.map(row => _rapierCaptureEarlyInput({...row, target: start ? null : target}, event)).every(Boolean);
 }
 function _rapierHoldEarlyComposition(event) {
 	if (event?.type !== 'compositionend') return;
@@ -12862,13 +13020,16 @@ function _rapierFlushEarlyKeys() {
 	const host = _editorHostEl() || document.body;
 	const authority = String(rapier.identity?.authority || '');
 	const again = [];
+	if (rows.some(row => row?.kind === 'press')) host._rapierLastPress = null;
 	for (const row of rows) {
 		if (!row || typeof row !== 'object') continue;
 		if (String(row.authority || '') !== authority) { again.push(row); continue; }
 		if (row.kind === 'ime') { _rapierReportEarlyKeys(); continue; }
+		if (row.kind === 'press') { if (row.token === rapier.identity.loadToken && row.wrapper.isConnected) row.open(); continue; }
+		const target = row.target?.isConnected && !(row.target === document.body && _activeBlockEditContext()) ? row.target : host;
 		if (row.kind === 'paste') {
 			if (document.documentElement.matches('.rapier-jxl-start, .rapier-notes-start')) { _rapierEarlyActs.rows.push(row.row); continue; }
-			const open = _activeBlockEditContext() || _rapierStrayKeyOpensBlock(host, host, true);
+			const open = _activeBlockEditContext() || _rapierStrayKeyOpensBlock(target, host, true);
 			if (open && document.activeElement !== host) host.focus({ preventScroll: true });
 			queued.unshift(...again, ...rows.slice(rows.indexOf(row) + 1));
 			void _rapierLandHeldPaste(open?.editDiv || host, row.row.data).then(_rapierFlushEarlyKeys);
@@ -12880,7 +13041,7 @@ function _rapierFlushEarlyKeys() {
 				key: row.kind === 'text' ? '' : row.key, shiftKey: row.shiftKey === true, keyCode: row.keyCode || 0,
 				rapierReplay: true, rapierText: row.kind === 'text' ? row.text : '',
 				isTrusted: true, isComposing: false, ctrlKey: false, metaKey: false, altKey: false,
-				target: host, preventDefault() {}, stopImmediatePropagation() {},
+				target, preventDefault() {}, stopImmediatePropagation() {},
 			});
 			if (beforeRow && typeof _rapierSettlePendingDocumentChange === 'function') _rapierSettlePendingDocumentChange();
 			if (beforeRow && typeof _rapierMutationStampIsCurrent === 'function' && !_rapierMutationStampIsCurrent(beforeRow)) {
@@ -12918,7 +13079,7 @@ function _rapierRouteStrayEditingKey(event) {
 	if (_rapierHoldEarlyKey(event)) return;
 	_rapierChosenWordsTakeKeys(event);
 	if (event.isTrusted && /^(?:Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key) && event.target === _editorHostEl()) event.target._rapierCaretKeyAt = _rapierNow();
-	const replayArrow = event.rapierReplay && (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown');
+	const replayArrow = event.rapierReplay && _rapierIsCaretKey(event.key);
 	if (replayArrow) {
 		const arrowHost = _editorHostEl(), arrowTarget = event.target;
 		if (!arrowHost || !(arrowTarget instanceof Element)) return;
@@ -12929,7 +13090,7 @@ function _rapierRouteStrayEditingKey(event) {
 		if (_rapierImageRuntime.blockId != null) _rapierCloseImageTools();
 		arrowHost.focus({ preventScroll: true });
 		_rapierCaretHome(arrowOpen);
-		_rapierReplayCaretArrow(arrowOpen.editDiv, event.key);
+		_rapierReplayCaretKey(arrowOpen.editDiv, event.key, event.shiftKey);
 		return;
 	}
 	if (_rapierCaretToDocumentEdge(event) || _rapierLineKeyOpensBlock(event) || _rapierCalloutHome(event) || _rapierUnplacedKey(event)) return;
@@ -12939,7 +13100,7 @@ function _rapierRouteStrayEditingKey(event) {
 	const target = event.target, host = _editorHostEl();
 	if (!host || !(target instanceof Element)) return;
 	const held = window.getSelection && window.getSelection();
-	if ((typed || key === 'Backspace' || key === 'Delete') && held && held.rangeCount && !held.isCollapsed && _rangeIntersectsEditor(held.getRangeAt(0))) return;
+	if (!event.rapierReplay && (typed || key === 'Backspace' || key === 'Delete') && held && held.rangeCount && !held.isCollapsed && _rangeIntersectsEditor(held.getRangeAt(0))) return;
 	let open = _activeBlockEditContext();
 	if (edge && (open || _rapierImageRuntime.blockId == null)) return;
 	if (typed && _rapierImageRuntime.blockId != null && _rapierImageRuntime.image?.isConnected && !_rapierImageRuntime.image.closest('.block-edit') &&
@@ -12984,7 +13145,7 @@ function _rapierRouteStrayEditingKey(event) {
 	const begins = key === 'Enter' && !rapier.document.blocks.length && target === host;
 	const reenter = key === 'Enter' && !begins && !open && target === host && !event.shiftKey && rapier.document.blocks.length > 0 &&
 		!(held && held.rangeCount && !held.isCollapsed && _rangeIntersectsEditor(held.getRangeAt(0)));
-	if (!event.rapierReplay && (key === 'Enter' ? !begins && !reenter && (target === host || control) : key === ' ' && (control || rapier.view.mode === 'read'))) return;
+	if (!(event.rapierReplay && target === host) && (key === 'Enter' ? !begins && !reenter && (target === host || control) : key === ' ' && (control || rapier.view.mode === 'read'))) return;
 	if (step && !open && (_rapierImageRuntime.blockId != null || _rapierSelectedBreakMarker())) return;
 	if (reenter) {
 		if (rapier.view.pendingHistoryReopen) _rapierRunPendingReopen();
@@ -13031,7 +13192,7 @@ function _rapierStrayKeyOpensBlock(target, host, begins, keepCaret = false) {
 		pressed ? { blockId: press.blockId, offset: 0, end: true } : caret;
 	const caretWrapper = remembered && shown.find(node => Number(node.dataset.blockId) === remembered.blockId) || null;
 	const inPage = host.contains(target);
-	const kept = !inPage || keepCaret || (target === host && caretWrapper && (onScreen(caretWrapper) || host._rapierPlaceKept === remembered)) ? remembered : null;
+	const kept = !inPage || keepCaret || target !== host && target.matches('.block-edit') && caretWrapper?.contains(target) || (target === host && caretWrapper && (onScreen(caretWrapper) || host._rapierPlaceKept === remembered)) ? remembered : null;
 	let wrapper = kept && caretWrapper || null;
 	if (!wrapper && begins) {
 		const top = host.getBoundingClientRect().top;
@@ -13152,7 +13313,7 @@ function _rapierHoldTypingCompletion(editDiv) {
 }
 
 function _rapierTypingBurstPair(earlier, later) {
-	const {sessions, renames} = _rapierEnsureTypingModel();
+	const {sessions, renames, keyed} = _rapierEnsureTypingModel();
 	if (renames.has(earlier) && renames.get(earlier) === renames.get(later)) return true;
 	if (sessions.get(earlier) !== sessions.get(later)) return false;
 	const typed = entry => entry?.transaction?.operation === 'document.edit-block' && !entry.changeSet &&
@@ -13160,12 +13321,12 @@ function _rapierTypingBurstPair(earlier, later) {
 	if (!typed(earlier) || !typed(later)) return false;
 	const a = earlier.transaction, b = later.transaction;
 	return a.affectedBlockIds[0] === b.affectedBlockIds[0] && a.actor?.id === b.actor?.id &&
-		(Number(b.createdAt) - Number(a.createdAt) <= 2000 ||
+		(Number(b.createdAt) - Number(a.createdAt) <= 2000 || keyed.has(earlier) && keyed.has(later) ||
 			_rapierEnsureTypingModel().completions.get(later) === earlier);
 }
 
 function _rapierEnsureTypingModel() {
-	return rapier.undo.typing ||= {entered: null, session: 0, sessions: new WeakMap(), completions: new WeakMap(), renames: new WeakMap(), breakAt: 0};
+	return rapier.undo.typing ||= {entered: null, session: 0, sessions: new WeakMap(), completions: new WeakMap(), renames: new WeakMap(), others: new Set(), keyed: new WeakSet(), breakAt: 0};
 }
 
 function _rapierCloseTypingStep(editDiv = rapier.view.sharedEditDiv) {
@@ -13184,18 +13345,19 @@ async function _rapierTraverseBurst(redo) {
 	if (moves.length) _rapierNotesPart.headingsMoved(moves);
 	return stepped;
 }
-function _rapierSaveStep(record) { return ['document.embed-fonts', 'document.word-record'].includes(record?.transaction?.operation); }
+function _rapierSaveStep(record) { return ['document.embed-fonts', 'document.word-record', 'document.auto-name'].includes(record?.transaction?.operation); }
 async function _rapierTraverseStep(redo) {
 	const said = _rapierUi.refs?.[redo ? 'redo' : 'undo']?.getAttribute('aria-label') || '';
 	const silent = () => {
 		const target = rapier.undo.branch[redo ? rapier.undo.cursor : rapier.undo.cursor - 1];
-		return !!target && !RapierLedger._rapierRecordMetadata(target, rapier.undo.ledger) &&
+		return target?.transaction.operation === 'document.auto-name' || !!target && !RapierLedger._rapierRecordMetadata(target, rapier.undo.ledger) &&
 			(_rapierSaveStep(target) ||
 				(_rapierRecordSplices(target, rapier.undo.ledger) || []).every(row => row.removed === row.inserted));
 	};
 	let skipped = false;
 	while (silent() && await _rapierTraverseHistory(redo)) skipped = true;
-	let stepped = await _rapierTraverseHistory(redo);
+	let stepped;
+	while ((stepped = await _rapierTraverseHistory(redo)) === 'gone');
 	while (stepped && (redo || !_rapierSaveStep(rapier.undo.branch[rapier.undo.cursor - 1])) && silent()) stepped = await _rapierTraverseHistory(redo);
 	if (!stepped) return skipped || stepped;
 	if (said) srAnnounce(said.replace(/^(un|re)do /, redo ? 'Redid ' : 'Undid ') + '.');
@@ -13446,6 +13608,7 @@ function _writeBlockDOM(wrapper, block, opts) {
 		const previous = _rapierReadProjectionRuntime.navigationPlan;
 		const changed = wrapper._rapierBlockRaw !== block.raw || !previous ||
 			!_rapierNavigationRenderStateIsCurrent(previous.state);
+		if (wrapper._rapierSleptRender?.raw !== block.raw) _rapierReleaseSleptRender(wrapper);
 		block.rendered = null;
 		wrapper._rapierBlockRaw = block.raw;
 		_rapierProjectionRefreshRuntime.pending.delete(Number(block.id));
@@ -13555,11 +13718,7 @@ document.addEventListener('wheel', event => {
 
 
 
-function _rapierNativeBottomInset() {
-	const raw = getComputedStyle(document.documentElement).getPropertyValue('--native-inset-bottom');
-	const value = parseFloat(raw);
-	return Number.isFinite(value) ? Math.max(0, value) : 0;
-}
+function _rapierNativeBottomInset() { return _rapierCssPx('--edge-bottom'); }
 
 
 
@@ -13788,12 +13947,6 @@ function _rapierRevealActiveCaret() {
 	if (sameCaret && !typed && seen.band === band) return;
 	const holdBottom = typed && _rapierKeyboardRuntime.typewriter ? Math.round((topLimit + bottomLimit) / 2) : bottomLimit;
 	const next = {surface: edit, band, block, offset, input, top: topLimit - hostRect.top, bottom: bottomLimit - hostRect.top};
-	const projected = range.collapsed && globalThis.RapierImageFlow?.caretBand?.(range.startContainer, range.startOffset);
-	const origin = hostRect.top - host.scrollTop;
-	if (projected && origin + projected.top >= topLimit && origin + projected.bottom <= holdBottom) {
-		host._rapierCaretKeeper = next;
-		return;
-	}
 	const caretRect = _rapierPreferredFormatToolbarRect(range, sel) ||
 		(range.collapsed && !edit.textContent && edit.getBoundingClientRect());
 	if (!caretRect) return;
@@ -13854,7 +14007,7 @@ function _rapierUpdateKeyboardAccommodation() {
 	const anchor = _rapierFormatToolbarAnchorBottom(geometry);
 	const occlusion = Math.max(0, geometry.layoutBottom - anchor);
 
-	_rapierSetKeyboardOcclusion(occlusion);
+	_rapierSetKeyboardOcclusion(toolbarVisible || occlusion > geometry.nativeBottomInset ? occlusion : _rapierCssPx('--native-inset-bottom'));
 	_rapierSetKeyboardSpace(toolbarHeight > 0 ? toolbarHeight + 24 : 0);
 	const blocks = document.getElementById('editor-blocks'), box = blocks?.getBoundingClientRect();
 	blocks?.style.setProperty('--rapier-typewriter-room', _rapierKeyboardRuntime.typewriter
@@ -13875,7 +14028,6 @@ function _rapierScheduleVisualViewportLayout() {
 	_rapierHoldTopBarOnVisualViewport();
 	_rapierScheduleKeyboardAccommodation();
 	_rapierScheduleFormatToolbarPosition();
-	_rapierScheduleToastLift();
 }
 
 if (window.visualViewport) {
@@ -13889,7 +14041,6 @@ window.addEventListener('resize', () => {
 }, { passive: true });
 document.getElementById('editor-blocks')?.addEventListener('scroll', () => {
 	_rapierScheduleFormatToolbarPosition();
-	_rapierScheduleToastLift();
 }, { passive: true });
 
 
@@ -13977,18 +14128,8 @@ function _rapierInstallSelectionRange(selection, range, backward) {
 	if (!selection || !range) return false;
 	try {
 		selection.removeAllRanges();
-		if (backward && typeof selection.setBaseAndExtent === 'function') {
-			selection.setBaseAndExtent(
-				range.endContainer, range.endOffset,
-				range.startContainer, range.startOffset,
-			);
-		} else {
-			selection.addRange(range);
-			if (backward && typeof selection.extend === 'function') {
-				selection.collapse(range.endContainer, range.endOffset);
-				selection.extend(range.startContainer, range.startOffset);
-			}
-		}
+		if (backward) selection.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
+		else selection.addRange(range);
 		return true;
 	} catch (_) {
 		return false;
@@ -15071,7 +15212,7 @@ function _rapierCommitBlockRangeReceipt(startIndex, blocksBefore, blocksAfter, o
 
 function _rapierCommitBlockRange(startIndex, blocksBefore, blocksAfter, options = null) {
 	const committed = _rapierCommitBlockRangeReceipt(startIndex, blocksBefore, blocksAfter, options);
-	return committed && committed.transaction;
+	return committed && (committed.transaction || committed);
 }
 
 function _rapierInstallBlockRange(startIndex, removeCount, rows) {
@@ -15245,6 +15386,7 @@ function _rapierSpliceNearComment(rows) {
 }
 
 function _rapierCommitSplices(splices, options = null) {
+	if (_rapierTransactionRuntime.compound?.holds) return null;
 	const config = {...(options || {})};
 	let rows = splices.map(row => Object.freeze({
 		pos: Number(row.pos),
@@ -15431,7 +15573,7 @@ function _rapierCommitSplices(splices, options = null) {
 	});
 	rapier.undo.ledger.push(record);
 	if (!rows.length && !metadataChanged) { _bumpDocGeneration(); _rapierArmAutosave(); }
-	if (config.navigation !== false) {
+	if (config.navigation !== false && _rapierOwnStep(record)) {
 		if (rapier.undo.cursor < rapier.undo.branch.length) {
 			rapier.undo.branch = rapier.undo.branch.slice(0, rapier.undo.cursor);
 		}
@@ -15875,9 +16017,7 @@ function _rapierInstallRestoredHistory(envelope) {
 	}
 
 	rapier.undo.ledger = ledger.slice();
-	const installedById = new Map(rapier.undo.ledger.map(record => [record.transaction.id, record]));
-	rapier.undo.branch = envelope.branch.map(id => installedById.get(String(id)));
-	rapier.undo.cursor = envelope.cursor;
+	Object.assign(rapier.undo, _rapierLedgerSteps(rapier.undo.ledger, true));
 	rapier.undo.earliestRevision = earliestRevision;
 	rapier.undo.earliestHash = earliestHash;
 	rapier.undo.trimReason = String(envelope.trimReason || '');
@@ -16357,7 +16497,7 @@ function _rapierRangeStrictlyIntersectsNode(range, node) {
 }
 
 function _rapierSnapRangeToAtoms(range, root, cutsCode = false) {
-	const atoms = Array.from(root.querySelectorAll(RAPIER_HIGHLIGHT_ATOMIC_SELECTOR)).filter(atom => !(cutsCode && atom.matches('code')));
+	const atoms = Array.from(root.querySelectorAll(RAPIER_HIGHLIGHT_ATOMIC_SELECTOR)).filter(atom => !(cutsCode && atom.matches('code, sub, sup')));
 	for (let pass = 0, moved = true; moved && pass < 8; pass++) {
 		moved = false;
 		for (const atom of atoms) {
@@ -16468,7 +16608,7 @@ function _rapierClearHasWork(raw, start, end) {
 	});
 	if (marksTouch) return true;
 	const codeProbe = _rapierRenderedMarkProbe(raw, 'bold');
-	if (codeProbe && _rapierMarkTouches(_rapierMarkRuns(codeProbe.root, ':not(pre) > code'), start, end)) return true;
+	if (codeProbe && _rapierMarkTouches(_rapierMarkRuns(codeProbe.root, ':not(pre) > code, sub, sup'), start, end)) return true;
 	const highlightProbe = _rapierRenderedHighlightProbe(raw);
 	return !!(highlightProbe && _rapierMarkTouches(highlightProbe.runs, start, end));
 }
@@ -17063,8 +17203,7 @@ function _rapierSelectionBookmark(state, segments) {
 	const endSurface = _liveBlockEl(endWrapper);
 	if (!startSurface || !endSurface) return null;
 	const offset = (surface, node, at) => {
-		const mapped = globalThis.RapierImageFlow?.textOffset(surface, node, at);
-		return mapped === undefined ? _charOffsetForRangePoint(surface, node, at) : mapped;
+		return _charOffsetForRangePoint(surface, node, at);
 	};
 	const startOffset = offset(startSurface, state.range.startContainer, state.range.startOffset);
 	const endOffset = offset(endSurface, state.range.endContainer, state.range.endOffset);
@@ -17599,7 +17738,8 @@ function _rapierPlanHtmlScript(raw, selectedText, tag, targetStart, targetEnd) {
 function _rapierApplyHtmlScript(tag) {
 	if (_rapierUserMutationBlocked()) return false;
 	const selection = window.getSelection && window.getSelection();
-	if (selection && selection.isCollapsed) _rapierSelectWordAroundCaret(selection);
+	const wordCaret = selection && selection.isCollapsed ? _rapierSelectWordAroundCaret(selection) : null;
+	try {
 	const state = selection && !selection.isCollapsed ? _rapierFormatSelectionState({marks: true}) : null;
 	if (!state || !state.range) { showToast('Select some words first.', 'info'); return false; }
 	const segments = _rapierHighlightSegments(state);
@@ -17617,6 +17757,7 @@ function _rapierApplyHtmlScript(tag) {
 	const changed = _rapierApplyRawRange(state, nextRaw, {keepEditing: true, segments});
 	requestAnimationFrame(refreshFormatToolbar);
 	return changed;
+	} finally { if (wordCaret) _rapierRestoreWordCaret(wordCaret); }
 }
 function _rapierScriptCommands() {
 	return [
@@ -17634,9 +17775,20 @@ function rapierFmt(cmd, value) {
 	try {
 	_rapierRestoreToolbarSelection();
 	const selection = window.getSelection && window.getSelection();
-	if ((RAPIER_EXACT_MARKS[cmd] || (cmd === 'clear' && _rapierActiveEditDiv() && selection?.rangeCount &&
-			Object.keys(_rapierMarksLiveAtCaret(_rapierActiveEditDiv(), selection.getRangeAt(0))).length > 0)) &&
-			selection && selection.isCollapsed) wordCaret = _rapierSelectWordAroundCaret(selection);
+	if (selection && selection.isCollapsed) {
+		if (RAPIER_EXACT_MARKS[cmd] || (cmd === 'code' && selection.rangeCount && !_rapierRangeInsideCode(selection.getRangeAt(0)))) wordCaret = _rapierSelectWordAroundCaret(selection);
+		else if (cmd === 'clear' && _rapierActiveEditDiv() && selection.rangeCount) {
+			const r0 = selection.getRangeAt(0), el0 = _nodeAsElement(r0.startContainer), edit0 = _rapierActiveEditDiv();
+			const hasLive = Object.keys(_rapierMarksLiveAtCaret(edit0, r0)).length > 0 || !!(el0?.closest?.('sub, sup') && edit0.contains(el0));
+			const anchor0 = el0?.closest?.('a[href]');
+			if (hasLive || (anchor0 && edit0.contains(anchor0))) {
+				wordCaret = _rapierSelectWordAroundCaret(selection);
+				if (!hasLive && wordCaret && selection.getRangeAt(0).toString().trim() !== String(anchor0.textContent || '').trim()) {
+					_rapierRestoreWordCaret(wordCaret); wordCaret = null;
+				}
+			}
+		}
+	}
 	const context = _rapierSelectionContext(selection);
 	if (context && context.wrappers?.some(w => w.classList.contains('block-wrapper--table')) && typeof _rapierPlanTableCells !== 'function') {
 		const heldRange = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
@@ -17723,6 +17875,18 @@ function rapierFmt(cmd, value) {
 		return _rapierPressTypingMark(cmd, editDiv, selection, cmd === 'color' && value !== 'none' ? value.toLowerCase() : value);
 	}
 	if (cmd === 'code' && selection && selection.isCollapsed) return editDiv ? _rapierPressTypingMark(cmd, editDiv, selection) : _rapierFormatCantGoHere();
+	if (cmd === 'code' && !crossBlock && state && _rapierRangeInsideCode(state.range)) {
+		const segments = _rapierHighlightSegments(state, true);
+		const segment = segments?.[0], before = String(state.blocksBefore[0]?.raw || '');
+		const planned = segment && segment.start < segment.end ? (segment.cells
+			? _rapierPlanTableCells(before, segment.cells, (cell, _w, start, end) => _rapierPlanClearCode(cell, start, end, {tableCell: true}))
+			: _rapierPlanClearCode(before, segment.start, segment.end)) : null;
+		if (planned != null && planned !== before) {
+			const changed = _rapierApplyRawRange(state, [planned], { keepEditing: true, segments });
+			requestAnimationFrame(refreshFormatToolbar);
+			return changed;
+		}
+	}
 	if (RAPIER_EXACT_MARKS[cmd]) {
 		if (selection && selection.isCollapsed) return editDiv ? _rapierPressTypingMark(cmd, editDiv, selection) : _rapierFormatCantGoHere();
 		const segmented = state && !crossBlock ? _rapierApplySegmentedMark(cmd, state) : null;
@@ -17862,27 +18026,30 @@ function _toggleInlineCode() {
 }
 
 function _toggleTaskCheckbox(blockId, checkbox) {
-	if (_rapierUserMutationBlocked()) return;
-	const b = rapier.document.blocks.find(b => b.id === blockId);
-	if (!b || !checkbox) return;
-
-	const readRoot = checkbox.closest('.block-read');
-	const allCheckboxes = readRoot
-		? Array.from(readRoot.querySelectorAll('.task-list-item-checkbox, input[type="checkbox"]'))
-		: [];
+	if (!checkbox) return;
+	const refuse = () => { checkbox.checked = !checkbox.checked; };
+	const b = rapier.document.blocks.find(b => b.id === blockId), readRoot = checkbox.closest('.block-read');
+	if (_rapierUserMutationBlocked() || !b || !readRoot || !checkbox.classList.contains('task-list-item-checkbox')) return refuse();
+	const allCheckboxes = Array.from(readRoot.querySelectorAll('.task-list-item-checkbox, input[type="checkbox"]'));
 	const index = allCheckboxes.indexOf(checkbox);
-	if (index < 0) return;
+	if (index < 0) return refuse();
 
-	const before = b.raw;
-	const checked = !!checkbox.checked;
-	let count = 0;
-	const after = before.replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/gm, (m, prefix) => {
-		if (count++ === index) return prefix + '[' + (checked ? 'x' : ' ') + ']';
-		return m;
-	});
+	const before = b.raw, checked = !!checkbox.checked;
+	const tokens = md ? md.parse(before, _rapierMarkdownEnvironment()) : [], taskLines = [];
+	for (let i = 0; i < tokens.length; i++) {
+		if (tokens[i].type === 'list_item_open' && /\btask-list-item\b/.test(tokens[i].attrGet('class') || '')) {
+			taskLines.push([tokens[i].map?.[0], tokens[i + 1]?.map?.[0] ?? tokens[i].map?.[0]]);
+		}
+	}
+	if (taskLines.length !== allCheckboxes.length) return refuse();
+	const [itemLine, paraLine] = taskLines[index], lines = before.split('\n');
+	if (!Number.isInteger(paraLine) || paraLine < 0 || paraLine >= lines.length) return refuse();
+	const pattern = paraLine === itemLine ? /^((?:[ \t]*>)*\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/ : /^((?:[ \t]*>)*\s*)\[([ xX])\]/;
+	if (!pattern.test(lines[paraLine])) return refuse();
+	lines[paraLine] = lines[paraLine].replace(pattern, (_, prefix) => prefix + '[' + (checked ? 'x' : ' ') + ']');
+	const after = lines.join('\n');
 	if (after === before) return;
-
-	_rapierCommitBlockEdit(b.id, before, after, {operation: 'document.change-block'});
+	if (!_rapierCommitBlockEdit(b.id, before, after, {operation: 'document.change-block'})) return refuse();
 
 	b.raw = after;
 	b.rendered = renderBlock(after);
@@ -18751,6 +18918,8 @@ function _rapierListItemDragStart(event) {
 		let chosen = rows.find(row => drag.y < row.rect.top + Math.min(parseFloat(getComputedStyle(state.nodes[row.index]).lineHeight) || 28, 48) / 2);
 		drag.before = chosen ? chosen.index : -1;
 		const target = chosen || rows.at(-1), y = chosen ? target.rect.top : target.rect.bottom;
+		if (drag.felt !== undefined && drag.felt !== drag.before) _rapierFeel('tick');
+		drag.felt = drag.before;
 		Object.assign(drag.mark.style, {left: target.rect.left + 'px', top: Math.round(y - 2) + 'px',
 			width: target.rect.width + 'px'});
 	};
@@ -18767,6 +18936,7 @@ function _rapierListItemDragStart(event) {
 		document.body.appendChild(drag.mark);
 		handle.setAttribute('data-item-dragging', '');
 		document.documentElement.setAttribute('data-section-dragging', '');
+		_rapierFeel('lift');
 		landing();
 		return true;
 	};
@@ -18780,8 +18950,8 @@ function _rapierListItemDragStart(event) {
 		drag.mark?.remove();
 		document.documentElement.removeAttribute('data-section-dragging');
 		try { handle.releasePointerCapture(pointerId); } catch (_) {}
-		if (commit && drag.mark && drag.before != null && handle.isConnected)
-			_rapierMoveListItem(block.id, at, block.id, item.parent, drag.before);
+		if (commit && drag.mark && drag.before != null && handle.isConnected &&
+				_rapierMoveListItem(block.id, at, block.id, item.parent, drag.before)) _rapierFeel('press');
 	};
 	const move = e => {
 		if (e.pointerId !== pointerId) return;
@@ -18858,6 +19028,7 @@ function _rapierSectionDragStart(event) {
 			if (y != null && (!best || Math.abs(y - drag.y) < Math.abs(best.y - drag.y))) best = { index, y };
 		}
 		if (!best) return;
+		if (drag.target != null && drag.target !== best.index) _rapierFeel('tick');
 		drag.target = best.index;
 		const area = host.getBoundingClientRect(), column = wrapperAt(drag.plan.start)?.getBoundingClientRect() || area;
 		Object.assign(drag.mark.style, { top: (best.y - 2) + 'px', left: column.left + 'px', width: column.width + 'px' });
@@ -18877,6 +19048,7 @@ function _rapierSectionDragStart(event) {
 		drag.mark.className = 'section-move-mark';
 		document.body.appendChild(drag.mark);
 		document.documentElement.setAttribute('data-section-dragging', '');
+		_rapierFeel('lift');
 		return true;
 	};
 	const finish = commit => {
@@ -18888,7 +19060,7 @@ function _rapierSectionDragStart(event) {
 		drag.moving.forEach(wrapper => wrapper.removeAttribute('data-section-moving'));
 		drag.mark?.remove();
 		document.documentElement.removeAttribute('data-section-dragging');
-		if (commit && drag.plan && drag.target != null) _rapierMoveSection(blockId, drag.target, planOf);
+		if (commit && drag.plan && drag.target != null && _rapierMoveSection(blockId, drag.target, planOf)) _rapierFeel('press');
 	};
 	const move = e => {
 		drag.y = e.clientY;
@@ -19212,7 +19384,6 @@ function _rapierPickBlock(blockId) {
 	const shown = _rapierPickShownCount(wrappers);
 	bar.querySelector('[data-pick-what]').textContent = shown === 1 ? '1 block' : shown + ' blocks';
 	bar.hidden = false; _rapierScrollRuntime.place?.();
-	_rapierScheduleToastLift();
 	if (document.activeElement && document.activeElement !== bar) try { document.activeElement.blur(); } catch (_) {}
 	try { bar.focus({ preventScroll: true }); } catch (_) {}
 	srAnnounce(wrappers.length > 1 ? 'section selected' : 'block selected');
@@ -19232,7 +19403,6 @@ function _rapierLetGoBlock(refocus) {
 	if (pick.bar && !pick.bar.hidden) {
 		const focused = pick.bar.contains(document.activeElement);
 		pick.bar.hidden = true; _rapierScrollRuntime.place?.();
-		_rapierScheduleToastLift();
 		if (focused && refocus) document.getElementById('editor-blocks')?.focus({ preventScroll: true });
 	}
 	return had > 0;
@@ -19767,7 +19937,7 @@ function _rapierMoveLeadingComments(editDiv, block, before) {
 function _insertLink() {
 	const sel = window.getSelection();
 	if (!sel || !sel.rangeCount) return;
-	const range = sel.getRangeAt(0).cloneRange();
+	let range = sel.getRangeAt(0).cloneRange();
 
 	function _findAnchor(r) {
 		let n = r.startContainer;
@@ -19784,6 +19954,8 @@ function _insertLink() {
 		return /^(vbscript|javascript|file|data):/i.test(bare) && !/^data:image\/(gif|png|jpeg|webp);/i.test(bare) ? null : raw;
 	};
 	const existingAnchor = _findAnchor(range);
+	const wordCaret = !existingAnchor && range.collapsed ? _rapierSelectWordAroundCaret(sel) : null;
+	if (wordCaret && sel.rangeCount) range = sel.getRangeAt(0).cloneRange();
 	const initialUrl = existingAnchor ? existingAnchor.getAttribute('href') || '' : '';
 	const stamp = _rapierMutationStamp();
 	const open = () => _openLinkDialog({
@@ -19811,7 +19983,7 @@ function _insertLink() {
 			} else if (!range.collapsed) {
 				if (!(_rapierHtmlCellAt(range.startContainer) ? document.execCommand('createLink', false, escaped) : _rapierApplyExactNestedLink(escaped))) {
 					showToast('Make this link in source view.', 'error');
-				}
+				} else if (wordCaret) _rapierRestoreWordCaret(wordCaret);
 			} else {
 				const text = note ? note.title : trimmed;
 				_rangeInsertHTML('<a href="' + _escAttr(escaped) + '">' + _escHtml(text) + '</a>');
@@ -19827,7 +19999,7 @@ function _insertLink() {
 			if (!existingAnchor || _rapierApplyExactUnlink(existingAnchor)) return;
 			_rapierFormatCantGoHere();
 		},
-		onCancel: () => {},
+		onCancel: () => { if (wordCaret) _rapierRestoreWordCaret(wordCaret); },
 	});
 	if (typeof _openLinkDialog === 'function') open();
 	else void _rapierPartReady('sheets').then(ready => { if (ready && _rapierMutationStampIsCurrent(stamp) && !_rapierUserMutationBlocked()) open(); });
@@ -20050,6 +20222,7 @@ function _rapierProgressFollowModal(held = null) {
 		}
 		else if (running && root._rapierProgressLift && root.parentElement !== overlay && !overlay.contains(root)) root._rapierProgressLift.handle.notice();
 	} finally { root._rapierProgressFollowing = false; }
+	if (typeof _rapierNoticeRoom === 'function' && document.documentElement?.style) _rapierNoticeRoom();
 }
 
 function _rapierApplyModalIsolation() {
@@ -22009,7 +22182,7 @@ function _rapierMarkdownPreview(markdown, references, wikiLinks = null) {
 	if (!md) return null;
 	const env = references ? { references: Object.assign(Object.create(null), references) } : { references: Object.create(null) };
 	if (wikiLinks) env.rapierWikiLinks = wikiLinks;
-	return _rapierRenderModule('render-sanitize').sanitizeRapierHtml(md.render(String(markdown == null ? '' : markdown), env), 'export');
+	return _rapierRenderModule('render-sanitize').sanitizeRapierCard(md.render(String(markdown == null ? '' : markdown), env));
 }
 
 async function _rapierCompareStart(currentText, currentName, incomingText, incomingName, options = null) {
@@ -22139,11 +22312,13 @@ async function _rapierOpenFileInputChanged(event) {
 		}
 		work = _rapierProgressTask({label: 'Opening document', size: file.size,
 			current: () => openEpoch === rapier.identity.userLoadEpoch});
-		await work.yield(0);
-		const record = await RapierTextCodec.readDocumentRecord(file,
-			{signal: work.signal, yield: work.yield, onProgress: fraction => work.set(fraction * 0.1)});
-		await rapierOpenPlatformPayload({text: record.text, name: file.name || 'opened.md', admittedBytes: record.bytes, bom: record.bom, encoding: record.encoding},
-			{work, openEpoch, expectedMutationStamp, readRecord: record});
+		await _rapierKeysForNext(async () => {
+			await work.yield(0);
+			const record = await RapierTextCodec.readDocumentRecord(file,
+				{signal: work.signal, yield: work.yield, onProgress: fraction => work.set(fraction * 0.1)});
+			await rapierOpenPlatformPayload({text: record.text, name: file.name || 'opened.md', admittedBytes: record.bytes, bom: record.bom, encoding: record.encoding},
+				{work, openEpoch, expectedMutationStamp, readRecord: record});
+		});
 	} catch (error) {
 		if (error?.name === 'AbortError') return;
 		console.warn('[rapier] file read failed', error);
@@ -22160,7 +22335,8 @@ async function _rapierOpenBootWaitSteps(payload = null) {
 			await new Promise(done => setTimeout(done, 50));
 		}
 	}
-	if (typeof _rapierUntouchedEdge === 'function' && _rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
+	if (rapier.bindingTransition.busy) await _rapierAwaitMutationBarrier();
+	if (typeof _rapierEmptyLineOpen === 'function' && _rapierEmptyLineOpen()) _rapierLeaveEdgeParagraph();
 	if (typeof _rapierSettlePendingDocumentChange === 'function') _rapierSettlePendingDocumentChange();
 	if (booting) {
 		const bootStamp = globalThis._rapierBootReadyStamp;
@@ -22211,7 +22387,7 @@ async function rapierOpenPlatformPayload(payload, opts = {}) {
 	try {
 		releaseOriginalProjection = payload?.originalFile ? globalThis.RapierPlatform?.files.holdOriginalProjection() : null;
 		const blob = payload?.blob instanceof Blob ? payload.blob : null, type = String(blob?.type || '').toLowerCase().split(';')[0].trim();
-		if (!opts.expectedMutationStamp && _rapierUntouchedEdge()) _rapierLeaveEdgeParagraph();
+		if (!opts.expectedMutationStamp && _rapierEmptyLineOpen()) _rapierLeaveEdgeParagraph();
 		if (blob && !opts.expectedMutationStamp) _rapierSettlePendingDocumentChange();
 		openEpoch = opts.openEpoch ?? ++rapier.identity.userLoadEpoch;
 		const surfacesBefore = opts.surfacesBefore || new Set(_rapierUiSurfaces().flatMap((surface, at) => surface.open() ? [at] : []));
@@ -22556,7 +22732,7 @@ async function rapierOpenPlatformPayload(payload, opts = {}) {
 			}
 			if (kept === true) void _rapierRetireSetAsideCopies(_rapierGetCanonicalText());
 			await _rapierSettleOutgoingBinding();
-			if (!viewContinuity && !editedWhilePreparing && stillOpened()) rapierSetMode('read');
+			if (!viewContinuity && !editedWhilePreparing && stillOpened() && !_activeBlockEditContext()) rapierSetMode('read');
 			await _rapierYieldToPaint();
 			if (!stillOpened()) return false;
 			if (!viewContinuity) srAnnounce('Opened ' + openedFilename + '.');
@@ -22637,7 +22813,7 @@ async function rapierOpenPlatformPayload(payload, opts = {}) {
 				dismissTransientSurfaces(true, opts.surfacesBefore);
 				if (viewContinuity) {
 					_rapierRestoreViewContinuity(viewContinuity);
-				} else {
+				} else if (!_activeBlockEditContext()) {
 					rapierSetMode('read');
 					if (payload.transient !== true) _rapierResumeReadingPoint(name);
 				}
@@ -22771,6 +22947,10 @@ window.addEventListener('rapier:platform-open', async function _rapierOpenHostDo
 	if (!_rapierBootstrapRuntime.complete) return;
 	const payload = event && event.detail;
 	if (window.RapierPlatform?.environment?.app === 'watercolor' && await _rapierWatercolorRefusesFile(payload)) { _rapierLateFileOver(); return; }
+	if (typeof _rapierNotes !== 'undefined' && _rapierNotes) {
+		await _rapierNotes.captureChain.catch(() => {});
+		if (_rapierNotes.current && typeof _rapierNotesFlush === 'function') await _rapierNotesFlush({replacing: true}).catch(() => {});
+	}
 	if (payload?.purpose === 'external') _rapierOpenWordDown();
 	if (payload && payload.purpose === 'external' && !_rapierViewsUp().length && typeof _rapierExternalFileRoute === 'function' &&
 			_rapierExternalFileRoute(RapierPreferences.read('lastMode'), true) === 'notes') {
@@ -22783,7 +22963,9 @@ window.addEventListener('rapier:platform-open', async function _rapierOpenHostDo
 		try { document.documentElement.classList.remove('rapier-notes-start', 'rapier-draw-start'); } catch (_) {}
 		void _rapierReleaseEmptyPaintOverExternalFile();
 	}
-	void _rapierOpenArrived(payload).finally(_rapierLateFileOver);
+	void _rapierOpenArrived(payload).then(opened => {
+		if (opened !== false && document.body.classList.contains('rapier-notes-open') && typeof _rapierNotesClose === 'function') _rapierNotesClose(true);
+	}).finally(_rapierLateFileOver);
 });
 function _rapierLateFileOver() {
 	if (!_rapierEarlyActs.late) return;
@@ -23080,7 +23262,7 @@ async function _rapierPlatformCloseRequested() {
 				_rapierBoundSaveDocument(files, authority)) || files?.hasWritable?.(authority) || files?.hasOriginal?.(authority));
 			let saved = false;
 			if (inAFile) {
-				const popup = _rapierProgressOpen({label: 'Saving ' + name});
+				const popup = _rapierProgressOpen({still: true, label: 'Saving ' + name});
 				try { const receipt = await rapierSave({quiet: true, returnReceipt: true}); saved = receipt === true || receipt?.saved === true; }
 				catch (_) {}
 				finally { popup.end(); }
@@ -23508,6 +23690,7 @@ function _rapierBeginBindingTransitionBusy() {
 	const token = ++rapier.bindingTransition.token;
 	rapier.bindingTransition.tokens.add(token);
 	rapier.bindingTransition.busy = true;
+	_rapierNextIsHere();
 	try {
 		const source = document.getElementById('source-textarea');
 		const editor = document.getElementById('editor-blocks');
@@ -23697,7 +23880,7 @@ function _rapierWithin(work, at) {
 }
 
 async function _rapierPerformSave(options) {
-	const popup = options?.quiet === true ? null : await _rapierProgressAhead(rapier.document.source.length, {label: 'Saving'});
+	const popup = options?.quiet === true ? null : await _rapierProgressAhead(rapier.document.source.length, {still: true, label: 'Saving'});
 	try { return await _rapierPerformSaveWork(options); } finally { popup?.end(); }
 }
 function _rapierBoundSaveDocument(files = globalThis.RapierPlatform?.files, authority = String(rapier.identity.authority || '')) {
@@ -23771,6 +23954,9 @@ async function _rapierPerformSaveWork(options) {
 		if (options.quiet !== true) showToast('Couldn’t save.', 'error', null, error);
 		return options.returnReceipt === true ? _rapierUnsavedReceipt('failed') : false;
 	}
+	if (options.forceSaveAs !== true && options.quiet !== true && ownsRequested()) try {
+		await _rapierWithin(globalThis.RapierPlatform?.files?.recall?.(requested.documentAuthority), Date.now() + (rapier.autosave?.saveLimitMs ?? 120000));
+	} catch (error) { console.warn('[rapier] the file of this document could not be asked for', error); }
 	_rapierDirtyMarkOwner.saveStage?.('reading the document');
 	const captured = fontsReady && ownsRequested() ? await _rapierWithSettledExternalDocument(() => {
 		if (!ownsRequested() || !_rapierDocumentFonts.isPrepared(_rapierSourceText())) return null;
@@ -23955,6 +24141,7 @@ async function _rapierPerformSaveWork(options) {
 			},
 
 			requireExistingDestination: options.forceInPlace === true || !!boundDocument,
+			chosenByPerson: options.forceSaveAs === true,
 			answerMs: Math.max(1, saveDeadline - Date.now()),
 			nameTaken: !!saveAuthority && typeof _rapierCarriedKeep !== 'undefined' && _rapierCarriedKeep.authority === saveAuthority,
 			documentAuthority: saveAuthority,
@@ -24170,9 +24357,7 @@ async function _rapierPerformSaveWork(options) {
 		}
 		if (!destinationNameKnown && saveAsStillOwnsName) {
 			if (options.quiet !== true) {
-				showToast(destinationWasSelected
-					? 'Saved. Use Save As before saving over it.'
-					: 'Saved. Use Save As before saving over it.', 'warning');
+				showToast('Saved. Use Save As before saving over it.', 'warning');
 			}
 			return settle('confirmed-destination-unknown', false, result, destinationName);
 		}
@@ -24224,9 +24409,7 @@ async function _rapierPerformSaveWork(options) {
 			return settle('failed', false, {errorCode: error.code});
 		}
 		if (options.quiet !== true) {
-			showToast(error && error.code === 'external_file_changed'
-				? 'File changed elsewhere. Use Save As.'
-				: (error && error.code === 'requires_destination'
+			showToast((error && error.code === 'requires_destination'
 					? 'Name changed. Use Save As.'
 				: (error && error.code === 'save_verification_failed'
 					? 'Couldn’t check the saved file. Use Save As.'
@@ -24360,11 +24543,11 @@ function rapierSave(options = {}) {
 	_rapierSaveRuntime.activeRequests += 1;
 	_rapierDirtyMarkOwner.saveStage?.('an earlier save');
 	const predecessor = _rapierSaveRuntime.queue.catch(() => false);
-	let admitted = false;
+	let admitted = false, admission = 0;
 	const task = Promise.race([
-		predecessor.then(() => { admitted = true; return true; }),
-		new Promise(resolve => setTimeout(() => resolve(false),
-			Math.max(1, Number(_rapierSaveRuntime.admissionTimeoutMs) || 30000))),
+		predecessor.then(() => { admitted = true; clearTimeout(admission); return true; }),
+		new Promise(resolve => { admission = setTimeout(() => resolve(false),
+			Math.max(1, Number(_rapierSaveRuntime.admissionTimeoutMs) || 30000)); }),
 	])
 		.then(() => {
 			if (!admitted) {
@@ -24770,7 +24953,8 @@ async function _rapierBuildEditorExport(action, expected = {}, options = {}) {
 		filename = artifact.filename; mimeType = RAPIER_DOCX_MIME; issues = artifact.issues;
 	} else {
 		if (typeof _rapierBuildPrintArtifact !== 'function' && typeof RapierParts !== 'undefined') await RapierParts.need('print');
-		const artifact = await _rapierBuildPrintArtifact(captured, options.progress);
+		const {work} = captured, part = fraction => typeof fraction === 'number' ? fraction * .15 : fraction;
+		const artifact = await _rapierBuildPrintArtifact({...captured, work: {...work, onProgress: (fraction, words) => work.onProgress?.(part(fraction), words), yield: (fraction, words) => work.yield(part(fraction), words)}});
 		check();
 		if (artifact.willFont) await _rapierPrintWillProve(artifact.willFont);
 		check();
@@ -25000,7 +25184,7 @@ async function _download(blob, filename, place = null) {
 async function _rapierNewDocumentAsked() {
 	const newWindow = window.RapierPlatform?.host?.newWindow;
 	if (typeof newWindow === 'function' && await newWindow()) return true;
-	return rapierNewDocument();
+	return _rapierKeysForNext(() => rapierNewDocument());
 }
 
 async function rapierNewDocument(filename = 'untitled.md') {
@@ -25071,6 +25255,7 @@ async function rapierNewDocument(filename = 'untitled.md') {
 			: 'Finish your edit, then try again.', 'info');
 		return false;
 	}
+	_rapierNextIsHere();
 	const ownsNewDocument = () =>
 		committed.value.userLoadEpoch === Number(rapier.identity.userLoadEpoch || 0) &&
 		_rapierMutationStampSharesDocument(committed.value);
@@ -25198,7 +25383,7 @@ function _rapierCreatePersistenceRuntime() { return Object.seal({
 	storageAsked: false,
 	storageBase: null,
 	dbPromise: null,
-	lastWarning: 0,
+	lastWarning: -Infinity,
 	chain: Promise.resolve(),
 	restoreCursorTimer: 0,
 	departureFlush: null,
@@ -25445,10 +25630,13 @@ function _rapierSetHeldInputAside(host, source) {
 		}
 		steps.waiting = true;
 	}
-	document.addEventListener('pointerup', () => setTimeout(() => {
-		for (const surface of [host, source]) if (surface?._rapierHeld) surface._rapierHeld.waiting = false;
+	document.addEventListener('pointerup', _rapierHeldInputTapped, {once: true, capture: true});
+}
+function _rapierHeldInputTapped() {
+	setTimeout(() => {
+		for (const surface of [_editorHostEl(), document.getElementById('source-textarea')]) if (surface?._rapierHeld) surface._rapierHeld.waiting = false;
 		_rapierFinishMutationBarrier();
-	}, 100), {once: true, capture: true});
+	}, 100);
 }
 function _rapierFinishMutationBarrier() {
 	const runtime = _rapierEditingRuntime;
@@ -25540,7 +25728,9 @@ function _rapierFinishMutationBarrier() {
 						if (!source.isConnected || source.offsetParent === null) { showToast('Typing kept. Return to source to place it.', 'error'); return; }
 						source.focus({ preventScroll: true });
 					}
-					else if (!_activeBlockEditContext() && !_rapierStrayKeyOpensBlock(host, host, true, true)) { showToast('Typing kept. Tap the document to place it.', 'error'); return; }
+					else while (steps.length && _rapierIsCaretKey(steps[0].key) && !_activeBlockEditContext()) steps.shift();
+					if (!steps.length) continue;
+					if (surface !== source && !_activeBlockEditContext() && !_rapierStrayKeyOpensBlock(host, host, true, true)) { showToast('Typing kept. Tap the document to place it.', 'error'); return; }
 					while (steps.length) {
 						if (_rapierMutationBarrierActive(false)) return;
 						const step = steps[0];
@@ -25602,6 +25792,7 @@ function _rapierTrustedMutationKey(event) {
 			(key === 'm' && event.shiftKey);
 	}
 	if (event && event.altKey) return false;
+	if (_rapierIsCaretKey(event?.key)) { const host = _editorHostEl(); return !event.isComposing && !!host?.isContentEditable && host.contains(event.target); }
 	return key === 'backspace' || key === 'delete' || key === 'enter' || key === 'tab' || key.length === 1;
 }
 
@@ -25613,7 +25804,9 @@ function _rapierSuppressMutationEvent(event) {
 		event.preventDefault(); event.stopImmediatePropagation(); return;
 	}
 	const finds = _rapierFindPending && (event.type === 'beforeinput' || event.type === 'keydown' && !event.ctrlKey && !event.metaKey);
-	if (!event.isTrusted || finds || event.target?.id === 'find-input' || event.target?.id === 'replace-input' || !_rapierMutationBarrierActive()) return;
+	const box = event.target, elsewhere = (/^(?:INPUT|TEXTAREA)$/.test(box?.tagName) || box?.isContentEditable === true) && box.id !== 'source-textarea' && !_editorHostEl()?.contains(box) &&
+		(event.key !== 'Enter' || box.tagName !== 'INPUT' || !!box.closest('.rapier-notes-sheet'));
+	if (!event.isTrusted || finds || elsewhere || event.target?.id === 'find-input' || event.target?.id === 'replace-input' || !_rapierMutationBarrierActive()) return;
 	const host = _editorHostEl(), source = document.getElementById('source-textarea'), type = String(event.inputType || '');
 	const bare = host?._rapierPlaceWaits === true && event.type === 'keydown' && (event.target === document.body || event.target === document.documentElement);
 	const surface = host && (bare || host.contains(event.target)) ? host : source && event.target === source ? source : null;
@@ -25622,7 +25815,8 @@ function _rapierSuppressMutationEvent(event) {
 		: type === 'insertText' && typeof event.data === 'string' ? event.data.split(/\r\n?|\n/).flatMap((text, line) => [...(line ? [{ key: 'Enter' }] : []), ...(text ? [{ text }] : [])])
 		: key === 'Backspace' || type === 'deleteContentBackward' ? [{ key: 'Backspace' }]
 		: key === 'Delete' || type === 'deleteContentForward' ? [{ key: 'Delete' }]
-		: key === 'Enter' || type === 'insertParagraph' || type === 'insertLineBreak' ? [{ key: 'Enter', shift: event.shiftKey === true || type === 'insertLineBreak' }] : [];
+		: key === 'Enter' || type === 'insertParagraph' || type === 'insertLineBreak' ? [{ key: 'Enter', shift: event.shiftKey === true || type === 'insertLineBreak' }]
+		: _rapierIsCaretKey(key) ? [{ key, shift: event.shiftKey === true }] : [];
 	const word = surface === host && host._rapierHeldWord;
 	if (surface === host && event.type === 'compositionstart') {
 		const job = _rapierEditingRuntime.pasteJob;
@@ -25656,6 +25850,7 @@ function _rapierSuppressMutationEvent(event) {
 		}
 	}
 	else if (word && !word.ended && (word.end != null || word.outside && word.text) && word.commit == null && word.live !== true && type === 'insertText' && typeof event.data === 'string') word.commit = event.data;
+	else if (!word && surface !== source && _rapierHoldWhileBound(event, steps.map(step => key || step.key ? {kind: 'key', key: key || step.key, shiftKey: step.shift === true} : {kind: 'text', text: step.text}))) {   }
 	else if (surface && steps.length) (surface._rapierHeld || (surface._rapierHeld = [])).push(...steps.map(step => ({...step, ..._rapierEditingRuntime.inputOwner()})));
 	else if (!surface && event.type === 'keydown' && (!_rapierBootstrapRuntime.complete || _rapierEarlyActs.linked)) _rapierHoldEarlyKey(event);
 	if (_rapierEditingRuntime.nativeInput && _rapierNotesPart) {
@@ -25725,7 +25920,7 @@ function _rapierArmAutosave() {
 	}
 	if (['android', 'web', 'windows'].includes(window.RapierPlatform?.environment?.id) && window.RapierPlatform.environment.app !== 'watercolor' &&
 			(rapier.document?.source?.length || 0) > 102400 && typeof _rapierPersistenceRuntime === 'object' &&
-			!_rapierEmbed.active && !_rapierEmbed.refused) _rapierPersistenceRuntime.typed?.soon(_rapierNewestWords, _rapierIntegrityOf);
+			!_rapierEmbed.active && !_rapierEmbed.refused) _rapierPersistenceRuntime.typed?.soon(_rapierNewestWords, _rapierIntegrityOf, () => rapierFlushDirty({durable: true}).catch(() => false));
 	if (!rapier.autosave.checkpointTimer) {
 		rapier.autosave.checkpointTimer = setTimeout(() => {
 			rapier.autosave.checkpointTimer = null;
@@ -25778,7 +25973,7 @@ function _rapierCreatePersistenceSnapshot(options = null) {
 }
 
 function _rapierCreateHostUndoCheckpoint(options = null) {
-	const config = options || {}, history = config.history || rapier.undo;
+	const config = options || {}, history = config.history || rapier.undo, steps = _rapierLedgerSteps(history.ledger);
 	const documentMetadata = {filename: String(config.filename ?? rapier.document.filename), docKind: String(config.docKind ?? rapier.document.docKind)};
 	let earliestMetadata = documentMetadata;
 	for (let index = history.ledger.length - 1; index >= 0; index--) {
@@ -25807,8 +26002,8 @@ function _rapierCreateHostUndoCheckpoint(options = null) {
 		trimReason: String(history.trimReason ?? rapier.undo.trimReason ?? ''),
 		trimmedBytes: Number(history.trimmedBytes ?? rapier.undo.trimmedBytes ?? 0),
 		ledger: history.ledger.map(_rapierJournalRecord),
-		branch: history.branch.map(record => record.transaction.id),
-		cursor: history.cursor,
+		branch: steps.branch.map(record => record.transaction.id),
+		cursor: steps.cursor,
 		ts: Number(config.ts || Date.now()),
 	};
 }
@@ -25994,12 +26189,17 @@ async function _rapierEnsureUnconfirmedDownloadDraft(state = null) {
 	}
 }
 
-function _rapierRequeuePersistenceCapture(capture) {
+function _rapierRequeuePersistenceCapture(capture, full = false) {
 	if (rapier.identity.epoch !== capture.documentEpoch) return;
 	capture.dirtyIds.forEach(id => {
 		if (rapier.document.blocks.some(block => block.id === id)) rapier.autosave.dirty.add(id);
 	});
 	_rapierArmAutosave();
+	if (full && rapier.autosave.debounceTimer) {
+		clearTimeout(rapier.autosave.debounceTimer); clearTimeout(rapier.autosave.maxWaitTimer);
+		rapier.autosave.maxWaitTimer = null;
+		rapier.autosave.debounceTimer = setTimeout(rapierFlushDirty, RAPIER_MAX_WAIT_MS);
+	}
 }
 
 function _rapierLocalSnapshotFits(text) { return text.length <= 10 * 1024 * 1024; }
@@ -26325,7 +26525,7 @@ function _fmtRelativeTs(ms) {
 async function _restoreCanonicalDocument(text, filename, generation, documentRevision, nextBlockId, savedGeneration, documentAuthority, virtualDocumentKind, saveAsRequired, segmentIdentity, docKind, carriedLedger = null, bom = false, savedBaseline, encoding = 'utf-8', codeName = '', preparedSource = null) {
 	if (!_rapierSavedBaselineValid(savedBaseline)) return false;
 	const expectedMutationStamp = _rapierMutationStamp();
-	const opening = await _rapierProgressAhead(String(text ?? '').length, {label: 'Opening document'});
+	const opening = await _rapierProgressAhead(String(text ?? '').length, {still: true, label: 'Opening document'});
 	let loaded;
 	try { loaded = await rapierLoad(text, filename, {
 		restore: true,
@@ -27077,7 +27277,7 @@ async function _rapierOfferHeldAtBoot(context) {
 		await _rapierHoldBootRecovery(null);
 		_rapierOfferUnreadRecovery();
 		const typed = _rapierTypedHeld();
-		if (typed.length) _rapierOfferHeldRecovery(typed[0], typed.slice(1));
+		if (typed.length && !context.recoveryAttempt.quiet) _rapierOfferHeldRecovery(typed[0], typed.slice(1));
 		return;
 	}
 	if (RAPIER_LIVE_AT_BIRTH && !context.liveAwaited) {
@@ -27086,6 +27286,11 @@ async function _rapierOfferHeldAtBoot(context) {
 		const look = () => { if (!timer) return; clearTimeout(timer); timer = 0; off?.(); void _rapierOfferHeldAtBoot(context); };
 		timer = setTimeout(look, 10000);
 		off = _rapierLive.subscribe(value => { if (!value.joining && (value.ready || value.state === 'stopped')) look(); });
+		return;
+	}
+	if (_rapierNotesDoor?.born && !context.notesAwaited) {
+		context.notesAwaited = true;
+		void Promise.all([RapierParts.need('notes'), _rapierBootFactsPublished]).then(() => _rapierNotesPart.state.bootOpening).catch(() => {}).then(() => _rapierOfferHeldAtBoot(context));
 		return;
 	}
 	let held = _rapierTypedHeld();
@@ -27124,9 +27329,12 @@ function _rapierBeginBootRecovery(context) {
 				: (window.RapierPlatform?.files?.keptNote?.(authority)?.id || (_rapierPersistenceRuntime.broughtBack !== authority ? '' : undefined));
 			if (_rapierWordsRefused()) return {filename: rapier.document.filename, text: _rapierShownText(), authority, ...(note === undefined ? {} : {note})};
 			_rapierSettlePendingDocumentChange(); return {filename: rapier.document.filename, text: _rapierGetCanonicalText(), authority, ...(note === undefined ? {} : {note})};
-		}, _rapierKeepRefused) : null;
+		}, _rapierKeepRefused, () => {
+			if (!_rapierWordsRefused() || !_rapierPersistenceRuntime.refusedCopy) _rapierWarnPersistenceFailure();
+		}) : null;
 	if (!context.recoveryAttempt) context.recoveryAttempt = window.RapierBootAttempts?.begin('browser-recovery') || {held: false};
 	if (context.recoveryAttempt.held) _rapierPersistenceRuntime.recoveryHeld = true;
+	if (context.recoveryAttempt.quiet) _rapierPersistenceRuntime.recoveryUnsure = true;
 	return context.recoveryAttempt;
 }
 
@@ -27178,11 +27386,13 @@ function _rapierOfferUnreadRecovery() {
 }
 
 async function _rapierRetryUnreadRecoveryQuietly() {
-	if (window.RapierBootAttempts?.state()?.held) return false;
+	const attempts = window.RapierBootAttempts, holds = () => { const state = attempts?.state(); return !!state?.held && !state.quiet; };
+	if (holds()) return false;
 	try {
+		attempts?.reading();
 		const recovery = await _rapierReadBootRecovery({}, {manual: true});
 		const stored = recovery.selection.candidate;
-		const stays = () => !!window.RapierBootAttempts?.state()?.held || !_rapierPersistenceRuntime.recoveryHeld || !recovery.readable || _rapierPersistenceRuntime.historyUnavailable;
+		const stays = () => !_rapierPersistenceRuntime.recoveryHeld || !recovery.readable || _rapierPersistenceRuntime.historyUnavailable;
 		if (stays()) return false;
 		let parked = null;
 		if (stored && !(_rapierRecoveryHoldsNothing(stored) || _rapierRecoveryIsUntouchedWelcome(stored) || String(stored.text || '') === rapierWelcomeMarkdown())) {
@@ -27192,10 +27402,9 @@ async function _rapierRetryUnreadRecoveryQuietly() {
 		const offer = parked ? held.find(row => row.slot === parked.slot) : held[0];
 		if (parked && !offer || stays()) return false;
 		_rapierPersistenceRuntime.recoveryHeld = false;
-		window.RapierBootAttempts?.settle();
+		attempts?.settle(true);
 		for (const element of document.querySelectorAll('#toast-root [data-rapier-unread-offer]')) element.remove();
-		_rapierScheduleToastLift();
-		if (offer) _rapierOfferHeldRecovery(offer, held.filter(row => row !== offer));
+		if (offer) setTimeout(() => _rapierOfferHeldRecovery(offer, held.filter(row => row !== offer)), 1600);
 		Promise.resolve(rapierFlushDirty({snapshot: true, durable: true})).catch(() => {});
 		return true;
 	} catch (error) { console.warn('[rapier] saved draft remains unread', error); return false; }
@@ -27239,6 +27448,7 @@ async function _rapierReadBootRecovery(context, {manual = false} = {}) {
 			await _rapierHoldBootRecovery(null);
 			return {dbState, selection: {candidate: null}, outcome: 'blocked', readable: false};
 		}
+		await _rapierForgetLockedAtStart();
 		try { snapshot = _readLocalSnapshot(); }
 		catch (error) {
 			readable = false;
@@ -27330,6 +27540,7 @@ async function _rapierReadBootRecovery(context, {manual = false} = {}) {
 			dbState.undo = candidate.undo || null;
 			const newer = integrityIssue ? null : _rapierPersistenceRuntime.typed?.tail(candidate.documentAuthority, candidate.text,
 				(integrity, text) => _rapierIntegrityMatches(integrity, text));
+			if (!integrityIssue && typeof candidate.text === 'string') _rapierPersistenceRuntime.typed?.stands(candidate.documentAuthority, candidate.text, newer);
 			if (newer != null) try {
 				const ledger = RapierLedger.replaceLedgerText(candidate.carriedLedger, newer);
 				const {preparedSource: _, ...stored} = candidate;
@@ -28239,12 +28450,17 @@ const RAPIER_CALLOUT_TYPES = new Set([
 
 function _rapierCalloutSource(raw, type) {
 	const before = String(raw || '');
-	const marker = /^(\s*>\s*\[!)([A-Za-z][A-Za-z0-9_-]*)(\])/;
-	if (marker.test(before)) {
-		return before.replace(marker, (_match, prefix, _oldType, suffix) => prefix + type + suffix);
-	}
-
 	const newline = before.includes('\r\n') ? '\r\n' : '\n';
+	const marker = /^(\s*>\s*\[!)([A-Za-z][A-Za-z0-9_-]*)(\][ \t]*)/;
+	const match = marker.exec(before);
+	if (match) {
+		if (match[2].toUpperCase() !== type) {
+			return before.replace(/^(\s*>\s*\[!)([A-Za-z][A-Za-z0-9_-]*)(\])/, (_m, prefix, _oldType, suffix) => prefix + type + suffix);
+		}
+		const rest = before.slice(match[0].length).replace(/^\r?\n/, '');
+		return rest.split(/\r?\n/).map(line => line.replace(/^[ \t]{0,3}> ?/, '')).join(newline)
+			.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+	}
 
 	const quoteStart = /^([ \t]{0,3})>/.exec(before);
 	if (quoteStart) return quoteStart[1] + '> [!' + type + ']' + newline + before;
@@ -28284,10 +28500,17 @@ function rapierInsertCallout(requestedType) {
 	wrapper = _rapierBlockWrapperById(blockId);
 	if (!block || !wrapper) return false;
 	const before = String(block.raw || '');
-	const after = _rapierCalloutSource(before, type);
-	if (after === before) return true;
+	const rawAfter = _rapierCalloutSource(before, type);
+	if (rawAfter === before) return true;
+	if (rawAfter && !/^\s*>\s*\[!/.test(rawAfter)) {
+		const parsed = _rapierFinalizeParsedBlocks(_rapierRecoverSplitBlocks(_splitByTokenStream(rawAfter, md), rawAfter), rawAfter);
+		if (parsed.length > 1) return _replaceOneBlockWithRawSet(block, _rapierRawListOf(parsed), 0, 0, {
+			edit: false, preserveRaw: true, leading: parsed.map(row => row.leading),
+		});
+	}
+	const after = rawAfter || _rapierEmptyParagraphRaw(rapier.document.blocks.length);
 
-	_rapierCommitBlockEdit(block.id, before, after, {operation: 'document.change-block'});
+	if (!_rapierCommitBlockEdit(block.id, before, after, {operation: 'document.change-block'})) return false;
 	block.raw = after;
 	block.rendered = renderBlock(after);
 
@@ -28351,7 +28574,7 @@ function _rapierPlanImageLayoutChange(record, value) {
 		.find(row => row.start <= image.start && row.end >= tokenEnd);
 	if (!target || target.reason || target.level > 0) return null;
 	if (target.imageOnly) {
-		const stillPositioned = ['around', 'beside', 'box', 'behind', 'front'].includes(target.layout?.wrap);
+		const stillPositioned = !!target.layout?.wrap;
 		if (Object.hasOwn(value, 'width') && value.width == null && !stillPositioned) value = {...value, x: null};
 		const plan = layout.editLayout(source, md, {start: image.start, end: tokenEnd}, value, _rapierMarkdownEnvironment());
 		if (plan.reason) return null;
@@ -28436,7 +28659,6 @@ function _rapierCloseImageTools() {
 	_rapierImageRuntime.imageIndex = -1;
 	_rapierImageRuntime.image = null;
 	if (_rapierImageRuntime.toolbar) { _rapierImageRuntime.toolbar.hidden = true; _rapierScrollRuntime.place?.(); }
-	_rapierScheduleToastLift();
 }
 function _rapierCloseImagePreview() {
 	const preview = _rapierImageRuntime.lightbox;
@@ -28514,7 +28736,7 @@ async function _rapierReadImageFileBytes(file) {
 }
 async function _rapierReadRasterFile(file) {
     const assets = globalThis.RapierImageAssets;
-    if (typeof _rapierPictureWithoutPlace !== 'function' && !await _rapierPartReady('imagetools')) throw new Error('The picture tools did not load.');
+    if (typeof _rapierPictureWithoutPlace !== 'function' && !await _rapierPartReady('partshared')) throw new Error('The picture tools did not load.');
     const bytes = await _rapierPictureWithoutPlace(await _rapierReadImageFileBytes(file));
     const isJxl = assets.isJxl(bytes);
     let info, converted = false;
@@ -28660,9 +28882,9 @@ function _rapierPictureBlocked() { return (_rapierReadOnlyBlocked(false) || _rap
 function rapierInsertImage() {
     if (_rapierPictureBlocked()) return;
     _rapierSettleInput();
-    const target = _rapierImageInsertionTarget();
+    const target = _rapierImageInsertionTarget(), stamp = _rapierMutationStamp();
     if (typeof _rapierChooseRasterFile === 'function') _rapierChooseRasterFile(target);
-    else void _rapierPartReady('imagetools').then(ready => { if (ready) _rapierChooseRasterFile(target); });
+    else void _rapierPartReady('imagetools').then(ready => { if (ready && _rapierMutationStampSharesDocument(stamp) && !_rapierPictureBlocked()) _rapierChooseRasterFile(target); });
 }
 
 
@@ -28848,8 +29070,9 @@ function rapierInsertFootnote() {
 			).catch(error => showToast('Couldn’t add the footnote.', 'error', null, error));
 		},
 	});
+	const stamp = _rapierMutationStamp();
 	if (typeof _openFieldDialog === 'function') open();
-	else void _rapierPartReady('sheets').then(ready => { if (ready && !_rapierUserMutationBlocked()) open(); });
+	else void _rapierPartReady('sheets').then(ready => { if (ready && _rapierMutationStampSharesDocument(stamp) && !_rapierUserMutationBlocked()) open(); });
 }
 
 function rapierInsertRefLink() {
@@ -28888,8 +29111,9 @@ function rapierInsertRefLink() {
 			).catch(error => showToast('Couldn’t add the link.', 'error', null, error));
 		},
 	});
+	const stamp = _rapierMutationStamp();
 	if (typeof _openFieldDialog === 'function') open();
-	else void _rapierPartReady('sheets').then(ready => { if (ready && !_rapierUserMutationBlocked()) open(); });
+	else void _rapierPartReady('sheets').then(ready => { if (ready && _rapierMutationStampSharesDocument(stamp) && !_rapierUserMutationBlocked()) open(); });
 }
 
 async function _rapierHeadingSlugList(sourceText = null) {
@@ -29130,6 +29354,7 @@ function _setCursorCharOffset(container, charOffset) {
 			const sel = window.getSelection();
 			if (!sel) return false;
 			sel.removeAllRanges(); sel.addRange(r);
+			_rapierNudgeCaretOffSealed(container.closest('.block-edit'));
 			return true;
 		} catch (_) { return false; }
 	}
@@ -29350,13 +29575,14 @@ function _maybeAutoConvert(editDiv, block, options = null) {
 
 	const settle = raw => {
 		const before = editDiv._rapierHistoryBaselineRaw != null ? editDiv._rapierHistoryBaselineRaw : block.raw;
-		if (before !== raw) _rapierCommitBlockEdit(block.id, before, raw);
+		if (before !== raw && !_rapierCommitTyped(() => _rapierCommitBlockEdit(block.id, before, raw))) return false;
 		editDiv._rapierHistoryBaselineRaw = raw;
 		editDiv._rapierCheckpointFresh = true;
 		_rapierResetEditHistoryBurst(editDiv);
 		block.raw = raw;
 		block.dirty = true;
 		rapierDirty(block.id);
+		return true;
 	};
 	const caretAt = (target, at) => {
 		const range = document.createRange();
@@ -29434,7 +29660,7 @@ function _maybeAutoConvert(editDiv, block, options = null) {
 	if (/\n/.test(rest)) return false;
 	const literal = decision.literal + rest;
 	if (taken(literal)) return false;
-	settle(literal);
+	if (!settle(literal)) return false;
 	if (decision.kind === 'divider') {
 		_splitBlockAtCaret(editDiv, wrapper, block, selection.getRangeAt(0), { prefixRaw: decision.raw });
 		editDiv._rapierTypedLiteral = { blockId: block.id, raw: literal, caret, text: typedText };
@@ -30312,6 +30538,15 @@ function _rapierWysiwygWrapsAround(entry) {
 	const text = String(entry?.raw || '');
 	return /^(?:\s*<!--\s*md-layout:v1\b[^>]*-->\s*)*!\[/.test(text) && /<!--\s*md-layout:v1\b[^>]*\bwrap=around\b/i.test(text);
 }
+function _rapierWysiwygColumn() {
+	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
+	let column = host?.clientWidth || 0;
+	if (column > 0 && typeof getComputedStyle === 'function') {
+		const style = getComputedStyle(host);
+		column -= (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+	}
+	return column > 0 ? column : 680;
+}
 function _rapierWysiwygPictureEstimate(text) {
 	const direct = /!\[[^\]]*\]\((data:image\/[^)\s]+|https?:[^)\s]+)/i.exec(text)?.[1];
 	let href = direct || '';
@@ -30323,13 +30558,7 @@ function _rapierWysiwygPictureEstimate(text) {
 	const size = globalThis.RapierEmbeddedImages?.geometry?.(href) ||
 		globalThis.RapierImageAssets?.imagePlaceholderDimensions?.(href);
 	if (!(size?.width > 0 && size?.height > 0)) return 360;
-	const host = typeof document !== 'undefined' ? document.getElementById('editor-blocks') : null;
-	let column = host?.clientWidth || 0;
-	if (column > 0 && typeof getComputedStyle === 'function') {
-		const style = getComputedStyle(host);
-		column -= (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-	}
-	if (!(column > 0)) column = 680;
+	const column = _rapierWysiwygColumn();
 	const marker = /<!--\s*md-layout:v1\b[^>]*-->/i.exec(text)?.[0] || '';
 	const parsed = marker && globalThis.RapierMarkdownLayout?.parseLayout?.(marker);
 	const pctMatch = /\bwidth=(\d+(?:\.\d+)?)%/i.exec(marker);
@@ -30337,9 +30566,16 @@ function _rapierWysiwygPictureEstimate(text) {
 	const drawWidth = pct > 0 ? column * (pct / 100) : Math.min(column, size.width);
 	return Math.max(48, Math.min(6000, Math.round(drawWidth * size.height / size.width) + 28));
 }
+function _rapierHtmlFence(text) { return /^\s*(?:`{3,}|~{3,})html[ \t]*\{([^{}\n]*)\}[ \t]*(?:\r?\n|$)/i.exec(text); }
+function _rapierWysiwygHtmlEstimate(text) {
+	const said = _rapierHtmlFence(text)?.[1] || '', lines = /\bheight=["']?(\d*\.?\d+)/.exec(said);
+	const seen = /\bresize=["']?scale\b/.test(said) && (/\bviewport=["']?(\d+)x(\d+)/.exec(said) || [0, 640, 360]);
+	return Math.min(6000, Math.round(lines ? lines[1] * 28 : seen ? _rapierWysiwygColumn() * seen[2] / seen[1] : 332) + 28);
+}
 function _rapierWysiwygEstimateKind(raw) {
 	const text = String(raw || '');
 	if (/^(?:\s*<!--\s*md-layout:v1\b[^>]*-->\s*)*!\[[^\]]*\](?:\((?:data:image\/|https?:)|\[[^\]]*\])/i.test(text)) return 'picture';
+	if (_rapierHtmlFence(text)) return 'html';
 	if (_isTableBlock(text)) return 'table';
 	if (/^\s*(?:```|~~~)/.test(text)) return 'code';
 	if (/^\s*<details\b|^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO|DANGER)\]/i.test(text)) return 'callout';
@@ -30356,6 +30592,7 @@ function _rapierWysiwygEstimate(raw) {
 		return _rapierWysiwygPictureEstimate(text);
 	}
 	if (kind === 'table') return Math.min(6000, 88 + lines * 42);
+	if (kind === 'html') return _rapierWysiwygHtmlEstimate(text);
 	if (kind === 'code') return Math.min(6000, 72 + lines * 23);
 	if (kind === 'callout') return Math.min(6000, 92 + lines * 28);
 	if (kind === 'list') return Math.min(6000, 54 + lines * 25);
@@ -30409,7 +30646,7 @@ function _rapierWysiwygCalibrate(fresh) {
 	const factors = new Map();
 	for (const [kind, row] of sums) {
 		if (row.count < 3 || row.guess <= 0) continue;
-		const fit = {scale: Math.min(2, Math.max(0.5, row.seen / row.guess)), line: null};
+		const fit = {scale: Math.min(2, Math.max(0.25, row.seen / row.guess)), line: null};
 		const spread = row.count * row.xx - row.x * row.x;
 		if (kind === 'paragraph' && row.count >= 6 && spread > 0) {
 			const slope = (row.count * row.xy - row.x * row.seen) / spread, base = (row.seen - slope * row.x) / row.count;
@@ -30432,9 +30669,16 @@ function _rapierWysiwygCalibrate(fresh) {
 	let carry = 0;
 	for (const entry of ledger.entries.values()) {
 		if (entry.measured || entry.renderHidden || entry.foldedHidden) continue;
+		const wrapper = entry.wrapper, known = _rapierWysiwygRememberedHeight(entry.raw);
+		if (known && wrapper?.isConnected) {
+			entry.measured = known; calibration.measured++;
+			_rapierWysiwygWriteIntrinsic(wrapper, entry.intrinsic = Math.max(1, _rapierWysiwygLedgerEntryHeight(entry)));
+			if (wrapper.parentElement?.classList.contains('block-sleep-group')) groups.add(wrapper.parentElement);
+			continue;
+		}
 		const key = _rapierWysiwygCalibrationKey(entry.raw);
 		if (!factors.has(key) && !(key === 'heading1' && factors.has('heading'))) continue;
-		const wrapper = entry.wrapper, estimate = _rapierWysiwygCalibratedEstimate(entry.raw);
+		const estimate = _rapierWysiwygCalibratedEstimate(entry.raw);
 		if (wrapper && wrapper.isConnected && wrapper._rapierShellClass && _rapierShellClassesReady()) {
 			entry.estimate = _rapierShellQuantize(estimate + carry) || 24;
 			carry = Math.max(-8, Math.min(8, estimate + carry - entry.estimate));
@@ -31043,7 +31287,7 @@ function _rapierWysiwygLedgerFlushMeasurements() {
 	});
 	_rapierWysiwygLedger.pending.clear();
 
-	if (!changed.length) return;
+	if (!changed.length) { _rapierWysiwygCalibrate(0); return; }
 	_rapierWysiwygLedgerRebuild(changed);
 	_rapierWysiwygCalibrate(fresh);
 	if (!_rapierApplyEditorViewport() && !rapier.view.editorViewport)
@@ -32519,7 +32763,7 @@ function _bindScrollFab(fab, host, virtual) {
 		const ticks = labelState?.ticks || null;
 		const rank = ticks ? _rapierFastScrollTickRank(ticks, progress) : 0;
 		if (ticks === tickList && rank !== tickRank) {
-			try { navigator.vibrate?.(4); } catch (_) {}
+			_rapierFeel('tick', true, 4);
 			if (label?.classList.contains('visible') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
 				label.animate?.({ translate: ['0', '-1px 0', '0'] }, { duration: 160, easing: 'ease-out' });
 			}
@@ -33597,6 +33841,7 @@ async function _rapierAcquireWriterLease(take) {
 						release();
 					};
 					_rapierWriterRuntime.release = relinquish;
+					tabs?.holds?.(true);
 					finish(true);
 					await held;
 				},
@@ -33614,6 +33859,7 @@ async function _rapierAcquireWriterLease(take) {
 
 function _rapierWriterLeaseLost() {
 	_rapierWriterRuntime.release = null;
+	(typeof RapierTabSlot === 'undefined' ? null : RapierTabSlot)?.holds?.(false);
 	if (rapierHolds('other-window')) return;
 	_rapierWriterRuntime.lostFlush = rapierFlushDirty({ durable: true }).catch(() => false);
 	rapierHold('other-window', true);
@@ -33828,9 +34074,11 @@ async function _rapierBootStep(context, name, run, fallback, {progressCap = 0} =
 }
 
 function _rapierBootNotice(context) {
-	if (!context.missed) return;
+	const cut = context.recoveryAttempt?.quiet === true;
+	if (!context.missed && !cut) return;
+	context.missed ||= new Set();
 	const said = new Set(), steps = _rapierBootSteps();
-	const again = !context.recoveryAttempt?.held && !window.RapierBootAttempts?.state()?.held && (context.missed.has('recovery') || context.missed.has('restore')) && !context.missed.has('lease') && !rapierHolds('other-window');
+	const again = cut && !rapierHolds('other-window') || !context.recoveryAttempt?.held && !window.RapierBootAttempts?.state()?.held && (context.missed.has('recovery') || context.missed.has('restore')) && !context.missed.has('lease') && !rapierHolds('other-window');
 	if (!again) _rapierPersistenceRuntime.recoveryUnsure = false;
 	for (const name of context.missed) {
 		const words = steps[name];
@@ -33881,7 +34129,7 @@ async function _rapierBoot() {
 	try { await globalThis.RapierTabSlot?.ready; } catch (_) {}
 	_rapierPersistenceRuntime.tabSlotReady = true;
 	const starting = document.documentElement.classList.contains('rapier-first-early') ? null
-		: _rapierProgressOpen({label: 'Starting Rapier', after: 1000});
+		: _rapierProgressOpen({still: true, label: 'Starting Rapier', after: 1000});
 	const started = new MutationObserver(() => {
 		if (document.body.classList.contains('rapier-boot-failed') ||
 				(document.body.classList.contains('rapier-first-ready') && !_rapierDoorStarting())) {
@@ -33994,7 +34242,7 @@ async function _rapierBoot() {
 	if (context.params.has('gallery') && _rapierBootstrapRuntime.complete) void _rapierOpenGalleryLink(context.params.get('gallery'));
 }
 function _rapierStartBoot() {
-	globalThis.RapierDocumentPort = Object.freeze({offerAndroidApp: _rapierOfferAndroidApp, leave: _rapierLeave, undo: rapierUndo, redo: rapierRedo,
+	globalThis.RapierDocumentPort = Object.freeze({offerAndroidApp: _rapierOfferAndroidApp, undo: rapierUndo, redo: rapierRedo,
 		openDocument: _rapierUiBeginOpenDocument, newDocument: rapierNewDocument, save: rapierSave, flush: rapierFlushDirty,
 		metadata: _rapierDocumentMetadata, commitSplices: _rapierCommitSplices, backHold: _rapierBackHold, leave: _rapierLeave,
 		mutationBlocked: _rapierUserMutationBlocked, stamp: _rapierMutationStamp, stampIsCurrent: _rapierMutationStampIsCurrent,
@@ -34791,8 +35039,7 @@ function _rapierOpenSameBlockSelection(range, act = 'type') {
 	const surface = _blockSurfaceEl(wrapper);
 	if (!surface) return null;
 	const offsetOf = (node, at, side) => {
-		const mapped = globalThis.RapierImageFlow?.textOffset(surface, node, at);
-		return mapped === undefined ? _rapierOpenedOffset(wrapper, surface, node, at, side) : mapped;
+		return _rapierOpenedOffset(wrapper, surface, node, at, side);
 	};
 	const startOffset = offsetOf(range.startContainer, range.startOffset, 'start');
 	const endOffset = offsetOf(range.endContainer, range.endOffset, 'end');
@@ -37240,7 +37487,8 @@ async function _rapierLandDroppedFiles(files, target) {
 
 function _rapierDropGround(event) {
 	const target = event.target?.nodeType === Node.TEXT_NODE ? event.target.parentElement : event.target;
-	return target?.closest?.('#toast-root') ? document.elementsFromPoint(event.clientX, event.clientY).find(node => !node.closest('#toast-root')) : target;
+	const under = target?.closest?.('#toast-root') ? document.elementsFromPoint(event.clientX, event.clientY).find(node => !node.closest('#toast-root')) : target;
+	return [_editorHostEl(), document.getElementById('source-textarea')].find(area => area?.getClientRects().length && under?.contains(area)) || under;
 }
 function _rapierAnswerFileDrag(event) {
 	if (event.defaultPrevented || !Array.from(event.dataTransfer?.types || []).includes('Files')) return;
@@ -37279,21 +37527,21 @@ document.addEventListener('drop', function _rapierImportDroppedDocument(e) {
 			e.preventDefault();
 			if (rapier.access.readOnly) { srAnnounce('Read-only mode is on.'); return; }
 			if (rapier.document.docKind !== 'markdown') { showToast('Pictures work only in Markdown.', 'error'); return; }
-			const sourceTarget = {sourceSelection: _rapierHeavyRuntime.selection(source)};
+			const sourceTarget = {sourceSelection: _rapierHeavyRuntime.selection(source)}, stamp = _rapierMutationStamp();
 			void (_rapierPastePart
 				? _rapierPastePart.pastePicture(rasterFile, sourceTarget)
-				: _rapierPartReady('paste', 'Paste').then(ready => ready && _rapierPastePart.pastePicture(rasterFile, sourceTarget)));
+				: _rapierPartReady('paste', 'Paste').then(ready => ready && (_rapierMutationStampFollowed(stamp) ? _rapierPastePart.pastePicture(rasterFile, sourceTarget) : showToast('Document changed. Choose the picture again.', 'info'))));
 		}
 		return;
 	}
 	if (rasterFile) {
 		e.preventDefault();
 		const blockId = Number(_blockWrapperOf(target)?.dataset.blockId);
-		const dropTarget = {afterId: Number.isSafeInteger(blockId) ? blockId : _rapierInsertionAnchorBlockId()};
+		const dropTarget = {afterId: Number.isSafeInteger(blockId) ? blockId : _rapierInsertionAnchorBlockId()}, stamp = _rapierMutationStamp();
 		const vector = _rapierIsVectorFile(rasterFile);
 		void ((vector ? typeof _rapierPasteVectorImage : typeof _rapierPasteRasterImage) === 'function'
 			? (vector ? _rapierPasteVectorImage(rasterFile, dropTarget) : _rapierPasteRasterImage(rasterFile, dropTarget))
-			: _rapierPartReady('imagetools').then(ready => ready && (vector ? _rapierPasteVectorImage(rasterFile, dropTarget) : _rapierPasteRasterImage(rasterFile, dropTarget))));
+			: _rapierPartReady('imagetools').then(ready => ready && _rapierMutationStampSharesDocument(stamp) && !_rapierUserMutationBlocked() && (vector ? _rapierPasteVectorImage(rasterFile, dropTarget) : _rapierPasteRasterImage(rasterFile, dropTarget))));
 		return;
 	}
 	if (target.closest && target.closest('.block-edit')) return;
@@ -38043,7 +38291,11 @@ function _rapierPasteIntoCode(editDiv, payload) {
 
 function _rapierRunLargePasteViaPart(record, payload, nativeInput = null) {
 	if (_rapierPastePart) return _rapierPastePart.runLargePaste(record, payload, nativeInput);
-	return _rapierPartReady('paste', 'Paste').then(ready => ready ? _rapierPastePart.runLargePaste(record, payload, nativeInput) : false);
+	return _rapierPartReady('paste', 'Paste').then(ready => {
+		if (ready) return _rapierPastePart.runLargePaste(record, payload, nativeInput);
+		if (nativeInput) nativeInput.running = false;
+		return false;
+	});
 }
 
 function _rapierReadRangeToClipboard(range, clipboardData) {
@@ -38053,6 +38305,7 @@ function _rapierReadRangeToClipboard(range, clipboardData) {
 }
 
 function _rapierHandlePaste(event) {
+	if (event.isTrusted && _rapierHoldWhileBound(event, [{kind: 'paste', row: {data: _rapierEarlyTransfer(event.clipboardData)}}])) return true;
 	_rapierLeaveTaskBox();
 	const result = _rapierApplyPaste(event), receipt = _rapierEditingRuntime.inputPasteReceipts.get(event);
 	if (receipt) receipt.result = result;
@@ -40717,19 +40970,15 @@ function _rapierRenderedBoundaryToCanonical(wrapper, block, node, offset, span, 
 	const checkpoint = editing && live._rapierCheckpointFresh === true && live._rapierHistoryBaselineRaw === block.raw &&
 		rapier.document.source.readSlice(span.start, span.end) === block.raw;
 	if ((block.dirty || editing && live._rapierCheckpointFresh === false) && !checkpoint) return null;
-	const projected = globalThis.RapierImageFlow?.sourcePoint(wrapper, block, node, offset);
-	if (projected === null || (projected?.transformed === true && !allowMarks)) return null;
-	if (projected !== undefined) { node = projected.node; offset = projected.offset; }
-	if (!node || (projected === undefined && !_nodeInside(live, node))) return null;
+	if (!node || !_nodeInside(live, node)) return null;
 	if (_blockUsesRawEditor(block.raw) && (editing || !side)) {
 		if (!editing || String(live.textContent || '') !== String(block.raw || '')) return null;
 		const point = _charOffsetForRangePoint(live, node, Number(offset) || 0);
 		return point >= 0 && point <= String(block.raw || '').length ? span.start + point : null;
 	}
 	if (node.nodeType !== Node.TEXT_NODE ||
-			(projected === undefined && _rapierRenderedBoundaryHasSourceTransform(node, live, allowMarks))) return null;
-	let text = String(node.nodeValue || '');
-	let point = Number(offset);
+			_rapierRenderedBoundaryHasSourceTransform(node, live, allowMarks)) return null;
+	let {text, point, first} = globalThis.RapierImageLayout.runAcross(node, Number(offset)); node = first;
 	if (!text || !Number.isSafeInteger(point) || point < 0 || point > text.length) return null;
 	const raw = String(block.raw || '');
 	const hidden = [];
@@ -40769,7 +41018,7 @@ function _rapierRenderedBoundaryToCanonical(wrapper, block, node, offset, span, 
 	}
 	if (found < 0) return null;
 	if (visibleFrom(found + 1) >= 0) {
-		if (!allowMarks || projected !== undefined) return null;
+		if (!allowMarks) return null;
 		let shown = '';
 		const reach = at => {
 			if (at === node) return true;
@@ -40969,7 +41218,7 @@ function _rapierResolveExactCanonicalSelection(capture = null, admit = null) {
 	const startBlock = _rapierBoundBlock(startWrapper);
 	const endBlock = _rapierBoundBlock(endWrapper);
 	if (!startBlock || !endBlock) return null;
-	const spans = _rapierExcerptCanonicalBlockSpans();
+	const spans = _rapierExcerptCanonicalBlockSpans([startBlock.id, endBlock.id]);
 	const startSpan = spans.get(Number(startBlock.id));
 	const endSpan = spans.get(Number(endBlock.id));
 	if (!startSpan || !endSpan) return null;
@@ -42605,9 +42854,9 @@ function renderHistory() {
 	const locked = !!rapier.access.readOnly;
 	const depth = rapier.undo.cursor - (visit ? _rapierEdgeSteps(visit) : 0);
 	const undoLabel = pending ? 'undo typing'
-		: 'undo ' + _rapierHistoryActionLabel(rapier.undo.branch[depth - 1] || null, 'change');
+		: 'undo ' + _rapierHistoryActionLabel(rapier.undo.branch.findLast((row, at) => at < depth && row.transaction.operation !== 'document.auto-name') || null, 'change');
 	const redoLabel = 'redo ' + _rapierHistoryActionLabel(rapier.undo.branch[rapier.undo.cursor] || null, 'change');
-	_rapierDialSay(refs.undo, undoLabel, locked || rapier.undo.applying || !(depth > 0 || pending));
+	_rapierDialSay(refs.undo, undoLabel, locked || rapier.undo.applying || !(depth > 0 && !_rapierNoteCame(rapier.undo.branch[depth - 1]) || pending));
 	_rapierDialSay(refs.redo, redoLabel, locked || rapier.undo.applying || rapier.undo.cursor >= rapier.undo.branch.length);
 }
 
@@ -42866,7 +43115,7 @@ function _rapierUiRequestSourceView(options = null) {
 			}
 			const captured = await _rapierCaptureSettledExternalDocument();
 			if (!captured || !current() || token !== _rapierUiViewTransition.token || rapier.view.mode !== mode) return false;
-			task = _rapierProgressTask({label: 'Opening source', current: () => token === _rapierUiViewTransition.token &&
+			task = _rapierProgressTask({still: true, label: 'Opening source', current: () => token === _rapierUiViewTransition.token &&
 				rapier.view.mode === mode && _rapierMutationStampIsCurrent(captured.stamp) && current()});
 			await task.yield(0);
 			await globalThis.RapierSourceAssets?.prepare(captured.canonical,
@@ -43587,7 +43836,11 @@ function renderSettings() {
 	for (const group of document.querySelectorAll('[data-switch]')) {
 		const field = group.dataset.switch;
 		renderSwitch(group, field === 'readOnly' ? (locked ? 'on' : 'off') : field === 'theme' ? RapierPreferences.look(field) : field === 'language' ? globalThis.RapierWords?.language || 'en' : RapierPreferences.read(field));
-		if (field === 'language') group.hidden = !(globalThis.RapierWords?.languages.length > 1);
+		if (field === 'language') {
+			const languages = globalThis.RapierWords?.languages || [];
+			group.hidden = languages.length < 2;
+			for (const button of group.querySelectorAll('button[data-value]')) button.hidden = !languages.includes(button.dataset.value);
+		}
 	}
 	for (const button of refs.readOnlySwitch.querySelectorAll('button')) {
 		button.disabled = button.dataset.value === 'off' && forced;
@@ -43772,7 +44025,7 @@ function _rapierUiSetSettingsOpen(open, reason = '') {
 	_rapierUi.recentOpen = false;
 	renderRecents();
 	beside(renderSettings);
-	beside(_rapierStatsCurrent);
+	beside(() => { if (rapier.view.mode === 'source') _rapierStatsRuntime.pending = true; _rapierStatsCurrent(); });
 	void _rapierStorageRefresh();
 	void globalThis.RapierPdfPlugin?.checkInstalled().then(_rapierPdfSettingsRefresh).catch(() => {});
 	openDialog(refs.settingsOverlay, { panel: '#settings-panel', onEscape: () => {
@@ -43890,7 +44143,6 @@ function renderFormatToolbarVisibility(toolbar, visible, excerptOnly) {
 		toolbar.inert = true;
 		delete toolbar.dataset.excerptOnly;
 		toolbar.setAttribute('aria-label', 'text formatting');
-		_rapierScheduleToastLift();
 		return true;
 	}
 	if (excerptOnly) toolbar.dataset.excerptOnly = 'true';
@@ -43899,314 +44151,8 @@ function renderFormatToolbarVisibility(toolbar, visible, excerptOnly) {
 	toolbar.classList.add('visible');
 	toolbar.setAttribute('aria-hidden', 'false');
 	toolbar.inert = false;
-	_rapierScheduleToastLift();
 	return true;
 }
-
-let _rapierToastLiftFrame = 0;
-function _rapierScheduleToastLift() {
-	if (_rapierToastLiftFrame) return;
-	const root = document.getElementById('toast-root');
-	if (!root) return;
-	let up = _rapierNotesPart?.state.snack;
-	for (let child = root.firstElementChild; !up && child; child = child.nextElementSibling) up = !child.hidden;
-	if (!up && !root.inert && !root.dataset.rapierTransientState && !root.style.maxHeight && !root.style.getPropertyValue('--rapier-toast-lift') && !root.hasAttribute('data-rapier-centered')) return;
-	if (root.dataset.rapierTransientState === 'waiting') {
-		const since = _rapierNow() - (root._rapierLiftAt || 0);
-		if (since < 500) { _rapierToastLiftFrame = setTimeout(() => { _rapierToastLiftFrame = 0; _rapierScheduleToastLift(); }, 500 - since); return; }
-	}
-	_rapierToastLiftFrame = requestAnimationFrame(() => { _rapierToastLiftFrame = 0; root._rapierLiftAt = _rapierNow(); if (typeof _rapierUpdateToastLift === 'function') _rapierUpdateToastLift(); });
-}
-function _rapierUpdateToastLift() {
-	_rapierProgressFollowModal();
-	const model = _rapierTransientModel();
-	const root = document.getElementById('toast-root');
-	if (!root) return;
-	_rapierYieldRestoreCard();
-	if (!root._rapierToastListen) {
-		root._rapierToastListen = true;
-		const blocks = document.getElementById('editor-blocks');
-		const toastObserver = new MutationObserver(records => {
-			for (const record of records) {
-				const target = record.target && record.target.nodeType === 1 ? record.target : record.target && record.target.parentElement;
-				if (blocks && target && blocks !== target && blocks.contains(target)) continue;
-				if (target && !root.contains(target)) {
-					if (record.type === 'attributes' && record.oldValue === target.getAttribute(record.attributeName)) continue;
-					if (target.parentElement?.closest('[hidden],[inert]')) continue;
-					if (record.type !== 'attributes' && target.closest('[hidden],[inert]')) continue;
-					if (record.type === 'childList' && (
-						target.parentElement === document.head && /^(?:SCRIPT|TITLE)$/.test(target.tagName) ||
-						target === document.head && [...record.addedNodes, ...record.removedNodes].every(node =>
-							node.nodeType !== Node.ELEMENT_NODE || /^(?:SCRIPT|TITLE)$/.test(node.nodeName))
-					)) continue;
-				}
-				_rapierScheduleToastLift(); return;
-			}
-		});
-		toastObserver.observe(document.documentElement, {
-			subtree: true, childList: true, attributes: true, attributeOldValue: true,
-			attributeFilter: ['class', 'hidden', 'open', 'aria-hidden', 'data-expanded'],
-		});
-		root._rapierToastObserver = toastObserver;
-		window.addEventListener('orientationchange', _rapierScheduleToastLift);
-		window.addEventListener('scroll', _rapierScheduleToastLift, {passive: true});
-		root.addEventListener('scroll', _rapierScheduleToastLift, {passive: true});
-		const settled = event => { if (event.target.parentElement === root) _rapierScheduleToastLift(); };
-		root.addEventListener('animationend', settled);
-		root.addEventListener('transitionend', settled);
-		new MutationObserver(_rapierScheduleToastLift).observe(root, {childList: true});
-		const observer = new ResizeObserver(_rapierScheduleToastLift);
-		root._rapierToastSizes = {observer, observed: new Set([root])};
-		observer.observe(root);
-	}
-	const centered = !document.querySelector('dialog[open][role="alertdialog"]:modal') && !!root.querySelector(globalThis.RapierPlatform?.environment?.android === true
-		? ':scope > .toast:not([hidden]), :scope > .rapier-progress, :scope > .restore-notice:not([hidden])'
-		: ':scope > .toast[data-notice-kind="read-only-file"]:not([hidden]), :scope > .rapier-progress');
-	root.toggleAttribute('data-rapier-centered', centered);
-	if (centered) { delete root.dataset.rapierTransientState; root.inert = false; root.style.removeProperty('--rapier-toast-lift'); root.style.maxHeight = ''; }
-	if (root._rapierToastSizes) {
-		const {observer, observed} = root._rapierToastSizes;
-		for (const el of observed) if (el !== root && el.parentElement !== root) { observer.unobserve(el); observed.delete(el); }
-		for (const el of root.children) if (!observed.has(el)) { observed.add(el); observer.observe(el); }
-	}
-	if (centered ? ![...root.children].some(toast => !toast.hidden && (toast === _rapierUi.refs?.restoreCard || toast._rapierLife)) : ![...root.children].some(toast => !toast.hidden)) {
-		if (!centered) {
-			root.style.removeProperty('max-height');
-			root.removeAttribute('data-rapier-notice-scroll');
-			delete root.dataset.rapierTransientState;
-			root.inert = false;
-			root.style.removeProperty('--rapier-toast-lift');
-		}
-		const held = root._rapierRoomOverlay;
-		if (held) held.style.removeProperty('--rapier-toast-room');
-		root._rapierRoomOverlay = null;
-		if (!centered) {
-			if (_rapierUi.refs?.restoreCard) _rapierUi.refs.restoreCard._rapierNoticeExposure = null;
-			_rapierUiRestore.pauseClock();
-		}
-		try { _rapierNotesPart?.snackPlace(); } catch (_) {}
-		return;
-	}
-	const safeArea = () => {
-		let probe = document.getElementById('rapier-safe-area-probe');
-		if (!probe) {
-			probe = document.createElement('div');
-			probe.id = 'rapier-safe-area-probe';
-			probe.setAttribute('aria-hidden', 'true');
-			probe.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);pointer-events:none;visibility:hidden';
-			document.documentElement.appendChild(probe);
-		}
-		const style = getComputedStyle(probe);
-		return {
-			top: parseFloat(style.paddingTop) || 0,
-			right: parseFloat(style.paddingRight) || 0,
-			bottom: parseFloat(style.paddingBottom) || 0,
-			left: parseFloat(style.paddingLeft) || 0,
-		};
-	};
-	const sample = () => {
-		const layoutBottom = _rapierLayoutClientBottom();
-		const layout = {left: 0, top: 0, right: Math.max(window.innerWidth || 0, document.documentElement.clientWidth || 0), bottom: layoutBottom};
-		const vv = window.visualViewport;
-		const visual = vv
-			? {left: vv.offsetLeft, top: vv.offsetTop, right: vv.offsetLeft + vv.width, bottom: vv.offsetTop + vv.height}
-			: layout;
-		return {layout, visual, visibleBottom: _rapierVisibleViewportClientBottom(), nativeBottomInset: _rapierNativeBottomInset(), safeArea: safeArea()};
-	};
-	const painted = el => {
-		if (!el || el.closest('[hidden],[inert]')) return null;
-		const box = el.getBoundingClientRect();
-		if (!(box.width > 0 && box.height > 0)) return null;
-		const style = getComputedStyle(el);
-		if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return null;
-		return {box, style};
-	};
-	const inDraw = !!root.closest('.rapier-draw-surface');
-	const modalHome = _rapierDialogRuntime.isolation.includes(root.parentElement) ? root.parentElement : null;
-	const collect = skip => {
-		const surfaces = [];
-		const inventory = model.surfaces.inventory;
-		if (!inventory || !Array.isArray(inventory.surfaces)) return surfaces;
-		const decls = inventory.surfaces.filter(decl => decl.interactive === true && !(skip && skip.has(decl.id)) && decl.selector && !decl.selector.includes('::'));
-		let found;
-		try { found = document.querySelectorAll(decls.map(decl => decl.selector).join(',')); }
-		catch (_) { found = null; }
-		for (const decl of decls) {
-			let matches = [];
-			if (found) { for (const el of found) { try { if (el.matches(decl.selector)) matches.push(el); } catch (_) {} } }
-			else { try { matches = document.querySelectorAll(decl.selector); } catch (_) { continue; } }
-			const many = matches.length > 1;
-			for (let i = 0; i < matches.length; i++) {
-				if (matches[i].contains(root)) continue;
-				if (modalHome && modalHome.contains(matches[i])) continue;
-				const seen = painted(matches[i]);
-				if (!seen) continue;
-				const {box, style} = seen;
-				if (style.pointerEvents === 'none' && (style.opacity === '0' || parseFloat(style.opacity) === 0)) continue;
-				if (inDraw && style.pointerEvents === 'none') {
-					for (const part of matches[i].children) {
-						const inner = painted(part);
-						if (inner && inner.style.pointerEvents !== 'none') surfaces.push({id: decl.id + '>' + surfaces.length, role: decl.role, interactive: true, rect: {left: inner.box.left, top: inner.box.top, right: inner.box.right, bottom: inner.box.bottom}});
-					}
-					continue;
-				}
-				const surface = {
-					id: many ? decl.id + ':' + i : decl.id,
-					role: decl.role,
-					interactive: true,
-					rect: {left: box.left, top: box.top, right: box.right, bottom: box.bottom},
-				};
-				if (decl.on) surface.on = decl.on;
-				surfaces.push(surface);
-			}
-		}
-		for (const el of root.closest('.rapier-signature-view')?.querySelectorAll('.rapier-signature-bar, .rapier-signature-sheet') || []) {
-			const seen = painted(el);
-			if (seen) surfaces.push({id: 'signature-bar:' + surfaces.length, role: 'bar', interactive: true, rect: {left: seen.box.left, top: seen.box.top, right: seen.box.right, bottom: seen.box.bottom}});
-		}
-		return surfaces;
-	};
-	const naturalRect = viewSample => {
-		const {cssBaseBottom} = model.viewport.usableViewport(viewSample);
-		const box = root.getBoundingClientRect();
-		let height = 0, count = 0;
-		for (const child of root.children) {
-			if (child.hidden) continue;
-			const h = child.getBoundingClientRect().height;
-			if (h > 0) { height += h; count++; }
-		}
-		if (!count || height <= 0) return null;
-		if (count > 1) {
-			const gap = parseFloat(getComputedStyle(root).rowGap || getComputedStyle(root).gap) || 0;
-			height += gap * (count - 1);
-		}
-		const width = box.width || (box.right - box.left);
-		if (!(width > 0)) return null;
-		return {left: box.left, right: box.left + width, top: cssBaseBottom - height, bottom: cssBaseBottom};
-	};
-	const hits = new Map();
-	let noticeClip = null;
-	const hittable = el => {
-		if (!el) return {reachable: false, complete: false};
-		if (hits.has(el)) return hits.get(el);
-		const box = el.getBoundingClientRect();
-		const clip = noticeClip || (noticeClip = root.getBoundingClientRect());
-		const left = Math.max(box.left, clip.left), right = Math.min(box.right, clip.right);
-		const top = Math.max(box.top, clip.top), bottom = Math.min(box.bottom, clip.bottom);
-		const x = (left + right) / 2, y = (top + bottom) / 2;
-		const through = getComputedStyle(el).pointerEvents === 'none';
-		if (through) el.style.pointerEvents = 'auto';
-		const hit = document.elementFromPoint(x, y);
-		if (through) el.style.removeProperty('pointer-events');
-		const reachable = right > left && bottom > top && !!(hit && (hit === el || el.contains(hit)));
-		const result = {reachable, complete: reachable && box.top >= clip.top && box.bottom <= clip.bottom && box.left >= clip.left && box.right <= clip.right};
-		hits.set(el, result);
-		return result;
-	};
-	const apply = result => {
-		const waiting = result.status !== 'placed';
-		if (waiting) {
-			if (root.dataset.rapierTransientState !== 'waiting') root.dataset.rapierTransientState = 'waiting';
-			if (!root.inert) root.inert = true;
-		} else {
-			delete root.dataset.rapierTransientState;
-			root.inert = false;
-			const lift = Math.max(0, Math.round(result.cssLift || 0));
-			const current = root.style.getPropertyValue('--rapier-toast-lift');
-			const next = lift > 0 ? lift + 'px' : '';
-			if (current !== next) {
-				if (lift > 0) root.style.setProperty('--rapier-toast-lift', next);
-				else root.style.removeProperty('--rapier-toast-lift');
-			}
-		}
-	};
-	const leaveRoom = px => {
-		const home = root.parentElement, held = root._rapierRoomOverlay;
-		const overlay = home?.classList.contains('settings-overlay') && !home.classList.contains('restore-modal-overlay') ? home : null;
-		if (held && held !== overlay) held.style.removeProperty('--rapier-toast-room');
-		root._rapierRoomOverlay = overlay;
-		if (!overlay) return;
-		if (px > 0) overlay.style.setProperty('--rapier-toast-room', px + 'px');
-		else overlay.style.removeProperty('--rapier-toast-room');
-	};
-	root._rapierViewport = model.viewport.advanceViewport(root._rapierViewport, sample());
-	const view = root._rapierViewport;
-	const measure = status => {
-		for (const toast of root.children) {
-			const exposure = status === 'placed' && !toast.hidden ? hittable(toast) : {reachable: false, complete: false};
-			toast._rapierNoticeExposure = exposure;
-			if (toast === _rapierUi.refs?.restoreCard) {
-				if (exposure.complete) _rapierUiRestore.startClock();
-				else _rapierUiRestore.pauseClock();
-			}
-			const life = toast._rapierLife;
-			if (!life || !life.state) continue;
-			const reachable = life.state.remainingMs === null ? exposure.reachable : exposure.complete;
-			const next = model.life.stepTransient(life.state, {
-				type: 'measure', nowMs: _rapierNow(), status, epoch: view.epoch, measuredEpoch: view.epoch, reachable,
-			});
-			life.state = next.state;
-			if (life.state.phase === 'closed') {
-				if (typeof toast._rapierDismiss === 'function') toast._rapierDismiss();
-			} else if (typeof toast._rapierArm === 'function') toast._rapierArm();
-		}
-		try { _rapierNotesPart?.snackPlace(); } catch (_) {}
-	};
-	if (centered) { leaveRoom(0); measure('placed'); return; }
-	const {viewport} = model.viewport.usableViewport(view.sample);
-	const panel = modalHome?.classList.contains('settings-overlay') && !modalHome.classList.contains('restore-modal-overlay') && modalHome.classList.contains('open')
-		? modalHome.querySelector(':scope > .settings-panel') : null;
-	const panelEdge = panel ? parseFloat(getComputedStyle(panel).left) : NaN;
-	const beside = panelEdge >= 240 && panelEdge - viewport.left >= 240;
-	const left = viewport.left + 'px', right = Math.max(0, view.sample.layout.right - viewport.right, beside ? view.sample.layout.right - panelEdge : 0) + 'px';
-	if (root.style.left !== left) root.style.left = left;
-	if (root.style.right !== right) root.style.right = right;
-	const natural = naturalRect(view.sample);
-	if (!natural) {
-		root.style.removeProperty('max-height');
-		root.removeAttribute('data-rapier-notice-scroll');
-		apply({status: 'placed', cssLift: 0});
-		leaveRoom(0);
-		if (_rapierUi.refs?.restoreCard) _rapierUi.refs.restoreCard._rapierNoticeExposure = null;
-		_rapierUiRestore.pauseClock();
-		try { _rapierNotesPart?.snackPlace(); } catch (_) {}
-		return;
-	}
-	const surfaces = collect(new Set(inDraw ? ['toast-container', 'draw-stage'] : ['toast-container']));
-	if (inDraw) {
-		for (const part of root.parentElement.querySelectorAll(':scope > :not(.rapier-draw-stage):not(#toast-root), .rapier-draw-tool-menu')) {
-			const seen = painted(part);
-			if (seen && seen.style.pointerEvents !== 'none') surfaces.push({id: 'draw-control:' + surfaces.length, role: 'bar', interactive: true, rect: {left: seen.box.left, top: seen.box.top, right: seen.box.right, bottom: seen.box.bottom}});
-		}
-	}
-	const edit = inDraw ? null : document.getElementById('editor-blocks'), sel = edit?.contains(document.activeElement) && window.getSelection();
-	const line = sel?.rangeCount && _nodeInside(edit, sel.getRangeAt(0).startContainer) && _rapierCaretClientRect(sel.getRangeAt(0));
-	if (line?.height > 0) { const box = edit.getBoundingClientRect(); surfaces.push({id: 'caret-line', role: 'transient', interactive: true, rect: {left: box.left, top: line.top, right: box.right, bottom: line.bottom}}); }
-	const blocked = surfaces.filter(surface => surface.rect.left < natural.right && surface.rect.right > natural.left &&
-		surface.rect.top < viewport.bottom && surface.rect.bottom > viewport.top).map(surface => surface.rect).sort((a, b) => a.top - b.top);
-	let edge = viewport.top, available = 0;
-	for (const rect of blocked) {
-		available = Math.max(available, rect.top - edge);
-		edge = Math.max(edge, rect.bottom);
-	}
-	available = Math.max(0, Math.floor(Math.max(available, viewport.bottom - edge)));
-	const height = Math.min(natural.bottom - natural.top, available), limit = available + 'px';
-	if (root.style.maxHeight !== limit) root.style.maxHeight = limit;
-	root.toggleAttribute('data-rapier-notice-scroll', natural.bottom - natural.top > height);
-	const result = model.viewport.placeViewportTransient({
-		sample: view.sample,
-		epoch: view.epoch,
-		measuredEpoch: view.epoch,
-		settled: true,
-		surfaces,
-		transient: {rect: {...natural, top: natural.bottom - height}},
-	});
-	apply(result);
-	const status = result.status === 'placed' ? 'placed' : 'wait';
-	leaveRoom(status === 'placed' && !beside ? Math.ceil(root.getBoundingClientRect().height) : 0);
-	measure(status);
-}
-window.addEventListener('resize', _rapierScheduleToastLift);
 
 function renderPickers() {
 	const refs = _rapierUi.refs;
@@ -44265,9 +44211,7 @@ function _rapierUiFinishPicker(kind) {
 }
 
 function _rapierUiDismissHighlightPicker() {
-	const owned = _rapierUi.refs.highlightPicker.contains(document.activeElement);
-	_rapierUiClosePicker('highlight', false);
-	if (owned) rapierFocusEditingHost();
+	_rapierUiFinishPicker('highlight');
 }
 
 function _rapierUiToolbarTabNeighbour(trigger, backwards) {
@@ -44661,9 +44605,8 @@ const _rapierUiRestore = {
 	},
 
 	startClock() {
-		if (!this.visible || !_rapierUi.refs?.restoreCard?._rapierNoticeExposure?.complete || this.clockTimer || this.focusHeld || this.pointerHeld ||
+		if (!this.visible || _rapierUi.refs?.restoreCard?.hidden !== false || 'early' in _rapierUi.refs.restoreCard.dataset || this.clockTimer || this.focusHeld || this.pointerHeld ||
 				document.visibilityState === 'hidden') return;
-		if (document.getElementById('toast-root')?.dataset.rapierTransientState === 'waiting') return;
 		this.deadline = _rapierNow() + Math.max(0, this.remaining);
 		const tick = () => {
 			if (!this.visible) { this.clearClock(); return; }
@@ -44720,7 +44663,6 @@ const _rapierUiRestore = {
 	},
 	renderPresentationReset(resetEntryAnimation) {
 		const card = _rapierUi.refs.restoreCard;
-		card._rapierNoticeExposure = null;
 		card._rapierNoticeSwipe?.reset();
 		if (resetEntryAnimation) card.style.removeProperty('animation');
 	},
@@ -44761,9 +44703,12 @@ function renderRestore() {
 	const booting = !_rapierBootstrapRuntime.complete && !!document.documentElement?.classList?.contains('rapier-script') &&
 		!document.body?.classList?.contains('rapier-first-ready');
 	const covered = booting || _rapierDocumentCovered();
-	const wasShown = !refs.restoreCard.hidden;
-	hide(refs.restoreCard, covered || !(state.visible || lease) || _rapierOtherNoticeUp() && !lease);
-	if (wasShown && refs.restoreCard.hidden) _rapierShowWaitingOffer();
+	const wasShown = !refs.restoreCard.hidden && !('early' in refs.restoreCard.dataset);
+	const early = booting && (state.visible || 'early' in refs.restoreCard.dataset) && !lease;
+	if (early !== 'early' in refs.restoreCard.dataset) { if (early) refs.restoreCard.dataset.early = ''; else delete refs.restoreCard.dataset.early; changed = true; }
+	hide(refs.restoreCard, !early && (covered || !(state.visible || lease) || _rapierOtherNoticeUp() && !lease));
+	if (early && !state.visible) return;
+	if (refs.restoreCard.hidden && (wasShown || !state.visible)) _rapierShowWaitingOffer();
 	if (lease) refs.restoreCard.dataset.lease = 'true'; else delete refs.restoreCard.dataset.lease;
 
 	text(refs.restoreLine, lease ? 'editing in another ' + _rapierUiWords().pane
@@ -44784,7 +44729,7 @@ function renderRestore() {
 	refs.restoreModalMessage.textContent = notice ? String(notice.message ?? '') : '';
 	if (notice && notice.tier === 3) openDialog(refs.restoreModalOverlay, { panel: '.settings-panel' });
 	else closeDialog(refs.restoreModalOverlay);
-	if (changed) try { _rapierScheduleToastLift(); } catch (_) {}
+	if (changed) refs.restoreCard.hidden || early ? state.pauseClock() : state.startClock();
 }
 
 function _rapierUiSyncOpen(vault = null) {
@@ -45700,6 +45645,7 @@ function _rapierUiMount() {
 		dismiss: direction => _rapierUiRestore.dismiss(direction),
 	});
 	new MutationObserver(_rapierYieldRestoreCard).observe(document.getElementById('toast-root'), {childList: true});
+	_rapierWatchNoticeRoom();
 	refs.restoreCard.addEventListener('focusin', () => _rapierUiRestore.focusIn());
 	refs.restoreCard.addEventListener('focusout', () => _rapierUiRestore.focusOut());
 	document.addEventListener('visibilitychange', () => {
@@ -45807,7 +45753,6 @@ function _rapierUiMount() {
 	renderViewSurfaces();
 	renderViewToggle();
 	renderLineFurniture();
-	renderVisibleSurfaces();
 	renderVisibleSurfaces();
 	_rapierEmbedPart?.renderChrome();
 	globalThis.RapierFindPart?.renderBar();

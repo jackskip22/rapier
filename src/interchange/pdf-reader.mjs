@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {escapeMarkup, bounds, willLine, carried, plain, linesFrom, inline, drawnBullets, lexicon, columnCut, spliceReadingOrder, geometricBlocks, documentStyles, dropCaps, runningMatter, renderBlocks} from './page-layout.mjs';
+import {escapeMarkup, bounds, willLine, carried, plain, linesFrom, inline, drawnBullets, lexicon, columnCut, orderColumns, spliceReadingOrder, geometricBlocks, tableGoesOn, documentStyles, dropCaps, runningMatter, renderBlocks} from './page-layout.mjs';
 const PDF_LIMITS = Object.freeze({bytes: 25 * 1024 * 1024, textPages: 4096,
   imagePages: 256, textItems: 1000000, pageTextCharacters: 4 * 1024 * 1024, pagePixels: 4 * 1024 * 1024,
   pageSide: 4096, sourceImagePixels: 16 * 1024 * 1024,
@@ -172,24 +172,29 @@ function softHyphens(runs, operators, api) {
     const text=glyphs.map(g=>typeof g==='object'?g?.unicode||'':'').join('');
     if(!text.endsWith('\u00ad'))continue;
     const stem=text.slice(0,-1).trim();if(!stem)continue;
-    const run=runs.find(r=>r.order>after&&r.str.endsWith(stem));
-    if(run){run.str+='\u00ad';after=run.order;}
+    const run=runs.find(r=>r.order>after&&r.str.trimEnd().endsWith(stem));
+    if(run){run.str=run.str.trimEnd()+'\u00ad';after=run.order;}
   }
 }
 
-function footnotes(pages) {
-  const notes=[], idCache=new WeakMap();
-  let idRefs=0;
-  const ids=(node,depth=0)=>{
+function contentIds() {
+  const cache=new WeakMap();
+  let refs=0;
+  const walk=(node,depth=0)=>{
     if(!node)return [];
-    const hit=idCache.get(node);
-    if(depth>64||hit===null||++idRefs>100000)throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');
+    const hit=cache.get(node);
+    if(depth>64||hit===null||++refs>100000)throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');
     if(hit)return hit;
-    idCache.set(node,null);
+    cache.set(node,null);
     const out=node.type==='content'?[node.id]:[];
-    if(node.type!=='content')for(const c of node.children||[]){const p=ids(c,depth+1);if((idRefs+=p.length)>100000)throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');for(const x of p)out.push(x);}
-    idCache.set(node,out);return out;
+    if(node.type!=='content')for(const c of node.children||[]){const p=walk(c,depth+1);if((refs+=p.length)>100000)throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');for(const x of p)out.push(x);}
+    cache.set(node,out);return out;
   };
+  return walk;
+}
+
+function footnotes(pages) {
+  const notes=[], ids=contentIds();
   for(const page of pages){
     const seenVisit=new WeakSet();
     const visit=(node,depth=0)=>{
@@ -221,26 +226,8 @@ function footnotes(pages) {
 }
 
 function tagBlocks(tree, runs, pictures, markOrders = new Map(), width = 0) {
-  const groups=new Map(), used=new Set(), usedPictures=new Set();
+  const groups=new Map(), used=new Set(), usedPictures=new Set(), content=contentIds();
   for(const run of runs)if(run.id){if(!groups.has(run.id))groups.set(run.id,[]);groups.get(run.id).push(run);}
-  const contents=new WeakMap();
-  let contentReferences=0;
-  const content=(node,depth=0)=>{
-    const cached=contents.get(node);
-    if(depth>64 || cached===null || ++contentReferences>100000)
-      throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');
-    if(cached)return cached;
-    contents.set(node,null);
-    const ids=node.type==='content'?[node.id]:[];
-    if(node.type!=='content')for(const child of node.children||[]){
-      const part=content(child,depth+1);
-      if((contentReferences+=part.length)>100000)
-        throw failure('The PDF structure is too complex to import.','PDF_TEXT_LIMIT');
-      for(const id of part)ids.push(id);
-    }
-    contents.set(node,ids);
-    return ids;
-  };
   const items=node=>content(node).flatMap(id=>groups.get(id)||[]);
   const block=(type,node,extra={})=>{
     const values=items(node);for(const r of values)used.add(r);
@@ -326,8 +313,8 @@ function tagBlocks(tree, runs, pictures, markOrders = new Map(), width = 0) {
   }
   const raw=visit(tree).filter(b=>b.type==='image'||b.lines?.length);
   const orderOf=b=>b.type==='image'?b.markOrder:Math.min(...b.lines.flatMap(l=>l.runs.map(r=>r.order)));
-  const blocks=raw.filter(b=>Number.isFinite(orderOf(b))).sort((a,b)=>orderOf(a)-orderOf(b));
   const cut=width?columnCut(raw.flatMap(b=>b.lines||[]),width):null,rtl=runs.reduce((n,r)=>n+(r.dir==='rtl'?1:-1),0)>0;
+  const blocks=orderColumns(raw.filter(b=>Number.isFinite(orderOf(b))),cut,rtl);
   for(const b of raw)if(!Number.isFinite(orderOf(b)))spliceReadingOrder(blocks,b,cut,rtl);
   for(let i=1;i<blocks.length;i++){
     const a=blocks[i-1],b=blocks[i],left=a.lines?.[0],right=b.lines?.[0];
@@ -827,13 +814,34 @@ export async function readPdf(blob, {mode = 'text', embedImage, readScan, checkC
           }
         }
         textReader.releaseLock(); textReader = null;
-        if (readScan && runs.reduce((n, run) => n + run.str.trim().length, 0) < 60) {
+        const operators = await step(page.getOperatorList(), 'read pictures');
+        if (readScan && runs.reduce((n, run) => n + run.str.trim().length, 0) < 60 && (() => {
+          const stack = [], ops = session.api.OPS, half = viewport.width * viewport.height * .5;
+          let m = identity();
+          for (let i = 0; i < operators.fnArray.length; i++) {
+            const op = operators.fnArray[i], args = operators.argsArray[i] || [];
+            if (op === ops.save) stack.push(m);
+            else if (op === ops.restore) m = stack.pop() || identity();
+            else if (op === ops.transform) m = multiply(m, args);
+            else if (op === ops.paintFormXObjectBegin) { stack.push(m); if (args[0]) m = multiply(m, args[0]); }
+            else if (op === ops.paintFormXObjectEnd) m = stack.pop() || identity();
+            else if (op === ops.paintImageXObject || op === ops.paintInlineImageXObject) {
+              const b = rectangle(multiply(viewport.transform, m), 0, 0, 1, 1);
+              if (b.w * b.h >= half) return true;
+            } else if (op === ops.paintImageXObjectRepeat) {
+              for (let n = 0; n + 1 < (args[3]?.length || 0); n += 2) {
+                const b = rectangle(multiply(viewport.transform, multiply(m, [args[1], 0, 0, args[2], args[3][n], args[3][n + 1]])), 0, 0, 1, 1);
+                if (b.w * b.h >= half) return true;
+              }
+            }
+          }
+          return false;
+        })()) {
           const seen = await step(scanned(page, readScan), 'read a scanned page');
           if (seen) { pages.push({...seen, markOrders, ref: page.ref, transform: viewport.transform}); stats.pagesWithText++; page.cleanup(); page = null; continue; }
         }
         const tree = await step(page.getStructTree(), 'read page structure');
         const annotations = await step(page.getAnnotations({intent: 'display'}), 'read links');
-        const operators = await step(page.getOperatorList(), 'read pictures');
         const markerFonts = new Set(runs.some(run => run.str.includes('<!--')) ?
           linesFrom(runs).filter(line => willLine(inline(line).text)).flatMap(line => line.runs.map(run => run.font)) : []);
         const isCarrier = rapierMade ? carrierEvidence(page, operators, session.api, markerFonts) : () => false;
@@ -912,6 +920,8 @@ export async function readPdf(blob, {mode = 'text', embedImage, readScan, checkC
       footnotes(pages);
       for (const data of pages) data.runs = dropCaps(data.runs);
       const styles = {...documentStyles(pages), words: lexicon(pages)};
+      const laid = [];
+      let above = null;
       for (const data of pages) {
         await checkpoint();
         let blocks;
@@ -921,9 +931,16 @@ export async function readPdf(blob, {mode = 'text', embedImage, readScan, checkC
           const extra = geometricBlocks(tagged.remaining, tagged.pictures, data.width, data.height);
           const cut = columnCut([...blocks, ...extra].flatMap(b => b.lines || []), data.width), rtl = data.runs.reduce((n, r) => n + (r.dir === 'rtl' ? 1 : -1), 0) > 0;
           for (const b of extra) spliceReadingOrder(blocks, b, cut, rtl);
-        } else blocks = geometricBlocks(data.runs, data.pictures, data.width, data.height);
-        append(renderBlocks(blocks, styles));
+        } else {
+          const left = tableGoesOn(above, data.runs);
+          if (left === data.runs) above = null;
+          blocks = geometricBlocks(left, data.pictures, data.width, data.height);
+        }
+        const last = blocks.findLastIndex(b => b.type === 'table'), foot = blocks.slice(last + 1).flatMap(b => b.lines || []);
+        above = foot.length < 5 && foot.every(line => line.y > data.height * .5 && plain([line]).length < 90) ? blocks[last] || above : null;
+        laid.push(blocks);
       }
+      for (const blocks of laid) { await checkpoint(); append(renderBlocks(blocks, styles)); }
       if (html.join('').split('class="rapier-source-token"').length - 1 < markers)
         warnings.add('WILL LOST — a Will marker in this PDF sits inside a table or a note, where the import cannot keep it. Check the protected passages.');
       warnings.add('PDF structure is reconstructed from tags and page positions. Check reading order and tables; vector artwork and page styling may differ.');

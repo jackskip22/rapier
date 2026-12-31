@@ -1,7 +1,7 @@
 import {noteFileName, orderAfter} from './model.mjs';
 import {readZipEntries, zipOversizeSkip} from './zip.mjs';
 import {importTags, literalInline, literalLine} from './import.mjs';
-import {parseFrontMatter} from './frontmatter.mjs';
+import {parseFrontMatter, serializeFrontMatter, ownsField} from './frontmatter.mjs';
 import {readImportText, reportCharacterChange, finishImportCharacters, literalImportSource} from './import-characters.mjs';
 
 const ID_SUFFIX = / [0-9a-f]{32}$/i;
@@ -13,6 +13,33 @@ const IMAGE_MIME = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif
 function imageMime(ext) { return IMAGE_MIME[ext.replace(/^\./, '').toLowerCase()] || null; }
 const trimPropertySpace = text => String(text).replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '');
 function oneLine(s) { return trimPropertySpace(String(s).replace(/[ \t\r\n\f]+/g, ' ')); }
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+function notionDay(v) {
+	const m = /^([A-Za-z]+) (\d{1,2}), (\d{4})(?: (\d{1,2}):(\d{2}) (AM|PM))?$/.exec(v), month = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
+	if (month < 0) return null;
+	const two = n => String(n).padStart(2, '0'), day = m[3] + '-' + two(month + 1) + '-' + two(m[2]);
+	return m[4] ? day + 'T' + two(Number(m[4]) % 12 + (m[6] === 'PM' ? 12 : 0)) + ':' + m[5] : day;
+}
+function columnReading(values) {
+	const readings = [v => v === 'Yes' ? true : v === 'No' ? false : null, v => Number.isFinite(Number(v)) && String(Number(v)) === v ? Number(v) : null, notionDay];
+	return values.length && readings.find(read => values.every(v => read(v) !== null)) || (v => v);
+}
+function withFields(text, row) {
+	const parsed = parseFrontMatter(text), held = new Set(parsed.fields.map(field => field.key));
+	const put = new Map(row.properties.filter(p => p.field && !held.has(p.key)).map(p => [p.key, p.value]));
+	if (put.size) try { text = serializeFrontMatter(parsed, put); } catch (_) { put.clear(); }
+	return {text, owned: p => p.field && put.has(p.key)};
+}
+function withoutSaid(body, properties, owned) {
+	const pieces = body.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [], left = properties.filter(p => !owned(p));
+	for (let at = pieces.findIndex(piece => piece.trim()) + 1; at && at < pieces.length; at++) {
+		const line = pieces[at].trim(); if (!line) continue;
+		const said = properties.find(p => p.said === line); if (!said) break;
+		if (owned(said)) pieces[at] = ''; else if (left.includes(said)) left.splice(left.indexOf(said), 1);
+	}
+	return {body: pieces.join(''), lines: left.map(p => p.line)};
+}
 
 function parseCsv(text) {
 	const rows = []; let row = [], field = '', quoted = false;
@@ -41,6 +68,12 @@ function dateFromRow(headers, values, pattern) {
 	}
 	return undefined;
 }
+
+const calloutsAsQuotes = text => text.replace(/^<aside>[ \t]*\r?\n([\s\S]*?)^<\/aside>[ \t]*$/gm, (whole, inner) => {
+	const eol = /\r\n/.test(whole) ? '\r\n' : '\n', lines = inner.split(/\r?\n/);
+	while (lines.length && !lines.at(-1).trim()) lines.pop();
+	return lines.length ? lines.map(line => line ? '> ' + line : '>').join(eol) : whole;
+});
 
 export async function importNotion(entries, options) {
 	const list = Array.isArray(entries) ? entries : [];
@@ -108,6 +141,7 @@ export async function importNotion(entries, options) {
 		const headers = rows[0].map(h => trimPropertySpace(h));
 		if (!headers.length || !headers[0]) { skipped.push({name: csv.name, why: 'no column to use as a title'}); continue; }
 		const dbTitle = stripId(splitExt(basename(csv.name))[0]);
+		const reads = headers.map((_, i) => columnReading(rows.slice(1).map(row => trimPropertySpace(row[i] || '')).filter(Boolean)));
 		const lineWarnings = [];
 		reportCharacterChange(csv.text, csv.text.replace(/\r\n?/g, '\n'), lineWarnings, 'CSV line endings');
 		for (const [rowIndex, values] of rows.slice(1).entries()) {
@@ -115,9 +149,15 @@ export async function importNotion(entries, options) {
 			const title = trimPropertySpace(values[0] || '') || 'Untitled row ' + (rowIndex + 2);
 			const warnings = [...(csv.characterWarnings || []), ...(trimPropertySpace(values[0] || '') ? [] : [{code: 'row_untitled', message: 'Row has no title; its remaining values were kept in a separately named note.'}])];
 			warnings.push(...lineWarnings);
-			warnings.push({code: 'database_properties', message: 'Database properties are plain text in this note, not live relations, formulas or database views. Date columns without a timezone remain text.'});
-			const lines = [], tags = [];
-			for (let i = 1; i < Math.max(headers.length, values.length); i++) { const v = values[i] || ''; if (v) lines.push(literalLine(headers[i] || 'Column ' + (i + 1)) + ': ' + v.split('\n').map(literalLine).join('  \n')); }
+			warnings.push({code: 'database_properties', message: 'Relations and formulas came as plain text.'});
+			const properties = [], tags = [], names = new Set();
+			for (let i = 1; i < Math.max(headers.length, values.length); i++) {
+				const v = values[i] || '', word = trimPropertySpace(v), key = headers[i] || '';
+				if (!v) continue;
+				const field = !!word && !!key && !names.has(key) && !/[\r\n]/.test(word) && !/^tags?$/i.test(key) && !ownsField(key);
+				names.add(key);
+				properties.push({key, field, value: field ? reads[i](word) : null, said: key + ': ' + word, line: literalLine(key || 'Column ' + (i + 1)) + ': ' + v.split('\n').map(literalLine).join('  \n')});
+			}
 			for (let i = 1; i < Math.min(headers.length, values.length); i++) if (/^tags?$/i.test(headers[i])) { const names = String(values[i] || '').split(','); for (const name of names) reportCharacterChange(name, trimPropertySpace(name), warnings, 'CSV tag display name'); tags.push(...names.map(tag => trimPropertySpace(tag)).filter(Boolean)); }
 			if (values.length > headers.length) warnings.push({code: 'csv_extra_columns', message: 'Values beyond the named columns were kept by column number.'});
 			const created = dateFromRow(headers, values, CREATED_HEADER), modified = dateFromRow(headers, values, MODIFIED_HEADER);
@@ -126,8 +166,8 @@ export async function importNotion(entries, options) {
 			const candidates = queue.filter(page => page.name.slice(0, page.name.lastIndexOf('/') + 1) === directory);
 			const md = candidates.length === 1 ? candidates[0] : null;
 			if (md) queue.splice(queue.indexOf(md), 1);
-			if (md) claims.set(md, {lines, tags, created, modified, sourceName: csv.sourceName, warnings});
-			else standalone.push({title: oneLine(title), sourceItem: 'row:' + (rowIndex + 2), lines, tags, created, modified, category: dbTitle, sourceName: csv.sourceName, rootId: csv.rootId ?? '', warnings: [...warnings, {code: candidates.length > 1 ? 'row_ambiguous' : 'row_unmatched', message: 'CSV row kept as a separate note because its own page could not be identified uniquely.'}]});
+			if (md) claims.set(md, {properties, tags, created, modified, sourceName: csv.sourceName, warnings});
+			else standalone.push({title: oneLine(title), sourceItem: 'row:' + (rowIndex + 2), properties, tags, created, modified, category: dbTitle, sourceName: csv.sourceName, rootId: csv.rootId ?? '', warnings: [...warnings, {code: candidates.length > 1 ? 'row_ambiguous' : 'row_unmatched', message: 'CSV row kept as a separate note because its own page could not be identified uniquely.'}]});
 		}
 	}
 
@@ -138,19 +178,19 @@ export async function importNotion(entries, options) {
 	for (const e of mdEntries) {
 		try {
 			const ownTitle = stripId(splitExt(basename(e.name))[0]);
-			const front = parseFrontMatter(String(e.text));
-			let text = front.body;
+			const claim = claims.get(e), fielded = claim ? withFields(String(e.text), claim) : {text: String(e.text)};
+			const front = parseFrontMatter(fielded.text), said = claim ? withoutSaid(front.body, claim.properties, fielded.owned) : {body: front.body, lines: []};
+			let text = calloutsAsQuotes(said.body);
 			const warnings = [...(e.characterWarnings || [])];
 			if (/<(?:aside|table|iframe|object|embed)\b/i.test(text)) warnings.push({code: 'html_retained', message: 'Rich block retained as its original HTML; editor-specific presentation may differ.'});
-			const claim = claims.get(e);
 			warnings.push(...(claim?.warnings || []));
-			if (claim && claim.lines.length) {
+			if (said.lines.length) {
 				const eol = /\r\n|\r|\n/.exec(text)?.[0] || '\n';
 				const first = /[^\r\n]*\S[^\r\n]*(?:\r\n|\r|\n|$)/.exec(text);
 				const at = first ? first.index + first[0].length : text.length;
 				const prefix = text.slice(0, at), rest = text.slice(at);
 				text = prefix + (prefix && !/[\r\n]$/.test(prefix) ? eol : '') + eol
-					+ claim.lines.join('\n').replace(/\n/g, eol) + eol + (rest && !/^[\r\n]/.test(rest) ? eol : '') + rest;
+					+ said.lines.join('\n').replace(/\n/g, eol) + eol + (rest && !/^[\r\n]/.test(rest) ? eol : '') + rest;
 			}
 			text = (front.present ? front.bom + front.block : '') + text;
 			const category = categoryFor(e.name, ownTitle);
@@ -165,7 +205,8 @@ export async function importNotion(entries, options) {
 	}
 	for (const row of standalone) {
 		try {
-			const text = '# ' + literalInline(row.title) + '\n\n' + row.lines.join('\n') + '\n';
+			const fielded = withFields('# ' + literalInline(row.title) + '\n', row), lines = row.properties.filter(p => !fielded.owned(p)).map(p => p.line);
+			const text = fielded.text + (lines.length ? '\n' + lines.join('\n') + '\n' : '');
 			if (row.category) addSection(row.category);
 			const file = noteFileName(text, pool); pool.push(file);
 			const entry = {order: '', pinned: false, skill: false, archived: false, trashed: false, colour: ''};

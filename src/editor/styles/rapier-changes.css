@@ -43,7 +43,6 @@
   color: var(--color-text-secondary);
   background: transparent;
   font: var(--fw-semibold) var(--text-xs)/1 var(--font-mono);
-  letter-spacing: var(--track-caps);
   text-transform: uppercase;
   white-space: nowrap;
   cursor: pointer;
@@ -108,7 +107,6 @@
   margin-block: 4px 12px;
   color: var(--color-text-secondary);
   font: var(--fw-semibold) 10px/1.4 var(--font-mono);
-  letter-spacing: var(--track-caps);
   text-transform: uppercase;
   pointer-events: auto;
 }

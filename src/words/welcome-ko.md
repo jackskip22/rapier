@@ -4,8 +4,6 @@
 
 작고 빠른 Markdown 편집기이자 노트 앱입니다. 캔버스도 있습니다. 인터넷 없이 기기에서만 작동하고, 데이터는 오래가는 형식으로 내 손에 남습니다. 사진, 그림, SVG까지 모두 평범한 Markdown 파일 하나에 담깁니다. 무료 오픈 소스이며 광고도 추적도 없습니다.
 
-무료 글꼴: **[Gothic Web](https://rapier.website/gothic-web)**, **[Rapier Sans](https://rapier.website/rapier-sans)**
-
 # {color:#04917a|rapier 받기}
 
 - **[Android용 Rapier 앱](https://play.google.com/store/apps/details?id=app.rapier)** Rapier를 쓰는 가장 좋은 방법입니다. 인터넷 권한이 없고 5 MB도 안 됩니다.
@@ -16,6 +14,12 @@
 
 > [!TIP]
 > 오른쪽 끝의 **동그라미를 끌면** 긴 문서를 빠르게 넘기고, **탭하면** 제목이 보입니다. 이런 팁 상자는 서식 도구 막대의 **+** 버튼으로 만듭니다.
+
+```html {#rapier-sans height=18}
+@
+```
+
+무료 글꼴: **[Gothic Web](https://rapier.website/gothic-web)**, **[Rapier Sans](https://rapier.website/rapier-sans)** <!--md-layout:v1 align=center-->
 
 **목차(탭하면 이동)**
 
@@ -63,7 +67,7 @@
 
 </details>
 
-**+** 버튼으로 각주, 구분선, 목차, 접이식 섹션, 페이지 나누기를 넣습니다.
+**+** 버튼으로 각주, 구분선, 목차, 접이식 섹션, 페이지 나누기, 맨 위의 구 같은 **HTML 블록**을 넣습니다.
 
 ## 목록
 
@@ -87,15 +91,13 @@ VIF든 PNG든 서식 도구 막대의 🖼️로 넣으세요. 탭하면 크기�
 
 ## 그리기
 
+![그리기로 그린, 가는 선 두 개의 §][section-sign] <!--md-layout:v1 wrap=inside x=50% y=0.2em-->
+
 그림이나 SVG는 서식 도구 막대의 붓 아이콘으로 넣습니다. 기본 펜은 빠른 스케치에 좋습니다. 그리기에서는 SVG와 래스터 요소가 따로 남아 언제든 고칠 수 있습니다.
 
-![어두운 언덕 위의 오로라. 그리기로 만든 배경에 달을 그려 넣었습니다][aurora] <!--md-layout:v1 width=100%-->
+이 §도 그림입니다. 탭하고 붓을 누르세요. 선을 **선택**하고 **스타일 → 모양**에서 용수철을 고르세요.
 
-![그리기로 그린, 붉은 술이 달린 레이피어][rapier-sword] <!--md-layout:v1 width=36% wrap=around x=70.84% y=4.138em-->
-
-오로라는 **배경**입니다. 그리기에서 캔버스 아이콘을 탭하고 **배경**을 고르세요.
-
-이 레이피어도 그림입니다. 탭하고 붓을 누르면 고칩니다. 손잡이는 튜브와 밧줄 모양을 준 선입니다. 선을 **선택**하고 **스타일 → 모양**에서 용수철, 밧줄, 튜브를 고르세요.
+그리기에서 캔버스 아이콘을 탭하면 **배경**을 고를 수 있습니다.
 
 ## 물감
 
@@ -231,9 +233,8 @@ Rapier는 AGPL-3.0-only 오픈 소스입니다. Markdown 키트와 JPEG XL 인�
 ![파란 하늘의 구름][clouds] <!--md-layout:v1 align=center width=95.9861%-->
 
 [rapier-logo]: @
-[rapier-sword]: @ "그리기로 그린, 붉은 술이 달린 레이피어"
+[section-sign]: @ "그리기로 그린, 가는 선 두 개의 §"
 [agent-diagram]: @ "Rapier가 페이지를 그리는 순서: Markdown 파일, 커널, 파서, 그다음 사진을 둘러싼 글이나 보통 줄, 끝으로 화면에 보이는 것만 그립니다"
 [clouds]: @ "파란 하늘의 구름"
-[aurora]: @
 [letter-a]: @ "A"
 [letter-p]: @ "P"

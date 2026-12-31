@@ -150,7 +150,7 @@ async function decodedPixels(file, {raw = false, wide = false, signal = null}) {
 		} else if (RapierHeic.isHeic(head)) {
 			const bytes = await file.bytes();
 			const meta = RapierHeic.parseHeicMeta(bytes);
-			if (meta?.width > 0 && meta.height > 0 && (raw || meta.hasAlpha || wide && meta.bitDepth > 8)) {
+			if (meta.size && (raw || wide && meta.bitDepth > 8)) {
 				const decoded = await RapierHeic.decodeHeic(bytes, {wide: Boolean(wide && meta.bitDepth > 8), signal, maxPixels: PIXELS});
 				return {width: decoded.width, height: decoded.height, data: decoded.data, ...(decoded.bitDepth === 16 && {bitDepth: 16})};
 			}

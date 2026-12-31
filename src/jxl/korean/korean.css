@@ -1,4 +1,4 @@
-[lang=ko]{--font-sans:var(--latin),'Rapier Korean',system-ui,sans-serif;--font-mono:var(--latin),'Rapier Korean',system-ui,sans-serif;--track-caps-ui:0;font-family:var(--font-sans);word-break:keep-all;overflow-wrap:break-word;line-break:strict}
+[lang=ko]{--font-sans:var(--latin),'Rapier Korean',system-ui,sans-serif;--font-mono:var(--latin),'Rapier Korean',system-ui,sans-serif;font-family:var(--font-sans);word-break:keep-all;overflow-wrap:break-word;line-break:strict}
 [lang=ko] :is(button,input,textarea,p,li){word-break:keep-all}
 [lang=ko] [data-own-font]{font-family:var(--latin),system-ui,sans-serif}
 @font-face{font-family:'Rapier Korean Headline';font-weight:600;size-adjust:85%;src:url(headline-600.woff2)}

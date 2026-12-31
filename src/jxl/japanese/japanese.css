@@ -1,4 +1,4 @@
-[lang=ja]{--font-sans:var(--latin),'Rapier Japanese',system-ui,sans-serif;--font-mono:var(--latin),'Rapier Japanese',system-ui,sans-serif;--track-caps-ui:0;font-family:var(--font-sans);word-break:normal;overflow-wrap:anywhere;line-break:strict}
+[lang=ja]{--font-sans:var(--latin),'Rapier Japanese',system-ui,sans-serif;--font-mono:var(--latin),'Rapier Japanese',system-ui,sans-serif;font-family:var(--font-sans);word-break:normal;overflow-wrap:anywhere;line-break:strict}
 [lang=ja] :is(button,h1,h2,h3,.link-dialog__title,.pro-sheet__feature){word-break:auto-phrase}
 [lang=ja] [data-own-font]{font-family:var(--latin),system-ui,sans-serif}
 @font-face{font-family:'Rapier Japanese Headline';font-weight:300 700;src:url(headline.woff2)}

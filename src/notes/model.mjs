@@ -214,6 +214,7 @@ export function isSigned(text) {
 	return false;
 }
 export function isNoteFile(name) { return isMarkdownNote(name) || isCodeFile(name); }
+export const isNewNoteFile = name => isNoteFile(name) && name.split('/').every(part => new TextEncoder().encode(part).length <= 255);
 export function sameButSpacing(a, b) {
 	const spacing = text => {
 		const out = []; let fence = '', blank = 0;
@@ -232,6 +233,13 @@ export function codeFileName(wanted, existing = [], {ascii = false} = {}) {
 	let name = null;
 	try { name = attachmentFileName(wanted, existing, {ascii}); } catch (_) {}
 	return isCodeFile(name) ? name : null;
+}
+
+export function keptFileName(file, existing = [], {ascii = false} = {}) {
+	const dir = file.slice(0, file.lastIndexOf('/') + 1), leaf = file.slice(dir.length);
+	const beside = [...existing].filter(name => name.startsWith(dir) && !name.slice(dir.length).includes('/')).map(name => name.slice(dir.length));
+	const name = isCodeFile(leaf) ? codeFileName(leaf.replace(/(\.[^.]+)$/, ' kept$1'), beside, {ascii}) : noteFileName(leaf.replace(/\.md$/i, '') + ' kept', beside, {ascii});
+	return name && dir + name;
 }
 
 const arrivalCollator = new Intl.Collator('en', {numeric: true, sensitivity: 'base'});
@@ -526,6 +534,14 @@ export function setCollapsed(index, id, collapsed) {
 	return inheritJSON({...index, sections}, index);
 }
 
+export function setSectionView(index, id, view) {
+	const at = index.sections.findIndex(s => s.name === id); if (at < 0) return index;
+	const sections = index.sections.slice(), next = {...sections[at]};
+	if (view) next.view = view; else delete next.view;
+	sections[at] = inheritJSON(next, sections[at]);
+	return inheritJSON({...index, sections}, index);
+}
+
 export function setRemind(index, file, remind) {
 	if (!index.notes[file]) return index;
 	const entry = inheritJSON({...index.notes[file]}, index.notes[file]);
@@ -817,6 +833,11 @@ export function cardHead(lines, rawLines = lines) {
 	}
 	return {title: '', start: lines.length, lead, at: -1};
 }
+export function ownTitle(text) {
+	const field = parseFrontMatter(String(text || '')).fields.find(one => one.key === 'title'), said = field?.value;
+	const plain = said === undefined && field ? /^title:[ \t]+([^\s"'[\]{}&*!|>%@`#].*?)\s*$/.exec(field.raw)?.[1] : said;
+	return ['string', 'number'].includes(typeof plain) ? String(plain).trim() : '';
+}
 export function noteHead(raws) {
 	const lines = [], rawLines = [], owner = [];
 	let at = -1;
@@ -854,7 +875,7 @@ export function cardSource(text) {
 		if (mark) { fence = mark[1]; return ''; }
 		const shown = cardInkWords(line);
 		if (shown !== line) value = shown.trimStart();
-		if (value.includes('<!--') && !PICTURE_LINE.test(value)) { comment = !value.slice(value.indexOf('<!--') + 4).includes('-->'); return ''; }
+		if (value.includes('<!--') && !PICTURE_LINE.test(value)) { const said = shown.replace(/[ \t]*<!--[\s\S]*?-->/g, ''), open = said.indexOf('<!--'); comment = open >= 0; const words = open < 0 ? said : said.slice(0, open); return /[^\s>#*+-]/.test(words) ? words.trimEnd() : ''; }
 		const html = /^<(pre|script|style|textarea)(?:\s|>)/i.exec(value);
 		if (html) { if (!new RegExp('</' + html[1] + '\\s*>', 'i').test(value)) tag = html[1]; return ''; }
 		return shown;
@@ -865,7 +886,7 @@ export function cardSource(text) {
 }
 export function projectCard(file, text, {bodyLines = 6, taskDepth = false} = {}) {
 	const {visible: lines, lines: rawLines, needsReview, checkable} = cardSource(text);
-	const {title, start, lead, at} = cardHead(lines, rawLines);
+	const {title, start, lead, at} = cardHead(lines, rawLines), said = title ? '' : ownTitle(text), cut = cutText(said, 80, 80), own = cut === said ? said : cut.replace(/\s+\S*$/, '') + '…';
 	const body = [], checks = [];
 	for (let i = lead >= 0 ? lead : start; i < lines.length && body.length < bodyLines; i++) {
 		if (lead >= 0 && title && i >= at && i < start) continue;
@@ -874,10 +895,10 @@ export function projectCard(file, text, {bodyLines = 6, taskDepth = false} = {})
 		const raw = rawLines[i].trim(), box = checkable && /^[-*]\s+\[( |x|X)\](?:\s+(.*))?$/.exec(raw);
 		if (box) { checks.push({done: box[1] !== ' ', text: cutText(readWords(cardInkWords(box[2] || '')), 120, 120), ...(taskDepth ? {depth: /^  [-*]\s/.test(lines[i]) ? 1 : 0} : {})}); continue; }
 		if (/^!\[/.test(raw)) { body.push('\u{1F5BC}'); continue; }
-		const words = readLine(raw);
+		const words = readLine(raw.includes('<!--') ? line : raw);
 		if (words) body.push(cutText(words, 280, 280));
 	}
-	return {file, title: linkCardLines(lines)?.title || title || (body.length || checks.length ? '' : file.replace(/\.md$/i, '')), body, checks, empty: !title && !body.length && !checks.length, needsReview, start, lead};
+	return {file, title: linkCardLines(lines)?.title || title || own || (body.length || checks.length ? '' : file.replace(/\.md$/i, '')), body, checks, empty: !title && !own && !body.length && !checks.length, needsReview, start, lead};
 }
 
 export function linkCard(text) {

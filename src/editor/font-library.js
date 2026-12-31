@@ -13,7 +13,7 @@ async function _rapierFontLibraryJson(url, pin, key) {
 let _rapierFontLibrary = null;
 async function _rapierFontLibraryOpen() {
 	if (!RAPIER_FONT_CATALOG) { showToast('Font library unavailable', 'error'); return false; }
-	const popup = _rapierProgressOpen({label: 'Loading fonts', after: 500});
+	const popup = _rapierProgressOpen({still: true, label: 'Loading fonts', after: 500});
 	let catalog;
 	try {
 		_rapierFontLibrary ||= _rapierFontLibraryJson(RAPIER_FONT_CATALOG.url, RAPIER_FONT_CATALOG, 'font-catalog').then(raw => {

@@ -11,7 +11,6 @@ import {utf8Length} from '../kit/ledger/data.mjs';
 import {_rapierMetadataDelta, _rapierTransformMetadata, _rapierTransformSplices} from '../kit/ledger/journal-records.mjs';
 import {selectiveUndo} from '../kit/ledger/history.mjs';
 import {canonicalPrefix, preservesActs} from './canonical-merge.mjs';
-import {DEFAULT_POLICY} from './retention.mjs';
 
 export const HISTORY_VERSION = 2;
 export const INPUT_OPERATION = 'notes.input';
@@ -513,47 +512,48 @@ function measured(manifests) {
 	return {versions: manifests.reduce((n, m) => n + m.versions.length, 0), objects: texts.size, bytes: textBytes + blobBytes + manifestBytes, textBytes, manifestBytes, blobs: blobs.size, blobBytes};
 }
 export function storage(manifestOrInventory) { return measured(inventory(Array.isArray(manifestOrInventory) ? manifestOrInventory : [manifestOrInventory])); }
-function ordinal(day) {
-	requireThat(typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day), 'dayOf must return a YYYY-MM-DD local date', 'calendar');
-	const value = Date.parse(day + 'T00:00:00.000Z');
-	requireThat(Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === day, 'dayOf returned an impossible local date', 'calendar');
-	return value / DAY;
-}
-export function thin(manifests, policy = DEFAULT_POLICY, {now, dayOf, complete = false, extraBytes = 0} = {}) {
+const TIDIED = Object.freeze({allDays: 0, dailyDays: 0, maxBytes: 0}), NO_WORDS = '0'.repeat(64);
+export const renameMark = (file, hash) => sha256(ENC.encode(file + '\0' + hash));
+export async function thin(manifests, {now, until = now, complete = false, names = () => () => []} = {}) {
 	requireThat(complete === true, 'No object deletion without a complete, locked folder inventory', 'inventory');
-	time(now); requireThat(typeof dayOf === 'function', 'Pass the person\'s local calendar', 'calendar');
-	requireThat(integer(extraBytes), 'Account for unmodelled occupied bytes', 'inventory');
-	const before = inventory(manifests), p = validatePolicy(policy), today = ordinal(dayOf(now));
-	const after = [], removes = [], writes = [];
-	let dailyFloorOverWeekly = 0;
-	for (const m of before) {
-		const days = new Map(), weeks = new Map(), ages = new Map(), protectedIds = new Set(m.protected);
-		const currentHash = m.versions.find(v => v.id === m.current)?.hash;
-		for (const v of m.versions) {
-			const day = ordinal(dayOf(v.time)), age = today - day;
-			ages.set(v.id, age); days.set(day, v.id);
-			if (age >= p.dailyDays) weeks.set(Math.floor((day + 3) / 7), v.id);
-			if (v.hash === currentHash || age < p.allDays) protectedIds.add(v.id);
+	time(now); time(until);
+	const before = inventory(manifests), after = [], removes = [], writes = [], canonical = new Map();
+	for (const given of before) {
+		const proved = inspectManifest(given).canonical;
+		let m = given, current = m.versions.at(-1), made = [];
+		if (!current || m.versions.every(v => v === current || v.time > until) && (!proved || m.versions.length > 1 || current.hash === proved.ledger.head.sha256 && canonicalSources(m).every(({text}) => text === '' || text === proved.text))) { after.push(m); continue; }
+		if (proved && current.hash !== proved.ledger.head.sha256) {
+			const recorded = await recordVersion(m, {file: m.file, text: proved.text, entry: current.entry, reason: 'save', now});
+			m = recorded.manifest; current = recorded.version; made = recorded.writes.filter(row => row.immutable);
 		}
-		for (const id of days.values()) protectedIds.add(id);
-		const weekly = new Set(weeks.values());
-		for (const id of days.values()) if (ages.get(id) >= p.dailyDays && !weekly.has(id)) dailyFloorOverWeekly++;
-		for (const id of weekly) protectedIds.add(id);
-		const gone = m.versions.filter(v => !protectedIds.has(v.id)).map(v => ({id: v.id, hash: v.hash, time: v.time, reason: ages.get(v.id) < p.dailyDays ? 'daily' : 'weekly', ...(v.restoredFrom === undefined ? {} : {restoredFrom: v.restoredFrom})}));
-		if (!gone.length) { after.push(m); continue; }
-		const next = inheritJSON({...m, versions: m.versions.filter(v => protectedIds.has(v.id)), objects: {...m.objects}, thinned: [...m.thinned, {time: now, policy: p, removes: gone}]}, m);
-		const live = new Set(next.versions.map(v => v.hash));
-		for (const hash of Object.keys(next.objects)) if (!live.has(hash)) delete next.objects[hash];
-		after.push(next); writes.push(manifestWrite(next));
-		for (const goneEvent of gone) removes.push({noteId: m.noteId, ...goneEvent});
+		const stays = v => v === current || v.time > until;
+		const kept = m.versions.filter(stays).map(v => {
+			const {restoredFrom, controls, act, ...row} = v;
+			if (row.reason === 'restore') row.reason = 'save';
+			if (v === current && proved) row.act = '';
+			return inheritJSON(row, v);
+		});
+		const was = [];
+		for (let i = m.versions.length - 2; i >= 0 && (m.versions[i].file === m.versions[i + 1].file || m.versions[i + 1].reason === 'rename'); i--) was.push(await renameMark(m.versions[i].file, m.versions[i].hash));
+		const gone = m.versions.filter(v => !stays(v)).map(v => ({id: v.id, hash: NO_WORDS, time: v.time, reason: 'daily'}));
+		const next = inheritJSON({...m, versions: kept, objects: Object.fromEntries(kept.map(v => [v.hash, m.objects[v.hash]])), protected: [],
+			thinned: [...m.thinned.map(batch => ({...batch, removes: batch.removes.map(({restoredFrom, ...row}) => ({...row, hash: NO_WORDS}))})), ...(gone.length ? [{time: now, policy: TIDIED, removes: gone}] : [])]}, m);
+		next.renamedFrom = [...new Set([...(m.renamedFrom || []), ...was])];
+		if (!next.renamedFrom.length) delete next.renamedFrom;
+		if (proved) {
+			const last = proved.ledger.records.at(-1)?.transaction.id ?? '';
+			const media = mediaStretches(proved.ledger, m.media || [], names(m.file)).all.filter(row => row.row && row.acts.at(-1) === last)
+				.map(({file, row}) => ({file, act: '', content: row.content, ...(row.end === last ? {end: ''} : {})}));
+			next.canonical = exportLedger({text: proved.text, metadata: proved.metadata, records: [], documentAuthority: 'notes:' + globalThis.crypto.randomUUID(), revision: 0, root: textRoot(proved.text), complete: true});
+			if (media.length) next.media = sortedMedia(media); else delete next.media;
+			canonical.set(m.noteId, next.canonical.sha256);
+		}
+		const done = validateManifest(next);
+		after.push(done); writes.push(...made, manifestWrite(done));
+		for (const row of gone) removes.push({noteId: m.noteId, ...row});
 	}
-	const oldObjects = objectSizes(before), newObjects = objectSizes(after);
-	const textsFree = [...oldObjects.texts.keys()].filter(hash => !newObjects.texts.has(hash)).sort();
-	const blobsFree = [...oldObjects.blobs.keys()].filter(hash => !newObjects.blobs.has(hash)).sort();
-	const totals = measured(after), bytes = totals.bytes + extraBytes;
-	return {manifests: after, writes, removes, textsFree, blobsFree, storage: totals,
-		budget: {maxBytes: p.maxBytes, bytes, extraBytes, overBy: Math.max(0, bytes - p.maxBytes), limitedByProtection: bytes > p.maxBytes},
-		dailyFloorOverWeekly};
+	const oldObjects = objectSizes(before), newObjects = objectSizes(after), freed = part => [...oldObjects[part].keys()].filter(hash => !newObjects[part].has(hash)).sort();
+	return {manifests: after, writes, removes, canonical, textsFree: freed('texts'), blobsFree: freed('blobs'), storage: measured(after)};
 }
 
 function linesOf(text) {
@@ -674,6 +674,12 @@ function replacementSplices(before, after) {
  if (/[\uDC00-\uDFFF]/.test(before[a] || after[b] || '')) { a++; b++; }
  return [{pos: start, removed: before.slice(start, a), inserted: after.slice(start, b)}];
 }
+function wordSplices(before, after) {
+ return diff(before, after, {_unit: 'word'}).edits.map(edit => {
+  const [pos] = edit.before, removed = before.slice(...edit.before), inserted = after.slice(...edit.after), [least] = replacementSplices(removed, inserted);
+  return least.removed && least.inserted ? {pos, removed, inserted} : {...least, pos: pos + least.pos};
+ }).reverse();
+}
 function wholeSpanSplices(before, after, splices, spans) {
  if (splices.length !== 1 || !spans?.length) return splices;
  const [{pos, removed, inserted}] = splices;
@@ -738,7 +744,7 @@ export function savedSince(held, left, {page, acts} = {}) {
 	return held.records.some(({transaction: {id}}) => !known.has(id) && (id.startsWith('act:' + page) ? parseInt(id.slice(4 + page.length), 10) > acts : id.includes(':' + page)));
 }
 function appendCanonicalIn(state, manifest, {text, metadata, author, transport = 'platform', requestId = null, requestScope = null,
- requestDigest = null, turn_id, label, operation = 'notes.write', now, undo, input = false, id = null, spans = null} = {}) {
+ requestDigest = null, turn_id, label, operation = 'notes.write', now, undo, input = false, id = null, spans = null, joins = false} = {}) {
  const admitted = inspectManifest(manifest, state), m = draft(admitted.manifest, state), held = canonicalFrom(admitted);
  const before = input ? withoutInput(held) : canonicalBase(held);
  if (input) operation = INPUT_OPERATION;
@@ -766,6 +772,7 @@ function appendCanonicalIn(state, manifest, {text, metadata, author, transport =
    return canonicalResult(state, m, held, {act: canonicalAct(held.ledger.records.at(-1)), unchanged: true, replayed: true, text});
   }
   splices = replacementSplices(before.text, text);
+  if ((joins || /^notes\.sync\.(?:merge|pull)$/.test(operation)) && splices[0]?.removed && splices[0].inserted) splices = wordSplices(before.text, text);
   if (spans) splices = wholeSpanSplices(before.text, text, splices, spans(before.text));
   effect = _rapierMetadataDelta(before.metadata, afterMetadata);
  }

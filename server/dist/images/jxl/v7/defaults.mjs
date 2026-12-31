@@ -15,7 +15,7 @@ export const PRODUCT_DEFAULTS = /* @__PURE__ */ frozen({
   website: {exact: {effort: 2, fidelity: 'exact'}, fast: {effort: 3, fidelity: {quality: 90}},
     small: {effort: 7, fidelity: {quality: 90}}},
   emdash: {effort: 7, fidelity: {quality: 90}},
-  wordpress: {effort: 7, jpeg: {effort: 7}},
+  wordpress: {effort: 7, fidelity: {quality: 90}, jpeg: {effort: 7}},
   payload: {effort: 3, jpeg: {effort: 7}},
   obsidian: {effort: 7, fidelity: {quality: 90}, animation: {effort: 3}},
   vscode: {effort: 7, fidelity: {quality: 90}},

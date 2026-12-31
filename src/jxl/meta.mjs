@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {crc32} from '../images/crc32.mjs';
+import {heicMetadata, parseHeicMeta} from '../images/heic-head.mjs';
+import {sourceParts} from '../images/jxl/v7/source-parts.mjs';
+import {pngChunk, profileChunk} from '../images/png-write.mjs';
+import {turnOf, uprightExif, uprightXmp} from '../images/turn.mjs';
+import {formatOf} from './formats.mjs';
 import {tiff, cleanBlock, cleanXmp, isPlace, jpegWithoutPlace, jxlWithoutPlace, joined as join} from './place.mjs';
 
 const ORIENTATION = 0x0112;
@@ -8,44 +13,7 @@ const text = (bytes, at, length) => String.fromCharCode(...bytes.subarray(at, at
 const big16 = (bytes, at) => bytes[at] << 8 | bytes[at + 1];
 const big32 = (bytes, at) => (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0;
 
-function upright(bytes) {
-	const read = tiff(bytes), entry = read?.entries(read.first).find(each => each.tag === ORIENTATION && each.type === 3);
-	if (!entry || entry.value + 2 > bytes.length) return;
-	bytes[entry.value] = read.little ? 1 : 0; bytes[entry.value + 1] = read.little ? 0 : 1;
-}
-
-function uprightXmp(bytes) {
-	let source = '';
-	for (let at = 0; at < bytes.length; at += 32768) source += String.fromCharCode(...bytes.subarray(at, at + 32768));
-	for (const match of source.matchAll(/(tiff:Orientation\s*=\s*["'][ \t]*)([2-8])([ \t]*["'])|(<tiff:Orientation\b[^>]*>[ \t\r\n]*)([2-8])([ \t\r\n]*<\/tiff:Orientation\s*>)/g)) {
-		const pre = match[1] ?? match[4];
-		bytes[match.index + pre.length] = 0x31;
-	}
-}
-
 const XMP_JPEG = 'http://ns.adobe.com/xap/1.0/\0';
-function jpegSegments(bytes) {
-	const found = [];
-	let scan = -1;
-	for (let at = 2; at + 4 <= bytes.length;) {
-		if (bytes[at] !== 0xFF) break;
-		const marker = bytes[at + 1];
-		if (marker === 0xDA) { scan = at; break; }
-		if (marker === 0xD8 || marker >= 0xD0 && marker <= 0xD7 || marker === 0x01 || marker === 0xFF) { at += marker === 0xFF ? 1 : 2; continue; }
-		at += 2 + (bytes[at + 2] << 8 | bytes[at + 3]);
-	}
-	for (let at = 0; at + 10 <= bytes.length; at++) {
-		if (bytes[at] !== 0xFF || bytes[at + 1] !== 0xE1) continue;
-		const length = bytes[at + 2] << 8 | bytes[at + 3], end = at + 2 + length;
-		if (end > bytes.length || length < 8) continue;
-		const main = scan < 0 || at < scan;
-		if (text(bytes, at + 4, 6) === 'Exif\0\0') found.push({kind: 'exif', main, start: at + 10, end});
-		else if (length > 31 && text(bytes, at + 4, XMP_JPEG.length) === XMP_JPEG) found.push({kind: 'xmp', main, start: at + 4 + XMP_JPEG.length, end});
-		at = end - 1;
-	}
-	return found;
-}
-
 export function withoutLocation(bytes) {
 	if (bytes[0] === 0xFF && bytes[1] === 0xD8) return jpegWithoutPlace(bytes);
 	if (bytes.length >= 12 && SIGNATURE.every((value, at) => bytes[at] === value)) return jxlWithoutPlace(bytes);
@@ -139,26 +107,86 @@ export function jpegWithoutMetadata(bytes) {
 	return out.length === bytes.length && out.every((byte, at) => byte === bytes[at]) ? {bytes, removed: false} : {bytes: out, removed: true};
 }
 
-function pngChunks(bytes) {
-	const out = [];
-	for (let at = 8; at + 12 <= bytes.length;) {
-		const size = big32(bytes, at), name = text(bytes, at + 4, 4);
-		if (at + 12 + size > bytes.length) break;
-		out.push({name, data: bytes.subarray(at + 8, at + 8 + size)});
-		if (name === 'IEND') break;
-		at += 12 + size;
-	}
-	return out;
+const XMP_PREVIEW = /<((?:xmp|xap):Thumbnails)\b[^]*?<\/\1\s*>|\b(?:GImage|GDepth):Data\s*=\s*(?:"[^"]*"|'[^']*')/g;
+function blankXmpPreviews(bytes) {
+	let said = '';
+	for (let at = 0; at < bytes.length; at += 32768) said += String.fromCharCode(...bytes.subarray(at, at + 32768));
+	let removed = false;
+	for (const match of said.matchAll(XMP_PREVIEW)) { bytes.fill(0x20, match.index, match.index + match[0].length); removed = true; }
+	return removed;
 }
-function webpChunks(bytes) {
-	const out = [];
-	for (let at = 12; at + 8 <= bytes.length;) {
-		const size = (bytes[at + 4] | bytes[at + 5] << 8 | bytes[at + 6] << 16 | bytes[at + 7] << 24) >>> 0, name = text(bytes, at, 4);
-		if (at + 8 + size > bytes.length) break;
-		out.push({name, data: bytes.subarray(at + 8, at + 8 + size)});
-		at += 8 + size + (size & 1);
+function blankPictures(bytes, from) {
+	const stood = [];
+	for (let at = bytes.indexOf(0xFF, from); at >= 0 && at + 4 <= bytes.length; at = bytes.indexOf(0xFF, at + 1)) {
+		if (bytes[at + 1] !== 0xD8 || bytes[at + 2] !== 0xFF) continue;
+		const picture = onePicture(bytes, at);
+		if (!picture) continue;
+		if (!picture.gain) { bytes.fill(0, at, picture.end); stood.push([at, picture.end]); }
+		at = picture.end - 1;
 	}
-	return out;
+	return stood;
+}
+function blankExifPreviews(bytes) {
+	const read = tiff(bytes);
+	if (!read) return [];
+	const stood = [];
+	const blank = (from, length) => { if (length > 0 && from >= 8 && from + length <= bytes.length) { bytes.fill(0, from, from + length); stood.push([from, from + length]); } };
+	const link = read.first + 2 <= bytes.length ? read.first + 2 + read.u16(read.first) * 12 : bytes.length;
+	const second = link + 4 <= bytes.length ? read.u32(link) : 0;
+	if (second) {
+		const rows = read.entries(second), values = tag => {
+			const row = rows.find(each => each.tag === tag), size = row?.type === 3 ? 2 : 4;
+			return row ? Array.from({length: row.length / size}, (_, n) => row.value + (n + 1) * size <= bytes.length ? size === 2 ? read.u16(row.value + n * 2) : read.u32(row.value + n * 4) : 0) : [];
+		};
+		for (const [at, size] of [[0x0201, 0x0202], [0x0111, 0x0117]]) { const lengths = values(size); values(at).forEach((from, n) => blank(from, lengths[n])); }
+		blank(second, Math.min(bytes.length - second, 2 + rows.length * 12 + 4));
+		bytes.fill(0, link, link + 4);
+	}
+	return [...stood, ...blankPictures(bytes, 8)];
+}
+function exifWithoutPreviews(exif) {
+	const out = new Uint8Array(exif), stood = blankExifPreviews(out);
+	if (!stood.length) return exif;
+	let end = out.length;
+	for (const [from, to] of stood.sort((a, b) => b[1] - a[1])) if (to >= end - 1) end = Math.min(end, from);
+	return out.slice(0, end);
+}
+const xmpWithoutPreviews = xmp => { const out = new Uint8Array(xmp); return blankXmpPreviews(out) ? out : xmp; };
+
+export function withoutPreview(bytes) {
+	const out = new Uint8Array(bytes), png = out[0] === 0x89 && text(out, 1, 3) === 'PNG', webp = text(out, 0, 4) === 'RIFF' && text(out, 8, 4) === 'WEBP';
+	let removed = false;
+	const exif = part => { if (blankExifPreviews(part).length) removed = true; };
+	const xmp = part => { if (blankXmpPreviews(part)) removed = true; };
+	if (out[0] === 0xFF && out[1] === 0xD8) {
+		for (let at = 2; at + 4 <= out.length && out[at] === 0xFF && out[at + 1] !== 0xDA;) {
+			const end = at + 2 + big16(out, at + 2);
+			if (end > out.length || end < at + 4) break;
+			if (out[at + 1] === 0xE1 && text(out, at + 4, 6) === 'Exif\0\0') exif(out.subarray(at + 10, end));
+			else if (out[at + 1] === 0xE1 && text(out, at + 4, XMP_JPEG.length) === XMP_JPEG) xmp(out.subarray(at + 4 + XMP_JPEG.length, end));
+			at = end;
+		}
+		if (blankPictures(out, 2).length) removed = true;
+	} else if (png || webp) {
+		for (let at = png ? 8 : 12; at + (png ? 12 : 8) <= out.length;) {
+			const size = png ? big32(out, at) : (out[at + 4] | out[at + 5] << 8 | out[at + 6] << 16 | out[at + 7] << 24) >>> 0, name = text(out, png ? at + 4 : at, 4);
+			const start = at + 8, end = start + size;
+			if (end > out.length || png && end + 4 > out.length) break;
+			const data = out.subarray(start, end), before = removed;
+			removed = false;
+			if (png ? name === 'eXIf' : name === 'EXIF') exif(data.subarray(!png && text(data, 0, 6) === 'Exif\0\0' ? 6 : 0));
+			else if (png ? name === 'iTXt' : name === 'XMP ') xmp(data);
+			if (removed && png) { const sum = crc32(out.subarray(at + 4, end)) >>> 0; out.set([sum >>> 24, sum >>> 16 & 255, sum >>> 8 & 255, sum & 255], end); }
+			removed ||= before;
+			at = png ? end + 4 : end + (size & 1);
+		}
+	} else if (out.length >= 12 && SIGNATURE.every((value, at) => out[at] === value)) {
+		for (const [type, from, to] of isoBoxes(out, 12, out.length)) {
+			if (type === 'Exif') { const block = boxedTiff(out.subarray(from, to)); if (block) exif(block); }
+			else if (type === 'xml ') xmp(out.subarray(from, to));
+		}
+	}
+	return removed ? {bytes: out, removed} : {bytes, removed};
 }
 
 async function inflateZlib(part, limit = 16 << 20) {
@@ -176,7 +204,7 @@ async function inflateZlib(part, limit = 16 << 20) {
 	} catch (_) { await reader.cancel().catch(() => {}); return null; }
 }
 
-function* isoBoxes(bytes, at, end) {
+export function* isoBoxes(bytes, at, end) {
 	while (at + 8 <= end) {
 		let size = big32(bytes, at), head = 8;
 		if (size === 1) {
@@ -190,145 +218,99 @@ function* isoBoxes(bytes, at, end) {
 	}
 }
 
-function exifPayloadTiff(raw) {
-	if (!raw || raw.length < 12) return null;
-	const skip = 4 + big32(raw, 0);
-	return skip < raw.length && tiff(raw.subarray(skip)) ? raw.slice(skip) : null;
-}
+const boxedTiff = box => { const at = 4 + big32(box, 0); return box.length > 12 && tiff(box.subarray(at)) ? box.subarray(at) : null; };
 
-function bmffMetadata(bytes) {
-	const kinds = new Map(), cdsc = new Map();
-	let primaryId = null, idat = null, iloc = null;
-	for (const [type, from, to] of isoBoxes(bytes, 0, bytes.length)) {
-		if (type !== 'meta' || from + 4 > to) continue;
-		for (const [inner, iFrom, iTo] of isoBoxes(bytes, from + 4, to)) {
-			if (inner === 'pitm' && iFrom + 6 <= iTo) primaryId = bytes[iFrom] === 0 ? big16(bytes, iFrom + 4) : iFrom + 8 <= iTo ? big32(bytes, iFrom + 4) : null;
-			else if (inner === 'idat') idat = [iFrom, iTo];
-			else if (inner === 'iloc') iloc = [iFrom, iTo];
-			else if (inner === 'iref' && iFrom + 4 <= iTo) {
-				const idLen = bytes[iFrom] === 0 ? 2 : 4;
-				for (const [ref, rFrom, rTo] of isoBoxes(bytes, iFrom + 4, iTo)) {
-					if (ref !== 'cdsc' || rFrom + idLen + 2 > rTo) continue;
-					const fromId = idLen === 2 ? big16(bytes, rFrom) : big32(bytes, rFrom), n = big16(bytes, rFrom + idLen), list = [];
-					for (let k = 0, p = rFrom + idLen + 2; k < n && p + idLen <= rTo; k++, p += idLen) list.push(idLen === 2 ? big16(bytes, p) : big32(bytes, p));
-					cdsc.set(fromId, list);
-				}
-			}
-			else if (inner === 'iinf' && iFrom + 6 <= iTo) {
-				const ver = bytes[iFrom], start = iFrom + 4 + (ver === 0 ? 2 : 4);
-				for (const [entry, eFrom, eTo] of isoBoxes(bytes, start, iTo)) {
-					if (entry !== 'infe' || eFrom + 12 > eTo) continue;
-					const ev = bytes[eFrom];
-					if (ev < 2) continue;
-					let at = eFrom + 4;
-					const id = ev === 2 ? big16(bytes, at) : big32(bytes, at);
-					at += (ev === 2 ? 2 : 4) + 2;
-					if (at + 4 > eTo) continue;
-					const itemType = text(bytes, at, 4); at += 4;
-					while (at < eTo && bytes[at] !== 0) at++;
-					at++;
-					if (itemType === 'Exif') kinds.set(id, 'exif');
-					else if (itemType === 'mime' && at < eTo) {
-						let end = at;
-						while (end < eTo && bytes[end] !== 0) end++;
-						const mime = text(bytes, at, end - at);
-						const encStart = end + 1;
-						const unencoded = encStart >= eTo || bytes[encStart] === 0;
-						if (mime === 'application/rdf+xml' && unencoded) kinds.set(id, 'xmp');
-					}
-				}
-			}
+const TIFF_KEEP = new Set([269, 270, 271, 272, 274, 282, 283, 285, 286, 287, 296, 297, 305, 306, 315, 316, 18246, 18249, 33432, 33550, 33723, 33922, 34264, 34377,
+	34665, 34735, 34736, 34737, 34853, 40091, 40092, 40093, 40094, 40095, 42112, 42113]);
+const TIFF_BELOW = new Set([34665, 34853, 40965]), TIFF_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4, 0, 0, 8, 8, 8];
+function tiffMetadata(bytes) {
+	const little = bytes[0] === 0x49, jxr = bytes[2] === 0xBC, read = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), ifd = read.getUint32(4, little), parts = [];
+	let xmp = null;
+	let size = 8;
+	const dir = (at, keep, depth) => {
+		if (depth > 3 || at + 2 > bytes.length) return null;
+		const n = read.getUint16(at, little), rows = [];
+		for (let i = 0; i < n && at + 14 + i * 12 <= bytes.length; i++) {
+			const e = at + 2 + i * 12, tag = read.getUint16(e, little), type = read.getUint16(e + 2, little), count = read.getUint32(e + 4, little);
+			if (keep && !keep.has(tag) && tag !== 700) continue;
+			const length = (TIFF_SIZE[type] || 1) * count, from = length > 4 ? read.getUint32(e + 8, little) : e + 8;
+			if (from + length > bytes.length) continue;
+			if (keep && tag === 700) { xmp = bytes.subarray(from, from + length); continue; }
+			rows.push({tag, type, count, value: bytes.subarray(from, from + length),
+				below: TIFF_BELOW.has(tag) && (type === 4 || type === 13) ? dir(read.getUint32(e + 8, little), null, depth + 1) : undefined});
 		}
-		break;
-	}
-	if (!kinds.size || !iloc) return {exif: null, xmp: null};
-	const [lFrom, lTo] = iloc;
-	if (lFrom + 8 > lTo) return {exif: null, xmp: null};
-	const ver = bytes[lFrom];
-	if (ver > 2) return {exif: null, xmp: null};
-	let at = lFrom + 4;
-	const offSize = bytes[at] >>> 4, lenSize = bytes[at] & 15; at++;
-	const baseSize = bytes[at] >>> 4, idxSize = ver === 1 || ver === 2 ? bytes[at] & 15 : 0; at++;
-	const count = ver < 2 ? big16(bytes, at) : big32(bytes, at); at += ver < 2 ? 2 : 4;
-	const readN = n => {
-		if (at + n > lTo) { at = lTo + 1; return 0; }
-		let v = 0;
-		for (let i = 0; i < n; i++) v = v * 256 + bytes[at++];
-		return v;
+		const node = {rows, at: 0};
+		parts.push(node);
+		return node;
 	};
-	let exif = null, xmp = null;
-	for (let i = 0; i < count && at < lTo; i++) {
-		const id = readN(ver < 2 ? 2 : 4);
-		let method = 0;
-		if (ver === 1 || ver === 2) method = readN(2) & 15;
-		const dataRef = readN(2), base = readN(baseSize), extents = readN(2);
-		if (at > lTo) break;
-		const want = kinds.get(id);
-		const parts = [];
-		let ok = !!want && dataRef === 0 && (method === 0 || method === 1 && !!idat);
-		const origin = method === 1 && idat ? idat[0] : 0, limit = method === 1 && idat ? idat[1] : bytes.length;
-		for (let e = 0; e < extents; e++) {
-			if (idxSize) readN(idxSize);
-			const off = readN(offSize), len = readN(lenSize);
-			if (at > lTo) { ok = false; break; }
-			if (ok) {
-				const start = origin + base + off;
-				if (start < origin || start + len > limit) ok = false;
-				else parts.push(bytes.subarray(start, start + len));
-			}
-		}
-		if (!ok || !parts.length) continue;
-		const payload = parts.length === 1 ? parts[0].slice() : join(parts);
-		const isPrimary = primaryId !== null && Boolean(cdsc.get(id)?.includes(primaryId));
-		if (want === 'exif') {
-			const t = exifPayloadTiff(payload);
-			if (t && (!exif || isPrimary)) exif = t;
-		} else if (want === 'xmp' && (!xmp || isPrimary)) xmp = payload;
+	const top = dir(ifd, jxr ? new Set([...TIFF_KEEP].filter(t => t !== 274)) : TIFF_KEEP, 0);
+	if (!top?.rows.length) return {xmp};
+	for (const node of parts.reverse()) { node.at = size; size += 6 + node.rows.length * 12; for (const row of node.rows) if (row.value.length > 4) size += row.value.length + (row.value.length & 1); }
+	const out = new Uint8Array(size), view = new DataView(out.buffer);
+	out.set(little ? [0x49, 0x49, 42, 0] : [0x4d, 0x4d, 0, 42]); view.setUint32(4, top.at, little);
+	for (const node of parts) {
+		let extra = node.at + 6 + node.rows.length * 12;
+		view.setUint16(node.at, node.rows.length, little);
+		node.rows.sort((a, b) => a.tag - b.tag).forEach((row, i) => {
+			const e = node.at + 2 + i * 12;
+			view.setUint16(e, row.tag, little); view.setUint16(e + 2, row.type, little); view.setUint32(e + 4, row.count, little);
+			if (row.below) view.setUint32(e + 8, row.below.at, little);
+			else if (row.value.length > 4) { out.set(row.value, extra); view.setUint32(e + 8, extra, little); extra += row.value.length + (row.value.length & 1); }
+			else out.set(row.value, e + 8);
+		});
 	}
-	return {exif, xmp};
+	return {exif: out, xmp};
+}
+async function pngXmp(chunks) {
+	for (const {name, data: chunk} of chunks) {
+		const data = chunk.subarray(8, -4);
+		if (name !== 'iTXt' || text(data, 0, 18) !== 'XML:com.adobe.xmp\0' || data[19]) continue;
+		const at = data.indexOf(0, data.indexOf(0, 20) + 1) + 1;
+		if (at > 21) return data[18] ? inflateZlib(data.subarray(at)) : data.subarray(at);
+	}
+	return null;
 }
 
-export async function metadataOf(bytes, {location = true} = {}) {
-	let exif = null, xmp = null;
-	if (bytes[0] === 0xFF && bytes[1] === 0xD8) {
-		for (const segment of jpegSegments(bytes)) {
-			if (!segment.main) continue;
-			if (segment.kind === 'exif') exif ||= bytes.slice(segment.start, segment.end);
-			else xmp ||= bytes.slice(segment.start, segment.end);
-		}
-	} else if (bytes[0] === 0x89 && text(bytes, 1, 3) === 'PNG') {
-		for (const {name, data} of pngChunks(bytes)) {
-			if (name === 'eXIf') exif ||= data.slice();
-			else if (name === 'iTXt' && data.length > 21 && text(data, 0, 18) === 'XML:com.adobe.xmp\0' && (data[18] === 0 || data[18] === 1 && data[19] === 0)) {
-				let at = 20, nul = 0;
-				while (nul < 2 && at < data.length) if (data[at++] === 0) nul++;
-				if (nul === 2) xmp ||= data[18] === 0 ? data.slice(at) : await inflateZlib(data.subarray(at));
-			}
-		}
-	} else if (text(bytes, 0, 4) === 'RIFF' && text(bytes, 8, 4) === 'WEBP') {
-		for (const {name, data} of webpChunks(bytes)) {
-			if (name === 'EXIF') exif ||= data.slice(text(data, 0, 6) === 'Exif\0\0' ? 6 : 0);
-			else if (name === 'XMP ') xmp ||= data.slice();
-		}
-	} else if (bytes.length >= 12 && SIGNATURE.every((value, at) => bytes[at] === value)) {
+function withoutGain(xmp) {
+	const told = text(xmp, 0, xmp.length);
+	if (!/hdrgm:|GainMap/.test(told)) return xmp;
+	const kept = told.replace(/\s*<(hdrgm:[\w.-]+)(?=[\s>\/])(?:[^>]*\/>|[^]*?<\/\1\s*>)/g, '')
+		.replace(/<[\w:.-]+(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))+\s*\/?>/g, tag => tag.replace(/\s+([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')/g, (whole, name) => /^(?:xmlns:hdrgm$|hdrgm:)/.test(name) ? '' : whole))
+		.replace(/\s*<rdf:li\b[^>]*>\s*<Container:Item\b[^>]*\sItem:Semantic\s*=\s*(["'])GainMap\1[^>]*?(?:\/>|>\s*<\/Container:Item>)\s*<\/rdf:li>/g, '')
+		.replace(/\s*<Container:Directory>\s*<rdf:Seq>\s*<\/rdf:Seq>\s*<\/Container:Directory>/g, '');
+	return Uint8Array.from(kept, letter => letter.charCodeAt(0));
+}
+
+async function heldIn(bytes) {
+	if (bytes.length < 12) return {};
+	if (SIGNATURE.every((value, at) => bytes[at] === value)) {
+		const found = {};
 		for (const [type, from, to] of isoBoxes(bytes, 12, bytes.length)) {
-			if (type === 'Exif' && !exif) exif = exifPayloadTiff(bytes.subarray(from, to));
-			else if (type === 'xml ' && !xmp && to > from) xmp = bytes.slice(from, to);
+			if (type === 'Exif') found.exif ??= boxedTiff(bytes.subarray(from, to));
+			else if (type === 'xml ' && to > from) found.xmp ??= bytes.subarray(from, to);
 		}
-	} else if (bytes.length >= 12 && text(bytes, 4, 4) === 'ftyp') {
-		({exif, xmp} = bmffMetadata(bytes));
+		return found;
 	}
-	if (exif && !tiff(exif)) exif = null;
-	if (!exif && !xmp) return null;
-	let removed = false;
-	if (exif) { upright(exif); if (!location && cleanBlock(exif)) removed = true; }
-	if (xmp) { uprightXmp(xmp); if (!location && cleanXmp(xmp)) removed = true; }
-	return {exif, xmp, removed};
+	if (text(bytes, 4, 4) === 'ftyp') return heicMetadata(bytes);
+	if (/^(?:II[*\xBC]|MM\0\*)/.test(text(bytes, 0, 4))) return tiffMetadata(bytes);
+	const {exif, xmp, other} = sourceParts(bytes);
+	return {exif, xmp: xmp ?? (bytes[0] === 0x89 ? await pngXmp(other) : null)};
 }
 
-export const metadataBytes = meta => meta ? 12 + 20 + 8 + (meta.exif ? 12 + meta.exif.length : 0) + (meta.xmp ? 8 + meta.xmp.length : 0) : 0;
+export async function metadataOf(bytes, {location = true, changed = false, gain = false} = {}) {
+	const held = await heldIn(bytes), turn = turnOf(held.exif);
+	if (!held.exif && !held.xmp) return null;
+	const stays = turn > 1 && formatOf(bytes)?.id === 'avif' && !parseHeicMeta(bytes).turned;
+	let exif = held.exif ? stays ? held.exif.slice() : uprightExif(held.exif) : null, xmp = held.xmp ? stays ? held.xmp.slice() : uprightXmp(held.xmp) : null;
+	if (!gain && xmp) xmp = withoutGain(xmp);
+	if (changed || turn > 1 && !stays) { exif &&= exifWithoutPreviews(exif); xmp &&= xmpWithoutPreviews(xmp); }
+	const placed = !location && [exif && cleanBlock(exif), xmp && cleanXmp(xmp)].some(Boolean);
+	return {exif, xmp, turn, removed: placed};
+}
 
-function box(type, ...parts) {
+export const metadataBytes = meta => meta ? 12 + 20 + 8 + (meta.exif ? 12 + meta.exif.length : 0) + (meta.xmp ? 8 + meta.xmp.length : 0) + (meta.gain?.length || 0) : 0;
+
+export function box(type, ...parts) {
 	const size = 8 + parts.reduce((sum, part) => sum + part.length, 0), out = new Uint8Array(size);
 	out[0] = size >>> 24; out[1] = size >>> 16 & 255; out[2] = size >>> 8 & 255; out[3] = size & 255;
 	for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
@@ -338,18 +320,6 @@ function box(type, ...parts) {
 }
 const SIGNATURE = Uint8Array.of(0, 0, 0, 12, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A);
 const FTYP = box('ftyp', Uint8Array.of(0x6A, 0x78, 0x6C, 0x20, 0, 0, 0, 0, 0x6A, 0x78, 0x6C, 0x20));
-
-function makePngChunk(type, data) {
-	const out = new Uint8Array(12 + data.length);
-	out[0] = data.length >>> 24; out[1] = data.length >>> 16 & 255; out[2] = data.length >>> 8 & 255; out[3] = data.length & 255;
-	for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-	out.set(data, 8);
-	const sum = crc32(out.subarray(4, 8 + data.length)) >>> 0, end = 8 + data.length;
-	out[end] = sum >>> 24; out[end + 1] = sum >>> 16 & 255; out[end + 2] = sum >>> 8 & 255; out[end + 3] = sum & 255;
-	return out;
-}
-
-const packed = bytes => new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).bytes();
 
 function displayP3Icc() {
 	const words = said => { const out = new Uint8Array(28 + said.length * 2), v = new DataView(out.buffer); out.set(textBytes('mluc')); v.setUint32(8, 1); v.setUint32(12, 12); out.set(textBytes('enUS'), 16); v.setUint32(20, said.length * 2); v.setUint32(24, 28); [...said].forEach((c, i) => v.setUint16(28 + i * 2, c.charCodeAt(0))); return out; };
@@ -370,43 +340,21 @@ function displayP3Icc() {
 	return join([table, ...parts]);
 }
 
+export const LINEAR = pngChunk('gAMA', Uint8Array.of(0, 1, 134, 160));
 export async function pngColors({rgbaICC, colorSpace, transferFunction}) {
-	const profile = async icc => makePngChunk('iCCP', join([textBytes('ICC profile\0\0'), await packed(icc)]));
+	const profile = profileChunk;
 	if (rgbaICC?.length) return text(rgbaICC, 16, 4) === 'RGB ' ? [await profile(rgbaICC)] : null;
 	if (transferFunction !== 'srgb') return null;
-	return colorSpace === 'srgb' ? [makePngChunk('sRGB', Uint8Array.of(1))] : colorSpace === 'display-p3' ? [makePngChunk('cICP', Uint8Array.of(12, 13, 0, 1)), await profile(displayP3Icc())] : null;
-}
-
-export async function encodeRgbaPng(width, height, samples, colors = []) {
-	const deep = samples instanceof Uint16Array, stride = width * (deep ? 8 : 4), ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
-	const data = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
-	hv.setUint32(0, width); hv.setUint32(4, height); ihdr[8] = deep ? 16 : 8; ihdr[9] = 6;
-	let y = 0;
-	const stream = new ReadableStream({pull(c) {
-		if (y >= height) { c.close(); return; }
-		const rows = Math.min(64, height - y), chunk = new Uint8Array((stride + 1) * rows);
-		for (let i = 0; i < rows; i++, y++) {
-			const start = i * (stride + 1) + 1, from = y * stride;
-			if (!deep) { chunk.set(data.subarray(from, from + stride), start); continue; }
-			chunk[start - 1] = 1;
-			for (let at = 0; at < stride; at += 2) {
-				chunk[start + at] = data[from + at + 1] - (at < 8 ? 0 : data[from + at - 7]);
-				chunk[start + at + 1] = data[from + at] - (at < 8 ? 0 : data[from + at - 8]);
-			}
-		}
-		c.enqueue(chunk);
-	}}).pipeThrough(new CompressionStream('deflate'));
-	const idat = await new Response(stream).bytes();
-	return join([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), makePngChunk('IHDR', ihdr), ...colors, makePngChunk('IDAT', idat), makePngChunk('IEND', new Uint8Array(0))]);
+	return colorSpace === 'srgb' ? [pngChunk('sRGB', Uint8Array.of(1))] : colorSpace === 'display-p3' ? [pngChunk('cICP', Uint8Array.of(12, 13, 0, 1)), await profile(displayP3Icc())] : null;
 }
 
 export function withPngMetadata(png, meta) {
 	if (!meta || !meta.exif && !meta.xmp || png.length < 20 || png[0] !== 0x89 || text(png, 1, 3) !== 'PNG') return png;
 	const parts = [png.subarray(0, 8)], added = [];
-	if (meta.exif) added.push(makePngChunk('eXIf', meta.exif));
+	if (meta.exif) added.push(pngChunk('eXIf', meta.exif));
 	if (meta.xmp) {
 		const prefix = Uint8Array.from('XML:com.adobe.xmp\0\0\0\0\0', c => c.charCodeAt(0));
-		added.push(makePngChunk('iTXt', join([prefix, meta.xmp])));
+		added.push(pngChunk('iTXt', join([prefix, meta.xmp])));
 	}
 	let inserted = false;
 	for (let at = 8; at + 12 <= png.length;) {
@@ -420,9 +368,9 @@ export function withPngMetadata(png, meta) {
 }
 
 export function withMetadata(jxl, meta) {
-	if (!meta || !meta.exif && !meta.xmp) return jxl;
-	const added = [...meta.exif ? [box('Exif', new Uint8Array(4), meta.exif)] : [], ...meta.xmp ? [box('xml ', meta.xmp)] : []];
-	if (jxl[0] === 0xFF && jxl[1] === 0x0A) return join([SIGNATURE, FTYP, ...added, box('jxlc', jxl)]);
+	if (!meta || !meta.exif && !meta.xmp && !meta.gain) return jxl;
+	const added = [...meta.exif ? [box('Exif', new Uint8Array(4), meta.exif)] : [], ...meta.xmp ? [box('xml ', meta.xmp)] : []], behind = meta.gain ? [meta.gain] : [];
+	if (jxl[0] === 0xFF && jxl[1] === 0x0A) return join([SIGNATURE, FTYP, ...added, box('jxlc', jxl), ...behind]);
 	if (!(jxl.length >= 12 && SIGNATURE.every((value, at) => jxl[at] === value))) return jxl;
 	const head = [SIGNATURE], tail = [];
 	let end = 12;
@@ -432,7 +380,7 @@ export function withMetadata(jxl, meta) {
 		if (type === 'ftyp' || type === 'jxll') head.push(whole);
 		else if (!/^(?:Exif|xml )$/.test(type === 'brob' ? text(jxl, from, 4) : type)) tail.push(whole);
 	}
-	return end === jxl.length ? join([...head, ...added, ...tail]) : jxl;
+	return end === jxl.length ? join([...head, ...added, ...tail, ...behind]) : jxl;
 }
 
 const PIXEL = Uint8Array.of(0xFF, 0x0A, 0, 0x10, 0x10, 0x14, 0x37, 2, 8, 6, 1, 0, 0x20, 0, 0x4B, 0x10, 0x25, 0x60, 5, 8, 0xE2, 0);
@@ -442,6 +390,6 @@ export async function unpackedMetadata(jxl, codec, {complete, signal} = {}) {
 	if (!packed.length) return jxl;
 	await complete?.();
 	const {exif, xmp} = await codec('decode', join([SIGNATURE, FTYP, ...packed.map(([, , to, at]) => jxl.subarray(at, to)), box('jxlc', PIXEL)]), {format: 'uint8'}, {signal});
-	const own = await metadataOf(jxl) ?? {};
-	return withMetadata(jxl, {exif: exif?.[0] ? exifPayloadTiff(exif[0]) : own.exif, xmp: xmp?.[0] ?? own.xmp});
+	const own = await metadataOf(jxl, {gain: true}) ?? {};
+	return withMetadata(jxl, {exif: exif?.[0] ? boxedTiff(exif[0]) : own.exif, xmp: xmp?.[0] ?? own.xmp});
 }

@@ -662,6 +662,7 @@ function _rapierTodoGrab(evt, wrapper) {
 	_rapierTodo.drag = {file, text, intent, wrapper, handle, range, group, container, li, siblings, fromIndex, currentIndex: fromIndex,
 		startX: evt.clientX, startY: evt.clientY, axis: '', tops, slots, pointerId: evt.pointerId};
 	li.classList.add('rapier-todo-dragging');
+	_rapierFeel('lift');
 	try { handle.setPointerCapture(evt.pointerId); } catch (_) {}
 	window.addEventListener('pointermove', _rapierTodoDragMove);
 	window.addEventListener('pointerup', _rapierTodoDragEnd);
@@ -682,6 +683,7 @@ function _rapierTodoDragMove(evt) {
 	else while (target > 0 && dy < tops[target - 1] - tops[from] + slots[target - 1] / 2) target--;
 	if (target === drag.currentIndex) return;
 	drag.currentIndex = target;
+	_rapierFeel('tick');
 	drag.siblings.forEach((el, i) => {
 		if (el === drag.li) return;
 		let shift = 0;
@@ -707,9 +709,9 @@ async function _rapierTodoDragEnd(evt) {
 	const changed = drag.axis === 'x' ? typeof drag.indent === 'boolean' : drag.fromIndex !== drag.currentIndex;
 	if (!changed) return;
 	if (!drag.wrapper.isConnected || !_rapierMutationStampSharesDocument(drag.intent) || _rapierNotesCurrentFile() !== drag.file || _rapierTodoText() !== drag.text) { showToast('List changed. Try again.', 'info'); return; }
-	if (drag.axis === 'x') { if (typeof drag.indent === 'boolean') await _rapierTodoIndentLine(drag.group[drag.fromIndex].line, drag.indent); return; }
+	if (drag.axis === 'x') { if (typeof drag.indent === 'boolean' && await _rapierTodoIndentLine(drag.group[drag.fromIndex].line, drag.indent)) _rapierFeel('press'); return; }
 	if (drag.fromIndex === drag.currentIndex) return;
-	await _rapierTodoCommitMove(drag);
+	if (await _rapierTodoCommitMove(drag)) _rapierFeel('press');
 }
 
 function _rapierTodoCancelGesture(event) {
@@ -816,5 +818,5 @@ function _rapierTodoInit() {
 		window.addEventListener('pagehide', _rapierTodoCancelGesture);
 		document.addEventListener('visibilitychange', _rapierTodoCancelGesture);
 	}
-	_rapierTodoScheduleScan();
+	_rapierTodoScan();
 }

@@ -251,7 +251,7 @@ function _rapierWaterGlyph(id, custom = false) {
 	_rapierWaterGlyphWork = _rapierWaterGlyphWork.then(async () => {
 		let url = '';
 		try {
-			await new Promise(resolve => typeof requestIdleCallback === 'function' ? requestIdleCallback(resolve) : setTimeout(resolve,0));
+			await new Promise(resolve => typeof requestIdleCallback === 'function' ? requestIdleCallback(resolve,{timeout:200}) : setTimeout(resolve,0));
 			if (!_rapierDrawState.open || _rapierDrawState.waterPanel !== 'waterBrushes' || key !== JSON.stringify(_rapierWaterGlyphDefinition(id,custom).water)) return;
 			const client = await _rapierDrawPaintClient('preview','water');
 			const {pixels} = await client.request('preview',{width:96,height:60,definition});
@@ -358,8 +358,10 @@ async function _rapierWaterActionAt(event, gesture) {
 			if (!state.open || state.session !== session || _rapierDrawTool() !== 'water' || state.waterSettings !== selected || !selected.sampling) return;
 			if (!sample || !sample.coefficients?.some(value => value !== 0)) { showToast('No paint here to pick.', 'info'); return; }
 			const pigment = {coefficients:sample.coefficients,granulation:sample.granulation,staining:sample.staining,...(sample.source ? {source:sample.source} : {}),...(sample.finish ? {finish:sample.finish} : {})};
+			const held = JSON.stringify(_rapierWaterState().pigment);
 			if (!await _rapierWaterProChoose('pigment',pigment)) return;
 			_rapierWaterState().sampling = false; _rapierWaterUpdate();
+			if (JSON.stringify(_rapierWaterState().pigment) !== held) _rapierFeel('tick');
 		} catch (error) { if (state.open && state.session === session && error.name !== 'AbortError' && !_rapierDrawWaterUnavailable(error)) showToast(_rapierErrorWords(error, 'That didn’t work. Try again.'),'error'); }
 		return;
 	}

@@ -69,14 +69,14 @@ function _rapierSectionClear(control, wrapper) {
 	if (control._rapierSectionKey === key) return;
 	control._rapierSectionKey = key;
 	control.toggleAttribute('data-below', false);
-	const covers = (room, ...texts) => {
+	const covers = (air, room, ...texts) => {
 		const glyph = control.firstChild.getBoundingClientRect();
 		return texts.flatMap(text => { const range = document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()]; })
-			.some(box => box.right > glyph.left - 4 && box.left < glyph.right + 4 && box.bottom > glyph.top - room && box.top < glyph.bottom + room);
+			.some(box => box.right > glyph.left - air && box.left < glyph.right + air && box.bottom > glyph.top - room && box.top < glyph.bottom + room);
 	};
-	control.toggleAttribute('data-below', covers(0, words));
+	control.toggleAttribute('data-below', covers(14, 0, words));
 	const next = wrapper.nextElementSibling?.querySelector(':scope > .block-read');
-	control.toggleAttribute('data-away', control.hasAttribute('data-below') && covers(4, words, ...next ? [next] : []));
+	control.toggleAttribute('data-away', control.hasAttribute('data-below') && covers(4, 4, words, ...next ? [next] : []));
 }
 function _rapierSectionControl() {
 	const control = document.createElement('button');

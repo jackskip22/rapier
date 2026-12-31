@@ -58,16 +58,14 @@ function _rapierPartWait(id, said = '') {
 	const pin = RapierParts.pin(id);
 	const booting = typeof document === 'object' && !!document.documentElement?.classList?.contains('rapier-script') &&
 		!document.body?.classList?.contains('rapier-first-ready');
-	const noun = said || pin?.label || id, popup = booting ? null : _rapierProgressOpen({label: (said ? 'Downloading ' : 'Loading ') + noun, after: 500});
-	const mb = bytes => (bytes / 1e6).toFixed(1);
+	const noun = said || pin?.label || id, popup = booting ? null : _rapierProgressOpen({still: !said, label: (said ? 'Downloading ' : 'Loading ') + noun, after: 500});
 	const follow = ({detail: {id: part, status, progress, play}}) => {
 		if (part !== id || !popup) return;
 		if (play) popup.now();
 		if (play?.phase === 'waiting') popup.set(null, 'Waiting for Google Play to send ' + noun);
 		else if (play?.phase === 'confirming') popup.set(null, 'Google Play asks you to confirm the ' + noun + ' download');
 		else if (play?.phase === 'installing') popup.set(null, 'Installing ' + noun);
-		else if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading ' + noun +
-			(play?.total > 0 ? ' · ' + mb(play.downloaded) + ' of ' + mb(play.total) + ' MB' : ''));
+		else if (status === 'downloading') popup.set(progress > 0 ? progress : null, 'Downloading ' + noun, play?.total > 0 ? [play.downloaded, play.total, 'bytes'] : progress > 0 && pin?.bytes ? [progress * pin.bytes, pin.bytes, 'bytes'] : null);
 		else if (status === 'installing') popup.set(null, said ? 'Downloading ' + noun : 'Starting ' + noun);
 	};
 	addEventListener('rapier:part', follow);

@@ -1,6 +1,6 @@
-import {parseFrontMatter, tagsOf} from './frontmatter.mjs';
+import {parseFrontMatter, tagsOf, noteFields, fieldKind} from './frontmatter.mjs';
 import {_rapierUnicodeFold} from '../editor/visible-source.mjs';
-import {cardHead, cardSource, sectionOf, isCodeFile, projectCard, cutText, graphemes} from './model.mjs';
+import {cardHead, cardSource, ownTitle, sectionOf, isCodeFile, projectCard, cutText, graphemes} from './model.mjs';
 import {recordingsOf} from './audio.mjs';
 import {attachmentsOf} from './attachments.mjs';
 import {scanLinks, linkMask, hasHtmlTag, headingAnchors, isLineStart, asMap, projectLinks, stageLinkIndex, stageLinkNote, packLinkProjection} from './links.mjs';
@@ -153,6 +153,11 @@ const CJK_THAI_CHAR = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Bopom
 const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 function isCjkThai(s) { return CJK_THAI_CHAR.test(s) && LETTER_OR_NUMBER.test(s); }
 function wordStrength(word, token, prefix) { return word === token ? 1 : prefix && token.startsWith(word) ? 0.5 : !HAS_CJK_THAI.test(word) && oneEdit(word, token) ? 0.25 : 0; }
+function kin(a, b) {
+	if (HAS_CJK_THAI.test(a)) return false;
+	let n = 0; while (n < a.length && a[n] === b[n]) n++;
+	return n >= 4 && n >= Math.max(a.length, b.length) * 0.6;
+}
 function bestWord(bag, word, prefix, pictures) {
 	let best = null;
 	for (const field of fieldsOf(bag, pictures)) for (const token of bag[field].keys()) {
@@ -232,6 +237,8 @@ const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|jxl|bmp|ico)$/i;
 export function fold(s) {
 	return _rapierUnicodeFold(s);
 }
+export const fieldName = key => fold(key).replace(/[\s_-]+/g, '');
+const propValue = v => typeof v === 'string' ? copyText(cutText(v, 256)) : v;
 let wordSegmenter;
 function wordSegments(s) {
 	wordSegmenter ||= new Intl.Segmenter(undefined, {granularity: 'word'});
@@ -308,7 +315,6 @@ function* queryParts(s) {
 	else if (nonStart >= 0) for (const seg of wordSegments(s.slice(nonStart))) if (seg.isWordLike) yield seg.segment;
 }
 function queryWords(s) { return [...queryParts(s)]; }
-function wordsOf(s) { return [...wordParts(s)]; }
 
 
 function lineIsHeading(text, i) {
@@ -449,7 +455,7 @@ export function projectText(text, entry = {}, file = '', snippet = false, getPar
 	const mask = linkMask(s);
 	const links = scanLinks(s);
 	const source = cardSource(s), head = cardHead(source.visible, source.lines);
-	const title = head.title;
+	const title = head.title || ownTitle(s);
 	const heads = headingAnchors(s).filter(h => h.text && h.text !== title).map(h => derived ? derived.mapLink(h) : h);
 	const tags = [...tagsOf(s), ...bodyTags(s, mask, restAt, links)];
 	const seen = new Set();
@@ -485,6 +491,8 @@ export function projectText(text, entry = {}, file = '', snippet = false, getPar
 	const media = {};
 	if (recordingsOf(s, file, {links}).length) media.hasRecording = true;
 	if (attachmentsOf(s, file, {links}).length) media.hasFile = true;
+	const props = restAt ? noteFields(s).slice(0, 32).map(([key, value]) => [copyText(key), Array.isArray(value) ? value.slice(0, 16).map(propValue) : propValue(value)]) : [];
+	if (props.length) media.props = props;
 	return {title, headings: heads, body, tags: tagList, tasks, hasPicture, hasDrawing, hasLink, ...media, ...searchEntry(entry)};
 }
 
@@ -512,17 +520,20 @@ export function packSearchProjection(note) {
 	const row = [note.title, note.headings.map(h => [h.slug, h.text, h.level, h.start]), note.tags.slice(),
 		[note.tasks.open, note.tasks.done], note.hasPicture, note.hasDrawing, note.hasLink,
 		FIELDS.map(field => [...note.bag[field]]), (note.hasRecording ? 1 : 0) | (note.hasFile ? 2 : 0)];
+	if (note.props) row.push(note.props);
 	row.push(typeof note.excerpt === 'string' ? note.excerpt : '');
 	return row;
 }
 
 export function unpackSearchProjection(value) {
 	const uint = n => Number.isSafeInteger(n) && n >= 0;
-	if (!Array.isArray(value) || value.length !== 10) return null;
+	if (!Array.isArray(value) || value.length !== 10 && value.length !== 11) return null;
 	const excerpt = value.at(-1);
 	if (typeof excerpt !== 'string' || excerpt.length > SEARCH_EXCERPT_CHARS) return null;
 	const row = value.slice(0, -1);
-	const [title, heads, tags, tasks, hasPicture, hasDrawing, hasLink, bags, media] = row;
+	const [title, heads, tags, tasks, hasPicture, hasDrawing, hasLink, bags, media, props] = row;
+	const plain = v => v === null || typeof v === 'boolean' || typeof v === 'string' || Number.isFinite(v);
+	if (props !== undefined && !(Array.isArray(props) && props.length && props.every(p => Array.isArray(p) && p.length === 2 && typeof p[0] === 'string' && (plain(p[1]) || Array.isArray(p[1]) && p[1].every(plain))))) return null;
 	if (!uint(media) || media > 3) return null;
 	if (typeof title !== 'string' || !Array.isArray(heads) || !heads.every(h => Array.isArray(h) && h.length === 4 &&
 		typeof h[0] === 'string' && typeof h[1] === 'string' && Number.isInteger(h[2]) && h[2] >= 1 && h[2] <= 6 && uint(h[3])) ||
@@ -546,7 +557,7 @@ export function unpackSearchProjection(value) {
 	}
 	return {title, headings: heads.map(([slug, text, level, start]) => ({slug, text, level, start})), tags: tags.slice(),
 		tasks: {open: tasks[0], done: tasks[1]}, hasPicture, hasDrawing, hasLink,
-		...(media & 1 ? {hasRecording: true} : {}), ...(media & 2 ? {hasFile: true} : {}), excerpt, bag};
+		...(media & 1 ? {hasRecording: true} : {}), ...(media & 2 ? {hasFile: true} : {}), ...(props ? {props} : {}), excerpt, bag};
 }
 
 const lexicalLines = new Map();
@@ -795,6 +806,7 @@ function* searchResultRows(proj, bag, links, title, encoded) {
 	for (const head of proj.headings) { yield ['heading', head.level, head.start]; yield* searchStringRows('slug', head.slug); yield* searchStringRows('headingText', head.text); }
 	for (const tag of proj.tags) yield* searchStringRows('tag', tag);
 	if (proj.pictures) yield* searchStringRows('pictures', proj.pictures);
+	if (proj.props) yield* searchStringRows('props', JSON.stringify(proj.props));
 	yield* searchStringRows('excerpt', boundedExcerpt(proj.body));
 	for (const field of fieldsOf(bag)) for (const [word, count] of bag[field]) { yield ['word', field, count]; yield* searchStringRows('token', word); }
 	if (links) yield* searchValueRows(links);
@@ -941,6 +953,7 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 				}
 			} else if (kind === 'cardTitle') own.cardTitle += value;
 			else if (kind === 'encoded') own.encoded += value;
+			else if (kind === 'props') { own.props = (own.props || '') + value; if (end) note.props = JSON.parse(own.props); }
 			else if (searchReadValueRow(own, row)) {}
 			else if (kind === 'title' || kind === 'excerpt' || kind === 'pictures') note[kind] = (note[kind] || '') + value;
 			else throw new Error('Invalid search result packet');
@@ -1040,7 +1053,7 @@ export function createSearchIndexRunner({getState, setState, getLinks, setLinks,
 					if (!before || row?.file !== before.file) { if (before) { failed.set(before.file, before.text); changedState = true; } continue; }
 					if (state.pending.get(before.file) !== before.text || (picturesOf(state.index, before.file) || '') !== before.pictures) continue;
 					if (row.error) { failed.set(before.file, before.text); changedState = true; continue; }
-					const linksCurrent = linksAlreadyCurrent(before.file, row.links);
+					const linksCurrent = !!row.links && linksAlreadyCurrent(before.file, row.links);
 					addPostings(state.index.postings, before.file, row.note.bag, null, !state.index.notes.has(before.file));
 					if (getLinks?.() && row.links && !linksCurrent) {
 						const stageOf = getLinks(), streamed = streaming(), stage = stageLinkNote(stageOf, {file: before.file, projection: row.links, stream: streamed || stageOf === ownedLinks});
@@ -1236,6 +1249,40 @@ export function updateSearchPictures(sidx, file, words, {own = false} = {}) {
 	return {...sidx, notes, postings};
 }
 
+const knownFields = new WeakMap();
+export function hasFields(sidx) { return knownNames(sidx).size > 0; }
+export function fieldNames(sidx) { return key => knownNames(sidx).has(fieldName(key)); }
+function knownNames(sidx) {
+	let held = knownFields.get(sidx.notes);
+	const change = searchChanges.get(sidx.postings);
+	if (!held || held.size !== sidx.notes.size || held.change !== change) {
+		const names = new Set();
+		for (const note of sidx.notes.values()) if (note.props) for (const [name] of note.props) names.add(fieldName(name));
+		knownFields.set(sidx.notes, held = {names, size: sidx.notes.size, change});
+	}
+	return held.names;
+}
+export function fieldColumns(sidx, files) {
+	const columns = new Map();
+	for (const file of files) for (const [key, value] of sidx.notes.get(file)?.props || []) {
+		const name = fieldName(key), column = columns.get(name);
+		if (column) column.values.push(value); else columns.set(name, {key, values: [value]});
+	}
+	return [...columns.values()].map(({key, values}) => ({key, kind: fieldKind(values), values}));
+}
+export function fieldValue(sidx, file, key) {
+	const want = fieldName(key);
+	return sidx.notes.get(file)?.props?.find(([name]) => fieldName(name) === want)?.[1];
+}
+export function fieldEmpty(v) { return v == null || v === '' || Array.isArray(v) && !v.length; }
+let fieldCollator;
+export function sortByField(sidx, files, key, down = false) {
+	const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : typeof a === 'boolean' && typeof b === 'boolean' ? b - a
+		: (fieldCollator ||= new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'})).compare(String(a), String(b));
+	return files.map((file, at) => { const v = fieldValue(sidx, file, key); return {file, at, v, none: fieldEmpty(v)}; })
+		.sort((a, b) => (a.none || b.none ? a.none - b.none : (down ? -1 : 1) * compare(a.v, b.v)) || a.at - b.at).map(row => row.file);
+}
+
 function readQuoted(s, i) {
 	let j = i + 1, value = '';
 	while (j < s.length && s[j] !== '"') {
@@ -1245,7 +1292,7 @@ function readQuoted(s, i) {
 	return {value, next: j < s.length ? j + 1 : j};
 }
 
-export function parseQuery(q) {
+export function parseQuery(q, known = null) {
 	const s = String(q ?? '');
 	const words = [], phrases = [], negations = [], excludedFilters = [];
 	const filters = {tag: [], in: [], is: [], has: [], colour: [], before: null, after: null};
@@ -1280,6 +1327,15 @@ export function parseQuery(q) {
 			if (neg) excludedFilters.push([key, val]);
 			else if (key === 'before' || key === 'after') filters[key] = val;
 			else filters[key].push(val);
+			continue;
+		}
+		const prop = known && /^([\p{L}_][\p{L}\p{M}\p{N}_-]*):(?=[^\s:\/])/u.exec(rest);
+		if (prop && known(prop[1])) {
+			i += prop[0].length;
+			let val = '';
+			if (s[i] === '"') { const qv = readQuoted(s, i); val = qv.value; i = qv.next; }
+			else { let end = i; while (end < s.length && s[end] !== ' ' && s[end] !== '\t') end++; val = s.slice(i, end); i = end; }
+			if (neg) excludedFilters.push(['prop', [fieldName(prop[1]), val]]); else (filters.prop ||= []).push([fieldName(prop[1]), val]);
 			continue;
 		}
 		let j = i; while (j < s.length && s[j] !== ' ' && s[j] !== '\t') j++;
@@ -1355,7 +1411,7 @@ function phraseIn(proj, phraseOrSpec, bodyReady, pictures = true) {
 	return body === null ? null : '';
 }
 
-const FILTER_FIELDS = ['is', 'has', 'colour', 'tag', 'in'];
+const FILTER_FIELDS = ['is', 'has', 'colour', 'tag', 'in', 'prop'];
 function matchesFilter(proj, file, sidx, key, value, meta = proj) {
 	switch (key) {
 		case 'is':
@@ -1382,6 +1438,10 @@ function matchesFilter(proj, file, sidx, key, value, meta = proj) {
 		case 'colour': { const want = fold(value); return want === 'none' ? !meta.colour : fold(meta.colour) === want; }
 		case 'tag': return proj.tags.some(t => fold(t) === fold(value) || fold(t).startsWith(fold(value) + '/'));
 		case 'in': return inSection(meta, file, sidx, value);
+		case 'prop': {
+			const held = proj.props?.find(([name]) => fieldName(name) === value[0]), want = fold(value[1]);
+			return !!held && [held[1]].flat().some(v => fold(v === true ? 'yes' : v === false ? 'no' : String(v ?? '')).startsWith(want) || typeof v === 'boolean' && String(v) === want);
+		}
 		default: return false;
 	}
 }
@@ -1495,6 +1555,27 @@ function wordRange(field, needle, prefix) {
 	}
 	return best;
 }
+function fullestPlace(fields, needles) {
+	let best = null;
+	for (const field of fields) {
+		const hits = [], plain = needles.filter(needle => !HAS_CJK_THAI.test(needle.text)).map(needle => [needle, fold(needle.text)]);
+		if (plain.length) for (const {segment, index, isWordLike} of wordSegments(field)) if (isWordLike) {
+			const token = fold(segment), held = plain.find(([needle, word]) => wordStrength(word, token, needle.prefix) || kin(word, token));
+			if (held) hits.push({needle: held[0], hit: {from: index, to: index + segment.length}});
+		}
+		for (const needle of needles) if (HAS_CJK_THAI.test(needle.text)) { const hit = wordRange(field, needle.text, needle.prefix); if (hit) hits.push({needle, hit}); }
+		hits.sort((a, b) => a.hit.from - b.hit.from);
+		for (let i = 0; i < hits.length; i++) {
+			const held = new Map();
+			for (let k = i; k < hits.length && hits[k].hit.to <= hits[i].hit.from + 100; k++) if (!held.has(hits[k].needle)) held.set(hits[k].needle, hits[k].hit);
+			const rows = [...held], weight = rows.reduce((n, [needle]) => n + needle.text.length, 0);
+			if (best && weight <= best.weight) continue;
+			const [needle, hit] = rows.reduce((a, b) => b[0].text.length > a[0].text.length ? b : a);
+			best = {field, needle, hit, weight};
+		}
+	}
+	return best;
+}
 export function snippetFor(note, query, text) {
 	if (typeof text !== 'string') throw new TypeError('Snippet needs exact text for ' + note.file);
 	const q = searchQuery(query);
@@ -1502,8 +1583,9 @@ export function snippetFor(note, query, text) {
 	const proj = projectText(text, {}, note.file, true);
 	const fields = [proj.title, proj.headings.map(h => h.text).join(' · '), proj.tags.join(' '), shownBody(proj.body.replaceAll(ASSET_TOKEN, ' ').replace(/\r\n?/g, '\n'))].filter(Boolean);
 	const range = (field, needle) => needle.phrase ? foldedRange(field, needle.text) : wordRange(field, needle.text, needle.prefix);
-	for (const needle of needles) for (const field of fields) {
-		const hit = range(field, needle);
+	const best = q.words.length > 1 && !q.words.every((word, i) => bestWord(note.bag, fold(word), i === q.words.length - 1, q.filters.pictures !== 'off')) && fullestPlace(fields, needles);
+	for (const needle of best ? [best.needle] : needles) for (const field of best ? [best.field] : fields) {
+		const hit = best ? best.hit : range(field, needle);
 		if (!hit) continue;
 		const [from0, to0] = snippetWindow(field, hit.from, hit.to - hit.from), prefix = from0 > 0 ? 1 : 0;
 		return {text: copyText((prefix ? '…' : '') + field.slice(from0, to0) + (to0 < field.length ? '…' : '')),
@@ -1578,15 +1660,51 @@ function rankedAnswer(rows, pending, query, limit, sections, coverage) {
 	return answer;
 }
 
-function searchQuery(query) {
-	const parsed = typeof query === 'string' ? parseQuery(query) : query;
+export const SEARCH_NEAR = 20;
+const noteWords = new WeakMap();
+function wordCount(note) {
+	let n = noteWords.get(note);
+	if (n === undefined) { n = 0; for (const field of fieldsOf(note.bag)) for (const count of note.bag[field].values()) n += count; noteWords.set(note, n); }
+	return n;
+}
+function nearNotes(sidx, q, words, matches, rows, cq) {
+	const {notes, postings} = sidx, all = vocabulary(postings), pictures = q.filters.pictures !== 'off', near = new Map();
+	for (let i = 0; i < words.length; i++) {
+		const word = words[i], found = new Map();
+		if (!word || words.indexOf(word) < i) continue;
+		const add = (token, weight) => { for (const [file, c] of postings.get(token)) {
+			const n = 2 * c.title + 1.5 * (c.headings + c.tags) + c.body + (pictures && c.pictures || 0);
+			if (n) found.set(file, (found.get(file) || 0) + weight * n);
+		} };
+		if (postings.has(word)) add(word, 1);
+		if (word.length > 3) for (let at = firstWord(all, word.slice(0, 4)); at < all.length && all[at].startsWith(word.slice(0, 4)); at++) if (all[at] !== word && kin(word, all[at])) add(all[at], 0.7);
+		const known = found.size > 0;
+		if (word.length > 2) for (const [file, {weight}] of matches[i]) if (!found.has(file) && (weight === 0.5 || weight === 0.25 && !known)) found.set(file, 0.5);
+		const rare = Math.log(1 + (notes.size - found.size + 0.5) / (found.size + 0.5)), alone = found.size <= Math.max(SEARCH_NEAR, notes.size / 20);
+		for (const [file, n] of found) {
+			const row = near.get(file) || {file, score: 0, words: 0};
+			row.score += rare * n / (n + 0.3 + 0.015 * wordCount(notes.get(file))); row.words += alone ? 2 : 1; near.set(file, row);
+		}
+	}
+	const whole = new Set(rows.map(row => row.file)), more = []; let least = 0;
+	for (const {file, score, words: held} of [...near.values()].sort((a, b) => b.score - a.score || (a.file < b.file ? -1 : 1))) {
+		if (score < least || whole.size + more.length >= SEARCH_NEAR) break;
+		const entry = sidx.sidecar?.notes?.[file], note = notes.get(file);
+		if (held < 2 || (entry || note).trashed === true) continue;
+		if (!whole.has(file)) { const ranked = rankNote(note, file, sidx, q, false, [], null, entry, cq); if (!ranked) continue; more.push({...ranked.row, score}); }
+		least ||= score / 2;
+	}
+	return more.sort((a, b) => (a._group || 0) - (b._group || 0)).map(({file, score, matched}) => ({file, score, matched}));
+}
+
+function searchQuery(query, sidx = null) {
+	const parsed = typeof query === 'string' ? parseQuery(query, sidx && fieldNames(sidx)) : query;
 	return {words: typeof query === 'string' ? [...parsed.words] : (parsed.words || []).flatMap(queryWords), phrases: [...(parsed.phrases || [])], negations: [...(parsed.negations || [])],
 		excludedFilters: structuredClone(parsed.excludedFilters || []),
-		filters: {tag: [], in: [], is: [], has: [], colour: [], before: null, after: null, ...structuredClone(parsed.filters || {})}};
+		filters: {tag: [], in: [], is: [], has: [], colour: [], prop: [], before: null, after: null, ...structuredClone(parsed.filters || {})}};
 }
-export function search(sidx, query, {limit = 50, now, candidateOrder = false, includeArchivedTrash = false} = {}) {
-	void now;
-	const q = searchQuery(query);
+export function search(sidx, query, {limit = 50, candidateOrder = false, includeArchivedTrash = false, near = false} = {}) {
+	const q = searchQuery(query, sidx);
 	if (includeArchivedTrash && !q.filters.is.some(x => x === 'archived' || x === 'trash' || x === 'trashed')) q.allSections = true;
 	if (limit === 0) return rankedAnswer([], [], q, limit, [], sidx);
 	const cq = compileQuery(q), wordList = q.words.map(fold);
@@ -1612,6 +1730,8 @@ export function search(sidx, query, {limit = 50, now, candidateOrder = false, in
 		} else rows.push(ranked.row);
 	}
 	const answer = rankedAnswer(rows, pending, q, limit, pending.length ? structuredClone(sidx.sections) : [], sidx);
+	if (near && wordList.length > 1 && !q.phrases.length && !q.negations.length && rows.length < SEARCH_NEAR)
+		answer.results = [...answer.results, ...nearNotes(sidx, q, wordList, matches, rows, cq)].slice(0, limit);
 	if (ordered) answer.candidates = (pending.length ? rows.concat(ordered).sort(compareRank) : rows).map(row => row.file);
 	return answer;
 }
@@ -1643,7 +1763,7 @@ export function everywhere(query, {index, document = null, texts = new Map(), li
 	const file = document.file || 'Open.md', source = new Map([[file, document.text]]), current = buildSearchIndex(source);
 	const answer = confirmSearch(search(current, query, {limit: 1}), source), hit = answer.results[0];
 	if (!hit) return {notes, document: null};
-	const parsed = searchQuery(query), words = parsed.words.map(fold), projection = current.notes.get(file);
+	const parsed = searchQuery(query, current), words = parsed.words.map(fold), projection = current.notes.get(file);
 	const headings = projection.headings.filter(heading => parsed.phrases.some(phrase => foldedRange(heading.text, phrase)) ||
 		words.some((word, i) => wordRange(heading.text, word, i === words.length - 1)));
 	return {notes, document: {...hit, id: document.id ?? file, revision: document.revision ?? null,
@@ -1806,6 +1926,7 @@ function queryCopyCharge(note, entry) {
 	if (note.headings.length > 32 || note.tags.length > 32) return null;
 	for (const value of [note.file, note.title, note.excerpt, note.pictures, ...note.tags]) charge += (value?.length || 0) + 16;
 	for (const head of note.headings) charge += head.text.length + head.slug.length + 64;
+	if (note.props) charge += JSON.stringify(note.props).length;
 	for (const field of fieldsOf(note.bag)) {
 		if (note.bag[field].size > 256) return null;
 		for (const word of note.bag[field].keys()) {charge += word.length + 24; if (charge > SEARCH_BATCH_CHARS) return null;}

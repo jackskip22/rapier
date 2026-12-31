@@ -3,9 +3,6 @@
 	display: flex;
 	align-items: flex-end;
 	justify-content: center;
-	padding: 0 var(--edge-right)
-		var(--edge-bottom)
-		var(--edge-left);
 	background: transparent;
 }
 .pro-sheet-overlay::backdrop {
@@ -16,7 +13,7 @@
 	width: min(100%, 640px);
 	max-height: min(72dvh, 560px);
 	overflow-y: auto;
-	padding: var(--space-5) var(--editor-h-pad) var(--space-5);
+	padding: var(--space-5) var(--clear-right) calc(var(--space-5) + var(--edge-bottom)) var(--clear-left);
 	background: var(--color-surface);
 	transform: translate3d(0, 20px, 0);
 	opacity: 0;

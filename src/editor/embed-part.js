@@ -1314,13 +1314,13 @@ function _rapierEmbedConnect(event) {
 		data.sessionId,
 		data.documentId,
 	)) {
-		try { port.close(); } catch (_) {}
+		refuse('document_open_elsewhere');
 		return;
 	}
 	const previousPort = _rapierEmbed.port;
 	if (previousPort && previousPort !== port) {
 		if (_rapierEmbed.pendingSave || _rapierEmbed.pendingCloseId || _rapierEmbed.loading) {
-			try { port.close(); } catch (_) {}
+			refuse(_rapierEmbed.loading ? 'load_busy' : 'save_busy');
 			return;
 		}
 		_rapierEmbed.fileOpen?.cancel('open_disconnected');

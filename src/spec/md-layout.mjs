@@ -3,7 +3,7 @@
 export const fields = new Set(['align', 'width', 'lines', 'wrap', 'x', 'y', 'rotate', 'opacity', 'first', 'indent', 'marker', 'lock', 'hyphens', 'caps', 'hanging', 'before', 'after', 'line']);
 export const SPACING_FIELDS = Object.freeze(['before', 'after', 'line']);
 export const alignments = new Set(['left', 'center', 'right', 'justify']);
-export const wraps = new Set(['around', 'beside', 'box', 'behind', 'front']);
+export const wraps = new Set(['around', 'beside', 'box', 'inside', 'behind', 'front']);
 const has = (value, key) => Object.hasOwn(value, key);
 const percent = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 const lineCount = value => Number.isInteger(value) && value >= 1 && value <= 12;
@@ -184,7 +184,7 @@ export function objectHeight(width, naturalHeight, attrs, line) {
 
 export function wrapTextBlock(element) {
   return element && /^(P|H[1-6]|UL|OL|BLOCKQUOTE|DETAILS|DL)$/.test(element.tagName) &&
-    element.textContent.trim() && !element.querySelector('img,table,pre,figure,math,.math-rendered') ? element : null;
+    element.textContent.trim() && !element.querySelector('img,table,pre,figure,math,.math-rendered:not(:has([data-rapier-math="inline"]))') ? element : null;
 }
 
 export function wrapNeighbour(node, classify, step = (n, direction) => n && n[direction > 0 ? 'nextElementSibling' : 'previousElementSibling']) {
@@ -228,3 +228,7 @@ export function formatLayout(value) {
   }
   return pairs.length ? '<!--md-layout:v1 ' + pairs.join(' ') + '-->' : '';
 }
+
+export const HIGHLIGHT_HEX = Object.freeze({
+	green: '#35c57a', red: '#f05a62', blue: '#4f91f7', yellow: '#e6b91e', purple: '#9b6dea',
+});

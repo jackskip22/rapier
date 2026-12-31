@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitForFontRequests, fontSource} from '../kit/export-fonts.mjs';
 import {documentFontUsage, readFontAssets} from '../spec/document-fonts.mjs';
-import {HOUSE_FONTS, FONT_CUTS, faceHolds, faceLetters, fontUnavailable} from '../draw/house.mjs';
+import {HOUSE_FONTS, FONT_CUTS, facesFor, faceLetters, fontUnavailable} from '../draw/house.mjs';
 import {exportFontFile as readFontFile} from '../draw/font-file.mjs';
 import {materializeDocumentFonts, materializeComparisonFonts} from './document-fonts.mjs';
 import {importFonts, printFont, fontSession, fontFaceFamily, fontDataURL} from '../draw/font.mjs';
 import {unpackFonts} from '../draw/font-format.mjs';
+import {fontKind, houseFontName, isSansFamily, isMonoFamily, SANS_FAMILY, MONO_FAMILY} from '../spec/md-marks.mjs';
 import {fontCids, maskFontGlyphs, subsetSfnt, mergeSfnt} from '../draw/font-subset.mjs';
 import {collectPdfGlyphs} from '../kit/pdf-glyphs.mjs';
 
@@ -13,13 +14,37 @@ export {exportFontCss, requireDocumentFonts, fontRequests, waitForFonts, waitFor
 
 const carriedFamilies = (source, parser) => new Set(readFontAssets(source, parser).assets.map(asset => asset.family.toLowerCase()));
 
-export async function houseFontCss(source, {parser, subset, read = readFontFile, print = false} = {}) {
+const CARLITO = [['400', 'normal', 'Regular-0f249cce'], ['700', 'normal', 'Bold-99d35df5'], ['400', 'italic', 'Italic-1eba45ba'], ['700', 'italic', 'BoldItalic-d55064af']]
+  .map(([weight, style, name]) => ({weight, style, path: 'shell/fonts/carlito/' + name + '.woff2'}));
+const onDevice = async family => {
+  try { await new FontFace('rapier-on-device', 'local("' + family.replace(/[\\"]/g, '\\$&') + '")').load(); return true; }
+  catch (_) { return false; }
+};
+
+async function standInCss(usage, own, {subset, read, print, factory, kept}) {
+  const rules = [];
+  for (const [family, text] of usage) {
+    const kind = fontKind(family), serif = kind === 'serif' && kept('Geist Serif');
+    if (own.has(family.toLowerCase()) || isSansFamily(family) || isMonoFamily(family) || houseFontName(family) || kind === 'serif' && !serif || print && await onDevice(family)) continue;
+    const carried = async () => (await factory()).filter(face => face.family === (kind === 'mono' ? MONO_FAMILY : SANS_FAMILY)).map(face => ({weight: face.weight === 400 ? 400 : 700, style: 'normal', bytes: face.read()}));
+    const faces = serif ? [{weight: 400, style: 'normal', bytes: Uint8Array.from(atob(serif.data), letter => letter.charCodeAt(0))}] : !/^(?:calibri|carlito)$/i.test(family) ? await carried()
+      : await Promise.all(CARLITO.map(async face => ({...face, bytes: await read(face.path)}))).then(all => all.every(face => face.bytes) ? all : carried(), carried);
+    const name = '"' + family.replace(/[\\"]/g, '\\$&') + '"';
+    for (const {weight, style, bytes} of faces) {
+      const used = await subset(bytes, text + text.toUpperCase());
+      if (!used || used === bytes && !print) continue;
+      rules.push('@font-face{font-family:' + name + ';font-style:' + style + ';font-weight:' + weight + ';src:' + (print ? '' : 'local(' + name + '),') + fontSource(used) + '}');
+    }
+  }
+  return rules.join('');
+}
+
+export async function houseFontCss(source, {parser, subset, read = readFontFile, print = false, factory = async () => [], kept = () => null} = {}) {
   const usage = documentFontUsage(source, parser, undefined, {house: true}), own = carriedFamilies(source, parser), rules = [];
   for (const font of HOUSE_FONTS.filter(font => !font.declared)) {
     const text = [...usage].filter(([family]) => family.toLowerCase() === font.name.toLowerCase()).map(row => row[1]).join('');
     if (!text || own.has(font.name.toLowerCase())) continue;
-    for (const face of font.faces) {
-      if (!faceHolds(face, text)) continue;
+    for (const face of facesFor(font, text)) {
       const bytes = await read(face.path), used = bytes && await subset(bytes, text + text.toUpperCase());
       if (!used) continue;
       if (used === bytes && !print) throw fontUnavailable();
@@ -27,7 +52,7 @@ export async function houseFontCss(source, {parser, subset, read = readFontFile,
       rules.push("@font-face{font-family:'" + font.name + "';font-style:normal;font-weight:" + face.weight + ';src:' + data + (face.range ? ';unicode-range:' + face.range : '') + '}');
     }
   }
-  return rules.join('');
+  return rules.join('') + await standInCss(usage, own, {subset, read, print, factory, kept});
 }
 export {maskFontGlyphs as maskPdfFont, subsetSfnt, collectPdfGlyphs};
 
@@ -37,8 +62,7 @@ export async function houseWordFonts(source, {parser, subset, read = readFontFil
     const text = [...usage].filter(([family]) => family.toLowerCase() === font.name.toLowerCase()).map(row => row[1]).join('');
     if (!text || own.has(font.name.toLowerCase())) continue;
     const words = text + text.toUpperCase(), ranged = !!font.faces[0].range, parts = [];
-    for (const [index, face] of font.faces.entries()) {
-      if (!faceHolds(face, words)) continue;
+    for (const [index, face] of facesFor(font, words).entries()) {
       const bytes = await read(face.path), used = bytes && await subset(bytes, words);
       if (!used) continue;
       const sfnt = (await unpackFonts(used))[0];
@@ -62,10 +86,11 @@ async function readCuts(text, read, wanted = () => true) {
 
 export const leaning = root => ({'Rapier Sans': !!root.querySelector('em,i,cite,dfn,var,address,[style*="italic"],[style*="oblique"]'), 'Gothic Web Mono': !!root.querySelector('pre')});
 
+const pinned = (family, weight) => ({wght: weight, ...(family === 'Rapier Sans' ? {opsz: 14} : {})});
 export async function cutFontCss(text, factoryFonts, {subset, read = readFontFile, leans = {}} = {}) {
   const words = [...new Set(text + text.toUpperCase())].join(''), rules = [];
   for (const cut of await readCuts(words, read, cut => factoryFonts.some(font => font.family === cut.family) && (cut.style === 'normal' || leans[cut.family]))) for (const font of factoryFonts.filter(font => font.family === cut.family)) {
-    const bytes = await subset(cut.bytes, words, {coordinates: {wght: font.weight}});
+    const bytes = await subset(cut.bytes, words, {coordinates: pinned(cut.family, font.weight)});
     if (bytes) rules.push("@font-face{font-family:'" + cut.family + "';font-style:" + cut.style + ';font-weight:' + font.weight + ';src:' + fontSource(bytes) + ';unicode-range:' + cut.range + '}');
   }
   return rules.join('');
@@ -82,7 +107,7 @@ export async function cutWordFonts(source, factoryFonts, {subset, read = readFon
     for (const style of ['normal', 'italic']) for (const font of factoryFonts.filter(font => font.family === family)) {
       const parts = style === 'normal' ? [font.read()] : [];
       for (const cut of cuts.filter(cut => cut.family === family && cut.style === style)) {
-        const part = await subset(cut.bytes, words, {format: 'sfnt', coordinates: {wght: font.weight}});
+        const part = await subset(cut.bytes, words, {format: 'sfnt', coordinates: pinned(family, font.weight)});
         if (part) parts.push(part);
       }
       if (parts.length) made.push({family, style, weight: font.weight === 400 ? 400 : 700, own: true, bytes: parts.reduce((one, other) => mergeSfnt(one, other, style === 'normal' ? PAGE_LETTERS + words : words))});

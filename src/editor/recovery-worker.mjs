@@ -442,7 +442,7 @@ async function sharedWorker(workerSource) {
       const job = owner.jobs.get(data?.id);
       if (!job) return;
       try {
-        if (data.error) { job.finish(Object.assign(new Error(data.error), {code: data.code, name: data.name || 'Error'})); return; }
+        if (Object.hasOwn(data, 'error')) { job.finish(Object.assign(new Error(data.error), {code: data.code, name: data.name || 'Error'})); return; }
         const complete = job.receive(data);
         if (complete) job.finish(null, complete.value);
       } catch (error) { job.finish(error); }

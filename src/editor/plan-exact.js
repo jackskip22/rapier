@@ -422,6 +422,22 @@ function _rapierPlanExactClear(raw, selectedText, targetStart, targetEnd, option
 		}
 		return source;
 	};
+	const scriptTouched = (source, tag) => {
+		const probe = _rapierHtmlScriptProbe(source, tag);
+		return probe && probe.runs.filter(run => run.start < targetEnd && run.end > targetStart);
+	};
+	const scriptRunByRun = (source, tag) => {
+		for (let runs = scriptTouched(source, tag), guard = 0; runs && runs.length && guard < 64; runs = scriptTouched(source, tag), guard++) {
+			const run = runs[0], from = Math.max(run.start, targetStart), to = Math.min(run.end, targetEnd);
+			const text = _rapierHtmlScriptProbe(source, tag).text;
+			source = _rapierPlanHtmlScript(source, text.slice(run.start, run.end), tag, run.start, run.end);
+			if (source == null) return null;
+			if (to < run.end) source = _rapierPlanHtmlScript(source, text.slice(to, run.end), tag, to, run.end);
+			if (source != null && from > run.start) source = _rapierPlanHtmlScript(source, text.slice(run.start, from), tag, run.start, from);
+			if (source == null) return null;
+		}
+		return source;
+	};
 	const marks = Object.keys(RAPIER_EXACT_MARKS);
 	const clearMarks = start => {
 		if (start == null) return null;
@@ -442,9 +458,16 @@ function _rapierPlanExactClear(raw, selectedText, targetStart, targetEnd, option
 					const next = _rapierPlanExactSourceHighlight(current, selected, 'none', targetStart, targetEnd) ?? highlightRunByRun(current);
 					if (next != null) { current = next; changed = true; }
 				}
+				for (const tag of ['sub', 'sup']) {
+					const scripts = scriptTouched(current, tag);
+					if (scripts && scripts.length) {
+						const next = scriptRunByRun(current, tag);
+						if (next != null) { current = next; changed = true; }
+					}
+				}
 				if (!changed) break;
 			}
-			if (marks.every(mark => touched(current, mark)?.length === 0) && highlightTouched(current)?.length === 0) return current;
+			if (marks.every(mark => touched(current, mark)?.length === 0) && highlightTouched(current)?.length === 0 && ['sub', 'sup'].every(tag => scriptTouched(current, tag)?.length === 0)) return current;
 		}
 		return null;
 	};

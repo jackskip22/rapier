@@ -42,7 +42,8 @@ function _rapierScrollResolvedIntoView(resolved) {
 		const local = _rapierTaPos(resolved.start);
 		if (local < 0 || local > textarea.value.length) return { reason: 'target_outside_source_window' };
 		const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 20;
-		const top = Math.max(0, _rapierLineFromPos(textarea.value, local) * lineHeight - textarea.clientHeight / 2);
+		const maxTop = Math.max(0, (textarea.scrollHeight || 0) - textarea.clientHeight);
+		const top = Math.min(maxTop, Math.max(0, _rapierLineFromPos(textarea.value, local) * lineHeight - textarea.clientHeight / 2));
 		const scrolled = Math.abs(textarea.scrollTop - top) > 1;
 		if (scrolled) textarea.scrollTo({ top, behavior });
 		return { reason: '', element: textarea, scroller: textarea, scrolled };
@@ -70,12 +71,14 @@ function _rapierAwaitScrollRest(scroller, signal) {
 		const settle = value => {
 			if (done) return;
 			done = true;
+			clearTimeout(timer);
 			scroller.removeEventListener('scrollend', settle);
 			if (signal && abort) {
 				try { signal.removeEventListener('abort', abort); } catch (_) {}
 			}
 			requestAnimationFrame(() => resolve(value !== false));
 		};
+		const timer = setTimeout(settle, 1500);
 		const abort = () => settle(false);
 		scroller.addEventListener('scrollend', settle, { once: true });
 		if (signal && typeof signal.addEventListener === 'function') {
@@ -635,7 +638,7 @@ function _rapierAgentMarker(resolved, label) {
 	if (!style) {
 		style = document.createElement('style');
 		style.id = 'rapier-agent-presence-style';
-		style.textContent = '.rapier-agent-presence{position:fixed;z-index:2147482000;pointer-events:none;display:flex;align-items:center;gap:5px;padding:3px 5px;background:var(--color-text);color:var(--color-bg,#fff);font:560 9px/1.2 Rapier Sans,system-ui;letter-spacing:var(--track-caps)}.rapier-agent-presence::before{content:"";width:2px;height:18px;background:var(--color-accent,#12a594)}';
+		style.textContent = '.rapier-agent-presence{position:fixed;z-index:2147482000;pointer-events:none;display:flex;align-items:center;gap:5px;padding:3px 5px;background:var(--color-text);color:var(--color-bg,#fff);font:600 9px/1.2 Rapier Sans,system-ui}.rapier-agent-presence::before{content:"";width:2px;height:18px;background:var(--color-accent,#12a594)}';
 		document.head.append(style);
 	}
 	const region = resolved.kind === 'markdown-range'
@@ -1344,13 +1347,6 @@ function _rapierRevealMarker(resolved, element) {
 }
 
 ['pointerdown', 'wheel', 'keydown', 'touchstart'].forEach(type => window.addEventListener(type, _rapierAgentNoteTouched, { capture: true, passive: true }));
-
-document.getElementById('agent-row-jump')?.addEventListener('click', () => {
-	if (!_rapierNavigatorRuntime.open) { _rapierAgentBarJump(); return; }
-	rapierCloseDocumentNavigator(false);
-	_rapierAfterNavigatorClose(() => { _rapierAgentBarJump(); });
-});
-if (document.getElementById('agent-row-jump')) document.getElementById('agent-row-jump')._rapierAgentBound = true;
 
 function _rapierAgentBindNavigator() {
 	const jump = document.getElementById('agent-row-jump');

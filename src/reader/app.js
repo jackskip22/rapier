@@ -193,9 +193,9 @@ async function readerRenderDocumentRun(progress) {
 	}
 	if (streaming) readerFoldControls();
 	if (!_rapierPlainLayout()) {
-		const wraps = [...host.querySelectorAll('p[data-md-layout]')].some(element => ['around', 'beside', 'box', 'behind', 'front'].includes(globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'))?.wrap)) ||
+		const wraps = [...host.querySelectorAll('p[data-md-layout]')].some(element => !!globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'))?.wrap) ||
 			[...host.querySelectorAll('img[data-rapier-image-layout]')].some(image => globalThis.RapierMarkdownLayout.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'))?.rotate);
-		if (wraps) { renderer._rapierSharedPageLayout(host); reader.layout = renderer._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs']); }
+		if (wraps) { renderer._rapierSharedPageLayout(host); reader.layout = renderer._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs'], globalThis.RapierTypography); }
 	}
 	readerPictureFind.documentShown();
 	readerFindRun(true);
@@ -597,9 +597,9 @@ function readerPartsFinish(parts) {
 	}
 	readerFoldControls();
 	if (!_rapierPlainLayout()) {
-		const wraps = [...host.querySelectorAll('p[data-md-layout]')].some(element => ['around', 'beside', 'box', 'behind', 'front'].includes(globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'))?.wrap)) ||
+		const wraps = [...host.querySelectorAll('p[data-md-layout]')].some(element => !!globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'))?.wrap) ||
 			[...host.querySelectorAll('img[data-rapier-image-layout]')].some(image => globalThis.RapierMarkdownLayout.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'))?.rotate);
-		if (wraps) { _rapierRenderModule('render')._rapierSharedPageLayout(host); reader.layout = _rapierRenderModule('render')._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs']); }
+		if (wraps) { _rapierRenderModule('render')._rapierSharedPageLayout(host); reader.layout = _rapierRenderModule('render')._rapierProjectArtifactLayout(host, modules['spec/md-layout.mjs'], modules['layout/model.mjs'], modules['layout/preparation.mjs'], globalThis.RapierTypography); }
 	}
 	readerPictureFind.documentShown();
 	for (const resolve of parts.waiting.splice(0)) resolve(true);

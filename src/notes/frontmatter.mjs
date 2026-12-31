@@ -2,6 +2,7 @@ import {frontMatterFrame, frontMatterLine as lineAt} from '../spec/frontmatter.m
 
 const records = new WeakMap();
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ESCAPES = {'0': '\0', a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ', '"': '"', '/': '/', '\\': '\\', N: '\u0085', _: '\u00a0', L: '\u2028', P: '\u2029'};
 
 function quoted(s) {
@@ -207,6 +208,7 @@ function emitScalar(value) {
 	if (typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)))
 		return Object.is(value, -0) ? '-0.0' : String(value).replace(/^(-?\d+)e([+-]\d+)$/, '$1.0e$2');
 	if (typeof value !== 'string' || !value.isWellFormed()) throw new TypeError('Use text, a finite safe number, a checkbox, null or a flat list');
+	if (/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d)?)?$/.test(value)) return value;
 	if (value && value.trim() === value && !/[\x00-\x1f\x7f-\x9f\[\]{},#\u2028\u2029]/.test(value) && !/^(?:yes$|no$|on$|off$|y$|n$|[-+]?(?:\d|\.))/i.test(value) && scalar(value) === value) return value;
 	return JSON.stringify(value).replace(/[\u0085\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
@@ -305,6 +307,16 @@ export function propertiesOf(text) {
 	for (const {key, value} of parseFrontMatter(text).fields) if (key !== undefined) out.set(key, out.has(key) ? undefined : value);
 	return out;
 }
+export function noteDates(text) {
+	const says = propertiesOf(text), read = (...keys) => {
+		for (const key of keys) {
+			const said = String(says.get(key) ?? ''), [day, time] = /^\d{4}-\d\d-\d\d(?:[T ](\d\d:\d\d(?::\d\d)?))?/.exec(said) || [];
+			const at = day ? [Date.parse(said), Date.parse(time ? day.replace(' ', 'T') : day)].find(Number.isSafeInteger) : undefined;
+			if (at >= 0) return at;
+		}
+	};
+	return {created: read('created', 'date'), modified: read('updated', 'modified')};
+}
 export function setProperty(text, key, value) { return serializeFrontMatter(parseFrontMatter(text), new Map([[key, value]])); }
 export function setTags(text, tags) {
 	if (!Array.isArray(tags) || Array.from(tags).some(tag => typeof tag !== 'string')) throw new TypeError('Tags must be a list of strings');
@@ -348,33 +360,59 @@ export function cardPropertiesOf(text) {
 
 export function setCardProperties(text, fields = {}) {
 	if (typeof text !== 'string' || !fields || typeof fields !== 'object') return text;
-	const parsed = parseFrontMatter(text);
+	const parsed = parseFrontMatter(text), says = cardPropertiesOf(text);
 	const present = new Set(parsed.fields.map(f => f.key).filter(Boolean));
 	const edits = new Map();
-	if (Object.hasOwn(fields, 'pin')) {
-		edits.set('pin', fields.pin === true ? true : undefined);
-		if (present.has('pinned')) edits.set('pinned', undefined);
-	}
+	const put = (name, alias, value) => {
+		const used = !present.has(name) && present.has(alias) ? alias : name;
+		if (value !== undefined) edits.set(used, value);
+		else for (const key of [name, alias]) if (present.has(key)) edits.set(key, undefined);
+	};
+	if (Object.hasOwn(fields, 'pin') && (fields.pin === true) !== (says.pin === true)) put('pin', 'pinned', fields.pin === true ? true : undefined);
 	if (Object.hasOwn(fields, 'color')) {
-		const c = typeof fields.color === 'string' ? fields.color.trim().toLowerCase() : '';
-		edits.set('color', c && NOTE_COLOURS.includes(c) ? c : undefined);
-		if (present.has('colour')) edits.set('colour', undefined);
+		const c = typeof fields.color === 'string' ? fields.color.trim().toLowerCase() : '', want = NOTE_COLOURS.includes(c) ? c : '';
+		if (want !== (says.color || '')) put('color', 'colour', want || undefined);
 	}
 	if (Object.hasOwn(fields, 'section')) {
 		const s = typeof fields.section === 'string' && fields.section.isWellFormed() ? fields.section.trim().replace(/\s+/g, ' ') : '';
-		edits.set('section', s && [...s].length <= 48 && !BUILTIN_SECTIONS.has(s.toLowerCase()) ? s : undefined);
-		if (present.has('category')) edits.set('category', undefined);
+		const want = [...s].length <= 48 && !BUILTIN_SECTIONS.has(s.toLowerCase()) ? s : '';
+		if (want !== (says.section || '')) put('section', 'category', want || undefined);
 	}
-	if (Object.hasOwn(fields, 'archive')) {
-		edits.set('archive', fields.archive === true ? true : undefined);
-		if (present.has('archived')) edits.set('archived', undefined);
-	}
+	if (Object.hasOwn(fields, 'archive') && (fields.archive === true) !== (says.archive === true)) put('archive', 'archived', fields.archive === true ? true : undefined);
 	if (Object.hasOwn(fields, 'order')) {
 		const o = typeof fields.order === 'string' && /^[0-9A-Za-z]+$/.test(fields.order) ? fields.order : '';
-		edits.set('order', o || undefined);
+		const held = parsed.fields.find(f => f.key === 'order')?.value;
+		const ours = !present.has('order') || held === null || typeof held === 'string' && /^[0-9A-Za-z]*$/.test(held);
+		if (ours && o !== (says.order || '')) edits.set('order', o || undefined);
 	}
 	for (const [k, v] of [...edits]) if (v === undefined && !present.has(k)) edits.delete(k);
 	if (!edits.size) return text;
 	try { return serializeFrontMatter(parsed, edits); }
 	catch (error) { if (error instanceof RangeError) return text; throw error; }
+}
+
+const OWNED = new Set(['tags', 'tag', 'aliases', 'alias', 'pin', 'pinned', 'color', 'colour', 'section', 'category', 'archive', 'archived', 'order']);
+export function ownsField(key) { return OWNED.has(key); }
+const spelled = (token, value) => typeof value === 'number' && token !== String(value) ? token : value;
+export function noteFields(text) {
+	const out = new Map(), {spans} = records.get(parseFrontMatter(text));
+	for (const {field: {key, value}, h, items} of spans) {
+		if (key === undefined || OWNED.has(key)) continue;
+		let own = value;
+		if (Array.isArray(value)) {
+			const tokens = items.length ? items.map(item => text.slice(item.start, item.end)) : value.some(v => typeof v === 'number') ? h.token.slice(1, -1).replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '"').split(',').filter(t => t.trim()) : [];
+			if (tokens.length === value.length) own = value.map((v, i) => spelled(tokens[i].trim(), v));
+		} else own = spelled(h.token, value);
+		out.set(key, out.has(key) ? undefined : own);
+	}
+	return [...out].filter(([, value]) => value !== undefined);
+}
+export function fieldKind(values) {
+	const seen = values.flat().filter(v => v !== null && v !== '');
+	if (!seen.length) return 'text';
+	if (seen.every(v => typeof v === 'boolean')) return 'yes';
+	if (seen.every(v => typeof v === 'number')) return 'number';
+	if (seen.every(v => typeof v === 'string' && DAY.test(v))) return 'date';
+	const distinct = new Set(seen.map(String));
+	return seen.length >= 4 && distinct.size <= 8 && distinct.size * 2 <= seen.length && [...distinct].every(v => v.length <= 24) ? 'choice' : 'text';
 }

@@ -603,6 +603,7 @@ function _rapierTabularPasteGrid(payload) {
 	const plain = String(payload?.plain || '').replace(/\r\n?/g, '\n');
 	if (plain.includes('\t')) {
 		const rows = _rapierTsvRows(plain.replace(/\n+$/g, ''));
+		if (rows.some(row => row.some(cell => cell.includes('\n')))) rows.lines = true;
 		if (rows.length && rows.some(row => row.length > 1)) return rows;
 	}
 	if (!table && _isTableBlock(plain)) {
@@ -895,6 +896,13 @@ function _clipboardReadRange(range, clipboardData) {
 	return { html, markdown, plain };
 }
 
+function _rapierDropHollowLink(half, edge) {
+	let node = half;
+	while (node[edge]) node = node[edge];
+	const link = (node.nodeType === 1 ? node : node.parentElement)?.closest('a[href]');
+	if (link && !link.textContent && !link.querySelector('img, svg, [data-rapier-markdown-image]')) link.remove();
+}
+
 function _rapierCapturePasteContext(range) {
 	if (!range) return null;
 	const selected = _rangeSelectedWrappers(range);
@@ -932,6 +940,7 @@ function _rapierCapturePasteContext(range) {
 
 	const prefix = _cloneRangeTo(startLive, startPoint.node, startPoint.offset);
 	const suffix = _cloneRangeFrom(endLive, endPoint.node, endPoint.offset);
+	_rapierDropHollowLink(prefix, 'lastChild'); _rapierDropHollowLink(suffix, 'firstChild');
 	const blocksBefore = rapier.document.blocks
 		.slice(startIndex, endIndex + 1)
 		.map(_rapierHistoryBlock);
@@ -1790,8 +1799,11 @@ for (const name of ['copy', 'cut']) window.addEventListener(name, ({clipboardDat
 		if (!given.includes('data:image/')) continue;
 		const told = RapierWordRecord.picturesWrittenNow(given, url => {
 			let clean;
-			try { clean = RapierPicturePlace.withoutLocation(globalThis.RapierImageAssets.decodeDataImage(url)); } catch (_) { return url; }
-			return clean?.removed ? url.slice(0, url.indexOf(',') + 1) + RapierBundleIO.toBase64(clean.bytes) : url;
+			try {
+				const given = globalThis.RapierImageAssets.decodeDataImage(url), placed = RapierPicturePlace.withoutLocation(given), small = RapierPicturePlace.withoutPreview(placed?.bytes || given);
+				clean = {bytes: small.bytes, removed: placed?.removed || small.removed};
+			} catch (_) { return url; }
+			return clean.removed ? url.slice(0, url.indexOf(',') + 1) + RapierBundleIO.toBase64(clean.bytes) : url;
 		});
 		if (told !== given) { clipboardData.setData(type, told); _rapierCopied.set(told, given); }
 	}

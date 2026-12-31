@@ -5,17 +5,24 @@ import {readPng, isPng} from './png.mjs';
 import {embeddedProfile, avifColors, displayP3Profile, isSrgbProfile} from './profile.mjs';
 import {mediaKind, convertMedia, mediaNote as framesNote} from './frames.mjs';
 import {classify} from './classify.mjs';
+import {readPicture} from './readers.mjs';
 import {readJXL} from '../images/jxl-native.mjs';
-import {isHeic, heicBitDepth, heicCicp} from '../images/heic.mjs';
+import {profileChunk, writePng} from '../images/png-write.mjs';
+import {isHeic, parseHeicMeta, heicCicp} from '../images/heic-head.mjs';
 import {jpegWithoutPlace} from './place.mjs';
-import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, unpackedMetadata, encodeRgbaPng, pngColors, withPngMetadata} from './meta.mjs';
+import {gainMapOf} from './gain-map.mjs';
+import {jpegWithoutMetadata, withoutLocation, metadataOf, metadataBytes, withMetadata, unpackedMetadata, pngColors, LINEAR, withPngMetadata} from './meta.mjs';
 import {isDng, toJxlDng, rawOf} from './dng.mjs';
+import {cameraDng} from './raw.mjs';
+import {unpackRaw} from '../images/raw.mjs';
 export {toJxlDng, rawOf, jpegWithoutMetadata, withoutLocation, withPngMetadata, metadataOf, withMetadata, unpackedMetadata, embeddedProfile, isSrgbProfile};
-import {QUALITY, qualityOf, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf} from './choices.mjs';
-import {pictureBroken} from '../images/whole-picture.mjs';
+import {QUALITY, qualityOf, clearlySmaller, NAMES, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf, RAW_EFFORT} from './choices.mjs';
+import {formatOf, formatNamed, opened, acceptOf} from './formats.mjs';
+export {formatOf, formatNamed, opened, acceptOf};
+import {pictureBroken, scanBroken} from '../images/whole-picture.mjs';
 export {pictureBroken};
 import {PIXELS, LARGE_PIXELS, RECOMMENDED_SIDE, exhausted, isLargePhoto, recommendedSize, pixelsOf, lossyPng, cropPixels, cropKey} from './large-photo.mjs';
-export {QUALITY, qualityOf, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf};
+export {QUALITY, qualityOf, NAMES, ADVANCED, limitOf, EFFORT, STILL_EFFORT, SLOW_WORDS, effortOf};
 export {createPicture} from './preview.mjs';
 import {hdrShareCopies, hdrToSrgb} from './ultra-hdr.mjs';
 export {hdrShareCopies, hdrToSrgb};
@@ -137,20 +144,13 @@ export function showMade(blob, cls, alt) {
 	return shown;
 }
 
-const PASTED_MEDIA = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|hif|jxl|svg|exr|hdr|dng|bmp|ico|cur|tiff?|mp4|m4v|mov|webm|ogv|mkv|avi)$/i;
 export function pastedFiles(clipboard) {
 	const direct = [...clipboard?.files || []];
 	const list = direct.length ? direct : [...clipboard?.items || []].filter(item => item?.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
-	return list.filter(file => /^(image|video)\//.test(file.type) || PASTED_MEDIA.test(file.name || ''));
+	return list.filter(file => /^(image|video)\//.test(file.type) || formatNamed(file.name || ''));
 }
 
-export function kindOf(bytes) {
-	if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'jpeg';
-	if (isPng(bytes)) return 'png';
-	if (bytes[0] === 0xFF && bytes[1] === 0x0A || bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 12 && bytes[4] === 0x4A && bytes[5] === 0x58 && bytes[6] === 0x4C) return 'jxl';
-	if (bytes[0] === 0x76 && bytes[1] === 0x2F && bytes[2] === 0x31 && bytes[3] === 0x01 || bytes[0] === 0x23 && bytes[1] === 0x3F && /^#\?(?:RADIANCE|RGBE)/.test(String.fromCharCode(...bytes.subarray(0, 10)))) return 'hdr';
-	return 'other';
-}
+export const kindOf = bytes => ({jpeg: 'jpeg', png: 'png', jxl: 'jxl', exr: 'hdr', hdr: 'hdr'})[formatOf(bytes)?.id] ?? 'other';
 
 export function outputName(name, taken = new Set(), ext = '.jxl') {
 	const whole = String(name || ''), own = whole.toLowerCase().endsWith(ext.toLowerCase()) ? whole.slice(0, -ext.length) : whole.replace(/\.[a-z][a-z0-9]{0,4}$/i, '');
@@ -160,6 +160,8 @@ export function outputName(name, taken = new Set(), ext = '.jxl') {
 	taken.add(out.toLowerCase());
 	return out;
 }
+
+export const isStill = file => !/^video\//.test(file.type || '') && !['jxl', 'gif', 'svg', 'dng', 'camraw'].includes(formatNamed(file.name || '')?.id) && !/^video\//.test(formatNamed(file.name || '')?.type || '');
 
 export function zipSeries(results, {now = Date.now()} = {}) {
 	const enc = new TextEncoder(), fallback = dosDateTime(now), zips = [];
@@ -214,7 +216,7 @@ async function convertBack(bytes, {location = true, strip = false, complete, sig
 		signal?.throwIfAborted();
 		say('Making the file');
 		outW = pixels.width; outH = pixels.height;
-		rawPng = await encodeRgbaPng(outW, outH, pixels.data, colors);
+		rawPng = await writePng(pixels, colors);
 	} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
 	if (!rawPng && !info?.alpha && await globalThis.RapierEmbeddedImages.whenJxlDisplayKnown?.() === true) {
 		let canvas = null, bitmap = null;
@@ -239,7 +241,7 @@ async function convertBack(bytes, {location = true, strip = false, complete, sig
 		signal?.throwIfAborted();
 		say('Making the file');
 		outW = pixels.width; outH = pixels.height;
-		rawPng = await encodeRgbaPng(outW, outH, pixels.data);
+		rawPng = await writePng(pixels);
 	}
 	const decoder = ['ready', 'carried', 'stored'].includes(globalThis.RapierParts?.status('jxlcomplete')?.status);
 	const meta = strip ? null : await metadataOf(decoder ? await unpackedMetadata(bytes, codec, {complete, signal}) : bytes, {location});
@@ -288,7 +290,6 @@ export async function animationColors(bytes, type) {
 }
 
 const carriedSize = carried => globalThis.RapierImageAssets.imageDimensions(carried.subarray(0, Math.min(carried.length, 4 << 20)), 'image/jxl', true);
-export const lossyBeatsExact = (mode, lossySize, exactSize) => mode === 'high' ? lossySize <= exactSize * 0.95 : lossySize < exactSize;
 const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 
 
@@ -347,6 +348,7 @@ async function traceToSvg(file, bytes, kind, {side = 0, crop = null, trace = '',
 }
 
 const stillJpeg = () => Object.assign(new Error('Choose a still photo to make a smaller JPEG.'), {shown: true});
+const bestAsItIs = () => Object.assign(new Error('No smaller at the same look, so not saved'), {shown: true, asItIs: true});
 async function smallerJpeg(file, bytes, kind, {crop = null, location = true, signal, say, progress, codec}) {
 	say('Making a smaller JPEG');
 	const clean = kind === 'jpeg' && !crop && !location ? jpegWithoutPlace(bytes) : null;
@@ -362,17 +364,23 @@ async function smallerJpeg(file, bytes, kind, {crop = null, location = true, sig
 		const made = await codec('smaller', input, {}, {signal, progress});
 		return {...resultOf(made, 'image/jpeg'), before: bytes.length, ext: '.jpg', jpegOut: true, ...(clean?.removed && {located: true})};
 	} catch (error) {
-		if (error?.code === 'JXL_TARGET') throw Object.assign(new Error('No smaller at the same look, so not saved'), {shown: true});
+		if (error?.code === 'JXL_TARGET') throw bestAsItIs();
 		throw error;
 	}
 }
 
-export async function convert(file, {to = 'jxl', mode = 'lossless', quality: askedQuality, look = '', maxBytes = 0, side = 0, box = null, location = true, strip = false, mark = null, effort: asked = EFFORT.start, crop = null, trace = '', complete, signal, say = () => {}, progress = () => {}, codec = globalThis.RapierEmbeddedImages.codec, budget} = {}) {
+export const pngOf = async read => read.png ?? withPngMetadata(await writePng(read, read.icc ? [await profileChunk(read.icc)] : read.linear ? [LINEAR] : [], read.gray), read.meta);
+export async function drawableOf(file) {
+	const read = await readPicture(await file.bytes(), file.name);
+	return read && !read.float ? new Blob([await pngOf(read)], {type: 'image/png'}) : null;
+}
+
+export async function convert(file, {to = 'jxl', mode = 'lossless', quality: askedQuality, keep = {}, maxBytes = 0, side = 0, box = null, location = true, strip = false, mark = null, effort: asked = EFFORT.start, crop = null, trace = '', complete, signal, say = () => {}, progress = () => {}, codec = globalThis.RapierEmbeddedImages.codec, budget} = {}) {
 	const effort = effortOf(asked, STILL_EFFORT), effortFor = () => effortOf(effort);
 	const quality = qualityOf(askedQuality ?? QUALITY[mode]);
 	let lossless = quality === 100, seen = '';
 	const looked = picture => {
-		if (look !== 'auto' || lossless || seen || !picture?.data) return;
+		if (!keep.screenshots || lossless || seen || !picture?.data) return;
 		seen = picture.bitDepth === 16 ? 'photo' : classify(picture.data, picture.width, picture.height).look;
 		if (seen === 'screenshot') lossless = true;
 	};
@@ -387,8 +395,12 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 		return convertMedia(file, null, 'video', {mode, quality, effortFor, resultOf, signal, say, progress, codec, complete, side, box, maxBytes, mark, ...(budget ? {budget} : {})});
 	}
 	const bytes = await file.bytes();
+	const read = to === 'copy' ? null : await readPicture(bytes, file.name, signal);
+	if (read && !read.float) {
+		return {...await convert(new File([await pngOf(read)], file.name, {type: 'image/png'}), arguments[1]), before: bytes.length, ...read.left && {left: read.left}};
+	}
 	if (to !== 'copy' && pictureBroken(bytes)) throw new Error('This picture is damaged.');
-	const kind = kindOf(bytes), before = bytes.length;
+	const kind = read ? 'hdr' : kindOf(bytes), before = bytes.length;
 	if (to === 'copy') {
 		const copy = withoutLocation(await unpackedMetadata(bytes, codec, {complete, signal}));
 		if (kind === 'jxl' && copy?.removed && carriesJpeg(bytes)) {
@@ -400,14 +412,18 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 		}
 		return copy && {...resultOf(copy.bytes, file.type), before, removed: copy.removed, ...(copy.unread && {unread: true})};
 	}
-	if (kind === 'other' && isDng(bytes)) {
+	const camera = kind === 'other' && !isDng(bytes) && formatOf(bytes, file.name)?.id === 'camraw';
+	if (camera || kind === 'other' && isDng(bytes)) {
 		if (to === 'svg') throw Object.assign(new Error('Choose a still picture to trace to SVG.'), {shown: true});
 		if (to === 'jpeg') throw stillJpeg();
 		say('Making the DNG');
-		const made = await toJxlDng(bytes, {codec: codec.besides || codec, effort, location, signal, progress});
-		return {...resultOf(made.bytes, 'image/x-adobe-dng'), before, exact: false, mode: 'lossless', ext: '.jxl.dng', width: made.width, height: made.height, located: made.located};
+		const dng = async quality => toJxlDng(camera ? {...cameraDng(await unpackRaw(bytes, {signal}), bytes), before} : bytes, {codec: codec.besides || codec, effort: effort === EFFORT.start ? RAW_EFFORT : effort, quality, location, signal, progress});
+		let made = await dng(keep.raw ? 100 : quality);
+		if (!made.exact && !clearlySmaller(made.bytes.length, before)) made = await dng(100);
+		if (camera && made.bytes.length >= before) throw bestAsItIs();
+		return {...resultOf(made.bytes, 'image/x-adobe-dng'), before, exact: false, mode: made.exact ? 'lossless' : mode, ext: '.jxl.dng', width: made.width, height: made.height, located: made.located};
 	}
-	const isSvg = kind === 'other' && /^\s*(?:\uFEFF)?(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)*(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(new TextDecoder().decode(bytes.subarray(0, 1024)));
+	const isSvg = formatOf(bytes)?.id === 'svg';
 	if (isSvg) {
 		let svgBytes, svgInfo;
 		try {
@@ -424,7 +440,7 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 		return smallerJpeg(file, bytes, kind, {crop, location, signal, say, progress, codec});
 	}
 	if (animation && animation !== 'video') {
-		const meta = !strip ? await metadataOf(bytes, {location}) : null;
+		const meta = !strip ? await metadataOf(bytes, {location, changed: !!(side || box || mark)}) : null;
 		const made = await convertMedia(file, bytes, animation, {mode, quality, effortFor, resultOf: raw => resultOf(withMetadata(raw, meta)), signal, say, progress, codec, complete, side, box, maxBytes, mark, ...(budget ? {budget} : {}), colors: await animationColors(bytes, animation)});
 		if (made) return {...made, ...(meta?.removed && {located: true})};
 	}
@@ -436,8 +452,9 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	const inBox = (width, height) => Math.max(1, Math.round(Math.max(width, height) * Math.min(1, box.width / width, box.height / height)));
 	if (box && jpegSize) side = inBox(jpegSize.width, jpegSize.height);
 	const shrinks = !!side && (!jpegSize || Math.max(jpegSize.width, jpegSize.height) > side) || !!box && !jpegSize;
-	let exact = null;
-	const carryOnly = mode === 'lossless' || !!file._rapierCarryJpeg;
+	let exact = null, whole = null, damaged = false;
+	const readerSaid = error => { if (error?.name === 'AbortError' || exhausted(error)) throw error; damaged = scanBroken(error); };
+	const carryOnly = lossless || keep.jpeg;
 	const carrySpan = carryOnly ? 1 : 0.12;
 	if (kind === 'jpeg' && before <= CARRY_BYTES && !shrinks && !crop && !mark) {
 		const carry = strip ? jpegWithoutMetadata(bytes) : location ? {bytes, removed: false} : jpegWithoutPlace(bytes);
@@ -447,10 +464,11 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 			const carried = await codec('recompress', carry.bytes.slice(), {effort, ...effort < 10 && {gainMap: true}}, {signal, progress: carryProgress});
 			say('Checking it restores the original'); progress(carrySpan);
 			const restored = await codec('restore', carried.slice(), {}, {signal});
-			if (same(restored, carry.bytes)) exact = {...resultOf(carried), before, exact: true, jpeg: true, mode: 'lossless', quality: 100, located: carry.removed, ...carriedSize(carried)};
-		} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; }
+			if (same(restored, carry.bytes)) whole = carried;
+			if (whole) exact = {...resultOf(carried), before, exact: true, jpeg: true, mode: 'lossless', quality: 100, located: carry.removed, ...carriedSize(carried)};
+		} catch (error) { readerSaid(error); }
 		if (exact && carryOnly && fits(exact.size)) return exact;
-	}
+	} else if (kind === 'jpeg' && before <= CARRY_BYTES && !mark) await codec('recompress', bytes.slice(), {effort: 1}, {signal}).catch(readerSaid);
 	const pixelBase = exact && !carryOnly ? carrySpan : 0;
 	const pixelProgress = pixelBase ? value => progress(pixelBase + Math.max(0, Math.min(1, value)) * (1 - pixelBase)) : progress;
 	say('Reading the picture'); progress(pixelBase);
@@ -459,12 +477,13 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 		own = await readPng(bytes, PIXELS);
 		looked(own);
 		if (!lossless && own?.data) own = lossyPng(own) || (note = 'colors', null);
-	} else if (kind === 'hdr') {
+	} else if (read) hdr = {data: read.data, width: read.width, height: read.height, options: {transferFunction: 'linear'}};
+	else if (kind === 'hdr') {
 		await complete?.();
 		const {data, width, height, parts: _, ...options} = await codec('read-hdr', bytes, {maxPixels: PIXELS}, {signal});
 		hdr = {data, width, height, options: Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined))};
 	} else profile = embeddedProfile(bytes);
-	const heicInput = kind === 'other' && isHeic(bytes), wideHeic = heicInput && heicBitDepth(bytes) > 8;
+	const heicInput = kind === 'other' && isHeic(bytes), wideHeic = heicInput && parseHeicMeta(bytes).bitDepth > 8;
 	const said = !own && !profile && !hdr && kind === 'other' ? (heicInput ? heicCicp(bytes) : avifColors(bytes)) : null, declared = said?.browser ? null : said;
 	if (said?.browser) note = 'colors';
 	if (own?.browser) note = own.depth === 16 && lossless ? 'bits8' : 'colors';
@@ -483,7 +502,13 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 	if (!hdr) looked(picture);
 	if (box) side = inBox(picture.width, picture.height);
 	if (mark) { picture = await readSourcePixels(true); note = ''; await mark(picture); }
-	const meta = !strip && (kind === 'jpeg' || kind === 'png' || kind === 'other') ? await metadataOf(bytes, {location}) : null;
+	let gain = null;
+	if (kind === 'jpeg' && !maxBytes && !mark) try {
+		const longer = Math.max(picture.width, picture.height);
+		gain = await gainMapOf(bytes, {whole, crop, scale: side ? Math.min(1, side / longer) : 1, fidelity: lossless ? 'exact' : {quality}, effort, codec, signal});
+	} catch (error) { if (error?.name === 'AbortError' || exhausted(error)) throw error; console.warn('jhgm', error); }
+	const changed = !!(crop || mark || side && Math.max(picture.width, picture.height) > side);
+	const told = !strip && (kind === 'jpeg' || kind === 'png' || kind === 'other') ? await metadataOf(bytes, {location, changed, gain: !!gain}) : null, meta = gain ? {...told, gain} : told;
 	const room = maxBytes ? maxBytes - metadataBytes(meta) : 0;
 	if (maxBytes && room < 1) throw missed();
 	const shown = await globalThis.RapierEmbeddedImages.whenJxlDisplayKnown?.() === true;
@@ -515,9 +540,9 @@ export async function convert(file, {to = 'jxl', mode = 'lossless', quality: ask
 				}
 			}
 			const size = sized ? {width: Math.max(1, Math.round(sized.width ?? picture.width * side / picture.height)), height: Math.max(1, Math.round(sized.height ?? picture.height * side / picture.width))} : {width: picture.width, height: picture.height};
-			const result = {...resultOf(withMetadata(made, meta)), before, exact: false, jpeg: kind === 'jpeg', mode: fallback || madeLossless ? 'lossless' : mode === 'lossless' ? 'high' : mode, fallback, refused, note, ...size,
+			const result = {...resultOf(withMetadata(made, meta)), before, exact: false, jpeg: kind === 'jpeg', ...damaged && {damaged}, mode: fallback || madeLossless ? 'lossless' : mode === 'lossless' ? 'high' : mode, fallback, refused, note, ...size,
 				...resize && {side}, located: !!meta?.removed, quality: made.fidelity?.quality ?? (madeLossless ? 100 : quality), ...seen && {look: seen}};
-			return exact ? {...(lossyBeatsExact(mode, result.size, exact.size) && !result.refused || !fits(exact.size) ? result : {...exact, mode, exactKept: true}), also: exact} : result;
+			return exact ? {...(clearlySmaller(result.size, exact.size) && !result.refused || !fits(exact.size) ? result : {...exact, mode, exactKept: true}), also: exact} : result;
 		} catch (error) {
 			if (error?.code === 'JXL_TARGET') throw missed();
 			if (attempt || !picture.options?.icc || error?.name === 'AbortError' || exhausted(error) || !/^JXL_(INPUT|OPTIONS|SIZE|RGBA)$/.test(error?.code || '')) throw error;

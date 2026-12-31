@@ -613,7 +613,7 @@ main { max-width: 36rem; margin: 0 auto; padding: 32px 16px; }
 h1 { margin: 0 0 16px; font: 600 28px/1.15 'Rapier Sans', sans-serif; }
 h2 { margin: 0 0 4px; font: 600 20px/1.2 'Rapier Sans', sans-serif; }
 p { margin: 0 0 16px; }
-.where, .price, label { margin: 0 0 12px; color: var(--soft); font: 12px/1.2 'Gothic Web Mono', monospace; text-transform: uppercase; letter-spacing: .08em; }
+.where, .price, label { margin: 0 0 12px; color: var(--soft); font: 12px/1.2 'Gothic Web Mono', monospace; text-transform: uppercase; }
 label { display: block; margin: 12px 0 6px; }
 section { margin: 0 0 32px; padding: 16px; background: var(--row); }
 section:target { outline: 3px solid var(--ink); outline-offset: -3px; }
@@ -621,7 +621,7 @@ pre { margin: 0 0 6px; padding: 16px; background: var(--row); font: 13px/1.5 'Go
 section pre { background: var(--page); }
 input { display: block; width: 100%; box-sizing: border-box; min-height: 52px; margin: 0 0 6px; padding: 0 16px; border: 0; background: var(--page); color: var(--ink); font: 16px/1 'Gothic Web Mono', monospace; }
 a, button { display: flex; align-items: center; width: 100%; box-sizing: border-box; min-height: 52px; margin: 0 0 6px; padding: 0 16px; border: 0; background: var(--row); color: var(--ink); text-decoration: none; cursor: pointer;
-  font: 14px/1 'Gothic Web Mono', monospace; text-transform: uppercase; letter-spacing: .08em; }
+  font: 14px/1 'Gothic Web Mono', monospace; text-transform: uppercase; }
 section a, section button { background: var(--page); }
 a:hover, button:hover { background: color-mix(in srgb, var(--ink) 18%, var(--page)); }
 a:focus-visible, button:focus-visible, input:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: .2em; }

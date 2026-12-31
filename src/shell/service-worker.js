@@ -53,7 +53,7 @@ self.addEventListener('install', event => {
     }
     const predecessors = (await caches.keys()).filter(name =>
       name.startsWith(SHELL_CACHE_PREFIX) && name !== SHELL_GENERATION);
-    await keepParts();
+    await keepParts().catch(error => { if (!/^invalid part: /.test(error?.message)) return; throw error; });
     const cache = await caches.open(SHELL_GENERATION);
     await Promise.all(members.map(member => cache.put(member.request, member.response)));
     if (!await startupState(cache)) {
@@ -68,9 +68,6 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    if (self.registration.navigationPreload) {
-      try { await self.registration.navigationPreload.disable(); } catch (_) {}
-    }
     await pruneShareCache(await caches.open(SHARE_CACHE));
     await self.clients.claim();
   })());
@@ -237,10 +234,12 @@ async function cachedNavigationResponse(request, release = null) {
 const PART_FORMAT = 1;
 async function keepParts() {
   const db = await new Promise((resolve, reject) => {
+    const timer = globalThis.setTimeout?.(() => reject(new Error('The parts database did not answer')), 5000);
     const request = indexedDB.open('rapier:cache', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('files');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => { globalThis.clearTimeout?.(timer); resolve(request.result); };
+    request.onerror = () => { globalThis.clearTimeout?.(timer); reject(request.error); };
+    request.onblocked = () => { globalThis.clearTimeout?.(timer); reject(new Error('The parts database is held')); };
   });
   const run = (mode, act) => new Promise((resolve, reject) => {
     const tx = db.transaction('files', mode), request = act(tx.objectStore('files'));
@@ -356,7 +355,7 @@ async function inspectStartup(event) {
   if (shellConfirmedReady) return {ready: true, rollback: false};
   const result = await updateStartup(async state => {
     let changed = false;
-    if (state.rollback && !state.ready && !(Date.now() < state.retryAt)) {
+    if (state.rollback && !state.ready && !(state.retryAt - Date.now() > 0 && state.retryAt - Date.now() <= RETRY_MOST_MS)) {
       state.rollback = false;
       state.failures = [];
       state.clients = {};

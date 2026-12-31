@@ -226,7 +226,7 @@ export async function openSearchCache({scope, version = SEARCH_CACHE_VERSION,
 			const pause = async () => { do { await breathe(); if (!active) return; } while (inputPending()); };
 			const decided = await planIndexReuse(folder, stored, {slice: CACHE_SLICE, pause});
 			if (!active) return planIndexReuse(folder, new Map());
-			for (const file of decided.drop) drop(file);
+			for (const file of [...decided.drop, ...decided.reread.filter(name => stored.has(name))]) drop(file);
 			return decided;
 		},
 		remember(file, projection, before, after, observedAt) {
@@ -248,6 +248,11 @@ export async function openSearchCache({scope, version = SEARCH_CACHE_VERSION,
 			} catch (_) { return false; }
 		},
 		drop,
+		async keepOnly(files) {
+			const held = new Set(files), keys = await transaction('readonly', (rows, result, guard) => { const all = rows.getAllKeys(globalThis.IDBKeyRange.bound([scope, ''], [scope, '\uffff'])); all.onsuccess = guard(() => result(all.result)); });
+			for (const [, file] of keys?.value || []) if (!held.has(file)) drop(file);
+			return this.settled();
+		},
 		settled() { return !active || (!pending.size && !running) ? Promise.resolve(active) : new Promise(resolve => waiters.push(resolve)); },
 		close: fail,
 		get active() { return active; },

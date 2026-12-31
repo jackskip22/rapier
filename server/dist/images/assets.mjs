@@ -362,7 +362,7 @@ export function drawingSVGNamedMetadata(svg, targetId = 'rapier-draw') {
 }
 export const drawingSVGMetadata = svg => drawingSVGNamedMetadata(svg, 'rapier-draw');
 export function drawingTextAlternative(recipe, fallback = 'Drawing') {
-  return (Array.isArray(recipe?.shapes) ? recipe.shapes : []).map(shape => typeof shape?.label === 'string' ? shape.label.trim() : '').filter(Boolean).join('; ') || fallback;
+  return (Array.isArray(recipe?.shapes) ? recipe.shapes : []).map(shape => !shape?.hidden && typeof shape?.label === 'string' ? shape.label.trim() : '').filter(Boolean).join('; ') || fallback;
 }
 export function drawingImageAlt(url) {
   if (dataImage(url)?.codec !== 'image/svg+xml') return null;

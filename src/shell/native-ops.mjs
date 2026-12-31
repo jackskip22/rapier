@@ -50,6 +50,7 @@ const ENTRIES = [
 	}),
 	op('page.ready', ALL, {}, [], 'Tell the native host the editor document is interactive and ready for deferred work and receipts.'),
 	op('window.theme', ALL, { dark: 'boolean' }, [], 'Publish the active light or dark window chrome theme to the native host.'),
+	op('window.feel', ANDROID_STANDIN, { kind: 'string', on: 'boolean?' }, [], 'Give the phone\'s own touch feedback: tick, press (on false for off), lift, done or stop.'),
 	op('window.backState', ANDROID_STANDIN, { consumes: 'boolean' }, [], 'Publish whether the page currently handles Android system Back itself.'),
 	op('window.gestureExclusion', ANDROID_STANDIN, {
 		rect: 'object|null',
@@ -83,6 +84,7 @@ const ENTRIES = [
 	op('file.readCurrent', ANDROID_WINDOWS, {
 		documentAuthority: 'string',
 	}, ['started', 'cancelled'], 'Re-read the currently bound external file over RapierIntake.'),
+	op('file.readClash', IOS, { documentAuthority: 'string' }, ['started', 'cancelled'], 'Deliver the other device\'s text of the bound file, which iCloud put aside, to Compare.'),
 	op('file.checkExternal', ANDROID_WINDOWS, { documentAuthority: 'string' }, ['status', 'fileGeneration'], 'Inspect whether the bound external file changed or disappeared outside Rapier.'),
 	op('document.acceptOpened', ALL, {
 		path: 'string',
@@ -183,15 +185,6 @@ const ENTRIES = [
 	op('signing.pending.save', WINDOWS, { entries: 'array' }, ['count'], 'Keep the sender\'s open signing links so the 15-minute check can ask about each one and tell the sender when one is signed.'),
 	op('pro.refresh', ALL, {}, PRO_RESULT, 'Refresh the cached Rapier Pro entitlement state from the native store.'),
 	op('pro.review', ANDROID, { code: 'string' }, PRO_RESULT, 'Redeem a Google Play review access code on the native entitlement owner.'),
-	op('support.state', ANDROID_STANDIN, {}, [
-		'available', 'products', 'billingStatus', 'purchasePending', 'consumptionPending', 'product', 'message',
-	], 'Read the Android Support Rapier tip-jar billing state.', {
-		resultType: 'object|null',
-		uncalled: true,
-		disagreements: [
-			'platform.js never calls support.state (it reads support from platform.state and support.changed); android returns a billing object (RapierBilling.kt:719-728) while standin returns null (host.mjs:258)',
-		],
-	}),
 	op('support.purchase', ANDROID, { product: 'string' }, [
 		'available', 'products', 'billingStatus', 'purchasePending', 'consumptionPending', 'product', 'message',
 	], 'Launch a consumable Google Play Support Rapier purchase.'),
@@ -199,12 +192,6 @@ const ENTRIES = [
 	op('review.finished', ANDROID_STANDIN, { kind: 'string', token: 'string' }, [], 'Report a finished user act toward Google Play in-app review readiness.'),
 	op('review.launch', ANDROID_STANDIN, { token: 'string' }, [], 'Launch the armed Google Play in-app review sheet for a ready token.'),
 	op('review.cancel', ANDROID_STANDIN, {}, [], 'Cancel any armed Google Play in-app review request on new interaction.'),
-	op('water.pro.state', ANDROID_STANDIN, {}, ['available', 'features', 'unlocked'], 'Read the native watercolor Pro entitlement and feature list.', {
-		uncalled: true,
-		disagreements: [
-			'platform.js never calls water.pro.state; android returns {available, features} (RapierWaterPro.kt:11-15) while standin returns {unlocked: false} (host.mjs:257)',
-		],
-	}),
 	op('water.pro.authorize', ANDROID, { feature: 'string' }, ['authorized'], 'Verify native entitlement for a Pro watercolor feature.'),
 	op('water.palettes.read', ANDROID, {}, ['revision', 'palettes'], 'Read saved custom watercolor palettes from atomic native storage.'),
 	op('water.palettes.write', ANDROID, { revision: 'string', palettes: 'array' }, ['revision', 'palettes'], 'Atomically replace saved watercolor palettes when the revision matches.'),
@@ -231,12 +218,6 @@ const ENTRIES = [
 	op('media.seek', ANDROID, { id: 'string', position: 'number' }, MEDIA_RESULT, 'Seek the prepared Android audio session to a millisecond position.'),
 	op('media.speed', ANDROID, { id: 'string', speed: 'number' }, MEDIA_RESULT, 'Change the playback speed of the prepared Android audio session.'),
 	op('media.stop', ANDROID, { id: 'string' }, MEDIA_RESULT, 'Stop and release the prepared Android audio playback session.'),
-	op('media.state', ANDROID, {}, MEDIA_RESULT, 'Read the current Android foreground audio playback session state.', {
-		uncalled: true,
-		disagreements: [
-			'android answers media.state in RapierBridge.kt:673 and RapierPlaybackService.kt:133,140, but platform.js (_nativeCreateAudio) never calls it',
-		],
-	}),
 	op('reminders.state', ANDROID_STANDIN, {}, REMINDER_STATE_RESULT, 'Read Android notification and exact-alarm grant state for Notes reminders.'),
 	op('reminders.permission', ANDROID, {}, [...REMINDER_STATE_RESULT, 'scheduled'], 'Request Android notification permission and refresh scheduled reminders.'),
 	op('reminders.actions', ANDROID_STANDIN, {}, ['actions'], 'Read pending Done or Snooze actions taken on Android reminder notifications.'),
@@ -249,12 +230,6 @@ const ENTRIES = [
 
 	op('recovery.store.prepare', ANDROID_STANDIN, {}, ['writable', 'reason', 'storageFull'], 'Verify and prepare the native binary recovery directory.'),
 	op('recovery.store.list', ANDROID_STANDIN, { prefix: 'string?' }, ['names'], 'List snapshot filenames in the native binary recovery store.'),
-	op('recovery.store.stat', ANDROID_STANDIN, { name: 'string' }, STAT_RESULT, 'Read byte size and modification time of one recovery file.', {
-		uncalled: true,
-		disagreements: [
-			'android (RapierBridge.kt:612, NativeRecovery.kt:26) and standin answer recovery.store.stat, but platform.js (_nativeBinaryRecoveryStore) never calls it',
-		],
-	}),
 	op('recovery.store.read.begin', ANDROID_STANDIN, { id: 'string', name: 'string' }, STAT_RESULT, 'Open a bounded read handle on a binary recovery snapshot file.'),
 	op('recovery.store.read.chunk', ANDROID_STANDIN, {
 		id: 'string',
@@ -279,6 +254,8 @@ const ENTRIES = [
 	op('recovery.store.remove', ANDROID_STANDIN, { name: 'string' }, [], 'Remove a file from the native binary recovery store.'),
 
 	op('notes.store.prepare', ALL, {}, ['writable', 'reason', 'storageFull'], 'Prepare the native Notes store directory and verify atomic write support.'),
+	op('notes.store.index.others', IOS, {}, ['others', 'iCloudOff'], 'Bring notes written while iCloud was off into its folder, and read every other text of the notes index: one iCloud put aside, or the one that came with them.'),
+	op('notes.store.index.joined', IOS, { key: 'string' }, [], 'Let go of another index text once the page has joined it: the version iCloud kept, or the moved originals.'),
 	op('notes.store.list', ALL, { prefix: 'string?' }, ['names'], 'List filenames directly under a prefix in the native Notes store.'),
 	op('notes.store.stat', ALL, { name: 'string' }, STAT_RESULT, 'Read size and modification timestamp of a file in the native Notes store.'),
 	op('notes.store.stat.all', ALL, { prefix: 'string?' }, ['names', 'sizes', 'modified'], 'Read names, sizes and modification times of all files under a Notes prefix.'),
@@ -344,6 +321,7 @@ const ENTRIES = [
 	op('notes.store.delete.remove', ANDROID_WINDOWS, { name: 'string', digest: 'string' }, ['removed'], 'Remove a detached Notes file once its deletion journal record is durable.'),
 	op('notes.store.draft.list', ANDROID_WINDOWS, {}, ['files', 'token'], 'Read kept synchronous draft files and write token in a locked-note window.'),
 	op('notes.store.locked.list', ANDROID_WINDOWS, {}, [], 'List encrypted locked-note container ids on this device.', { resultType: 'array' }),
+	op('notes.store.locked.marks', ALL, {}, [], 'List the hashed note ids of the notes locked on this device.', { resultType: 'array' }),
 	op('notes.store.locked.open', ANDROID_WINDOWS, { id: 'string' }, ['opened', 'resuming'], 'Authenticate the user and open a locked note in its isolated native window.'),
 	op('notes.store.seal.pending', ALL, {}, [
 		'file', 'id', 'digest', 'ledger', 'historyDigest', 'media', 'transfer',

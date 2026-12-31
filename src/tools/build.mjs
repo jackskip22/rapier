@@ -34,14 +34,14 @@ import {inlineFonts, keepsComment, stripStyleComments, styleText} from './style-
 import {shakeModule, pruneImports, declaresOnly, dropBareImports} from './tree-shake.mjs';
 import {commercialPage} from './commercial-page.mjs';
 import {carriedSets, carriedSource} from './carried-palette.mjs';
- import {applyNativeOnly, isNativeAppsEnabled} from './native-only.mjs';
-import {iosSplitUiHtml, iosSplitPluginUrls} from './ios-split.mjs';/* RAPIER_IOS_END */
+import {applyNativeOnly, isNativeAppsEnabled} from './native-only.mjs';
 import {proPage} from './pro-page.mjs';
 import {seoSection, seoDoorSections} from './seo-page.mjs';
 import {DOORS, PAGES, SITE_PAGES, STANDALONE, doorAssetPath} from '../door-worker.js';
 import {readGuides, writeDoorAssets} from './door-assets.mjs';
 import {firstScreenKey as firstScreenKeyOf} from './first-screen-record.mjs';
 import {HEIC_FILES, hostedHeicFile} from '../images/heic.mjs';
+import {RAW_FILES, hostedRawFile} from '../images/raw.mjs';
 import {fillMermaidResources} from './mermaid-resources.mjs';
 import {fillFontSubsetResources} from './font-subset-resources.mjs';
 import {builtinPlugins, builtinFilesReuse, fillBuiltinSlot} from './builtin-plugins.mjs';
@@ -82,15 +82,14 @@ const RAPIER_PROFILE_RAW = process.env.RAPIER_PROFILE;
 if (RAPIER_PROFILE_RAW !== undefined && !Object.hasOwn(PROFILE_PAGES, RAPIER_PROFILE_RAW)) {
   throw new Error('RAPIER_PROFILE must be "full", "reader", "watercolor" or "watercolor-strict"; got ' + JSON.stringify(RAPIER_PROFILE_RAW));
 }
- const PROFILE = RAPIER_PROFILE_RAW || 'full';
-const IOS_RAPIER = PROFILE === 'full' && process.env.RAPIER_CARRIED === 'ios';
-const OUTPUT_FILE = IOS_RAPIER ? 'dist/ios/rapier.html' : PROFILE_PAGES[PROFILE];
+const PROFILE = RAPIER_PROFILE_RAW || 'full';
+const OUTPUT_FILE = PROFILE_PAGES[PROFILE];
 const WATERCOLOR = PROFILE === 'watercolor' || PROFILE === 'watercolor-strict', STRICT = PROFILE === 'watercolor-strict';
 const WATERCOLOR_DIR = dirname(OUTPUT_FILE);
-const RAPIER_CARRIED = IOS_RAPIER ? '' : (process.env.RAPIER_CARRIED || (STRICT ? 'ios' : ''));
+const RAPIER_CARRIED = process.env.RAPIER_CARRIED || (STRICT ? 'ios' : '');
 if (RAPIER_CARRIED) carriedSets(RAPIER_CARRIED);
 const WATERCOLOR_APP = WATERCOLOR && !STRICT && RAPIER_CARRIED !== 'ios';
-const RAPIER_NATIVE_APPS = isNativeAppsEnabled(process.env) || IOS_RAPIER;/* RAPIER_IOS_END */
+const RAPIER_NATIVE_APPS = isNativeAppsEnabled(process.env);
 buildPhase('gates');
 await assertModernFoundations(root);
 await buildSiteSurfaces(root, {check: true});
@@ -132,13 +131,13 @@ async function collisionLaw() {
   if (!report) throw new Error('assembled-scope law: the collision scanner did not run (' + String(error?.message || error?.code) + '); a scanner that did not run is not a scanner that found nothing');
   if (report.offenders) throw new Error('assembled-scope law: ' + report.rows.map(r => r.name + ' declared in ' + r.sites.map(s => s.file + ':' + s.line).join(' and ') + ' (' + r.winner + ' wins by hoisting)').join('; '));
 }
- const read = path => readFile(resolve(root, path), 'utf8').then(text => applyNativeOnly(path, text, {nativeApps: RAPIER_NATIVE_APPS, iosRapier: IOS_RAPIER}));/* RAPIER_IOS_END */
+const read = path => readFile(resolve(root, path), 'utf8').then(text => applyNativeOnly(path, text, {nativeApps: RAPIER_NATIVE_APPS}));
 const MODULES = new Map();
 const EXPORTS = new Map(), bundling = new Set(), DEPS = new Map();
 const MODULE_SOURCES = new Map();
 const INK_FACTORIES = {'spec/md-marks.mjs': 'inkReader', 'spec/ink.mjs': 'inkGeometry'};
 const RETAINED_GROUPS = {
-  layout: path => path.startsWith('agent/vendor/pretext/') || path.startsWith('agent/vendor/hyphen-en-us/') || ['layout/model.mjs', 'layout/preparation.mjs', 'layout/prepared-paragraph.mjs', 'layout/hyphenation.mjs', 'layout/paragraph-fit.mjs', 'layout/initial-range.mjs', 'layout/typography.mjs', 'layout/line-plan.mjs', 'spec/md-layout.mjs'].includes(path),
+  layout: path => path.startsWith('agent/vendor/pretext/') || path.startsWith('agent/vendor/hyphen-en-us/') || ['layout/model.mjs', 'layout/preparation.mjs', 'layout/prepared-paragraph.mjs', 'layout/hyphenation.mjs', 'layout/paragraph-fit.mjs', 'layout/initial-range.mjs', 'layout/typography.mjs', 'layout/line-plan.mjs', 'layout/flow.mjs', 'spec/md-layout.mjs'].includes(path),
   ink: path => Object.hasOwn(INK_FACTORIES, path) || ['draw/freehand.mjs', 'draw/pen-path.mjs', 'layout/ink-draw.mjs'].includes(path),
 };
 const retainedGroup = path => Object.keys(RETAINED_GROUPS).find(group => RETAINED_GROUPS[group](path)) || null;
@@ -278,10 +277,10 @@ if (PROFILE !== 'reader') {
 await collisionLaw();
 await captureBuildGateOutputs({root, paths: [...VERSIONED_FILES, 'packages/rapier-embed/README.md', 'mcp/render-assets.mjs',
   ...(PROFILE === 'reader' ? [] : ['tools/engine-ownership.json'])]});
- if (!WATERCOLOR && !IOS_RAPIER && await reuseBuildAssembly({root, profile: PROFILE})) process.exit(0);
+if (!WATERCOLOR && await reuseBuildAssembly({root, profile: PROFILE})) process.exit(0);
 const packedRecord = [];
 const {pack: packedSpans, prepack} = createGroupPacker(packedRecord);
-if (PROFILE === 'full' && !IOS_RAPIER) builtinPlugins(root, prepack).catch(() => {});/* RAPIER_IOS_END */
+if (PROFILE === 'full') builtinPlugins(root, prepack).catch(() => {});
 if (PROFILE === 'reader') {
   await (await import('./reader-build.mjs')).buildReader({root, unchecked, toolchainCanonical});
   buildPhase('gates');
@@ -303,7 +302,7 @@ function apply(source, changes) {
   return source;
 }
 
- const PHONE_BENCH_SCRIPTS = IOS_RAPIER ? [] : ['bench/document.js', 'bench/graphics.js', 'bench/runner.js'];/* RAPIER_IOS_END */
+const PHONE_BENCH_SCRIPTS = ['bench/document.js', 'bench/graphics.js', 'bench/runner.js'];
 const lean = scriptMinifier(await Promise.all(['editor/engine.js', 'editor/share.js', 'editor/source-store.js', 'editor/lexer.js', ...JSON.parse(await read('editor/scripts.json')), ...PHONE_BENCH_SCRIPTS].map(read)), keepsComment);
 
 
@@ -368,12 +367,6 @@ function dropIndentation(markup) {
 let trackBundleReads = null;
 async function bundle(path) {
   if (MODULES.has(path)) return;
-  if (path === 'layout/bottom-surfaces.mjs') {
-    const {inventory} = await import('../layout/bottom-surfaces.mjs');
-    EXPORTS.set(path, new Set(['inventory', 'surfaces']));
-    MODULES.set(path, `modules[${JSON.stringify(path)}] = (() => {\nconst inventory = Object.freeze(${JSON.stringify(inventory)});\nconst surfaces = inventory.surfaces;\nreturn {inventory:inventory, surfaces:surfaces};\n})();`);
-    return;
-  }
   if (bundling.has(path)) throw new Error('Browser module cycle: ' + path);
   bundling.add(path);
   const raw = await read(path);
@@ -442,7 +435,7 @@ function assemble(path, source) {
 }
 
 const PARTED = PROFILE === 'full' || WATERCOLOR;
-const globals = {'RapierPortablePage': 'skills/rapier-html/wrap.mjs', 'RapierLedgerCarried': 'kit/ledger/carried.mjs', 'RapierRenderStyles': 'kit/render-styles.mjs', 'RapierRenderMarkdown': 'kit/render-markdown.mjs', 'RapierRenderSanitizer': 'kit/render-sanitize.mjs', 'RapierVisualCapture': 'agent/visual-browser.mjs', 'RapierPageReturnAddress': 'skills/rapier-html/return-address.mjs', 'RapierMarkdownSpec': 'agent/markdown-spec.mjs', 'RapierInk': 'spec/ink.mjs', 'RapierInkDraw': 'layout/ink-draw.mjs', 'RapierMarkdownLayout': 'layout/markdown.mjs', 'RapierImageAssets': 'images/assets.mjs', 'RapierJournalRecords': 'kit/ledger/journal-records.mjs', 'RapierVisibleSource': 'editor/visible-source.mjs', 'RapierColourMath': 'editor/colour-math.mjs', 'RapierAgentWill': 'agent/will.mjs', 'RapierStructureRequest': 'agent/structure-request.mjs', 'RapierImageLayout': 'layout/model.mjs', 'RapierOcclusion': 'layout/occlusion.mjs', 'RapierOcclusionViewport': 'layout/occlusion-viewport.mjs', 'RapierTransientLifecycle': 'layout/transient-lifecycle.mjs', 'RapierBottomSurfaces': 'layout/bottom-surfaces.mjs', 'RapierDrawCore': 'draw/core.mjs', 'RapierFlowchart': 'draw/flowchart-core.mjs', 'RapierDrawFonts': 'draw/font.mjs', 'RapierDrawLetters': 'draw/letters.mjs', 'RapierDrawHouse': 'draw/house.mjs', 'RapierNativeTransport': 'shell/native-transport.mjs', 'RapierWordRecord': 'spec/word-record.mjs'};
+const globals = {'RapierPortablePage': 'skills/rapier-html/wrap.mjs', 'RapierLedgerCarried': 'kit/ledger/carried.mjs', 'RapierRenderStyles': 'kit/render-styles.mjs', 'RapierRenderMarkdown': 'kit/render-markdown.mjs', 'RapierRenderSanitizer': 'kit/render-sanitize.mjs', 'RapierVisualCapture': 'agent/visual-browser.mjs', 'RapierPageReturnAddress': 'skills/rapier-html/return-address.mjs', 'RapierMarkdownSpec': 'agent/markdown-spec.mjs', 'RapierInk': 'spec/ink.mjs', 'RapierInkDraw': 'layout/ink-draw.mjs', 'RapierMarkdownLayout': 'layout/markdown.mjs', 'RapierImageAssets': 'images/assets.mjs', 'RapierJournalRecords': 'kit/ledger/journal-records.mjs', 'RapierVisibleSource': 'editor/visible-source.mjs', 'RapierColourMath': 'editor/colour-math.mjs', 'RapierAgentWill': 'agent/will.mjs', 'RapierStructureRequest': 'agent/structure-request.mjs', 'RapierImageLayout': 'layout/model.mjs', 'RapierOcclusion': 'layout/occlusion.mjs', 'RapierTransientLifecycle': 'layout/transient-lifecycle.mjs', 'RapierDrawCore': 'draw/core.mjs', 'RapierFlowchart': 'draw/flowchart-core.mjs', 'RapierDrawFonts': 'draw/font.mjs', 'RapierDrawLetters': 'draw/letters.mjs', 'RapierDrawHouse': 'draw/house.mjs', 'RapierNativeTransport': 'shell/native-transport.mjs', 'RapierWordRecord': 'spec/word-record.mjs'};
 globals.RapierRenderedEdits = 'editor/rendered-edits.mjs';
 globals.RapierCodeTokens = 'editor/code-tokens.mjs';
 globals.RapierFontFile = 'draw/font-file.mjs';
@@ -475,16 +468,13 @@ const unreadModules = [];
   const satRaw = await Promise.all(satPaths.map(read));
   const shellRows = [
     ...await Promise.all(['shell/platform.js', 'shell/bundle-io.js', 'shell/bundled-plugins.js', 'shell/plugin-loader.js',
-       'shell/font-subset-plugin.js', 'shell/parts.js', 'tools/runtime-loader.js', 'tools/startup-rescue.js',
-      ...(IOS_RAPIER ? [] : ['agent/apps.js', 'bench/document.js', 'bench/graphics.js', 'bench/runner.js'])].map(async path => ({path, raw: await read(path), module: false}))),/* RAPIER_IOS_END */
+      'shell/font-subset-plugin.js', 'shell/parts.js', 'tools/runtime-loader.js', 'tools/startup-rescue.js',
+      'agent/apps.js', 'bench/document.js', 'bench/graphics.js', 'bench/runner.js'].map(async path => ({path, raw: await read(path), module: false}))),
   ];
   const hostUse = hostUseSource();
-  const {inventory: bottomInventory} = await import('../layout/bottom-surfaces.mjs');
   const [bTool, bRuntime] = await Promise.all([buildTool(), runtimeIdentity()]);
-  const bottomHash = sha256(JSON.stringify(bottomInventory));
   const bundlePtrKey = stepKey('module-bundle-ptr-v2', {
-     tool: bTool, runtime: bRuntime, profile: PROFILE, carried: RAPIER_CARRIED, nativeApps: RAPIER_NATIVE_APPS, iosRapier: IOS_RAPIER, parted: PARTED,/* RAPIER_IOS_END */
-    bottomHash,
+    tool: bTool, runtime: bRuntime, profile: PROFILE, carried: RAPIER_CARRIED, nativeApps: RAPIER_NATIVE_APPS, parted: PARTED,
     hostUse: sha256(hostUse),
     classic: classicPaths.map((p, i) => [p, sha256(classic[i])]),
     sat: satPaths.map((p, i) => [p, sha256(satRaw[i])]),
@@ -553,7 +543,7 @@ const unreadModules = [];
       return items;
     };
     const rawGraphKey = stepKey('raw-module-graph-v1', {
-       tool: bTool, runtime: bRuntime, profile: PROFILE, carried: RAPIER_CARRIED, nativeApps: RAPIER_NATIVE_APPS, iosRapier: IOS_RAPIER, parted: PARTED, bottomHash,/* RAPIER_IOS_END */
+      tool: bTool, runtime: bRuntime, profile: PROFILE, carried: RAPIER_CARRIED, nativeApps: RAPIER_NATIVE_APPS, parted: PARTED,
     });
     const rawMetaKey = stepKey('raw-module-meta-v1', {
       tool: bTool, readerModTool, stripTool, minifyTool, runtime: bRuntime, rawGraphKey, globals: uniqueGlobalsHash,
@@ -584,9 +574,7 @@ const unreadModules = [];
         await bundle('layout/model.mjs');
         await bundle('layout/preparation.mjs');
         await bundle('layout/occlusion.mjs');
-        await bundle('layout/occlusion-viewport.mjs');
         await bundle('layout/transient-lifecycle.mjs');
-        await bundle('layout/bottom-surfaces.mjs');
         await bundle('layout/markdown.mjs');
         await bundle('images/assets.mjs');
         await bundle('agent/vendor/pretext/rich-inline.js');
@@ -795,7 +783,7 @@ if (PROFILE === 'full') {
   const scripts = JSON.parse(await read('editor/scripts.json'));
   const key = searchCacheVersion([
     ...MODULES.entries(),
-    ...await Promise.all(['editor/engine.js', 'editor/scripts.json', ...scripts, 'tools/build.mjs', 'tools/minify.mjs', 'tools/closure-compiler.mjs', 'tools/engine-census.mjs', 'tools/text-pack.mjs', 'tools/text-pack-build.mjs', 'tools/runtime-symbols.mjs', 'tools/search-cache-version.mjs'].map(async path => [path, await (path === 'tools/build.mjs' ? readFile(resolve(root, path), 'utf8') : read(path))])),
+    ...await Promise.all(['editor/engine.js', 'editor/scripts.json', ...scripts, 'tools/build.mjs', 'tools/minify.mjs', 'tools/closure-compiler.mjs', 'tools/engine-census.mjs', 'tools/text-pack.mjs', 'tools/text-pack-build.mjs', 'tools/runtime-symbols.mjs', 'tools/search-cache-version.mjs'].map(async path => [path, await read(path)])),
     ...parserSpans,
   ]);
   const path = 'notes/search-cache.mjs', marker = '__RAPIER_SEARCH_CACHE_VERSION__';
@@ -890,7 +878,7 @@ let html = await readBuildShell(root);
 }
 const policySlot = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/g;
 if ([...html.matchAll(policySlot)].length !== 1) throw new Error('The page must have exactly one policy slot');
- html = html.replace(policySlot, () => '<meta http-equiv="Content-Security-Policy" content="' + csp(IOS_RAPIER ? 'native' : 'web') + '">');/* RAPIER_IOS_END */
+html = html.replace(policySlot, () => '<meta http-equiv="Content-Security-Policy" content="' + csp('web') + '">');
 let ui = await fillMathLicense(await read('editor/ui.html'), {root});
 const notesMarkup = /<!-- RAPIER_NOTES_BEGIN -->([\s\S]*?)<!-- RAPIER_NOTES_END -->/g, notesRegions = [...ui.matchAll(notesMarkup)];
 if (!notesRegions.length || notesRegions.some(([, inner]) => inner.includes('<!-- RAPIER_NOTES_')) ||
@@ -930,6 +918,8 @@ const dieterleNotice = (await read('draw/vendor-notices/dieterle-brushes-CC0.txt
 if (!dieterleNotice.includes('Brien Dieterle') || !dieterleNotice.includes('CC0')) throw new Error('Missing Dieterle brush pack notice');
 const spectralNotice = (await read('draw/vendor-notices/spectral-js-MIT.txt')).trim();
 if (!spectralNotice.includes('Ronald van Wijnen') || !spectralNotice.includes('Permission is hereby granted')) throw new Error('Missing spectral.js MIT notice');
+const encoderNotice = (await read('images/jxl/v7/THIRD_PARTY_NOTICES')).trim();
+const encoderVersion = JSON.parse(await read('images/vendor/rapier-jxl/PIN.json')).version;
 if (!ui.includes('<div class="licenses-list"><template data-rapier-later>')) throw new Error('The licenses list has no held-back notices');
 ui = ui.replace('<div class="licenses-list"><template data-rapier-later>', () => '<div class="licenses-list"><template data-rapier-later>\n' +
     '<details class="license-entry"><summary><span class="license-name">Pretext 1.0.0 · 0d102a5c</span><span class="license-id">MIT · BSD · Unicode · ICU</span></summary><pre class="license-text" data-license="pretext"></pre></details>\n' +
@@ -937,6 +927,7 @@ ui = ui.replace('<div class="licenses-list"><template data-rapier-later>', () =>
   '<details class="license-entry"><summary><span class="license-name">rough.js generator</span><span class="license-id">MIT</span></summary><pre class="license-text">' + escapeHtml(roughNotice) + '</pre></details>\n' +
   '<details class="license-entry"><summary><span class="license-name">libmypaint brush engine (port)</span><span class="license-id">ISC</span></summary><pre class="license-text">' + escapeHtml(mypaintNotice) + '</pre></details>\n' +
   '<details class="license-entry"><summary><span class="license-name">Factory brushes · Brien Dieterle</span><span class="license-id">CC0 1.0</span></summary><pre class="license-text">' + escapeHtml(dieterleNotice) + '</pre></details>\n' +
+  '<details class="license-entry"><summary><span class="license-name">rapier-jxl ' + encoderVersion + '</span><span class="license-id">MIT · BSD-3-Clause</span></summary><pre class="license-text">' + escapeHtml(encoderNotice) + '</pre></details>\n' +
   '<details class="license-entry"><summary><span class="license-name">Spectral.js color data</span><span class="license-id">MIT</span></summary><pre class="license-text">' + escapeHtml(spectralNotice) + '</pre></details>\n');
 {
   const words = text => text.replace(/\s+/g, ' ');
@@ -957,14 +948,12 @@ const stripIosWatercolorUi = text => text
   .replace(/\s*Google Play handles purchases, reviews and optional plugin downloads under its policy\./g, '')
   .replace(/<div\b[^>]*\bid="licenses-android-ui"[^>]*>[\s\S]*?<\/div>/g, '<div class="license-row" id="licenses-android-ui" hidden></div>')
   .replace(/<div\b[^>]*\bid="licenses-android-billing"[^>]*>[\s\S]*?<\/div>/g, '<div class="license-row" id="licenses-android-billing" hidden></div>');
- let appsUi = IOS_RAPIER ? null : dropIndentation(stripMarkupComments(proPage(ui.replace(commercialMarkup, '').replace(deferredUiMarkup, ''), {pro: null, publicKey: null})));
+let appsUi = dropIndentation(stripMarkupComments(proPage(ui.replace(commercialMarkup, '').replace(deferredUiMarkup, ''), {pro: null, publicKey: null})));
 if (appsUi !== null && /commercial-overlay|RAPIER_COMMERCIAL|rapier-pro-config|buy\.stripe\.com/.test(appsUi)) throw new Error('The ChatGPT copy\'s interface must carry no commercial sheet and no link that starts a purchase');
-ui = IOS_RAPIER
-  ? iosSplitUiHtml(dropIndentation(stripMarkupComments(proPage(ui.replace(commercialMarkup, '').replace(deferredUiMarkup, ''), {pro: null, publicKey: null}))))
-  : dropIndentation(stripMarkupComments(proPage(
-    (isIosWatercolor ? stripIosWatercolorUi(ui) : ui.replace(/<!-- RAPIER_COMMERCIAL_(?:BEGIN|END) -->\n?/g, '')).replace(deferredUiMarkup, ''),
-    isIosWatercolor ? {pro: null, publicKey: null} : JSON.parse(await read('pro-checkout.json')),
-  )));/* RAPIER_IOS_END */
+ui = dropIndentation(stripMarkupComments(proPage(
+  (isIosWatercolor ? stripIosWatercolorUi(ui) : ui.replace(/<!-- RAPIER_COMMERCIAL_(?:BEGIN|END) -->\n?/g, '')).replace(deferredUiMarkup, ''),
+  isIosWatercolor ? {pro: null, publicKey: null} : JSON.parse(await read('pro-checkout.json')),
+)));
 const firstScreenMarker = '<!-- RAPIER_FIRST_SCREEN_END -->';
 const splitFirstScreen = (markup, label) => {
   const at = markup.indexOf(firstScreenMarker);
@@ -995,7 +984,7 @@ if (new Set(styles.map(row => row.id)).size !== styles.length || styles.some(row
 const styleSlots = /<style id="rapier-boot-style">[\s\S]*?<\/style>/;
 if (!styleSlots.test(html) || !html.includes('<template id="rapier-ui-slot"></template>')) throw new Error('Editor interface slots are missing');
 html = html.replace(styleSlots, critical => critical.replace(/#rapier-first-screen[^<]*/, ''));
- const bootTheme = (IOS_RAPIER ? '<script id="rapier-boot-theme">document.documentElement.classList.add("rapier-script");try{var t=JSON.parse(localStorage.getItem("rapier:preference:theme"));if(t==="light"||(t!=="dark"&&matchMedia("(prefers-color-scheme: light)").matches))document.documentElement.classList.add("rapier-boot-light")}catch(e){if(matchMedia("(prefers-color-scheme: light)").matches)document.documentElement.classList.add("rapier-boot-light")}</script>\n' : '<script id="rapier-boot-theme">globalThis.RapierBenchRoute=!!document.querySelector(\'meta[name="rapier-phone-bench"][content="1"]\')||/^https?:$/.test(location.protocol)&&/^\\/bench\\/?$/.test(location.pathname);document.documentElement.classList.add("rapier-script");try{var t=document.querySelector(\'meta[name="rapier-appearance"]\')?.content;try{if(t!=="light"&&t!=="dark")t=globalThis.RapierBenchRoute||globalThis.RapierBenchSession?.active===true?null:JSON.parse(localStorage.getItem("rapier:preference:theme"))}catch(e){}if(t==="light"||(t!=="dark"&&!/^\\/jxl\\/?$/.test(location.pathname)&&matchMedia("(prefers-color-scheme: light)").matches))document.documentElement.classList.add("rapier-boot-light")}catch(e){}</script>\n') +/* RAPIER_IOS_END */
+const bootTheme = '<script id="rapier-boot-theme">globalThis.RapierBenchRoute=!!document.querySelector(\'meta[name="rapier-phone-bench"][content="1"]\')||/^https?:$/.test(location.protocol)&&/^\\/bench\\/?$/.test(location.pathname);document.documentElement.classList.add("rapier-script");try{var t=document.querySelector(\'meta[name="rapier-appearance"]\')?.content;try{if(t!=="light"&&t!=="dark")t=globalThis.RapierBenchRoute||globalThis.RapierBenchSession?.active===true?null:JSON.parse(localStorage.getItem("rapier:preference:theme"))}catch(e){}if(t==="light"||(t!=="dark"&&!/^\\/jxl\\/?$/.test(location.pathname)&&matchMedia("(prefers-color-scheme: light)").matches))document.documentElement.classList.add("rapier-boot-light")}catch(e){}</script>\n' +
   '<style id="rapier-boot-theme-style">html{background:#000}html.rapier-boot-light{color-scheme:light;background:#fff}html.rapier-script body:not(.rapier-first-ready):not(.rapier-boot-failed)>:not(.settings-overlay):not(dialog):not(#toast-root:has(>.rapier-progress)),html.rapier-script body:not(.rapier-first-ready):not(.rapier-boot-failed) #rapier-first-screen>*,html.rapier-script:not(.rapier-draft-start,.rapier-first-early) body:not(.rapier-first-ready):not(.rapier-boot-failed) #document-main>*{opacity:0;pointer-events:none}html:not(.rapier-script) #rapier-first-screen{display:none}#rapier-first-screen{display:contents}</style>\n';
 const charsetRepair = '<script id="rapier-charset">(function(){var d=document,n=String(d.characterSet||"").toLowerCase();' +
   'if(n==="utf-8"||globalThis.RapierCharsetRepaired!==undefined)return;var m=new Map,t;' +
@@ -1023,14 +1012,8 @@ html = html.replace(/<!-- RAPIER_RUNTIME_BEGIN -->[\s\S]*?<!-- RAPIER_RUNTIME_EN
 html = html.replace(/<!-- RAPIER_PAINT_BEGIN -->[\s\S]*?<!-- RAPIER_PAINT_END -->\s*/g, '');
 html = html.replace(/<!-- RAPIER_PLATFORM_BEGIN -->[\s\S]*?<!-- RAPIER_PLATFORM_END -->\n?/g, '<!-- RAPIER_PLATFORM_BEGIN -->\n<!-- RAPIER_PLATFORM_END -->\n');
 html = html.replace(/<meta name="rapier-version" content="[^"]+">/, `<meta name="rapier-version" content="${VERSION}">`);
- const seoRegion = /<!-- RAPIER_SEO_BEGIN -->[\s\S]*?<!-- RAPIER_SEO_END -->\n?/g;
-if (IOS_RAPIER) {
-  html = html.replace(seoRegion, '').replace(/<title>[^<]*<\/title>/, '<title>Rapier</title>')
-    .replace(/<link rel="(?:describedby|ai-catalog)"[^>]*>\n?/g, '')
-    .replace(/<script[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>\n?/g, '')
-    .replace(/<script[^>]*type="application\/speedracer-app\+json"[^>]*>[\s\S]*?<\/script>\n?/g, '');
-} else {
-html = html.replace(seoRegion, (region, at) => at < html.indexOf('<body') ? '' : region);/* RAPIER_IOS_END */
+const seoRegion = /<!-- RAPIER_SEO_BEGIN -->[\s\S]*?<!-- RAPIER_SEO_END -->\n?/g;
+html = html.replace(seoRegion, (region, at) => at < html.indexOf('<body') ? '' : region);
 const siteHead = await read('editor/site-head.html');
 html = html.replace(/(<meta name="rapier-version" content="[^"]+">\n)/, (_, version) => version + siteHead);
 const seoRegions = [...html.matchAll(seoRegion)], bodyAt = html.indexOf('<body');
@@ -1080,11 +1063,10 @@ html = html.replace(/<title>[^<]*<\/title>/, () => '<title>' + escapeHtml(WATERC
     const name = 'RAPIER_DOOR_' + path.slice(1).toUpperCase();
     return '<!-- ' + name + '_BEGIN -->\n<template>\n' + section + '\n</template>\n<!-- ' + name + '_END -->';
   }).join('\n');
-   html = html.slice(0, guide.index) + '<!-- RAPIER_SEO_BEGIN -->\n' + seoSection() + '\n' + doors + '\n<!-- RAPIER_SEO_END -->\n' + html.slice(guide.index + guide[0].length);
-}
+  html = html.slice(0, guide.index) + '<!-- RAPIER_SEO_BEGIN -->\n' + seoSection() + '\n' + doors + '\n<!-- RAPIER_SEO_END -->\n' + html.slice(guide.index + guide[0].length);
 {
   const shellPolicy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
-  if (!shellPolicy || shellPolicy[1] !== csp(IOS_RAPIER ? 'native' : 'web')) throw new Error('rapier.html <meta> Content-Security-Policy differs from security/csp.mjs');/* RAPIER_IOS_END */
+  if (!shellPolicy || shellPolicy[1] !== csp('web')) throw new Error('rapier.html <meta> Content-Security-Policy differs from security/csp.mjs csp("web")');
   if (absentFromTree('android/app/src/main/java/app/rapier/MainActivity.kt').length) unchecked.push('android MainActivity.kt PAGE_CSP against csp("native"): android/app/src/main/java/app/rapier/MainActivity.kt not in this tree');
   else {
     const androidSource = await read('android/app/src/main/java/app/rapier/MainActivity.kt');
@@ -1098,12 +1080,6 @@ html = html.replace(/<title>[^<]*<\/title>/, () => '<title>' + escapeHtml(WATERC
     if (windowsPolicies[0] !== csp('native') || windowsPolicies[1] !== csp('hosted'))
       throw new Error('windows/rapier.cpp Content-Security-Policy differs from security/csp.mjs csp("native") / csp("hosted")');
   }
-  if (absentFromTree('ios/Watercolor/LocalAssetServer.swift').length) unchecked.push('ios LocalAssetServer.swift pageCSP against csp("native"): ios/Watercolor/LocalAssetServer.swift not in this tree');
-  else {
-    const iosSource = await read('ios/Watercolor/LocalAssetServer.swift');
-    const iosPolicy = /static let pageCSP = "([^"]*)"/.exec(iosSource);
-    if (!iosPolicy || iosPolicy[1] !== csp('native')) throw new Error('ios LocalAssetServer.swift pageCSP differs from security/csp.mjs csp("native")');
-  }
   const hostedSource = await read('_headers');
   const hostedPolicy = /^  Content-Security-Policy: (.*)$/m.exec(hostedSource);
   if (!hostedPolicy || hostedPolicy[1] !== csp('hosted')) throw new Error('_headers Content-Security-Policy differs from security/csp.mjs csp("hosted")');
@@ -1116,11 +1092,11 @@ html = html.replace(/<title>[^<]*<\/title>/, () => '<title>' + escapeHtml(WATERC
   const owned = [...html.matchAll(/<script data-rapier-owned>([\s\S]{0,60})/g)].map(match => match[1].replace(/\s+/g, ' ').trim());
   if (owned.length) throw new Error('The template carries ' + owned.length + ' inline script(s) this build does not author; residue is refused, never carried: ' + owned.join(' | '));
 }
- if (!IOS_RAPIER) html = html.replace(/(<script[^>]*type="application\/speedracer-app\+json"[^>]*>)[\s\S]*?(<\/script>)/, (_, open, close) => {
+html = html.replace(/(<script[^>]*type="application\/speedracer-app\+json"[^>]*>)[\s\S]*?(<\/script>)/, (_, open, close) => {
   const connect = /connect-src ([^;]*)/.exec(csp('reader'))[1].split(' ').filter(origin => origin !== "'self'");
   return open + JSON.stringify({speedracer: 1, name: 'rapier', version: VERSION, uses: ['store', 'files'],
     csp: {connectDomains: connect}, permissions: {clipboardWrite: {}}}) + close;
-});/* RAPIER_IOS_END */
+});
 
 let source = await read('editor/engine.js');
 {
@@ -1305,7 +1281,7 @@ const PAGE_GLOBALS_OF_OTHERS = ['axe'];
 async function realmSources() {
   const raw = await Promise.all(['tools/startup-release.js', 'tools/startup-rescue.js', 'tools/runtime-loader.js', 'tools/text-pack.mjs',
     'tools/packed-header.mjs', 'tools/base124.mjs', 'shell/platform.js', 'shell/bundle-io.js', 'shell/bundled-plugins.js', 'shell/plugin-loader.js',
-     'shell/font-subset-plugin.js', 'shell/parts.js', ...(IOS_RAPIER ? [] : ['agent/apps.js', 'agent/host-files.mjs'])].map(async path => (await read(path)).replace(/^export /gm, '')));/* RAPIER_IOS_END */
+    'shell/font-subset-plugin.js', 'shell/parts.js', 'agent/apps.js', 'agent/host-files.mjs'].map(async path => (await read(path)).replace(/^export /gm, '')));
   const inline = [...(charsetRepair + bootTheme).matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(match => match[1]);
   const vendors = (await Promise.all(Object.keys(VENDOR_GROUPS).map(deriveVendorGroup))).flat().map(span => span.source);
   const plugins = await Promise.all((await pluginPackFiles()).filter(file => /^rapier-(?:math|mermaid-.*|font-subset|pdf-build-pdf\.mjs)$/.test(file.id))
@@ -1316,7 +1292,7 @@ async function realmSources() {
   return [...raw, ...inline, ...vendors, ...plugins, codecText, factoryFontText, bundleText, ...partShared.values()];
 }
 let preSplitResult = null, prewarmPromise = null;
- if (PROFILE === 'full' && !IOS_RAPIER && !partSharedDone && WORKER_CONCURRENCY > 1) {/* RAPIER_IOS_END */
+if (PROFILE === 'full' && !partSharedDone && WORKER_CONCURRENCY > 1) {
   const {EDITOR_ONLY_SCRIPTS, stripNotes: stripWcNotes} = await import('./watercolor-profile.mjs');
   const canvasScriptsText = (await Promise.all(['drawing', 'partshared', 'watercolorpage'].flatMap(id => PARTS.find(p => p.id === id)?.scripts || [])
     .filter(p => !EDITOR_ONLY_SCRIPTS.includes(p))
@@ -1381,7 +1357,7 @@ if (WATERCOLOR) {
   new vm.Script(bundleText, {filename: 'rapier-watercolor-shared.js'});
 }
 let canvasCoreMark = false;
- if (PROFILE === 'full' && !IOS_RAPIER) {/* RAPIER_IOS_END */
+if (PROFILE === 'full') {
   let canvasSharedRaw = '';
   {
     const {EDITOR_ONLY_SCRIPTS, stripNotes: stripWcNotes} = await import('./watercolor-profile.mjs');
@@ -1398,7 +1374,7 @@ let canvasCoreMark = false;
       const heads = [...source.matchAll(/^\/\* ([a-z]+\/[a-z0-9-]+\.js) \*\/$/gm)].map(m => [m.index, m[1]]);
       const fileOf = at => { let f = 'editor/engine.js'; for (const [st, p] of heads) { if (st > at) break; f = p; } return f; };
       for (const u of pool.units) u.file = fileOf(u.start);
-      const lazyCut = new Set(['_rapierUiOpenConfirm', '_rapierUi', '_rapierUpdateToastLift', '_rapierUiHandleBack',
+      const lazyCut = new Set(['_rapierUiOpenConfirm', '_rapierUi', '_rapierUiHandleBack',
         '_rapierImageRuntime', '_rapierUiSurfaces', '_rapierSeenSweep', '_rapierCaptureEngineDialogTarget',
         '_rapierRestoreEditorViewport', '_rapierMutationStamp', '_rapierMutationStampIsCurrent',
         '_rapierRestoreEngineDialogTarget', '_rapierDocumentFonts', 'rapier',
@@ -1488,12 +1464,12 @@ let canvasCoreMark = false;
   }
   partShared.set('canvas', await lean(canvasSharedRaw, 'rapier-part-canvas-shared.js'));
 }
- const splitIds = PROFILE === 'full' && !IOS_RAPIER ?/* RAPIER_IOS_END */ [...(canvasCoreMark ? ['canvasrest'] : []), ...PART_IDS, 'benchmark'] : PART_IDS;
+const splitIds = PROFILE === 'full' ? [...(canvasCoreMark ? ['canvasrest'] : []), ...PART_IDS, 'benchmark'] : PART_IDS;
 const compiledEditor = await lean("'use strict';\ndocument.currentScript._rapierMountInterface();\n" + source +
   PARTS.filter((_, index) => partExtensions[index] !== undefined).map((part, index) => partMark(part.id) + partExtensions[index]).join('') +
-   (PROFILE === 'full' && !IOS_RAPIER ? partMark('benchmark') + benchExtensions : ''),
+  (PROFILE === 'full' ? partMark('benchmark') + benchExtensions : ''),
   'rapier-editor.js', {toplevel: true, reserved: [...realm.read, ...realm.declared, ...PAGE_GLOBALS_OF_OTHERS]});
-const editorSlices = splitProgram(compiledEditor, splitIds);/* RAPIER_IOS_END */
+const editorSlices = splitProgram(compiledEditor, splitIds);
 await shutdownWorkers();
 source = editorSlices.core;
 {
@@ -1539,7 +1515,7 @@ const {checkVendor, stillFiles} = await import('./jxl-vendor.mjs');
 { const problems = checkVendor(); if (problems.length) throw new Error('images/vendor/rapier-jxl: ' + problems.join('; ')); }
 const [jxlStill, jxlStillClient] = stillFiles(JSON.parse(await read('images/vendor/rapier-jxl/PIN.json')).version);
 const JXL_PAGE_FILES = ['jpeg.mjs', jxlStill, 'jpeg.browser.mjs', jxlStillClient];
-const JXL_PART_FILES = {jxlcomplete: ['decode.mjs', 'animation.mjs', 'decode.browser.mjs', 'animation.browser.mjs', 'hdr.mjs'], jxlmax: ['max.mjs', 'max.browser.mjs']};
+const JXL_PART_FILES = {jxlcomplete: WATERCOLOR ? ['decode.mjs', 'decode.browser.mjs'] : ['decode.mjs', 'animation.mjs', 'decode.browser.mjs', 'animation.browser.mjs', 'hdr.mjs'], jxlmax: ['max.mjs', 'max.browser.mjs']};
 const JXL_MARKS = {jxlcomplete: 'RAPIER_JXL_COMPLETE_FILES', jxlmax: 'RAPIER_JXL_MAX_FILES'};
 const jxlPin = JSON.parse(await read('images/vendor/rapier-jxl/PIN.json'));
 const jxlVendored = Object.fromEntries(await Promise.all([...JXL_PAGE_FILES, ...Object.values(JXL_PART_FILES).flat()].map(async name => [name, await read('images/vendor/rapier-jxl/' + name)])));
@@ -1571,6 +1547,16 @@ for (const [part, names] of Object.entries(JXL_PART_FILES)) {
   if ((sized.match(uploadMark) || []).length !== 1) throw new Error('The part jxl has no one RAPIER_JXL_UPLOAD_KB mark');
   editorSlices.parts.set('jxl', sized.replace(uploadMark, () => JSON.stringify(Math.round(jxlPin.sizes.upload / 1000))));
 }
+// OpenJPEG (BSD-2-Clause) for JPEG 2000: the decoder, checked against its pin, its license ahead of it and the worker's few lines after,
+if (editorSlices.parts.has('openjpeg')) {
+  const pin = JSON.parse(await read('images/vendor/openjpeg/PIN.json')), decoder = await read('images/vendor/openjpeg/openjpeg.js');
+  if (createHash('sha256').update(decoder).digest('hex') !== pin.sha256) throw new Error('images/vendor/openjpeg/openjpeg.js does not match its pin');
+  const worker = stripperFor('openjpeg-worker.js')(await read('images/vendor/openjpeg/worker.js'));
+  const source = await read('images/vendor/openjpeg/LICENSE') + decoder + '\n' + worker;
+  const slice = editorSlices.parts.get('openjpeg'), mark = /JSON\.parse\((['"])RAPIER_JP2_SOURCE\1\)/g;
+  if ((slice.match(mark) || []).length !== 1) throw new Error('The part openjpeg has no one RAPIER_JP2_SOURCE mark');
+  editorSlices.parts.set('openjpeg', slice.replace(mark, () => JSON.stringify(source)));
+}
 // Mediabunny (MPL-2.0) for video and animation reading in JPEG XL Complete: Rapier's own pinned copy beside the rapier-jxl
 if (editorSlices.parts.has('mediabunny')) {
   const vendor = gunzipSync(await readFile(resolve(root, 'images/vendor/mediabunny/mediabunny-1.66.5.min.cjs.gz')));
@@ -1593,12 +1579,12 @@ if (editorSlices.parts.has('fonts')) {
     throw new Error('fonts/catalog-pin.json is not a pinned catalog address');
   editorSlices.parts.set('fonts', slice.replace(mark, () => JSON.stringify({url: pin.url, bytes: pin.bytes, sri: pin.sri})));
 }
- if (!IOS_RAPIER && editorSlices.parts.has('drawing')) {/* RAPIER_IOS_END */
+if (editorSlices.parts.has('drawing')) {
   const slice = editorSlices.parts.get('drawing'), mark = /JSON\.parse\((['"])RAPIER_WATERCOLOR_APPS_BADGES\1\)/g;
   if ((slice.match(mark) || []).length !== 1) throw new Error('The drawing part has no one RAPIER_WATERCOLOR_APPS_BADGES mark');
   editorSlices.parts.set('drawing', slice.replace(mark, () => JSON.stringify(watercolorAppBadges())));
 }
- if (!IOS_RAPIER && editorSlices.parts.has('sheets')) {/* RAPIER_IOS_END */
+if (editorSlices.parts.has('sheets')) {
   const slice = editorSlices.parts.get('sheets'), mark = /JSON\.parse\((['"])RAPIER_COMMERCIAL_CHECKOUT_CONFIG\1\)/g;
   if ((slice.match(mark) || []).length !== 1) throw new Error('The sheets part has no one RAPIER_COMMERCIAL_CHECKOUT_CONFIG mark');
   const present = !isIosWatercolor && ['commercial', 'whiteLabel', 'agreement'].every(key => typeof commercialCheckoutConfig[key] === 'string');
@@ -1628,10 +1614,8 @@ for (const [at, element] of (await partPacks).entries()) {
 }
 const platformSpans = [];
 {
-   if (!IOS_RAPIER) {
-    platformSpans.push({name: 'rapier-products.js', source: await lean(pageProductsSource(), 'rapier-products.js')});
-    platformSpans.push({name: 'rapier-pro-state.js', source: await lean(proStateSource(), 'rapier-pro-state.js')});
-  }/* RAPIER_IOS_END */
+  platformSpans.push({name: 'rapier-products.js', source: await lean(pageProductsSource(), 'rapier-products.js')});
+  platformSpans.push({name: 'rapier-pro-state.js', source: await lean(proStateSource(), 'rapier-pro-state.js')});
   const coreSpecs = [['rapier-platform.js', 'shell/platform.js'], ['rapier-bundle-io.js', 'shell/bundle-io.js'], ['rapier-bundled-plugins.js', 'shell/bundled-plugins.js'], ['rapier-plugin-loader.js', 'shell/plugin-loader.js'], ['rapier-font-subset-plugin.js', 'shell/font-subset-plugin.js'], ['rapier-parts.js', 'shell/parts.js']];
   const [preferences, fileBytesRaw, ...coreInputs] = await Promise.all([read('shell/preferences.mjs'), read('shell/file-bytes.mjs'), ...coreSpecs.map(([, path]) => read(path))]);
   const preferenceScript = apply(preferences, parse(preferences, 'module').body
@@ -1643,8 +1627,8 @@ const platformSpans = [];
     lean('globalThis.RapierFileBytes = (() => {\n' + fileBytesRaw.replace(/^export /gm, '') + '\nreturn Object.freeze({saveFileBytes});\n})();', 'rapier-file-bytes.js'),
     Promise.all(coreSpecs.map(async ([name, path], idx) => {
       const input = coreInputs[idx];
-       const source = await lean(path === 'shell/plugin-loader.js' ? (s => IOS_RAPIER ? iosSplitPluginUrls(s) : s)(fillBuiltinSlot(fillMermaidResources(input), '/* RAPIER_BUILTIN_FILES_REUSE */', builtinFilesReuse))/* RAPIER_IOS_END */
-         : path === 'shell/font-subset-plugin.js' ? (IOS_RAPIER ? iosSplitPluginUrls(fillFontSubsetResources(input)) : fillFontSubsetResources(input))/* RAPIER_IOS_END */
+    const source = await lean(path === 'shell/plugin-loader.js' ? fillBuiltinSlot(fillMermaidResources(input), '/* RAPIER_BUILTIN_FILES_REUSE */', builtinFilesReuse)
+      : path === 'shell/font-subset-plugin.js' ? fillFontSubsetResources(input)
         : path === 'shell/parts.js' ? fillBuiltinSlot(input, '/* RAPIER_PARTS */ null', JSON.stringify(partFiles.map(({id, file, bytes, sri}) => {
           const meta = PARTS.find(part => part.id === id);
           const needs = meta.needs && (watercolorManifest ? meta.needs.filter(need => watercolorManifest.parts.includes(need)) : meta.needs);
@@ -1667,18 +1651,18 @@ const platformSpans = [];
   html = html.replace(slot, () => platformScript);
 }
 let appsScript = null, appsSource = null;
- if (PROFILE === 'full' && !IOS_RAPIER) {
-  const files = (await read('agent/host-files.mjs')).replace(/^export /gm, '');/* RAPIER_IOS_END */
+if (PROFILE === 'full') {
+  const files = (await read('agent/host-files.mjs')).replace(/^export /gm, '');
   const hostFiles = 'globalThis.RapierHostFiles = (() => {\n' + files + '\nreturn Object.freeze({fileInput, readHostFile, readHostBytes, createHostFileBinding});\n})();\n';
   appsSource = await lean(hostFiles + await read('agent/apps.js'), 'rapier-apps.js');
   new vm.Script(appsSource, {filename: 'rapier-apps.js'});
   appsScript = await packedScript('rapier-apps-runtime', 'application/rapier-runtime', 'rapier-apps.js', appsSource);
 }
 const base124Source = (await read('tools/base124.mjs')).replace(/^export /gm, '');
- const startupRelease = (await read('tools/startup-release.js')).replace('__RAPIER_PWA_ENABLED__', String(PROFILE === 'full' && !IOS_RAPIER));/* RAPIER_IOS_END */
+const startupRelease = (await read('tools/startup-release.js')).replace('__RAPIER_PWA_ENABLED__', String(PROFILE === 'full'));
 const recoveryModules = await bundleModules({root, entries: {RapierBootRecovery: 'shell/boot-recovery.mjs'},
   used: new Map([['RapierBootRecovery', new Set(['collect', 'saveFileBytes'])]])});
- const rawStartupRescue = '(() => {\n' + (IOS_RAPIER ? recoveryModules.text.replaceAll('globalThis.RAPIER_APPS_HOST === true', 'false').replaceAll('globalThis.RAPIER_APPS_HOST', 'false') : recoveryModules.text) + ';\n' + await read('tools/startup-rescue.js') + ';\nglobalThis._rapierRescueStartupImpl = _rapierRescueStartup;\n})();';/* RAPIER_IOS_END */
+const rawStartupRescue = '(() => {\n' + recoveryModules.text + ';\n' + await read('tools/startup-rescue.js') + ';\nglobalThis._rapierRescueStartupImpl = _rapierRescueStartup;\n})();';
 const leanedRescue = await lean(rawStartupRescue, 'rapier-boot-rescue.js');
 new vm.Script(leanedRescue, {filename: 'rapier-boot-rescue.js'});
 const rescueB124 = encodeBase124(await zopfliGzip(Buffer.from(leanedRescue, 'utf8'))).replaceAll('\\', '\\\\').replaceAll('`', '\\`').replaceAll('$' + '{', '\\$' + '{');
@@ -1688,8 +1672,8 @@ html = html.replace('<' + '!-- RAPIER_PLATFORM_BEGIN -->\n', () => '<' + '!-- RA
 const startupRescue = 'async function _rapierRescueStartup() { if (!globalThis._rapierRescueStartupImpl) { const el = document.getElementById("rapier-boot-rescue"); if (el?.textContent) _rapierExecuteVendorSource("rapier-boot-rescue.js", el.textContent); } return globalThis._rapierRescueStartupImpl?.(); }';
 let phoneBenchScript = '', phoneBenchSpans = [], phoneBenchPromise = null;
 let phoneBenchReceipt = null;
- if (PROFILE === 'full' && !IOS_RAPIER) {
-  const before = new Set(MODULES.keys());/* RAPIER_IOS_END */
+if (PROFILE === 'full') {
+  const before = new Set(MODULES.keys());
   for (const path of ['bench/fixtures.mjs', 'bench/manifest.mjs', 'bench/results.mjs', 'bench/measure.mjs', 'bench/graphics-fixtures.mjs', 'bench/controller.mjs']) await bundle(path);
   const added = [...MODULES].filter(([path]) => !before.has(path));
   if (added.some(([path]) => !path.startsWith('bench/'))) throw new Error('Phone benchmark introduced an external runtime dependency');
@@ -1747,16 +1731,14 @@ const styleRecord = rows => {
   }
   return out;
 };
- let firstScreenKey = '', firstScreenRecord = null;
-if (!IOS_RAPIER) {
-  firstScreenKey = firstScreenKeyOf([VERSION, firstScreenMarkup, ui, styleRecord([...paintStyles, ...restStyles]),
-    JSON.stringify([...partStyles]), bundleText, compiledEditor]);
-  try {
-    const kept = JSON.parse(await read('editor/first-screen.json'));
-    if (kept.key === firstScreenKey) firstScreenRecord = kept;
-    else console.warn('first screen: editor/first-screen.json is stale; after this build run node tools/first-screen.mjs, then build again');
-  } catch (error) { if (error.code !== 'ENOENT') throw error; }
-}/* RAPIER_IOS_END */
+const firstScreenKey = firstScreenKeyOf([VERSION, firstScreenMarkup, ui, styleRecord([...paintStyles, ...restStyles]),
+  JSON.stringify([...partStyles]), bundleText, compiledEditor]);
+let firstScreenRecord = null;
+try {
+  const kept = JSON.parse(await read('editor/first-screen.json'));
+  if (kept.key === firstScreenKey) firstScreenRecord = kept;
+  else console.warn('first screen: editor/first-screen.json is stale; after this build run node tools/first-screen.mjs, then build again');
+} catch (error) { if (error.code !== 'ENOENT') throw error; }
 const [stylesRuntime, codecRuntime, editorRuntime] = await Promise.all([
   packedSpans('rapier-styles-runtime', 'application/rapier-runtime', [
     {name: 'rapier-factory-fonts.js', source: factoryFontText},
@@ -1777,9 +1759,9 @@ const paintScript = '<!-- RAPIER_PAINT_BEGIN -->\n'
 if (!html.includes('<template id="rapier-ui-slot"></template>')) throw new Error('Editor interface slot is missing');
 html = html.replace('<template id="rapier-ui-slot"></template>', () => paintScript + '<template id="rapier-ui-slot"></template>');
 const tail = [];
- const tailSlots = IOS_RAPIER ? [] : [
+const tailSlots = [
   /<script type="application\/speedracer-app\+json">[\s\S]*?<\/script>\n?/,
-];/* RAPIER_IOS_END */
+];
 for (const slot of tailSlots) {
   const match = slot.exec(html);
   if (!match) throw new Error('A deferred application payload is missing');
@@ -1790,8 +1772,8 @@ const bodyEnd = html.lastIndexOf('</body>');
 if (bodyEnd < 0) throw new Error('Editor body is missing');
 const runtimeScript = '<!-- RAPIER_RUNTIME_BEGIN -->\n' + editorRuntime + '<!-- RAPIER_RUNTIME_END -->\n';
 html = html.slice(0, bodyEnd) + runtimeScript + tail.join('\n') + codecScript + html.slice(bodyEnd);
- if (PROFILE === 'full' && !IOS_RAPIER) {
-  const guide = [...html.matchAll(seoRegion)].find(row => row.index > html.indexOf('<body'));/* RAPIER_IOS_END */
+if (PROFILE === 'full') {
+  const guide = [...html.matchAll(seoRegion)].find(row => row.index > html.indexOf('<body'));
   if (!guide) throw new Error('The full page has no body search guide');
   html = html.slice(0, guide.index) + html.slice(guide.index + guide[0].length);
   const opened = /<body>\n/.exec(html);
@@ -1834,14 +1816,14 @@ if (PROFILE === 'full') {
     console.log('[build] ' + file.name + ': ' + file.count + ' texts in ' + file.places + ' places, ' + file.bytes.length + ' bytes');
   }
   await unobservedBuildIO(async () => {
-    for (const name of readdirSync(folder)) if (/^(ko|ja)-(opening-)?[0-9a-f]{16}\.json$/.test(name) && !wantedWords.has(name)) await rm(resolve(folder, name), {force: true});
+    for (const name of readdirSync(folder)) if (/^(ko|ja|zh|ru)-(opening-)?[0-9a-f]{16}\.json$/.test(name) && !wantedWords.has(name)) await rm(resolve(folder, name), {force: true});
   });
 }
 let siteHtml = html;
 html = html.replace(seoRegion, '<!-- RAPIER_SEO_BEGIN -->\n<!-- RAPIER_SEO_END -->\n');
 const bootSlot = '__RAPIER_BOOT_ID__';
 if (html.split(bootSlot).length !== 2) throw new Error('The page must carry one startup identity');
- const serviceWorkerSource = PROFILE === 'full' && !IOS_RAPIER ? stripperFor('shell/service-worker.js')(await read('shell/service-worker.js')) : '';/* RAPIER_IOS_END */
+const serviceWorkerSource = PROFILE === 'full' ? stripperFor('shell/service-worker.js')(await read('shell/service-worker.js')) : '';
 const bootId = checksum(html + serviceWorkerSource);
 html = html.replace(bootSlot, bootId);
 siteHtml = siteHtml.replace(bootSlot, bootId);
@@ -1862,29 +1844,14 @@ const BUDGET = SIZE_BUDGETS[PROFILE];
   if (FAST_PACK) console.warn('RAPIER_PACK=fast: zlib packing for iteration only; ' + bytes + ' bytes is not a release measurement');
   checkProfileSize(PROFILE, bytes, console.warn, {release: !FAST_PACK});
 }
- if (WATERCOLOR || IOS_RAPIER) {
+if (WATERCOLOR) {
   const folder = resolve(root, WATERCOLOR_DIR);
   await rm(folder, {recursive: true, force: true});
   await mkdir(resolve(folder, PART_DIRECTORY), {recursive: true});
   for (const part of partFiles) await writeFile(resolve(folder, PART_DIRECTORY, part.file), part.body);
-  if (WATERCOLOR) await writeFile(resolve(folder, 'manifest.json'), JSON.stringify({...watercolorManifest, page: Buffer.byteLength(html)}, null, 1) + '\n');
+  await writeFile(resolve(folder, 'manifest.json'), JSON.stringify({...watercolorManifest, page: Buffer.byteLength(html)}, null, 1) + '\n');
 }
 await writeFile(resolve(root, OUTPUT_FILE), html);
-if (IOS_RAPIER) {
-  const BUILT_AT_IOS = buildReceiptTimestamp(), PACK_MODE_IOS = FAST_PACK ? 'development' : 'release', PACKING_IOS = FAST_PACK ? 'fast (zlib; not a release)' : 'zopfli';
-  const pageSpansIos = packedRecord.filter(row => !row.element.startsWith('rapier-part-'));
-  const iosRecord = {path: OUTPUT_FILE, bytes: Buffer.byteLength(html), sha256: checksum(html), budget: BUDGET, spans: pageSpansIos,
-    parts: partFiles.map(({id, file, bytes, sri}) => ({id, file, bytes, sri, scripts: PARTS.find(part => part.id === id).scripts,
-      modules: [...partOf].filter(([, owner]) => owner === id).map(([path]) => path),
-      globals: Object.entries(partGlobals).filter(([, path]) => partOf.get(path) === id).map(([name]) => name)})),
-    coreHeldPartGlobals: Object.keys(partGlobals).filter(name => !partOf.has(partGlobals[name])), shakenExports, unreadModules, jxl,
-    builtAt: BUILT_AT_IOS, node: process.version, mode: PACK_MODE_IOS, packing: PACKING_IOS, codecs: ['gzip', 'brotli'], brotli: {...BROTLI_SETTINGS}, canonical: toolchainCanonical};
-  await mkdir(resolve(root, 'dist'), {recursive: true});
-  await writeFile(resolve(root, 'dist/runtime-symbols-ios.json'), JSON.stringify(lean.symbols) + '\n');
-  await writeFile(resolve(root, 'dist/ios/BUILD.json'), JSON.stringify({release: VERSION, profile: 'ios-rapier', carried: 'ios', page: iosRecord, unchecked}, null, 2) + '\n');
-  console.log(JSON.stringify({file: OUTPUT_FILE, bytes: iosRecord.bytes, sha256: iosRecord.sha256, parts: iosRecord.parts.map(({id, bytes}) => [id, bytes])}));
-  process.exit(0);
-}/* RAPIER_IOS_END */
 let doorAssetHashes = null;
 if (PROFILE === 'full') {
   const canvasPreloadIds = new Set(['door-draw.html', 'door-paint.html', 'door-watercolor.html']);
@@ -1990,7 +1957,9 @@ if (PROFILE === 'full') {
   appAssets = [];
   const heicFiles = await Promise.all(HEIC_FILES.map(async file => ({id: 'heic-' + file.name, file: hostedHeicFile(file), body: await readFile(resolve(root, file.path)), sri: 'sha384-' + file.sri})));
   for (const [at, {body}] of heicFiles.entries()) if (checksum(body) !== HEIC_FILES[at].sha256) throw new Error(HEIC_FILES[at].path + ' is not the pinned file');
-  const assetList = [...partFiles, ...plugins.assets, ...heicFiles];
+  const rawFiles = await Promise.all(RAW_FILES.map(async file => ({id: 'raw-' + file.name, file: hostedRawFile(file), body: await readFile(resolve(root, file.path)), sri: 'sha384-' + file.sri})));
+  for (const [at, {body}] of rawFiles.entries()) if (checksum(body) !== RAW_FILES[at].sha256) throw new Error(RAW_FILES[at].path + ' is not the pinned file');
+  const assetList = [...partFiles, ...plugins.assets, ...heicFiles, ...rawFiles];
   await Promise.all(assetList.map(asset => writeFile(resolve(assetDirectory, asset.file), asset.body)));
   for (const asset of assetList) {
     wantedAssets.add(asset.file);

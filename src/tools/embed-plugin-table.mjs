@@ -16,7 +16,7 @@ export function pluginTable(manifest) {
 		}
 		const where = pages.has('reader') && pages.has('full') ? 'Both' : pages.has('reader') ? 'The reader' : '`rapier.html`';
 		const opt = (OPTIONAL.reader || []).includes(plugin.name) ? ' (the reader: only with `--with ' + plugin.name + '`)' : '';
-		rows.push('| `' + plugin.name + '` | ' + String(plugin.adds || '').replace(/\|/g, '\\|') + ' | ' + mb(bytes) + (plugin.files.length > 1 ? ' (' + plugin.files.length + ' files)' : '') + ' | ' + where + opt + ' |');
+		if (plugin.adds) rows.push('| `' + plugin.name + '` | ' + String(plugin.adds || '').replace(/\|/g, '\\|') + ' | ' + mb(bytes) + (plugin.files.length > 1 ? ' (' + plugin.files.length + ' files)' : '') + ' | ' + where + opt + ' |');
 	}
 	rows.push('', 'Totals: the reader, ' + mb(totals.reader - optional.reader) + ' (' + mb(totals.reader) + ' with `ocr`). `rapier.html`, ' + mb(totals.full) +
 		'. Release ' + manifest.release + '.');

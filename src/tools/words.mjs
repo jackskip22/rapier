@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import {parseAuto} from './parse-cache.mjs';
 import {applyWordFlowMatched, wordFlowBase} from './word-flow.mjs';
 
-const HOLE = /\{([a-z]\w*)\}/g, GAP = '\u0000', LABELS = new Set(['aria-label', 'aria-description', 'aria-valuetext', 'title', 'placeholder', 'alt', 'data-tip', 'data-switch-label']);
+const HOLE = /\{([a-z]\w*)\}/g, GAP = '\u0000',
+	FORMS = /\{([a-z]\w*):([^{}]*\|[^{}]*)\}/g, LABELS = new Set(['aria-label', 'aria-description', 'aria-valuetext', 'title', 'placeholder', 'alt', 'data-tip', 'data-switch-label']);
 const DOCUMENT = /^\s*<svg[^>]*\sxmlns=|<!doctype|<html\b|<details>\n|\n\n/i;
 const MARKUP = /<\/?[a-z]|\b(?:aria-label|aria-description|aria-valuetext|title|placeholder|alt|data-tip)="/;
 const LOOKS = /^(includes|startsWith|endsWith|indexOf|lastIndexOf|has|get|set|delete|test|split|querySelector|querySelectorAll|closest|matches|match|matchAll|search|replace|replaceAll|addEventListener|removeEventListener|getItem|setItem|removeItem|createElement|createElementNS|getAttribute|removeAttribute|hasAttribute|getElementById|dispatchEvent|toLocaleString|toLocaleDateString|toLocaleTimeString|localeCompare|import|need|btoa|encodeURIComponent|mark|warn|error|log|info|debug)$/;
@@ -157,8 +158,13 @@ export function scriptPlaces(source, table, {fileAt = null, names = null, report
 		}
 		return [{node}];
 	};
-	const fill = (row, said, numbers) => said.replace(HOLE, (hole, name) => { const at = row.holes.indexOf(name); return at < 0 ? hole : GAP + numbers[at] + GAP; });
-	const join = (text, nodes, seen = null) => text.split(GAP).map((piece, index) => index % 2 ? '(' + inner(nodes[+piece], seen && !seen.has(+piece) ? null : 2) + ')' : quote(piece)).filter((piece, index) => index === 0 || piece !== '""').join('+');
+	const fill = (row, said, numbers) => said.replace(HOLE, (hole, name) => { const at = row.holes.indexOf(name); return at < 0 ? hole : GAP + numbers[at] + GAP; })
+		.replace(FORMS, (hole, name, forms) => { const at = row.holes.indexOf(name); return at < 0 ? hole : GAP + numbers[at] + ':' + forms + GAP; });
+	const join = (text, nodes, seen = null) => text.split(GAP).map((piece, index) => {
+		if (!(index % 2)) return quote(piece);
+		const [, at, forms] = /^(\d+)(?::([\s\S]*))?$/.exec(piece), code = '(' + inner(nodes[+at], seen && !seen.has(+at) ? null : 2) + ')';
+		return forms ? 'RapierWords.many(' + code + ',' + quote(forms) + ')' : code;
+	}).filter((piece, index) => index === 0 || piece !== '""').join('+');
 	const markup = parts => {
 		const nodes = [], found = [], seen = new Set();
 		let text = '';

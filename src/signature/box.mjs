@@ -4,7 +4,7 @@ import {
 	documentAssets as parsedAssets, normalizeLabel, createAsset, appendAssetText,
 	escapeImageAlt, decodeDataImageBytes, svgDataPrefix, referenceOccurs,
 } from '../images/assets.mjs';
-import {parseLayout, formatLayout, validLayout} from '../spec/md-layout.mjs';
+import {parseLayout, formatLayout, validLayout, wraps} from '../spec/md-layout.mjs';
 import {fencedBlocks, blockText} from '../agent/text-surface.mjs';
 
 export const DEFAULT_SIGNATURE_WIDTH = 320;
@@ -202,7 +202,7 @@ export function normalizeSignatureLayout(layout) {
 	if (typeof layout === 'object' && !Array.isArray(layout)) {
 		const clean = {};
 		if (typeof layout.width === 'number' && layout.width > 0 && layout.width <= 100) clean.width = Math.round(layout.width * 100) / 100;
-		if (typeof layout.wrap === 'string' && ['around', 'beside', 'box', 'behind', 'front'].includes(layout.wrap)) clean.wrap = layout.wrap;
+		if (wraps.has(layout.wrap)) clean.wrap = layout.wrap;
 		if (typeof layout.x === 'number' && layout.x >= 0 && layout.x <= 100) {
 			if (!clean.width && !clean.wrap) clean.width = 50;
 			clean.x = Math.round(layout.x * 100) / 100;

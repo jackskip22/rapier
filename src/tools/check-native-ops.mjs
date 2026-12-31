@@ -245,7 +245,7 @@ function expectedAndroidFile(op, byte) {
 	if (op.startsWith('recovery.store.')) return byte ? FILES.recoveryKt : `${FILES.bridgeKt} and ${FILES.recoveryKt}`;
 	if (op.startsWith('media.') && op !== 'media.playing') return `${FILES.bridgeKt} and ${FILES.playbackKt}`;
 	if (op.startsWith('sync.') && op !== 'sync.open') return FILES.syncKt;
-	if (op.startsWith('notes.store.seal.') || op === 'notes.store.locked.list' || op === 'notes.store.locked.open' || op === 'notes.store.draft.list') {
+	if (op.startsWith('notes.store.seal.') || op === 'notes.store.locked.list' || op === 'notes.store.locked.marks' || op === 'notes.store.locked.open' || op === 'notes.store.draft.list') {
 		return FILES.bridgeKt;
 	}
 	if (op.startsWith('notes.store.')) return FILES.notesPortKt;
@@ -258,7 +258,7 @@ function expectedWindowsFile(op, byte) {
 		return FILES.rapierCpp;
 	}
 	if (op.startsWith('sync.')) return FILES.syncNativeH;
-	if (op.startsWith('notes.store.seal.') || op.startsWith('notes.store.lock.') || op === 'notes.store.locked.list' || op === 'notes.store.locked.open' || op === 'notes.store.draft.list') {
+	if (op.startsWith('notes.store.seal.') || op.startsWith('notes.store.lock.') || op === 'notes.store.locked.list' || op === 'notes.store.locked.marks' || op === 'notes.store.locked.open' || op === 'notes.store.draft.list') {
 		return FILES.rapierCpp;
 	}
 	if (op.startsWith('notes.store.')) return FILES.notesPortH;

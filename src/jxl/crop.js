@@ -32,6 +32,17 @@
 			return {img, width: img.naturalWidth, height: img.naturalHeight, release: () => URL.revokeObjectURL(url)};
 		} catch (err) {
 			URL.revokeObjectURL(url);
+			const drawn = await globalThis.RapierJxlConvert.drawableOf(file);
+			if (drawn) {
+				const made = URL.createObjectURL(drawn);
+				try {
+					const img = new Image();
+					img.decoding = 'async';
+					img.src = made;
+					await img.decode();
+					return {img, width: img.naturalWidth, height: img.naturalHeight, release: () => URL.revokeObjectURL(made)};
+				} catch (e2) { URL.revokeObjectURL(made); throw e2; }
+			}
 			const heic = globalThis.RapierHeic;
 			if (heic && file && typeof file.bytes === 'function') {
 				const bytes = await file.bytes();

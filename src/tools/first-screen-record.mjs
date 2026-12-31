@@ -50,7 +50,7 @@ export function firstScreenElement(view, version) {
 				picture.replace(/^html/, '') + '{content:url("' + flow.darkSrc + '")}' : picture + '{content:url("' + flow.src + '")}') +
 			words + '{' + flow.text + '}' +
 			(view.hangs == null ? '' : '@media(min-width:' + (view.hangs + 1) + 'px){' + words + ',' + words + '+*{display:block!important;content-visibility:visible!important;contain:none!important}}') +
-			words + ' .block-read>p:not([data-rapier-flow])::before{content:"";float:' + flow.side +
+			words + ' .block-read>p::before{content:"";float:' + flow.side +
 			';width:calc(' + number(flow.width) + '% + ' + number(flow.gap) + 'px);height:0;padding-bottom:calc(' + number(flow.width * flow.aspect) + '% + ' +
 			number(flow.drop) + 'em);margin-bottom:' + number(flow.gap) + 'px}';
 	}).join('');

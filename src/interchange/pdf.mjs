@@ -3,6 +3,7 @@ import {PDF_JS_VERSION, PDF_READER_FILE, PDF_JS_DOWNLOAD_BYTES, PDF_JS_RESOURCE_
 import {readAttachedSource, SOURCE_SET_ASIDE} from './pdf-source.mjs';
 export {PDF_JS_VERSION, PDF_READER_FILE, PDF_JS_DOWNLOAD_BYTES, PDF_JS_RESOURCE_MANIFEST, PDF_JS_RESOURCE_ROOT, pdfResourceRootText};
 export {readAttachedSource};
+import {PICTURE_BYTES} from '../images/limits.mjs';
 import {buildSignatureSVG, normalizeSignatureBox} from '../signature/box.mjs';
 
 const failure = (message, code) => Object.assign(new Error(message), {code});
@@ -95,9 +96,19 @@ function inBox(strokes) {
 async function signedProperties(blob) {
   const session = await globalThis.RapierPdfPlugin.createSession();
   let loading;
+  const wait = async work => {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error('Reading the PDF timed out.'), {code: 'PDF_TIMEOUT'})), 45_000);
+    });
+    try { return await Promise.race([work, session.failure, timeout]); }
+    finally { clearTimeout(timer); }
+  };
   try {
-    loading = session.api.getDocument({data: new Uint8Array(await blob.arrayBuffer()), worker: session.worker, ...session.options, enableXfa: false, verbosity: 0});
-    const wait = work => Promise.race([work, session.failure]), pdf = await wait(loading.promise), {info} = await wait(pdf.getMetadata());
+    loading = session.api.getDocument({data: new Uint8Array(await blob.arrayBuffer()), worker: session.worker, ...session.options, enableXfa: false, verbosity: 0,
+      stopAtErrors: true, disableFontFace: true, useSystemFonts: false, disableAutoFetch: true, disableRange: true, disableStream: true,
+      maxImageSize: PICTURE_BYTES});
+    const pdf = await wait(loading.promise), {info} = await wait(pdf.getMetadata());
     const rows = rowsOf(info?.Custom?.get?.('RapierSignatures')), told = /^rapier-signature\b(?:.*? signedAt=([\d-]{10}))?(?:.*? signer=(.*))?/s.exec(info?.Keywords || '');
     if (rows.length) return rows;
     const names = [];

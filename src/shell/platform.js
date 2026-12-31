@@ -319,9 +319,9 @@ const RAPIER_STORAGE_SCOPE = (function () {
 	} catch (_) { return ''; }
 })();
 const RapierTabSlot = (function () {
-	var single = Object.freeze({slot: 1, fresh: false, claimed: false, claim: null, ready: Promise.resolve(), drafts: '', key: '', scope: function () { return ''; }, move: function () { return false; }, reclaim: function () { return false; }, lease: function () { return ''; }, record: function () { return false; }, unsaved: function () { return []; }});
+	var single = Object.freeze({slot: 1, fresh: false, claimed: false, claim: null, ready: Promise.resolve(), drafts: '', key: '', scope: function () { return ''; }, holds: function () {}, move: function () { return false; }, reclaim: function () { return false; }, lease: function () { return ''; }, record: function () { return false; }, unsaved: function () { return []; }});
 	try {
-		if (window.__RAPIER_NATIVE_WINDOW !== undefined || !/^https?:$/.test(location.protocol) || window.self !== window.top) return single;
+		if (window.__RAPIER_NATIVE_WINDOW !== undefined || !/^(?:https?|rapier-page):$/.test(location.protocol) || window.self !== window.top) return single;
 		var key = 'rapier:recovery:tab' + RAPIER_STORAGE_SCOPE;
 		var drafts = 'rapier:recovery:tab-drafts' + RAPIER_STORAGE_SCOPE;
 		var leaseName = function (n) { return 'rapier:recovery:writer:v1' + RAPIER_STORAGE_SCOPE + (n > 1 ? '#t' + n : ''); };
@@ -366,8 +366,37 @@ const RapierTabSlot = (function () {
 		} else slot = Number(sessionStorage.getItem(key)) || 0;
 		var locksLive = typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function' && typeof navigator.locks.query === 'function';
 		var readyPromise = Promise.resolve();
+		var asleepKey = 'rapier:recovery:tab-asleep' + RAPIER_STORAGE_SCOPE + ':', mine = false, channel = null;
+		var place = function (asleep) { if (mine && channel) try { localStorage.setItem(asleepKey + slot, asleep ? '1' : '0'); } catch (_) {} };
+		var holds = function (yes) { mine = yes === true; if (channel) place(document.visibilityState === 'hidden'); };
+		if (locksLive && !alone && typeof BroadcastChannel === 'function') try {
+			channel = new BroadcastChannel('rapier:recovery:tab-lives' + RAPIER_STORAGE_SCOPE);
+			channel.addEventListener('message', function (event) { if (event.data === 'who' && mine) channel.postMessage(slot); });
+			document.addEventListener('visibilitychange', function () { place(document.visibilityState === 'hidden'); });
+			window.addEventListener('pagehide', function (event) { place(event.persisted === true); });
+			window.addEventListener('pageshow', function (event) { if (event.persisted) place(false); });
+		} catch (_) { channel = null; }
+		var silentOf = function (names, known) {
+			var held = [], spoke = {}, calls = {};
+			namesOf(names).forEach(function (name) {
+				var n = name === leaseName(1) ? 1 : name.indexOf(leaseName(1) + '#t') === 0 ? Number(name.slice(leaseName(1).length + 2)) : 0;
+				if (n && !known[n]) held.push(n);
+			});
+			var left = function () { return held.filter(function (n) { return !spoke[n]; }); };
+			if (!channel || !held.length) return Promise.resolve({numbers: [], lives: null, end: function () {}});
+			return new Promise(function (resolve) {
+				var hear = function (event) {
+					if (typeof event.data !== 'number') return;
+					spoke[event.data] = known[event.data] = true; if (calls[event.data]) calls[event.data]();
+					if (!left().length) done();
+				}, done = function () { clearTimeout(timer); resolve({numbers: left(),
+					lives: function (n) { return new Promise(function (yes) { calls[n] = yes; if (spoke[n]) yes(); }); },
+					end: function () { channel.removeEventListener('message', hear); }}); }, timer = setTimeout(done, 250);
+				channel.addEventListener('message', hear); channel.postMessage('who');
+			});
+		};
 		var reserveFresh = function () {
-			var gate = 'rapier:recovery:slot-gate:v1' + RAPIER_STORAGE_SCOPE, skip = [], settled = false;
+			var gate = 'rapier:recovery:slot-gate:v1' + RAPIER_STORAGE_SCOPE, skip = [], known = {}, settled = false;
 			return new Promise(function (resolve) {
 				var finish = function () {
 					if (settled) return;
@@ -379,42 +408,72 @@ const RapierTabSlot = (function () {
 					resolve();
 				};
 				var timer = typeof setTimeout === 'function' ? setTimeout(finish, 1500) : 0;
+				var ask = function (lease, pick, how) {
+					return new Promise(function (accept) {
+						var stop = null, late = 0, answered = false, answer = function (yes) { if (answered) return; answered = true; clearTimeout(late); accept(yes); };
+						var request = function (options) {
+							var asked = navigator.locks.request(lease, options, function (lock) {
+								if (!lock || answered) { answer(false); return; }
+								return new Promise(function (release) {
+									claim = {name: lease, slot: pick, onLost: null, release: function () { try { release(); } catch (_) {} }};
+									answer(true);
+								});
+							});
+							if (asked && typeof asked.catch === 'function') asked.catch(function (error) {
+								if (error && error.name === 'AbortError' && stop && stop.signal.aborted && !answered) return;
+								if (claim && claim.name === lease) {
+									var lost = claim.onLost; claim = null; mine = false;
+									if (typeof lost === 'function') lost(); else claimed = false;
+								} else answer(false);
+							});
+						};
+						if (how.free) { request({mode: 'exclusive', ifAvailable: true}); return; }
+						clearTimeout(timer); timer = setTimeout(finish, how.wait + 1500);
+						stop = new AbortController();
+						how.lives.then(function () { if (!answered) { stop.abort(); answer(false); } });
+						late = setTimeout(function () {
+							late = setTimeout(function () {
+								if (answered) return;
+								stop.abort();
+								if (how.take) request({mode: 'exclusive', steal: true}); else answer(false);
+							}, 30);
+						}, how.wait);
+						request({mode: 'exclusive', signal: stop.signal});
+					});
+				};
 				var work = (async function () {
 					for (var attempt = 0; attempt < 8 && !settled; attempt++) {
 						var granted = false;
 						await navigator.locks.request(gate, async function () {
 							if (settled) return;
-							var pick;
-							if (attempt === 0 && !skip.length && !Object.keys(marksNow()).length) {
+							var pick, how = {free: true}, silent = null;
+							if (attempt === 0 && !Object.keys(marksNow()).length) {
 								unstamp(); stamp(1); pick = 1;
 							} else {
 								var state = await navigator.locks.query();
 								if (settled) return;
 								var names = (state && state.held || []).map(function (lock) { return lock.name; });
-								pick = choose(names, skip);
+								silent = await silentOf(names, known);
+								if (settled) return;
+								pick = choose(names.filter(function (name) { return !silent.numbers.some(function (n) { return leaseName(n) === name; }); }), skip);
+								if (silent.numbers.indexOf(pick) >= 0) {
+									var awake = null; try { awake = localStorage.getItem(asleepKey + pick); } catch (_) {}
+									known[pick] = true;
+									how = {wait: awake === '0' ? 3000 : 300, take: awake === '0', lives: silent.lives(pick)};
+								}
 							}
-							var lease = leaseName(pick);
-							var got = await new Promise(function (accept) {
-								var request = navigator.locks.request(lease, {mode: 'exclusive', ifAvailable: true}, function (lock) {
-									if (!lock) { accept(false); return; }
-									accept(true);
-									return new Promise(function (release) {
-										claim = {name: lease, slot: pick, onLost: null, release: function () { try { release(); } catch (_) {} }};
-									});
-								});
-								if (request && typeof request.catch === 'function') request.catch(function () {
-									if (claim && claim.name === lease && typeof claim.onLost === 'function') claim.onLost();
-								});
-							});
+							var lease = leaseName(pick), got = await ask(lease, pick, how);
+							if (silent) silent.end();
 							if (settled) {
 								unstamp();
 								if (got && claim && claim.name === lease) { try { claim.release(); } catch (_) {} claim = null; }
 								return;
 							}
-							if (!got) { unstamp(); if (skip.indexOf(pick) < 0) skip.push(pick); return; }
+							if (!got) { unstamp(); if ((attempt > 0 || !channel) && skip.indexOf(pick) < 0) skip.push(pick); return; }
 							slot = pick;
 							claimed = true;
 							granted = true;
+							holds(true);
 							try { sessionStorage.setItem(key, String(slot)); } catch (_) {}
 						});
 						if (granted || settled) return;
@@ -436,6 +495,7 @@ const RapierTabSlot = (function () {
 			get slot() { return slot; }, fresh: fresh, get claimed() { return claimed; }, get claim() { return claim; }, ready: readyPromise, drafts: drafts, key: key,
 			scope: function (n) { return n > 1 ? '#t' + n : ''; },
 			lease: function (n) { return leaseName(n); },
+			holds: holds,
 			record: function (dirty, name) {
 				var mark = (dirty ? '1' : '0') + String(name || 'untitled.md');
 				if (mark === recorded) return true;
@@ -537,15 +597,28 @@ const RapierBootAttempts = (function () {
 		} catch (_) {}
 		try { if (text) sessionStorage.setItem(name, text); } catch (_) {}
 	}
+	var open = false;
+	window.addEventListener('pagehide', function () {
+		if (!open) return;
+		var value = read();
+		if (value && !value.held) write(value.count > 1 ? {stamp: value.stamp, count: value.count - 1, held: false, at: Date.now()} : null);
+		open = false;
+	});
 	return Object.freeze({
 		holdAfter: HOLD_AFTER,
 		begin: function (stamp) {
 			var value = read(), count = value && value.stamp === stamp ? value.count : 0;
-			if (count >= HOLD_AFTER) { if (!value.held) write({stamp: stamp, count: count, held: true, at: Date.now()}); return {held: true, count: count}; }
+			if (count >= HOLD_AFTER) {
+				var quiet = !value.held || value.quiet === true;
+				if (!value.held) write({stamp: stamp, count: count, held: true, quiet: true, at: Date.now()});
+				return {held: true, quiet: quiet, count: count};
+			}
+			open = true;
 			write({stamp: stamp, count: count + 1, held: false, at: Date.now()});
 			return {held: false, count: count + 1};
 		},
-		settle: function () { var value = read(); if (!value || !value.held) write(null); },
+		settle: function (inHand) { var value = read(); open = false; if (inHand || !value || !value.held) write(null); },
+		reading: function () { var value = read(); if (value && value.quiet) write({stamp: value.stamp, count: value.count, held: true, at: Date.now()}); },
 		release: function () {
 			var value = read();
 			if (!value) return;
@@ -626,8 +699,8 @@ const RapierDocumentClaim = (function () {
 			if (!held.key || !navigator.locks || typeof navigator.locks.request !== 'function') return Promise.resolve(true);
 			var mine = held;
 			return new Promise(function (resolve) {
-				var settled = false, finish = function (value) { if (!settled) { settled = true; resolve(value); } };
-				setTimeout(function () { finish(true); }, 1500);
+				var settled = false, timer = 0, finish = function (value) { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };
+				timer = setTimeout(function () { finish(true); }, 10000);
 				try {
 					navigator.locks.request(lockPrefix + mine.key, {mode: 'exclusive', ifAvailable: true}, function (lock) {
 						if (!lock) { if (held === mine) drop(); finish(false); return; }
@@ -665,13 +738,13 @@ var _preferenceRevisions = Object.create(null);
 var _preferenceHeld = Object.create(null);
 var _carriedTheme = document.querySelector('meta[name="rapier-appearance"]')?.content;
 if (_carriedTheme === 'light' || _carriedTheme === 'dark') _preferenceHeld.theme = _carriedTheme;
-var _androidPreferenceRestore = false, _androidPreferenceLoaded = false, _androidPreferenceWrites = Promise.resolve();
 function _preferenceAdmits(spec, value) {
 	return value != null && typeof value === typeof spec.fallback &&
 		Array.isArray(value) === Array.isArray(spec.fallback) &&
 		(!spec.values || spec.values.indexOf(value) >= 0) && (!spec.pattern || new RegExp(spec.pattern).test(value)) &&
 		(!spec.range || (Number.isSafeInteger(value) && value >= spec.range[0] && value <= spec.range[1]));
 }
+var _androidPreferenceLoaded = false, _androidPreferenceRestore = false, _androidPreferenceWrites = Promise.resolve();
 function _androidPreferenceSnapshot() {
 	var values = {};
 	for (var spec of Object.values(globalThis.RapierPreferenceDefinitions.PREFERENCE_DEFINITIONS)) {
@@ -701,18 +774,9 @@ return Object.freeze({
 			catch (_) { return spec.fallback; }
 			if (raw == null || raw === '') return spec.fallback;
 			try { value = JSON.parse(raw); }
-			catch (error) {
-				try { localStorage.removeItem(spec.key); } catch (_) {}
-				try { console.warn('[rapier] discarded invalid preference', spec.key, error); } catch (_) {}
-				return spec.fallback;
-			}
+			catch (_) { return spec.fallback; }
 		}
-		if (_preferenceAdmits(spec, value)) return value;
-		if (!platform || platform.preferences.ownsStore !== true || typeof platform.preferences.read !== 'function') {
-			try { localStorage.removeItem(spec.key); } catch (_) {}
-		}
-		try { console.warn('[rapier] discarded invalid preference', spec.key); } catch (_) {}
-		return spec.fallback;
+		return _preferenceAdmits(spec, value) ? value : spec.fallback;
 	},
 	write: function rapierWritePreference(field, value, schedule) {
 		var spec = RapierStorage.preferences[field];
@@ -807,34 +871,9 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	const _nativeStoreWatercolor = hasNative && ['android', 'native', 'windows'].includes(_nativePlatformId) && _nativeAppId === 'watercolor';
 	if (_nativeAppId === 'watercolor') try { document.documentElement.classList.add('rapier-watercolor-app'); } catch (_) {}
 	var _windowsWaterPalettesMemory = { revision: 'win-0', palettes: [] };
-	function _windowsReadWaterPalettes() {
-		try {
-			var raw = typeof localStorage !== 'undefined' && localStorage ? localStorage.getItem('rapier:draw.water.palettes') : null;
-			if (raw) {
-				var parsed = JSON.parse(raw);
-				if (parsed && typeof parsed.revision === 'string' && Array.isArray(parsed.palettes)) return structuredClone(parsed);
-			}
-		} catch (_) {}
-		return structuredClone(_windowsWaterPalettesMemory);
-	}
-	function _windowsWriteWaterPalettes(next) {
-		_windowsWaterPalettesMemory = structuredClone(next);
-		try { if (typeof localStorage !== 'undefined' && localStorage) localStorage.setItem('rapier:draw.water.palettes', JSON.stringify(next)); } catch (_) {}
-		return structuredClone(next);
-	}
-	function _nativeApplyAccent(value) {
-		if (_nativeAppId !== 'watercolor') return;
-		var hex = typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : '';
-		var style = document.getElementById('rapier-windows-accent');
-		if (!hex) { if (style) style.remove(); return; }
-		var channel = function (at) { var c = parseInt(hex.slice(at, at + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-		var light = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-		var foreground = light > 0.36 ? '#000000' : '#ffffff';
-		if (!style) { style = document.createElement('style'); style.id = 'rapier-windows-accent'; document.head.appendChild(style); }
-		style.textContent = 'html.rapier-watercolor-app body{--color-accent:' + hex + '!important;--color-accent-foreground:' + foreground + '!important;' +
-			'--color-accent-text:color-mix(in srgb,' + hex + ' 80%,#ffffff)!important;--color-focus:color-mix(in srgb,' + hex + ' 80%,#ffffff)!important}' +
-			'html.rapier-watercolor-app body.light{--color-accent-text:color-mix(in srgb,' + hex + ' 50%,#000000)!important;--color-focus:color-mix(in srgb,' + hex + ' 50%,#000000)!important}';
-	}
+	function _windowsReadWaterPalettes() { return { revision: "win-0", palettes: [] }; }
+	function _windowsWriteWaterPalettes(next) { return next; }
+	function _nativeApplyAccent(value) {}
 	const _nativeHostRuntime = Object.seal({
 		sequence: 0,
 		pending: new Map(),
@@ -1184,6 +1223,14 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}
 		if (name === 'windowInsets.changed') {
 			_applyNativeWindowInsets(detail);
+			return;
+		}
+		if (name === 'file.restored') {
+			if (detail && detail.currentFileBound === true && detail.currentFileAuthority) {
+				_setNativeCurrentFileBinding(detail.currentFileAuthority, detail.currentFileGeneration);
+				_nativeReportedGenerations.delete(String(detail.currentFileAuthority));
+			}
+			try { window.dispatchEvent(new CustomEvent('rapier:platform-state', { detail: detail || {} })); } catch (_) {}
 			return;
 		}
 		if (name === 'file.changed') {
@@ -1612,6 +1659,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	var IDB_STORE = 'handles';
 	const _webFileRuntime = Object.seal({
 		liveHandles: new Map(),
+		refused: new Map(),
 		reportedGenerations: new Map(),
 		activeAuthority: '',
 		bindingMutation: Promise.resolve(),
@@ -2034,7 +2082,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		}).finally(function () { window.removeEventListener('blur', seen); });
 	}
 
-	function _webPickerSave(blob, filename, options, persistedKey, selected) {
+	function _webPickerSave(blob, filename, options, persistedKey, selected, was) {
 		if (options && options.requireExistingDestination === true) {
 			return Promise.reject(_requiresDestinationError());
 		}
@@ -2048,6 +2096,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				return _webDownload(bytes, name, options).then(function (result) { return Object.assign(result, { downloadName: name }); });
 			}
 			var handle = destination.handle;
+			if (was && was.generation !== destination.generation && await was.handle.isSameEntry(handle)) throw _externalFileChangedError();
 			var writeOptions = Object.assign({}, options || {}, { fileGeneration: destination.generation });
 			var data = chooses ? await blob(String(handle && handle.name || filename || '')) : blob;
 			if (!data) return _saveResult('cancelled');
@@ -2101,7 +2150,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 
 	function _webSaveAs(blob, filename, options) {
 		if (_hasFsaSave) {
-			return _webPickerSave(blob, filename, options, _documentHandleKey(options));
+			return _webPickerSave(blob, filename, options, _documentHandleKey(options), null,
+				options?.chosenByPerson === true ? null : _webFileRuntime.refused.get(String(options && options.documentAuthority || '')));
 		}
 		return _webDownload(blob, _webNextDownloadName(filename, options), options);
 	}
@@ -2283,6 +2333,15 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		try { intent = pending?.intent || _nativeSaveIntents().find(function (row) { return row.requestId === detail.requestId; }); }
 		catch (_) { return; }
 		if (!intent && !pending && ['confirmed', 'cancelled', 'failed', 'written-unverified'].includes(detail.status)) {
+			try {
+				var ownKey = RapierStorage.nativeSaveIntents, prefix = 'rapier:native:save-intents' + RAPIER_STORAGE_SCOPE;
+				for (var at = 0; at < localStorage.length; at++) {
+					var k = localStorage.key(at);
+					if (!k || k === ownKey || (k !== prefix && !k.startsWith(prefix + '#') && !k.startsWith(prefix + '!'))) continue;
+					var other = JSON.parse(localStorage.getItem(k) || '[]');
+					if (Array.isArray(other) && other.some(function (row) { return row && row.requestId === detail.requestId; })) return;
+				}
+			} catch (_) {}
 			_nativeSaveRuntime.receipts.set(detail.requestId, detail);
 			void _nativeAcknowledgeSave(detail, true);
 			return;
@@ -2631,6 +2690,15 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		});
 	}
 
+	async function _webRecallCurrentFile(authority) {
+		var id = String(authority || '').trim(), record = await _webRecordForAuthority(id);
+		if (!record.handle) return false;
+		if (await _handleWritable(record.handle)) { _webFileRuntime.refused.delete(id); return true; }
+		_webForgetAuthority(id);
+		_webFileRuntime.refused.set(id, record);
+		return false;
+	}
+
 	async function _webSaveInPlace(blob, filename, options) {
 		if (!_hasFsaSave) return _webDownload(blob, _webNextDownloadName(filename, options), options);
 		var key = _documentHandleKey(options);
@@ -2816,200 +2884,21 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	var _windowsICloudMemory = null;
 	var _windowsICloudPending = null;
 
-	function _validWindowsICloudToken(value) {
-		return typeof value === 'string' && /^[^\x00-\x20\x7f]{8,4096}$/.test(value);
-	}
+	function _validWindowsICloudToken(value) { return false; }
 
-	function _readWindowsICloudStored() {
-		var item = _windowsICloudMemory;
-		if (!item) {
-			try { item = JSON.parse(localStorage.getItem(_WINDOWS_ICLOUD_KEY) || 'null'); } catch (_) { item = null; }
-		}
-		if (!item || typeof item !== 'object') return null;
-		if (!_validWindowsICloudToken(item.webAuthToken) || typeof item.userRecordName !== 'string' || !/^_[A-Za-z0-9_=-]{1,254}$/.test(item.userRecordName)) return null;
-		if (!Number.isFinite(item.expiresAt) || item.expiresAt <= Date.now()) {
-			_windowsICloudMemory = null;
-			try { localStorage.removeItem(_WINDOWS_ICLOUD_KEY); } catch (_) {}
-			return null;
-		}
-		_windowsICloudMemory = item;
-		return item;
-	}
+	function _readWindowsICloudStored() { return null; }
 
-	function _writeWindowsICloudStored(webAuthToken, userRecordName, config) {
-		var cfg = config || _WINDOWS_ICLOUD_CONFIG;
-		var record = {
-			containerId: cfg.containerId,
-			apiToken: cfg.apiToken,
-			environment: cfg.environment,
-			webAuthToken: webAuthToken,
-			userRecordName: userRecordName,
-			expiresAt: Date.now() + _WINDOWS_ICLOUD_TTL_MS,
-		};
-		_windowsICloudMemory = record;
-		try { localStorage.setItem(_WINDOWS_ICLOUD_KEY, JSON.stringify(record)); } catch (_) {}
-		try { window.dispatchEvent(new CustomEvent('rapier:icloud-changed', {detail: {signedIn: true}})); } catch (_) {}
-		return record;
-	}
+	function _writeWindowsICloudStored(webAuthToken, userRecordName, config) { return null; }
 
-	function _windowsICloudTarget() {
-		var stored = _readWindowsICloudStored();
-		if (!stored) return Promise.resolve(null);
-		return Promise.resolve({
-			provider: 'icloud',
-			containerId: stored.containerId,
-			apiToken: stored.apiToken,
-			environment: stored.environment,
-			webAuthToken: stored.webAuthToken,
-			userRecordName: stored.userRecordName,
-			rotateWebAuthToken: function (next) {
-				if (_validWindowsICloudToken(next)) _writeWindowsICloudStored(next, stored.userRecordName, stored);
-			},
-		});
-	}
+	function _windowsICloudTarget() { return Promise.resolve(null); }
 
-	function _parseWindowsICloudReturn(rawQuery) {
-		var found = new Map();
-		var parts = String(rawQuery == null ? '' : rawQuery).replace(/^[?#]/, '').split(/[&#]/);
-		for (var i = 0; i < parts.length; i += 1) {
-			var part = parts[i];
-			if (!part) continue;
-			var at = part.indexOf('=');
-			var name = at < 0 ? part : part.slice(0, at);
-			if (!found.has(name)) {
-				found.set(name, at < 0 ? '' : decodeURIComponent(part.slice(at + 1)));
-			}
-		}
-		if (found.has('ckError') || found.has('error')) {
-			var code = String(found.get('ckError') || found.get('error') || '');
-			throw new Error(/cancel|denied/i.test(code) ? 'Apple sign-in was canceled.' : 'Apple sign-in was not completed.');
-		}
-		var out = [];
-		var s1 = found.get('ckSession'), s2 = found.get('ckWebAuthToken');
-		if (s1 && _validWindowsICloudToken(s1)) out.push(s1);
-		if (s2 && s2 !== s1 && _validWindowsICloudToken(s2)) out.push(s2);
-		if (!out.length) throw new Error('Apple sign-in did not return a session token.');
-		return out;
-	}
+	function _parseWindowsICloudReturn(rawQuery) { return []; }
 
-	function _onWindowsICloudSignedIn(detail) {
-		var active = _windowsICloudPending;
-		if (!active) return;
-		if (Date.now() - active.startedAt >= _WINDOWS_ICLOUD_SIGNIN_MS) {
-			_windowsICloudPending = null;
-			clearTimeout(active.timer);
-			active.reject(new Error('Apple sign-in expired. Try again.'));
-			return;
-		}
-		_windowsICloudPending = null;
-		clearTimeout(active.timer);
-		active.resolve(String((detail && detail.query) || ''));
-	}
+	function _onWindowsICloudSignedIn(detail) {}
 
-	async function _windowsICloudSignIn(customConfig) {
-		var cfg = customConfig && typeof customConfig === 'object' ? {
-			containerId: customConfig.containerId || _WINDOWS_ICLOUD_CONFIG.containerId,
-			apiToken: customConfig.apiToken || _WINDOWS_ICLOUD_CONFIG.apiToken,
-			environment: customConfig.environment || _WINDOWS_ICLOUD_CONFIG.environment,
-		} : _WINDOWS_ICLOUD_CONFIG;
-		var baseUrl = 'https://api.apple-cloudkit.com/database/1/' + encodeURIComponent(cfg.containerId) + '/' + cfg.environment + '/public/users/caller?ckAPIToken=' + encodeURIComponent(cfg.apiToken);
-		var startRes = await _windowsICloudFetch(baseUrl, { method: 'GET' });
-		if (startRes.status === 200) {
-			var existing = _readWindowsICloudStored();
-			if (existing) return _windowsICloudTarget();
-		}
-		if (startRes.status !== 421) throw new Error('Apple sign-in could not start.');
-		var startJson = await startRes.json();
-		var redirectUrl = startJson && typeof startJson.redirectURL === 'string' ? startJson.redirectURL : '';
-		if (!redirectUrl || startJson.serverErrorCode !== 'AUTHENTICATION_REQUIRED') throw new Error('Apple sign-in returned an unreadable redirect.');
-		if (_windowsICloudPending) {
-			clearTimeout(_windowsICloudPending.timer);
-			_windowsICloudPending.reject(new Error('Apple sign-in was restarted.'));
-			_windowsICloudPending = null;
-		}
-		var startedAt = Date.now();
-		var waitReturn = new Promise(function (resolve, reject) {
-			var timer = setTimeout(function () {
-				if (_windowsICloudPending && _windowsICloudPending.startedAt === startedAt) _windowsICloudPending = null;
-				reject(new Error('Apple sign-in timed out.'));
-			}, _WINDOWS_ICLOUD_SIGNIN_MS);
-			_windowsICloudPending = { startedAt: startedAt, timer: timer, resolve: resolve, reject: reject };
-		});
-		try {
-			await _nativeHostCall('icloud.signIn', { url: redirectUrl }, 15000);
-		} catch (err) {
-			if (_windowsICloudPending && _windowsICloudPending.startedAt === startedAt) {
-				clearTimeout(_windowsICloudPending.timer);
-				_windowsICloudPending = null;
-			}
-			throw err;
-		}
-		var rawReturn = await waitReturn;
-		var candidates = _parseWindowsICloudReturn(rawReturn);
-		var lastErr = null;
-		for (var i = 0; i < candidates.length; i += 1) {
-			var candidate = candidates[i];
-			var verifyRes = await _windowsICloudFetch(baseUrl + '&ckWebAuthToken=' + encodeURIComponent(candidate), { method: 'GET' });
-			if (verifyRes.status === 401 || verifyRes.status === 421) {
-				lastErr = new Error('Apple sign-in expired. Try again.');
-				continue;
-			}
-			if (verifyRes.status !== 200) throw new Error('Apple sign-in could not be verified.');
-			var body = await verifyRes.json();
-			var userRecordName = Array.isArray(body && body.users) && body.users.length === 1 ? body.users[0] && body.users[0].userRecordName : (body && body.userRecordName);
-			if (typeof userRecordName !== 'string' || !/^_[A-Za-z0-9_=-]{1,254}$/.test(userRecordName)) throw new Error('Apple did not confirm your account.');
-			var rotated = (verifyRes.headers.get('x-apple-cloudkit-web-auth-token') || '').trim();
-			_writeWindowsICloudStored(rotated && _validWindowsICloudToken(rotated) ? rotated : candidate, userRecordName, cfg);
-			return _windowsICloudTarget();
-		}
-		throw lastErr || new Error('Apple sign-in could not be verified.');
-	}
+	async function _windowsICloudSignIn(customConfig) { return Promise.resolve(null); }
 
-	function _windowsICloudFetch(input, init) {
-		var options = init && typeof init === 'object' ? init : {};
-		var signal = options.signal;
-		if (signal && signal.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
-		var rawUrl = typeof input === 'string' ? input : (input && typeof input.href === 'string' && !('url' in input) ? input.href : (input && typeof input.url === 'string' ? input.url : ''));
-		if (!rawUrl) return Promise.reject(new TypeError('CloudKit URL is required'));
-		var method = String(options.method || (options.body != null ? 'POST' : 'GET')).toUpperCase();
-		if (method !== 'GET' && method !== 'POST') return Promise.reject(new TypeError('Unsupported CloudKit HTTP method'));
-		if (method === 'GET' && options.body != null) return Promise.reject(new TypeError('GET request cannot have a body'));
-		var body = null;
-		if (method === 'POST') {
-			if (options.body == null) body = '';
-			else if (typeof options.body === 'string') body = options.body;
-			else {
-				var bytes = ArrayBuffer.isView(options.body) ? new Uint8Array(options.body.buffer, options.body.byteOffset, options.body.byteLength)
-					: (options.body instanceof ArrayBuffer || Object.prototype.toString.call(options.body) === '[object ArrayBuffer]') ? new Uint8Array(options.body)
-					: null;
-				if (!bytes) return Promise.reject(new TypeError('Unsupported CloudKit request body'));
-				try { body = new TextDecoder('utf-8', {fatal: true}).decode(bytes); }
-				catch (err) { return Promise.reject(err); }
-			}
-		}
-		var call = _nativeHostCall('icloud.request', { url: rawUrl, body: body }, 60000);
-		var raced = signal ? new Promise(function (resolve, reject) {
-			var onAbort = function () { reject(new DOMException('The operation was aborted.', 'AbortError')); };
-			if (signal.aborted) { onAbort(); return; }
-			signal.addEventListener('abort', onAbort, { once: true });
-			call.then(function (val) { signal.removeEventListener('abort', onAbort); resolve(val); },
-				function (err) { signal.removeEventListener('abort', onAbort); reject(err); });
-		}) : call;
-		return raced.then(function (reply) {
-			var status = Number(reply && reply.status);
-			if (!Number.isInteger(status) || status < 200 || status > 599 || (status >= 300 && status <= 399)) {
-				throw new TypeError('Invalid CloudKit HTTP status');
-			}
-			var headers = new Headers();
-			var text = typeof (reply && reply.body) === 'string' ? reply.body : '';
-			if (text) headers.set('content-type', 'application/json; charset=utf-8');
-			if (reply && typeof reply.webAuthToken === 'string' && reply.webAuthToken) {
-				headers.set('x-apple-cloudkit-web-auth-token', reply.webAuthToken);
-			}
-			var nullBody = status === 204 || status === 205 || status === 304;
-			return new Response(nullBody ? null : text, { status: status, headers: headers });
-		});
-	}
+	function _windowsICloudFetch(input, init) { return Promise.reject(new Error("unavailable")); }
 
 	function _callPro(operation, args) {
 		if (!_nativeProAuthority()) return Promise.resolve(_defaultProState);
@@ -3828,6 +3717,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 	function _rapierKeptTerminal(result) {
 		if (result === true || result && result.saved === true) return false;
 		var status = result && typeof result.status === 'string' ? result.status : '';
+		if (status === 'confirmed-unacknowledged' && result.confirmed === true && result.verified === true) return false;
 		return status !== 'edit-in-progress' && status !== 'busy' && status !== 'cancelled' && status !== 'superseded';
 	}
 	function _rapierKeptFail(result) {
@@ -4131,6 +4021,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get hasWritable() { return kept('hasWritable', 'hasWritableHandle'); },
 			get openedReadOnly() { return authority => _platformBindingRuntime.readOnly.has(String(authority || '')); },
 			get currentAuthority() { return method('currentFileAuthority'); },
+			get recall() { return method('recallCurrentFile'); },
 			get generation() { return kept('generation', 'currentFileGeneration'); },
 			get observeGeneration() { return method('observeFileGeneration') || _webFileGeneration; },
 			get saveAs() { return async function (blob, name, options = {}) {
@@ -4224,6 +4115,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get notesStore() { return method('notesStore'); },
 			get lockedNotes() { return raw.lockedNotes === true; },
 			get lockedNoteCards() { return method('lockedNoteCards'); },
+			get lockedNoteMarks() { return method('lockedNoteMarks'); },
 			get openLockedNote() { return method('openLockedNote'); },
 			get notesBackup() { return method('notesBackup'); },
 			get noteDrafts() { return raw.noteDrafts || null; },
@@ -4237,6 +4129,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get noteOpened() { return method('noteOpened'); },
 			get noteGone() { return method('noteGone'); },
 			get mediaPlaying() { return method('mediaPlaying'); },
+			get feel() { return method('feel'); },
 			get voiceCheck() { return method('voiceCheck'); },
 			get voiceBegin() { return method('voiceBegin'); },
 			get voicePcm() { return method('voicePcm'); },
@@ -4519,6 +4412,9 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			},
 			get readCurrentDocument() {
 				return _hasFsaSave ? function (documentAuthority) { return _webReadCurrentDocument(documentAuthority); } : null;
+			},
+			recallCurrentFile: function (documentAuthority) {
+				return _hasFsaSave ? _webRecallCurrentFile(documentAuthority) : Promise.resolve(false);
 			},
 			checkExternalFileChange: function (documentAuthority) {
 				return _hasFsaSave ? _webCheckExternalFileChange(documentAuthority) : Promise.resolve(false);
@@ -4807,7 +4703,14 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			},
 			get readCurrentDocument() {
 				return _nativeCapability('currentDocumentRead') ? function (documentAuthority) {
-					return _nativeRequestIntake('file.readCurrent', { documentAuthority: String(documentAuthority || '') });
+					var id = String(documentAuthority || '');
+					return _nativeRequestIntake('file.readCurrent', { documentAuthority: id }).then(function (payload) {
+						if (payload && payload.fileGeneration && id && _platformHasWritableBinding(id)) {
+							_setNativeCurrentFileBinding(id, payload.fileGeneration);
+							_nativeReportedGenerations.delete(id);
+						}
+						return payload;
+					});
 				} : null;
 			},
 			checkExternalFileChange: function (documentAuthority) {
@@ -4910,6 +4813,9 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			},
 			publishTheme: function (dark) {
 				if (_nativeCapability('windowTheme')) _nativeHostNotify('window.theme', { dark: !!dark });
+			},
+			get feel() {
+				return _nativeCapability('feel') ? (kind, on) => _nativeHostNotify('window.feel', on === false ? {kind, on} : {kind}) : null;
 			},
 			get publishBackState() {
 				return _nativeCapability('backState') ? function (consumes) {
@@ -5083,6 +4989,8 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 			get lockedNotes() { return _nativeCapability('lockedNotes'); },
 			get lockedNoteCards() { return _nativeCapability('notesStore') && !_nativeCapability('lockedNotes')
 				? () => _nativeHostCall('notes.store.locked.list', {}) : null; },
+			get lockedNoteMarks() { return _nativeCapability('notesStore') && !_nativeCapability('lockedNotes')
+				? () => _nativeHostCall('notes.store.locked.marks', {}) : null; },
 			get openLockedNote() { return _nativeCapability('notesStore') && !_nativeCapability('lockedNotes')
 				? id => _nativeHostCall('notes.store.locked.open', {id}) : null; },
 			get notesStore() {
@@ -5190,7 +5098,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 				});
 			},
 			publishTitle: function (value) {
-				if (_nativeAppId === 'watercolor') value = /\.(?:ora|svg)$/i.test(String(value || '')) ? String(value).replace(/\.(?:ora|svg)$/i, '') : 'Watercolor';
+				if (_nativeAppId === 'watercolor') value = /\.(?:ora|svg|jxl)$/i.test(String(value || '')) ? String(value).replace(/\.(?:ora|svg|jxl)$/i, '') : 'Watercolor';
 				if (_nativeCapability('windowDocumentState')) _nativeHostNotify('document.title', { title: String(value || 'Rapier') });
 			},
 			publishControlsDescribe: function (description) {
@@ -5249,6 +5157,7 @@ function _rapierPwaFrameAdmission(isTopLevel, hasCarriedDocument, appsHost = fal
 		get share() { const fn = besideParent.host.share; return fn ? (payload, options) => fn(payload && payload.blob instanceof Blob ? Object.assign({}, payload, {blob: new window.parent.Blob([payload.blob], {type: payload.blob.type})}) : payload, options) : null; },
 		get lockedNotes() { return besideParent.host.lockedNotes; },
 		get lockedNoteCards() { return besideParent.host.lockedNoteCards; },
+		get lockedNoteMarks() { return besideParent.host.lockedNoteMarks; },
 		get openLockedNote() { return besideParent.host.openLockedNote; },
 		get notesStore() {
 			const store = besideParent.host.notesStore;

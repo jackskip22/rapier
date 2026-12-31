@@ -651,6 +651,11 @@ function* _rapierSharedPageLayoutSteps(root) {
 	for (const image of root.querySelectorAll('img[data-rapier-image-layout]')) {
 		yield;
 		const layout = globalThis.RapierMarkdownLayout.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'));
+		if (layout?.wrap === 'inside') {
+			const x = layout.x ?? 0;
+			image.style.cssText += `;display:block;margin:0 ${x > 66 ? 0 : 'auto'} 0 ${x < 34 ? 0 : 'auto'}`;
+			continue;
+		}
 		if (layout?.wrap !== 'around' && layout?.wrap !== 'beside' && layout?.wrap !== 'box') continue;
 		const paragraph = _rapierSharePictureParagraph(image);
 		if (!paragraph) continue;
@@ -1194,7 +1199,7 @@ function _rapierArtifactLayoutScript(root, nonce = '', {pictures = true} = {}) {
   const dependencies = globalThis.RapierArtifactLayoutDependencies;
   const layoutOf = element => globalThis.RapierMarkdownLayout.parseLayoutAttribute(element.getAttribute('data-md-layout'));
   const pictureLayoutOf = image => globalThis.RapierMarkdownLayout.parseLayoutAttribute(image.getAttribute('data-rapier-image-layout'));
-  const wrapping = pictures && ([...root.querySelectorAll('p[data-md-layout]')].some(element => ['around', 'beside', 'box', 'behind', 'front'].includes(layoutOf(element)?.wrap)) ||
+  const wrapping = pictures && ([...root.querySelectorAll('p[data-md-layout]')].some(element => !!layoutOf(element)?.wrap) ||
        [...root.querySelectorAll('img[data-rapier-image-layout]')].some(image => pictureLayoutOf(image)?.rotate));
   const typography = _rapierArtifactTypographyScript(root);
   if (!wrapping && !typography) return '';
@@ -1204,8 +1209,9 @@ function _rapierArtifactLayoutScript(root, nonce = '', {pictures = true} = {}) {
   const script = '/* Rapier export layout: SPDX-License-Identifier: MIT */\n' +
     '/* Pretext 1.0.0 + main 0d102a5cd933611e86a7e60bda7b4baa5995c6b0\n' + dependencies.license + '\n*/\n' +
     '(() => {\nconst modules = Object.create(null);\n' + modules +
+    '\nconst typography = ' + (typography ? 'modules["layout/typography.mjs"].createTypography()' : 'null') + ';' +
     (wrapping ? '\n(' + htmlExport()._rapierProjectArtifactLayoutSource() +
-    ')(document.querySelector("main.rapier-page"), modules["spec/md-layout.mjs"], modules["layout/model.mjs"], modules["layout/preparation.mjs"]);\n' : '') +
+    ')(document.querySelector("main.rapier-page"), modules["spec/md-layout.mjs"], modules["layout/model.mjs"], modules["layout/preparation.mjs"], typography);\n' : '') +
     typography + '\n})();';
 
   return '<script' + (nonce ? ' nonce="' + nonce + '"' : '') + '>\n' + script.replace(/<\/script/gi, '<\\/script') + '\n</script>';
@@ -1214,7 +1220,7 @@ function _rapierArtifactLayoutScript(root, nonce = '', {pictures = true} = {}) {
 function _rapierArtifactTypographyScript(root) {
   const pictures = root.querySelector('img[data-rapier-print-lines]');
   if (!pictures && !root.querySelector('p[data-md-hyphens="auto"],p[data-md-lines],p[data-md-caps="small"],p[data-md-hanging="on"]')) return '';
-  return '(() => {\nconst typography = modules["layout/typography.mjs"].createTypography();\n' +
+  return '(() => {\n' +
     (pictures ? 'const capitals = (' + createPrintCapitals.toString() + ')((' + createLineMeasurer.toString() + ')(),(' + linesHeight.toString() + '),(' + followingPrintProse.toString() + '));\n' : '') +
     'const root = document.querySelector("main.rapier-page"); const printMedia = matchMedia("print"); let frame = 0, width = -1, ready = null, printing = printMedia.matches;\n' +
     'const apply = () => { cancelAnimationFrame(frame); frame = 0; ' + (pictures ? 'if (printing) capitals.apply(root); else capitals.clear(root); ' : '') + 'if (printing && !(parseFloat(getComputedStyle(root).getPropertyValue("--rapier-print-width")) > 0)) { typography.clear(root); ready?.(); ready = null; return; } if (typography.apply(root, {all:printing}).pending) schedule(); else { ready?.(); ready = null; } };\n' +
@@ -1270,7 +1276,7 @@ function _rapierArtifactTypographyScript(root) {
     _rapierParseMarkdownImageDestination,
     _rapierImageOpenRunsList,
     _rapierArtifactFactoryModules,
-    _rapierProjectArtifactLayout: (root, metadata, geometry, preparation) => htmlExport()._rapierProjectArtifactLayout(root, metadata, geometry, preparation),
+    _rapierProjectArtifactLayout: (...parts) => htmlExport()._rapierProjectArtifactLayout(...parts),
     _rapierArtifactLayoutScript,
     _rapierArtifactInkScript: (root, nonce) => htmlExport()._rapierArtifactInkScript(root, nonce),
     render: async (source, options) => htmlExport().render(source, options),

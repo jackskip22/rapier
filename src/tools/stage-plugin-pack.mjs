@@ -7,7 +7,7 @@ import {mermaidResourceFiles} from './mermaid-resources.mjs';
 import {fontSubsetResourceFiles} from './font-subset-resources.mjs';
 import {PLUGIN_ORIGIN, CDN_ORIGIN, GALLERY_ORIGIN} from '../version.mjs';
 import {unobservedBuildIO} from './build-reuse.mjs';
-import {heicResources} from './heic-resources.mjs';
+import {heicResources, rawResources} from './heic-resources.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export {PLUGIN_ORIGIN, CDN_ORIGIN, GALLERY_ORIGIN};
@@ -48,6 +48,7 @@ export async function pluginPackFiles({root = ROOT, loader = null} = {}) {
 	return [math, ...mermaidResourceFiles(root).map(host('diagrams')), ...fontSubsetResourceFiles(root).map(host('font-subset')),
 		...[...OCR_FILES, ...Object.values(OCR_LATER)].map(file => ({id: 'rapier-ocr-' + file.name, plugin: 'ocr', hostFile: file.flat, url: file.url, sri: file.sri, bytes: file.bytes, path: join(root, file.path)})),
 		...(await heicResources({root})),
+		...(await rawResources({root})),
 		...LETTER_SETS.map(set => ({id: 'rapier-letters-' + set.id, plugin: 'letters', hostFile: 'letters-' + set.id + '.json',
 			url: lettersAt + set.id + '.json', path: join(root, 'draw/letters', set.id + '.json'), sri: set.sha384, bytes: set.bytes})),
 		...BORDER_PINS.map(pin => ({id: 'rapier-templates-' + pin.id, plugin: 'templates', hostFile: 'templates-' + pin.id + '.json.gz',

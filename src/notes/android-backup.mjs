@@ -89,6 +89,11 @@ export function androidBackupSource(call, restored) {
 	};
 }
 
+function tidiedSince(local, incoming) {
+	if (!local.thinned.length || !incoming.versions.length) return false;
+	const had = new Map([...local.versions, ...local.thinned.flatMap(batch => batch.removes)].map(row => [row.id, row.time]));
+	return incoming.versions.every(row => had.get(row.id) === row.time);
+}
 async function joinedHistory(local, incoming, ledger, {file, entry, now}) {
 	const next = clone(local), mapped = new Map(), events = new Map(next.versions.map(row => [eventKey(row), row.id]));
 	const thinned = new Map();
@@ -240,7 +245,8 @@ async function assertNoteBindings(current, incoming, source, store, stamp) {
 		let id = entry.id, file = fileOfId(current, id), ledger = saved.canonical;
 		if (!file && await store.read('history/' + manifestName(id)) != null) { id = copyId; file = fileOfId(current, id); }
 		const local = await localHistory(file, id);
-		if (local) {
+		if (local && tidiedSince(local, saved)) ledger = local.canonical;
+		else if (local) {
 			try { historyExtensions(local, saved); ledger = joinCanonical(local.canonical, saved.canonical); }
 			catch (error) {
 				if (error.code !== 'notes_history_conflict') throw error;
@@ -279,7 +285,14 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 		const {folderDeviceId: localDevice, folderGeneration: localGeneration, noteCounters: localCounters, ...localMetadata} = current.index;
 		const fresh = current.files.length === 0 && equal(inheritJSON(localMetadata, current.index), emptyIndex());
 		const support = [], targets = new Map([...source.rows].map(([name, row]) => [name, row.digest]));
+		const tidied = new Set(), wanted = new Set();
+		for (const {name} of source.rows.values()) if (name.startsWith('history/manifests/')) {
+			const noteId = pastId(name), held = await store.read(name), saved = parseManifest(await source.read(name), {noteId, now: 0});
+			const names = held != null && tidiedSince(parseManifest(held, {noteId, now: 0}), saved) ? tidied : wanted;
+			for (const [hash, object] of Object.entries(saved.objects)) { names.add('history/texts/' + hash); for (const blob of object.blobs) names.add('history/blobs/' + blob.hash); }
+		}
 		for (const row of source.rows.values()) {
+			if (tidied.has(row.name) && !wanted.has(row.name)) continue;
 			if (!isStoredFile(row.name) && !immutableFile.test(row.name) && !isImportReceiptFile(row.name)) continue;
 			const held = await storedFileDigest(store, row.name);
 			if (held === row.digest) continue;
@@ -365,7 +378,8 @@ async function restoreAndroidSnapshot(folder, source, {now = Date.now} = {}) {
 			}
 			if (file) await flush();
 			let local = await localHistory(file, id);
-			if (local) {
+			if (local && tidiedSince(local, incomingHistory)) { incomingHistory = local; ledger = local.canonical; }
+			else if (local) {
 				try { historyExtensions(local, incomingHistory); ledger = joinCanonical(local.canonical, incomingHistory.canonical); }
 				catch (error) {
 					if (error.code !== 'notes_history_conflict') throw error;

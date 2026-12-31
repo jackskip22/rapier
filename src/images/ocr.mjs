@@ -5,7 +5,7 @@ import {_rapierUnicodeFold} from '../kit/find-fold.mjs';
 
 export const OCR_MODEL = 'PP-OCRv6 tiny';
 export const OCR_VERSION = 'ppocrv6-tiny-0.1.0+rapier-3';
-const OCR_READS = 2;
+const OCR_READS = 3;
 const OCR_ORIGIN = 'https://rapier.website/plugins/ocr/';
 export const OCR_FILES = Object.freeze([
 	Object.freeze({name: 'wasm', flat: 'ocr-3-kernel.wasm', url: OCR_ORIGIN + 'ocr-3-kernel.wasm', path: 'images/ocr/kernel.wasm', bytes: 4822, sri: 'ILfB2tHJwO7HTYhlpJbVEySMYad0nrUpWj/GoDqhiQiAXGoL+Yt9c+8lTrceq+9o', licence: 'AGPL-3.0-only'}),
@@ -383,7 +383,7 @@ export function ocrCore() {
 		for (const [a, b] of found) { const last = whole.at(-1); if (last && a - last[1] <= 2 && b - last[0] <= usual * 1.15) last[1] = b; else whole.push([a, b]); }
 		return whole.map(([a, b]) => [a / width, b / width]);
 	}
-	function read(rgba, w, h, {detector, recogniser, cyrillic, larger, korean}, {limit = 960, thresh = .2, boxThresh = .4, unclip = 1.4, floor = .5, batch = 6, doubt = .95, unsure = .92, trie = null, userWords = null, level = true, near = true, tell = null} = {}) {
+	function read(rgba, w, h, {detector, recogniser, cyrillic, larger, korean}, {limit = 960, thresh = .2, boxThresh = .4, unclip = 1.4, floor = .5, batch = 6, doubt = .95, unsure = .92, likely = .1, trie = null, userWords = null, level = true, near = true, tell = null} = {}) {
 		const t0 = Date.now();
 		flatten(rgba);
 		const find = (rgba, w, h) => {
@@ -452,20 +452,29 @@ export function ocrCore() {
 			}).flat();
 		}
 		for (const {strip, read} of recognise(crops, recogniser, 0, trie, userLex)) Object.assign(strip, read, {first: read.line.text});
-		const sure = crops.filter(c => c.line.score >= doubt), again = recognise(crops.filter(c => c.line.score < doubt), cyrillic, 48, null, null);
-		if (again.some(({strip, read: {line}}) => line.score > strip.line.score && provesCyrillic(line.text)))
-			for (const {strip, read} of again.concat(recognise(sure, cyrillic, 48, null, null)))
-				if (cyrillicText(read.line.text) && (read.line.score > strip.line.score || latinTwin(read.line.text) === strip.line.text)) Object.assign(strip, read);
-		const unread = () => crops.filter(c => c.line.score < unsure && !cyrillicText(c.line.text)), chinese = c => /\p{Script=Han}/u.test(c.first), unfinished = unread().length > 0;
-		const reread = (group, reader, lexicon, words, fits) => {
-			for (const {strip, read} of recognise(group, reader, 0, lexicon, words)) if (read.line.score > strip.line.score && fits(read.line.text)) Object.assign(strip, read);
+		const reread = (group, reader, lexicon, words, fits, room = 0) => {
+			for (const {strip, read} of recognise(group, reader, 0, lexicon, words)) if (read.line.score > strip.line.score - room && fits(read.line.text)) Object.assign(strip, read);
 		};
-		if (larger) reread(unread().filter(c => larger.dict.includes('\u306e') || !chinese(c)), larger, trie, userLex, () => true);
-		if (korean) reread(unread().filter(chinese), korean, null, null, text => count(text, /\p{Script=Hangul}/gu) * 2 > count(text, /\p{L}/gu));
+		const hangul = text => count(text, /\p{Script=Hangul}/gu) * 2 > count(text, /\p{L}/gu);
+		if (korean) reread(crops.filter(c => c.line.score < unsure && /\p{Script=Han}/u.test(c.first)), korean, null, null, hangul);
+		const sure = crops.filter(c => c.line.score >= doubt), again = recognise(crops.filter(c => c.line.score < doubt && !hangul(c.line.text)), cyrillic, 48, null, null);
+		if (again.some(({strip, read: {line}}) => line.score > strip.line.score && provesCyrillic(line.text))) {
+			const all = again.concat(recognise(sure, cyrillic, 48, null, null)), take = room => { for (const {strip, read} of all)
+				if (cyrillicText(read.line.text) && (read.line.score > strip.line.score - room || latinTwin(read.line.text) === strip.line.text)) Object.assign(strip, read); };
+			take(0);
+			if (crops.filter(c => cyrillicText(c.line.text)).length * 2 > crops.length) take(likely);
+		}
+		const unread = () => crops.filter(c => c.line.score < unsure && !cyrillicText(c.line.text)), chinese = c => /\p{Script=Han}/u.test(c.first), unfinished = unread().length > 0;
+		if (larger) reread(unread().filter(c => !hangul(c.line.text) && (larger.dict.includes('\u306e') || !chinese(c))), larger, trie, userLex, () => true);
+		const beside = script => crops.some(c => count(c.line.text, script) > 1);
+		if (korean && beside(/\p{Script=Hangul}/gu)) reread(crops.filter(c => c.line.score < doubt && !hangul(c.line.text)), korean, null, null, hangul, likely);
+		if (larger && beside(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu)) reread(crops.filter(c => c.line.score < doubt && c.line.score >= unsure), larger, trie, userLex, () => true);
 		const lines = [];
 		for (const {box, crop, line, steps, padded} of crops) {
 			const text = line.text.trim();
-			if (!text || line.score < floor) continue;
+			const tall = ({quad: [corner, , , under]}) => Math.hypot(under[0] - corner[0], under[1] - corner[1]), edge = tall(box) / 3;
+			const cut = !crop.turned && (box.bt < edge || box.bb > h - edge) && crops.some(c => c.line.score >= .8 && c.box.br - c.box.bl > box.br - box.bl && tall(c.box) > tall(box) * 1.3);
+			if (!text || line.score < (cut ? .8 : floor)) continue;
 			const lead = line.text.length - line.text.trimStart().length;
 			const spans = charSpans(line.text, line.at, steps, padded, crop.width).slice(lead, lead + text.length);
 			const quad = crop.turned ? [box.quad[1], box.quad[2], box.quad[3], box.quad[0]] : box.quad;

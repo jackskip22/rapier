@@ -1,0 +1,22 @@
+[
+  {
+    "name": "runtime",
+    "flat": "libraw-0.22.3-3.js",
+    "url": "https://rapier.website/plugins/libraw-0.22.3-3.js",
+    "path": "images/vendor/libraw/libraw.js",
+    "bytes": 12491,
+    "sha256": "de201a5c41b9c7fb2377c6091272572f13f9120bf3906f5916a459d11e2aa78d",
+    "sri": "SgvoPmCD4rWG8z4V7O2LuChQt0/4evjMb2xPEiI6xx055ywliOGUOQ4gL7SvkKjm",
+    "license": "LGPL-2.1-only"
+  },
+  {
+    "name": "wasm",
+    "flat": "libraw-0.22.3-3.wasm",
+    "url": "https://rapier.website/plugins/libraw-0.22.3-3.wasm",
+    "path": "images/vendor/libraw/libraw.wasm",
+    "bytes": 512352,
+    "sha256": "8247c7137bc452431bb4bdb46a4bdc50fd8cdd5ac28314e2de3e562d1817eb39",
+    "sri": "Jo9ZMyNlB2z53RLrlhMnR2NSbcN12g1v7YuS4fL/7Y7ywbZivKdF50O2y+fiNF0O",
+    "license": "LGPL-2.1-only"
+  }
+]
