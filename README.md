@@ -79,8 +79,6 @@ Rapier writes CommonMark that other Markdown apps read, with pictures inside the
 
 ## Build
 
-- `(cd src && node tools/build.mjs)` builds `rapier.html` from `src/` ([build.json](docs/build.json)).
-- `(cd src && RAPIER_PROFILE=reader node tools/build.mjs)` builds the reader.
 - `npx wrangler deploy` serves it with the included configuration.
 
 ## License
