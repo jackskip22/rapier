@@ -1,0 +1,22 @@
+name: sealed
+on:
+  push:
+    branches: ['ci/sealed-mac-27010214320931960']
+permissions:
+  contents: write
+jobs:
+  sealed:
+    runs-on: xcode-27
+    timeout-minutes: 250
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEALED: ci/sealed-mac-27010214320931960
+          SEALED_MINUTES: 230
+        run: |
+          set -e
+          git init -q w && cd w
+          git fetch -q --depth=1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git show FETCH_HEAD:sealed-run.mjs > ../sealed-run.mjs
+          cd .. && node sealed-run.mjs
