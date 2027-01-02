@@ -1,0 +1,22 @@
+name: sealed
+on:
+  push:
+    branches: ['ci/sealed-android-rapier-20270103a36u-1-27010221315434337']
+permissions:
+  contents: write
+jobs:
+  sealed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEALED: ci/sealed-android-rapier-20270103a36u-1-27010221315434337
+          SEALED_MINUTES: 65
+        run: |
+          set -e
+          git init -q w && cd w
+          git fetch -q --depth=1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git show FETCH_HEAD:sealed-run.mjs > ../sealed-run.mjs
+          cd .. && node sealed-run.mjs
